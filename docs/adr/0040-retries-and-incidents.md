@@ -23,4 +23,4 @@ The Incident view is available to the Admin and to an Application Role chosen pe
 
 ## Consequences
 
-Data Operations carry an idempotent flag. Incidents and their age are monitored and alerted on (spec §19.2).
+Data Operations carry an idempotent flag. Incidents and their age are monitored and alerted on (v0.3 spec §19.2).

@@ -6,7 +6,7 @@ status: accepted
 
 EGX Genesis, not Elsa, owns the Human Task: its state, Assignment, revision, Form Version and Votes. Elsa holds only a bookmark meaning "waiting for Human Task X". Claim, delegation, voting and the cross-application Task Inbox are platform domain, and this keeps the engine behind a small seam (start, resume with outcome, cancel).
 
-Completing a Human Task commits **one narrow transaction** in the shared PostgreSQL database containing exactly: the Human Task moving to `Completed`, Elsa consuming the bookmark and recording the resume request, and the outbox message. Elsa runs the following Activities **after** commit, in the worker. External side effects (API Call, Database Action on external systems, Notification) never run inside that transaction, because they cannot be rolled back and would hold locks.
+Completing a Human Task commits **one narrow transaction** in the shared PostgreSQL database containing exactly: the Human Task moving to `Completed`, Elsa consuming the bookmark and recording the resume request, and the outbox message. Elsa runs the following Activities **after** commit, in the worker. External side effects (Run Data Operation against external systems, Notifications) never run inside that transaction, because they cannot be rolled back and would hold locks.
 
 Clients never see or send Elsa bookmark ids; they act on Human Task ids and the server resolves the bookmark.
 

@@ -17,7 +17,7 @@ Open stakeholder sign-offs and facts are listed in the architecture spec §11. D
 
 ## Proposed stack
 
-.NET 10 modular backend + worker · Elsa Workflows 3 (Elsa Studio as the workflow designer) · React / TypeScript (Vite SPA, .NET BFF) · Tailwind + shadcn/ui · Form.io frontend packages · TanStack Table · Puck · ECharts · PostgreSQL · Keycloak (OIDC) · OpenTelemetry · Docker on-prem. Exact versions and licenses are unverified until Phase 0 (spec §18.2).
+.NET 10 modular backend + worker · Elsa Workflows 3 (Elsa Studio as the workflow designer) · React / TypeScript (Vite SPA, .NET BFF) · Tailwind + shadcn/ui · Form.io frontend packages · TanStack Table · Puck · ECharts · PostgreSQL · Keycloak (OIDC) · OpenTelemetry · plain Docker Compose on-prem (ADR-0044). Exact versions and licences are verified and pinned in Phase 0 (architecture spec §7).
 
 ## Platform invariants
 
@@ -28,9 +28,11 @@ Every change must hold these. They come from the spec and ADRs; breaking one nee
 - **Application scope everywhere.** App-owned data carries `application_id`; Applications interact only through published Endpoints (ADR-0012). Include app identity in cache keys, messages and storage prefixes.
 - **No arbitrary code outside Workflows.** No custom JS/HTML/CSS in Forms, Pages or Themes; Data Operations use parameterized SQL only. Elsa Workflow expressions are allowed because Creators are developers (ADR-0026), and are reviewed before Publish.
 - **Releases are immutable; instances are pinned.** A running Workflow Instance keeps its versions after newer releases publish.
+- **`Records` is the only path to Business Records** (ADR-0001, ADR-0047). Field permissions and Partner scoping are enforced there.
 - **Elsa alone advances workflows.** The platform never moves the graph forward independently.
 - **Idempotent, durable side effects.** Idempotency keys, optimistic concurrency, transactional outbox. Never auto-retry non-idempotent external writes.
 - **Secrets by reference only.** Never in definitions, browser bundles, logs, audit or exported packages.
+- **Privileged actions are audited** in the tamper-evident audit (ADR-0023).
 - **Self-hosted and offline-capable.** No mandatory internet or SaaS dependency at runtime; bundle assets locally.
 - **Bilingual and accessible.** Arabic/English with RTL/LTR; target WCAG 2.2 AA.
 
@@ -38,7 +40,7 @@ Every change must hold these. They come from the spec and ADRs; breaking one nee
 
 - Work is tracked as GitHub issues; one branch and one PR per issue, and the PR references its issue.
 - Build in the phase order of the architecture spec §6, starting with the Phase 0 tests (§7).
-- New non-trivial logic ships with tests (spec §21.2). Security-sensitive paths (authorization, isolation, idempotency) get explicit negative tests.
+- New non-trivial logic ships with tests. Security-sensitive paths (authorization, isolation, idempotency) get explicit negative tests.
 - Record hard-to-reverse, surprising, trade-off decisions as ADRs (`docs/adr/NNNN-slug.md`). Add resolved terms to `GLOSSARY.md` as they're agreed.
 - Dates and times are UTC internally, localized for display. Money is EGP unless stated otherwise.
 

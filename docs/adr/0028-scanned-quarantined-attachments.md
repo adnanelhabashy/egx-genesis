@@ -19,4 +19,4 @@ Business Records and Human Tasks may carry Attachments (needed for Disclosures: 
 
 ## Consequences
 
-Whether EGX already has an antivirus or sandbox gateway reachable by ICAP is unknown and must be confirmed on the deployment ticket.
+Whether EGX already has an antivirus or sandbox gateway reachable by ICAP is unknown and is an open fact (architecture spec §11).

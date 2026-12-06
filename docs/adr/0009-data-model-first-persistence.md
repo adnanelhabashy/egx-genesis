@@ -7,7 +7,7 @@ status: accepted
 Creators design logical Data Models (Entities, fields, types, relationships) independently of Forms, Workflows and Endpoints, which bind to Entities through explicit mappings; five approval Forms on one request share one Business Record. Each Entity is stored in one of two **Storage Modes**, both available in the MVP:
 
 - **Record Store**: Business Records in a shared PostgreSQL store with a JSONB payload, the Entity type and the Data Model Version, validated on the server against that Version. Changing the model creates a new Version; no DDL runs.
-- **Managed Table**: a generated, typed PostgreSQL table with real constraints. Changes go through a reviewable schema diff and migration run by a restricted migration identity; destructive changes are never silent (spec §15.4).
+- **Managed Table**: a generated, typed PostgreSQL table with real constraints. Changes go through a reviewable schema diff and migration run by a restricted migration identity; only additive changes are allowed (ADR-0018).
 
 Record Store gives flexibility and safe evolution with pinned Workflow Instances; Managed Table gives integrity and reporting performance where an Entity needs it. The owner chose to offer both from the start rather than defer Managed Tables.
 

@@ -8,4 +8,4 @@ Forms are built visually by developers with the open-source Form.io builder and 
 
 ## Consequences
 
-Licence of the pinned packages, offline bundling of all assets, React 19 compatibility, Arabic RTL support and styling under our Themes (ADR-0021) must be verified on the form engine research ticket before implementation.
+Licence of the pinned packages, offline bundling of all assets, React 19 compatibility, Arabic RTL support and styling under our Themes (ADR-0021) are verified in Phase 0 test P4 (architecture spec §7).

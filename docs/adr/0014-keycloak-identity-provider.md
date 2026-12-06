@@ -4,7 +4,7 @@ status: accepted
 
 # Keycloak is the identity provider
 
-All EGX Genesis users and service identities authenticate through Keycloak over OIDC. Keycloak is self-hostable and open source, which fits the offline constraint. Cloud identity providers were not chosen. Keycloak federates with EGX's Active Directory (ADR-0016); browsers log in through the .NET BFF (ADR-0025). Needs stakeholder sign-off (spec §23.1).
+All EGX Genesis users and service identities authenticate through Keycloak over OIDC. Keycloak is self-hostable and open source, which fits the offline constraint. Cloud identity providers were not chosen. Keycloak federates with EGX's Active Directory (ADR-0016); browsers log in through the .NET BFF (ADR-0025). Needs stakeholder sign-off (architecture spec §11).
 
 Endpoint calls made with Personal API Tokens are authenticated by EGX Genesis, which mirrors user status and roles from Keycloak (ADR-0031).
 

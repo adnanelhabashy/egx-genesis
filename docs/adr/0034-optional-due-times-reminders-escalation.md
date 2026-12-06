@@ -14,4 +14,4 @@ All three are off unless the Creator enables them, and every value is configurab
 
 ## Consequences
 
-Timers and SLA escalation move from Future to MVP. Whether Disclosures carry a regulatory deadline the platform should display (e.g. "within 24 hours of the event") is still unknown and belongs to the pilot ticket.
+Timers and SLA escalation move from Future to MVP. Whether Disclosures carry a regulatory deadline the platform should display (e.g. "within 24 hours of the event") is still unknown and is an open fact (architecture spec §11).

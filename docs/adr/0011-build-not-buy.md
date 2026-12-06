@@ -8,4 +8,4 @@ EGX will build its own platform instead of adopting a self-hosted low-code/BPM p
 
 ## Consequences
 
-EGX owns the custom modules listed in spec §18.1 (studio and runtime, workflow translation, form policy, publishing, data gateway, authorization, audit, Task Inbox) for the life of the platform. Delivery is staffed accordingly (spec §22.1).
+EGX owns the custom modules (Studio and Runtime, Elsa integration, form policy, publishing, `Records`, authorization, audit, Task Inbox) for the life of the platform, with two developers (architecture spec §1.1).

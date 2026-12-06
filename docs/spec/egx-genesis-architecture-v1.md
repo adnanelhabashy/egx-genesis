@@ -135,7 +135,7 @@ Every capability is **MVP** unless marked **Future**.
 
 - Visual drag-and-drop building per step; validations set in the builder are translated to server-side validators; Forms may only be stricter than the Data Model (ADR-0017).
 - Custom JS is blocked in three layers: `noeval`, builder overrides and a Publish allowlist.
-- Assets come from an internal CDN mirror; Bootstrap RTL; theme tokens map to Bootstrap variables (ADR-0003, ADR-0021).
+- All assets are bundled locally, no CDN (ADR-0010); Bootstrap RTL; theme tokens map to Bootstrap variables (ADR-0003, ADR-0021).
 - Localised Text component (ADR-0038); Attachments through the scan pipeline (ADR-0028).
 - Submission points create immutable Form Submissions with Submission Receipts (ADR-0029).
 - **Future:** a shadcn-based Form.io template pack.
@@ -255,7 +255,7 @@ Each phase builds on the previous one. The Disclosure pilot goes live at the end
 ### Phase 0: Technical validation
 
 - **Goal:** prove the riskiest assumptions before building on them.
-- **Work:** tests P1–P10 (§7), plus a thin Disclosure slice from Preparer to Examiner L2. The slice runs through both a Form and a Step Endpoint, on two hosts, with the internet blocked.
+- **Work:** tests P1–P10 (§7), plus a thin Disclosure slice from Preparer to Examiner L2. The slice runs through both a Form and a Step Endpoint, on two hosts, with the internet blocked. Also verify and pin the licence and version of every dependency named in the ADRs, including the unverified ones in ADR-0046 and a .NET Excel writer (ADR-0043).
 - **Exit:** every gate passes, or the affected ADR is reopened as §7 specifies.
 
 ### Phase 1: Foundation
@@ -269,12 +269,13 @@ Each phase builds on the previous one. The Disclosure pilot goes live at the end
   5. `Applications`: Drafts, Versions, Release manifest, Publish/Rollback skeleton, host refresh (ADR-0006, 0045).
   6. Audit & Outbox: insert-only hash-chained audit, verification job, external copy (ADR-0023).
   7. Plain Docker Compose stack, two hosts behind a load balancer, GitHub CI with portable build scripts (ADR-0039, 0044).
-- **Depends on:** Phase 0 gates P6 and P2.
+- **Depends on:** Phase 0 gate P6.
 - **Exit:**
   - Two Applications exist on their own subdomains, with SSO.
   - Isolation negative tests pass.
   - Audit verifies.
   - A Release can be published and rolled back.
+  - Covers AC-01 for shared tables and AC-17.
 
 ### Phase 2: Core workflow
 
@@ -287,8 +288,8 @@ Each phase builds on the previous one. The Disclosure pilot goes live at the end
   5. Form.io builder and renderer: offline mirror, `noeval`, builder overrides, Publish allowlist, server validators with parity corpus (ADR-0003, 0017).
   6. Rules: JSON format, TS + .NET evaluators, conformance suite, Form.io adapter, Evaluate Rule Activity (ADR-0007).
   7. Full pinning of Workflow Instances; Admin bulk actions for running instances (ADR-0006).
-- **Depends on:** Phase 1; Phase 0 gates P1, P3, P4, P5.
-- **Exit:** the internal Disclosure flow works end to end with Return and different-people Examiners (AC-03, AC-04 UI path, AC-05, AC-08 partial).
+- **Depends on:** Phase 1; Phase 0 gates P1–P5.
+- **Exit:** the internal Disclosure flow works end to end with Return and different-people Examiners (AC-02, AC-03, AC-04 UI path, AC-05, AC-08 partial).
 
 ### Phase 3: Partner-facing
 
@@ -343,7 +344,7 @@ Each phase builds on the previous one. The Disclosure pilot goes live at the end
   6. Penetration test of the External Runtime and Partner Endpoints; runbooks; stakeholder sign-offs (§11).
   7. Pilot onboarding: Partners, Partner Administrators, Examiner Task Queues.
 - **Depends on:** Phases 1–5.
-- **Exit:** all MVP acceptance criteria (§5) pass in production; the pilot is live.
+- **Exit:** AC-15, AC-16, AC-18 and AC-19 pass, all MVP acceptance criteria (§5) pass in production, and the pilot is live.
 
 ### After Phase 6: Future capabilities
 
@@ -362,8 +363,8 @@ These are prioritised from pilot feedback (§9) and become new phases.
 | P5 | TS and .NET Rule evaluator parity on decimals, dates and nulls | ADR-0007 | Fix the evaluators |
 | P6 | RLS isolation: transactional wrapper, FORCE RLS, cross-Application negative tests including Managed Tables | ADR-0005 | **Blocker** |
 | P7 | Migration planner on a 1-million-row Managed Table; online Record Store → Managed Table switch; lock timeouts | ADR-0009, 0018 | Narrow the allowlist |
-| P8 | Dynamic API: publish without restart on 2 hosts, OpenAPI, 422 idempotency, token revocation within 5 minutes | ADR-0008, 0031, 0042, 0045 | Fix the design; revocation is a blocker |
-| P9 | Puck, TanStack Table and ECharts in Arabic RTL | ADR-0043 | Swap the failing library |
+| P8 | Dynamic API: publish without restart on 2 hosts, OpenAPI, 422 idempotency, token revocation within 5 minutes, per-node rate limits | ADR-0008, 0031, 0042, 0045 | Fix the design; revocation is a blocker |
+| P9 | Puck, TanStack Table and ECharts in Arabic RTL; server-side Excel export | ADR-0043 | Swap the failing library |
 | P10 | Attachments: real-type check, quarantine, scan (ClamAV or EGX ICAP) | ADR-0028 | **Blocker** for External Applications |
 
 ---

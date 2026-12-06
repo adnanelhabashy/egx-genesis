@@ -1,6 +1,6 @@
 # EGX Genesis
 
-A self-hosted application factory for the Egyptian Exchange: staff configure and publish internal business applications from metadata, which a shared runtime executes.
+A self-hosted application factory for the Egyptian Exchange: EGX developers build and publish business Applications from metadata, which a shared runtime executes for EGX staff and Partners.
 
 ## Language
 
@@ -62,11 +62,11 @@ One execution of a Workflow, pinned to the Release and Versions it started with.
 _Avoid_: Case, run, process
 
 **Activity**:
-A node in a Workflow graph (e.g. Human Task, Approval, API Call, Timer).
+A node in a Workflow graph (e.g. Human Task, Run Data Operation, Evaluate Rule, Timer).
 _Avoid_: Step (use for user-facing stage names only), block, node (in prose)
 
 **Entry Point**:
-A configured way to start or resume a Workflow: form, Endpoint, webhook, schedule or message.
+A configured way to start or resume a Workflow: Form, Endpoint or schedule (webhooks and messages are Future).
 _Avoid_: Trigger (unqualified)
 
 **Human Task**:
@@ -77,7 +77,7 @@ _Avoid_: Job, ticket, work item
 The binding of a Human Task to a user, group or rule-resolved set of users.
 
 **Task Queue**:
-A Human Task assigned to an Application Role rather than a person; any holder may claim it.
+Human Tasks assigned to an Application Role rather than a person; any holder of the role may claim one.
 _Avoid_: Pool, group task
 
 **Return**:
@@ -88,6 +88,9 @@ _Avoid_: Send back, reopen
 The optional moment by which a Human Task should be completed; drives Reminders and Escalation.
 _Avoid_: SLA (for the single value), deadline (reserved for regulatory deadlines)
 
+**Reminder**:
+An optional email and in-app notice sent at a configured offset before or after a Due Time.
+
 **Escalation**:
 Notifying a chosen Application Role when a Human Task is overdue, so it can be reassigned.
 _Avoid_: Auto-reassign
@@ -96,11 +99,18 @@ _Avoid_: Auto-reassign
 A person's date-ranged hand-over of their newly assigned named Human Tasks to a colleague holding the same Application Role.
 _Avoid_: Proxy, substitute
 
+**Distinct-Actor Rule**:
+A per-step setting requiring the person acting on a Human Task to differ from the person who acted on named earlier steps (e.g. EGX Examiner L2 must not be L1). A runtime check; unrelated to Publishing, which has no four-eyes rule.
+_Avoid_: Four-eyes (that's the rejected design-time rule)
+
+**Submission Point**:
+A Workflow step marked so that completing it freezes a numbered Form Submission and issues a Submission Receipt.
+
 **Task Inbox**:
-The unified, cross-Application list of a user's Human Tasks.
+The unified, cross-Application list of a user's Human Tasks on the platform domain; Partner Users use the Task Inbox inside their External Application.
 
 **Poll**:
-A committee Activity collecting independent Votes against a quorum and threshold.
+A committee Activity collecting independent Votes against a quorum and threshold (Future).
 _Avoid_: Using "poll" for periodic data reloading (that's a Refresh)
 
 **Vote**:
@@ -119,6 +129,16 @@ A failed or uncertain Activity execution needing visibility and controlled opera
 _Avoid_: Error, failure (as nouns for the tracked thing)
 
 ### Design and runtime surfaces
+
+**Studio**:
+The EGX Genesis design screens (Form builder, Data Model designer, Rule editor, Page builder), in dev and test only.
+_Avoid_: IDE, designer (unqualified)
+
+**Elsa Studio**:
+Elsa's own Workflow designer, used by Creators in dev and test; it saves Drafts only.
+
+**Runtime**:
+The screens and APIs Business Users and Partner Users work in: Forms, Pages, Grids, Dashboards, Task Inbox and Endpoints.
 
 **Form**:
 A Definition describing a data entry/view screen, rendered from a Form.io-compatible schema.
@@ -150,14 +170,14 @@ A platform-provided overall page structure (e.g. sidebar, top bar, portal) an Ap
 _Avoid_: Master page, shell (unqualified)
 
 **Grid**:
-A Definition presenting an approved data source as a paged, filterable table.
+A Definition presenting an Entity's Business Records, queried through `Records`, as a paged, filterable table.
 _Avoid_: Table (in prose), list view
 
 **Dashboard**:
 A Definition composed of KPI, chart and Grid Components with user-aware filtering.
 
 **Endpoint**:
-A runtime REST route published by an Application, targeting a Workflow Entry Point or Data Operation.
+A runtime REST route published by an Application, dispatched to a Workflow (start or Human Task action) or to Business Records through `Records`.
 _Avoid_: Dynamic API (for a single route), web service
 
 **Step Endpoint**:
@@ -173,12 +193,12 @@ A Keycloak account for an internal EGX system or a call between Applications; ne
 _Avoid_: Service account (in prose), bot, system user
 
 **Execution**:
-A durable record of an accepted asynchronous Endpoint request and its outcome.
+A durable record of an accepted asynchronous Endpoint request and its outcome (Future, with Endpoint callbacks).
 
 ### Data and integration
 
 **Data Model**:
-A Definition of business Entities, fields and relationships from which physical tables are generated.
+A Definition of business Entities, fields and relationships, stored in either Storage Mode.
 _Avoid_: Schema (unqualified), form table
 
 **Entity**:
@@ -215,7 +235,7 @@ A specific approved query, command or API call on a Data Source, with typed inpu
 _Avoid_: Query (unqualified), raw SQL
 
 **Connector**:
-The developer-built adapter type (REST, Oracle, SQL Server, SOAP, …) that Data Sources are created from.
+The developer-built adapter type that Data Sources are created from: REST, Oracle, SQL Server, PostgreSQL and SMTP in the MVP.
 
 **Secret Reference**:
 A pointer to a credential held in the secret store; the only form in which credentials appear in Definitions.

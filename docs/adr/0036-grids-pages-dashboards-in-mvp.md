@@ -15,4 +15,4 @@ The owner chose a production-grade experience from the first delivery over a fix
 
 ## Consequences
 
-The builder choice (Puck, another builder, or a custom schema-driven builder), the grid library and the chart library depend on the UI licensing research. The first delivery grows substantially; the MVP scope cut must re-check the total.
+Libraries are chosen in ADR-0043. The first delivery grows substantially; the owner keeps the full scope and manages timing.

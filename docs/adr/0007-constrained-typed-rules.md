@@ -32,4 +32,6 @@ Rules use a custom typed JSON Rule format with a small operator set (comparisons
 
 Form.io does not evaluate Rules itself: a small adapter applies Rule results (visibility, required) to the Form. Because Form.io clears hidden fields by default, the server re-runs the same visibility Rules to decide which fields were really submitted.
 
-## Consequences Advanced behaviour is added only through developer-registered trusted functions implemented in both evaluators.
+## Consequences
+
+Advanced behaviour is added only through developer-registered trusted functions implemented in both evaluators.
