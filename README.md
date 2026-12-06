@@ -2,7 +2,7 @@
 
 Enterprise-grade, self-hosted, full-stack low-code platform for the Egyptian Exchange. It builds and runs many independent business applications (workflows, forms, pages, grids, dashboards and runtime REST endpoints) from versioned metadata.
 
-**Status:** pre-implementation, in architectural review.
+**Status:** architecture accepted (v1.0); next is Phase 0 technical validation.
 
 ## Documentation
 
