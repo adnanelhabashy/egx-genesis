@@ -1,0 +1,17 @@
+---
+status: accepted
+---
+
+# React single-page app built with Vite, with .NET as the backend-for-frontend
+
+The frontend is React with TypeScript, built with Vite and served as static files; there is no Next.js and no Node.js server in production. .NET acts as the BFF: it runs the Keycloak OIDC login and keeps tokens on the server, and the browser holds only a secure, HTTP-only, host-only session cookie (consistent with ADR-0020). The frontend ships as two bundles: **Runtime** (small, served on each Application's subdomain) and **Studio** (form builder, workflow canvas, served on the platform domain), so Business Users never download Studio code.
+
+EGX Genesis is an internal, authenticated tool whose screens are rendered from metadata in the browser, so server-side rendering and SEO bring no value, while a second server runtime would double on-prem operations for two developers.
+
+## Considered Options
+
+- Next.js (spec §18): adds a Node.js tier and splits the session between two servers.
+
+## Consequences
+
+CSRF protection is required on cookie-authenticated APIs. Partner and system callers of Endpoints use bearer tokens, not the BFF session.

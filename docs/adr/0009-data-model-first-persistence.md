@@ -1,11 +1,20 @@
 ---
-status: proposed
+status: accepted
 ---
 
-# Data-model-first persistence for Business Records
+# Data Models with two storage modes per Entity, both from the start
 
-Durable Business Records live in typed relational tables generated from published Data Models, not from individual Forms. Forms, Workflows, Endpoints and Grids bind to Entities through explicit mappings, so five approval Forms on one request share one table. Schema changes go through a reviewable diff, approval and a restricted migration identity; destructive changes are never silent. Pending stakeholder approval and validation with a representative EGX pilot (spec §23.1). Source: spec §15.4.
+Creators design logical Data Models (Entities, fields, types, relationships) independently of Forms, Workflows and Endpoints, which bind to Entities through explicit mappings; five approval Forms on one request share one Business Record. Each Entity is stored in one of two **Storage Modes**, both available in the MVP:
+
+- **Record Store**: Business Records in a shared PostgreSQL store with a JSONB payload, the Entity type and the Data Model Version, validated on the server against that Version. Changing the model creates a new Version; no DDL runs.
+- **Managed Table**: a generated, typed PostgreSQL table with real constraints. Changes go through a reviewable schema diff and migration run by a restricted migration identity; destructive changes are never silent (spec §15.4).
+
+Record Store gives flexibility and safe evolution with pinned Workflow Instances; Managed Table gives integrity and reporting performance where an Entity needs it. The owner chose to offer both from the start rather than defer Managed Tables.
+
+## Choosing and switching Storage Mode
+
+The Creator picks the Storage Mode when creating an Entity. Switching an existing Entity's mode is allowed in the MVP, **one way only (Record Store → Managed Table)**, as a planned data migration; the reverse would drop database constraints and has no known need: the Reviewer approves it and the Admin runs it. Workflow Instances pinned to older Versions must keep working across the switch.
 
 ## Consequences
 
-The Data Model designer, migration compiler, model-to-form bindings and permission-aware data service are custom work; neither Form.io nor Elsa provides them.
+The schema migration pipeline (diff, approval, migration identity, expand-and-contract, compatibility with pinned Releases) is MVP work. Neither Form.io nor Elsa provides any of this; the data service must apply the same validation and permissions in both modes.

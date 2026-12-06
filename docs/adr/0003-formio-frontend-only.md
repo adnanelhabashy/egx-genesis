@@ -1,7 +1,11 @@
 ---
-status: proposed
+status: accepted
 ---
 
-# Form.io frontend packages only, no Form.io server
+# Form.io frontend packages for building and rendering Forms, no Form.io server
 
-Forms are designed and rendered with the open-source Form.io frontend packages embedded in the React UI. Form schemas are stored in PostgreSQL and served by the .NET backend; the hosted Form.io service, commercial server and MongoDB are not used. The backend is authoritative: only a defined Form.io component and validation subset is supported, mapped to server-side validators, and unsupported constructs (custom JavaScript, HTML injection, remote components) are rejected at Publish. Source: spec §7.
+Forms are built visually by developers with the open-source Form.io builder and rendered with the Form.io renderer, both embedded in the React frontend. Form schemas are stored in PostgreSQL and served by the .NET backend; the hosted Form.io service, Form.io's commercial server and MongoDB are not used. Validation is handled as in ADR-0017. A simpler custom form schema and renderer was considered and rejected by the owner in favour of drag-and-drop building.
+
+## Consequences
+
+Licence of the pinned packages, offline bundling of all assets, React 19 compatibility, Arabic RTL support and styling under our Themes (ADR-0021) must be verified on the form engine research ticket before implementation.

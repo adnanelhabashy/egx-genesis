@@ -14,6 +14,14 @@ _Avoid_: EGX Forge, Enterprise Low-Code Platform, the factory
 An independently scoped business system built on the platform (e.g. Procurement, HR), owning its own Definitions, roles and data.
 _Avoid_: App (in formal text), tenant, project, module
 
+**Membership**:
+A user's or group's admission to one Application, a prerequisite for any role or Human Task in it.
+_Avoid_: Access, enrollment
+
+**Application Role**:
+A business role defined inside one Application (e.g. Procurement Approver), granted to directory groups or users.
+_Avoid_: Group (that's the directory's), permission
+
 **Definition**:
 A designed, app-owned artifact with a stable key: a Workflow, Form, Page, Grid, Dashboard, Rule, Data Model or Endpoint.
 _Avoid_: Config, metadata object
@@ -101,6 +109,14 @@ A Definition laying out registered Components into a screen of an Application.
 A developer-registered UI building block with a schema, designer controls, renderer and server-side contract.
 _Avoid_: Widget (except "custom business widget"), plugin
 
+**Theme**:
+An Application's visual identity expressed as platform-checked tokens (logo, colours, font, radius, density, mode).
+_Avoid_: Skin, stylesheet, branding (as a noun for the settings)
+
+**Layout Template**:
+A platform-provided overall page structure (e.g. sidebar, top bar, portal) an Application chooses.
+_Avoid_: Master page, shell (unqualified)
+
 **Grid**:
 A Definition presenting an approved data source as a paged, filterable table.
 _Avoid_: Table (in prose), list view
@@ -124,6 +140,16 @@ _Avoid_: Schema (unqualified), form table
 **Entity**:
 A business concept within a Data Model (e.g. PurchaseRequest).
 
+**Storage Mode**:
+How an Entity's Business Records are stored: **Record Store** (flexible, versioned payload) or **Managed Table** (generated typed table).
+
+**Partner Owner**:
+The Partner a Business Record belongs to; Partner callers only ever see records they own.
+
+**Retired Field**:
+A Data Model field hidden from Creators but whose data is kept for older Releases and running Workflow Instances.
+_Avoid_: Deleted field, deprecated field
+
 **Business Record**:
 A stored instance of an Entity, shared across all Forms, Workflow steps and Endpoints that use it.
 _Avoid_: Submission (that's the Form Submission snapshot)
@@ -144,22 +170,21 @@ A pointer to a credential held in the secret store; the only form in which crede
 
 ### People
 
-**Platform Administrator**:
-Manages infrastructure, identity, global policies and approved Connectors.
+**Partner**:
+An outside organisation (member firm, broker, regulator) that calls Endpoints over EGX's private links.
+_Avoid_: External client, customer, tenant
 
-**Application Administrator**:
-Manages one Application's settings, membership, roles and navigation.
+**Creator**:
+An EGX developer who builds and edits Drafts of Definitions in the Applications they are granted; cannot Publish. Not the Business User who creates a request at runtime.
+_Avoid_: Designer, developer, citizen developer
 
-**Designer**:
-Builds Definitions within granted Application scope.
-_Avoid_: Developer (reserved for Platform Developer), citizen developer
+**Reviewer**:
+Reviews a Creator's Drafts in the Applications they are granted, then Publishes them or returns them for changes.
+_Avoid_: Publisher, approver (reserved for runtime Approvals)
 
-**Publisher**:
-Reviews and approves Releases and performs Publish and Rollback.
-_Avoid_: Reviewer (unqualified)
-
-**Integration Administrator**:
-Registers Data Sources and Data Operations and manages their credentials.
+**Admin**:
+The only platform-wide role: can do everything in every Application, including Publishing their own changes and managing users, Data Sources and credentials. Sees Business Records only through an Application Role.
+_Avoid_: Superuser, root, Platform Administrator, Application Administrator, Integration Administrator
 
 **Business User**:
 Starts requests, submits Forms and completes assigned Human Tasks.

@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # PostgreSQL as the platform store, relational columns plus JSONB

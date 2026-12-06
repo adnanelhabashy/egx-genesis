@@ -1,0 +1,31 @@
+---
+status: accepted
+---
+
+# Admins own Data Sources; Creators define Data Operations used directly in Workflows
+
+The Admin registers each **Data Source** (e.g. an Oracle database or an internal API): connection, credentials as Secret References, the least-privilege account, an allowed-host list for APIs, and a **read-only** or **read-write** mode.
+
+Creators define **Data Operations** inside their Application against those Data Sources:
+
+- SQL is parameterized only (`WHERE emp_id = :employeeId`); string concatenation of values is rejected.
+- API calls choose a method and path on the Data Source's allowed host.
+- Inputs and outputs are typed; outputs become Workflow variables usable in Conditions and Rules.
+- Timeouts and maximum row counts are enforced by the platform.
+- A Test action runs the operation against a non-production Data Source.
+- A Data Operation is a Definition, so a Reviewer reviews it before Publish.
+
+In a Workflow, the Creator drags a "Run Data Operation" Activity, picks the operation and maps its inputs with dropdowns.
+
+## Considered Options
+
+- Admin defines every Data Operation: safe, but Creators wait on the Admin for each new query.
+- Creators write free SQL or API calls inside Activities: easiest, but unrestricted SQL with injection, size and write risks.
+
+## MVP Connectors
+
+REST, Oracle, SQL Server, PostgreSQL and SMTP (for notifications). SOAP, Kafka/message queues, inbound webhooks and Oracle stored procedures are Future, to be pulled into the MVP only if a pilot Workflow needs them (not yet confirmed either way).
+
+## Consequences
+
+The account behind a Data Source is the real safety limit: read-only Data Sources must use database accounts that cannot write. Write operations against external systems follow the idempotency rules (no automatic retry of non-idempotent writes).

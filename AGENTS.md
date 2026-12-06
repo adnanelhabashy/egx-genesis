@@ -9,14 +9,14 @@ Enterprise-grade, self-hosted, full-stack low-code platform for the Egyptian Exc
 Read in this order before proposing or changing anything:
 
 1. `GLOSSARY.md`: canonical domain vocabulary. Use its terms in issues, code, tests and docs.
-2. `docs/adr/`: architectural decisions. All are currently `proposed`; flag any change that contradicts one.
+2. `docs/adr/`: architectural decisions. Accepted ADRs are binding; `proposed` ones are still open. Flag any change that contradicts one.
 3. `enterprise-low-code-platform-specification-v0.3.md`: the initial product vision (draft for architectural review). Where it conflicts with an accepted ADR, the ADR wins.
 
 Open stakeholder decisions are listed in spec §23.1. Don't silently decide them in code; raise them as issues.
 
 ## Proposed stack
 
-.NET 10 modular backend + worker · Elsa Workflows 3 · Next.js / React / TypeScript · Tailwind + shadcn/ui · Form.io frontend packages · React Flow · PostgreSQL · enterprise OIDC (e.g. Keycloak) · OpenTelemetry · Docker on-prem. Exact versions and licenses are unverified until Phase 0 (spec §18.2).
+.NET 10 modular backend + worker · Elsa Workflows 3 (Elsa Studio as the workflow designer) · React / TypeScript (Vite SPA, .NET BFF) · Tailwind + shadcn/ui · Form.io frontend packages · PostgreSQL · Keycloak (OIDC) · OpenTelemetry · Docker on-prem. Exact versions and licenses are unverified until Phase 0 (spec §18.2).
 
 ## Platform invariants
 
@@ -24,8 +24,8 @@ Every change must hold these. They come from the spec and ADRs; breaking one nee
 
 - **Backend is authoritative.** UI visibility is never authorization or validation. Re-validate and re-compute on the server.
 - **Deny by default.** Every runtime API checks application, record, field and operation permissions server-side.
-- **Application scope everywhere.** App-owned data carries `application_id`; cross-app access requires an explicit grant. Include app identity in cache keys, messages and storage prefixes.
-- **No arbitrary code from designers.** No custom JS/HTML in forms, no unrestricted SQL, no arbitrary expressions. Use typed rules and developer-registered components/activities.
+- **Application scope everywhere.** App-owned data carries `application_id`; Applications interact only through published Endpoints (ADR-0012). Include app identity in cache keys, messages and storage prefixes.
+- **No arbitrary code outside Workflows.** No custom JS/HTML/CSS in Forms, Pages or Themes; Data Operations use parameterized SQL only. Elsa Workflow expressions are allowed because Creators are developers (ADR-0026), and are reviewed before Publish.
 - **Releases are immutable; instances are pinned.** A running Workflow Instance keeps its versions after newer releases publish.
 - **Elsa alone advances workflows.** The platform never moves the graph forward independently.
 - **Idempotent, durable side effects.** Idempotency keys, optimistic concurrency, transactional outbox. Never auto-retry non-idempotent external writes.

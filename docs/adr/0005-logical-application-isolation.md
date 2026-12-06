@@ -1,7 +1,22 @@
 ---
-status: proposed
+status: accepted
 ---
 
-# Logical Application isolation in a shared database
+# Application isolation: application_id with row-level security, Managed Tables in per-Application schemas
 
-Applications share one database and runtime, isolated logically: every app-owned row carries `application_id`, scope is enforced at API, service and repository layers, scoped foreign keys prevent cross-app references, and cross-app access requires an explicit grant. PostgreSQL row-level security is considered as defense in depth. Database- or infrastructure-per-Application was rejected for internal EGX use; it remains the path if unrelated organizations or stricter regulatory separation are ever required (spec §23.1 open decision). Source: spec §13.2.
+Applications share one PostgreSQL database with two independent safety layers:
+
+- **Shared tables** (Record Store, Human Tasks, audit, Releases and other platform tables) carry `application_id`. Records and other modules always filter by it, **and** PostgreSQL row-level security refuses rows from other Applications. Each transaction declares its Application with `SET LOCAL`, which works with connection pooling.
+- **Managed Tables** are generated inside a per-Application schema (e.g. `app_hr.purchase_request`) with grants per schema, so they are physically separate.
+
+A forgotten filter in code therefore returns nothing from another Application instead of leaking it. Scope also goes into cache keys, messages and object-storage prefixes (spec §13.2).
+
+## Considered Options
+
+- Code-only filtering: one forgotten filter leaks data across Applications.
+- Schema per Application for everything: cross-application queries (Task Inbox) and the shared Record Store become painful.
+- Database or infrastructure per Application: kept as the path if unrelated organisations ever need stronger isolation (a Future capability).
+
+## Consequences
+
+The runtime database role must not bypass RLS (no superuser or `BYPASSRLS`), and isolation needs explicit negative tests (POC-06, AC-06). The cross-application Task Inbox query runs under a deliberate, audited policy that only returns tasks allowed by ADR-0012.

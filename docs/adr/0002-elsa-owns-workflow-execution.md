@@ -1,7 +1,7 @@
 ---
-status: proposed
+status: accepted
 ---
 
-# Elsa owns workflow execution; the platform stores projections
+# Elsa is the workflow engine and alone advances Workflow graphs
 
-Elsa Workflows is the only component that advances a Workflow graph and owns its native execution persistence. The platform stores its own Application, Human Task and Business Record projections with references to Elsa, and never runs a competing graph runtime. The visual designer (React Flow) is a custom UI whose graphs are translated into Elsa definitions. Building our own durable executor was rejected as the largest avoidable risk; the cost is a translation layer and a reconciliation boundary between the two stores. Exact Elsa version, bookmark and persistence APIs are validated in Phase 0. Source: spec §6.1, §6.3, §15.1.
+Elsa Workflows is EGX Genesis's workflow engine. It is the only component that advances a Workflow graph; the platform never runs a competing graph runtime. Elsa persists to the platform's PostgreSQL. The visual designer is platform UI whose graphs are translated into Elsa definitions. Building our own durable executor and adopting another engine (Temporal, Camunda, Dapr Workflow) were rejected; the owner chose Elsa directly, without waiting for the alternatives research. Ownership of Human Tasks is decided in ADR-0013. Exact Elsa version and APIs are verified in Phase 0. Source: spec §6.1, §6.3, §15.1.
