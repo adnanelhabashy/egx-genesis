@@ -1,0 +1,56 @@
+# EGX Genesis
+
+Enterprise-grade, self-hosted, full-stack low-code platform for the Egyptian Exchange (EGX). Authorized staff build and publish many independent business **Applications** (workflows, forms, pages, grids, dashboards, runtime REST endpoints) without a custom deployment per app.
+
+**Status: pre-implementation.** No code exists yet. Do not scaffold projects or write implementation code unless an issue explicitly asks for it.
+
+## Sources of truth
+
+Read in this order before proposing or changing anything:
+
+1. `GLOSSARY.md`: canonical domain vocabulary. Use its terms in issues, code, tests and docs.
+2. `docs/adr/`: architectural decisions. All are currently `proposed`; flag any change that contradicts one.
+3. `enterprise-low-code-platform-specification-v0.3.md`: the initial product vision (draft for architectural review). Where it conflicts with an accepted ADR, the ADR wins.
+
+Open stakeholder decisions are listed in spec §23.1. Don't silently decide them in code; raise them as issues.
+
+## Proposed stack
+
+.NET 10 modular backend + worker · Elsa Workflows 3 · Next.js / React / TypeScript · Tailwind + shadcn/ui · Form.io frontend packages · React Flow · PostgreSQL · enterprise OIDC (e.g. Keycloak) · OpenTelemetry · Docker on-prem. Exact versions and licenses are unverified until Phase 0 (spec §18.2).
+
+## Platform invariants
+
+Every change must hold these. They come from the spec and ADRs; breaking one needs a new ADR.
+
+- **Backend is authoritative.** UI visibility is never authorization or validation. Re-validate and re-compute on the server.
+- **Deny by default.** Every runtime API checks application, record, field and operation permissions server-side.
+- **Application scope everywhere.** App-owned data carries `application_id`; cross-app access requires an explicit grant. Include app identity in cache keys, messages and storage prefixes.
+- **No arbitrary code from designers.** No custom JS/HTML in forms, no unrestricted SQL, no arbitrary expressions. Use typed rules and developer-registered components/activities.
+- **Releases are immutable; instances are pinned.** A running Workflow Instance keeps its versions after newer releases publish.
+- **Elsa alone advances workflows.** The platform never moves the graph forward independently.
+- **Idempotent, durable side effects.** Idempotency keys, optimistic concurrency, transactional outbox. Never auto-retry non-idempotent external writes.
+- **Secrets by reference only.** Never in definitions, browser bundles, logs, audit or exported packages.
+- **Self-hosted and offline-capable.** No mandatory internet or SaaS dependency at runtime; bundle assets locally.
+- **Bilingual and accessible.** Arabic/English with RTL/LTR; target WCAG 2.2 AA.
+
+## Working conventions
+
+- Work is tracked as GitHub issues; one branch and one PR per issue, and the PR references its issue.
+- Build thin vertical slices per the roadmap (spec §22) rather than finishing one designer at a time.
+- New non-trivial logic ships with tests (spec §21.2). Security-sensitive paths (authorization, isolation, idempotency) get explicit negative tests.
+- Record hard-to-reverse, surprising, trade-off decisions as ADRs (`docs/adr/NNNN-slug.md`). Add resolved terms to `GLOSSARY.md` as they're agreed.
+- Dates and times are UTC internally, localized for display. Money is EGP unless stated otherwise.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues on `adnanelhabashy/egx-genesis` (gh CLI). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.

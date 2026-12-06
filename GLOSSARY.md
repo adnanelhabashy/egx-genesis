@@ -1,0 +1,169 @@
+# EGX Genesis
+
+A self-hosted application factory for the Egyptian Exchange: staff configure and publish internal business applications from metadata, which a shared runtime executes.
+
+## Language
+
+### Platform structure
+
+**EGX Genesis**:
+The product: the shared platform that hosts, designs, publishes and runs Applications.
+_Avoid_: EGX Forge, Enterprise Low-Code Platform, the factory
+
+**Application**:
+An independently scoped business system built on the platform (e.g. Procurement, HR), owning its own Definitions, roles and data.
+_Avoid_: App (in formal text), tenant, project, module
+
+**Definition**:
+A designed, app-owned artifact with a stable key: a Workflow, Form, Page, Grid, Dashboard, Rule, Data Model or Endpoint.
+_Avoid_: Config, metadata object
+
+**Draft**:
+The editable, unpublished state of a Definition.
+
+**Version**:
+An immutable snapshot of a Definition, created on publication.
+_Avoid_: Revision (reserved for optimistic-concurrency counters)
+
+**Release**:
+An immutable manifest pinning exact Versions of all of an Application's Definitions; exactly one Release per Application is active.
+_Avoid_: Deployment, build
+
+**Publish**:
+To validate and atomically activate a new Release.
+_Avoid_: Deploy, go live
+
+**Rollback**:
+Making an earlier Release active again for new work; it never reverts completed actions or existing Workflow Instances.
+
+**Application Package**:
+An exported, credential-free bundle of an Application's Definitions and manifest, used to promote between environments.
+
+### Process
+
+**Workflow**:
+A Definition describing a business process as a graph of Activities and transitions.
+_Avoid_: Flow, process definition, pipeline
+
+**Workflow Instance**:
+One execution of a Workflow, pinned to the Release and Versions it started with.
+_Avoid_: Case, run, process
+
+**Activity**:
+A node in a Workflow graph (e.g. Human Task, Approval, API Call, Timer).
+_Avoid_: Step (use for user-facing stage names only), block, node (in prose)
+
+**Entry Point**:
+A configured way to start or resume a Workflow: form, Endpoint, webhook, schedule or message.
+_Avoid_: Trigger (unqualified)
+
+**Human Task**:
+A durable unit of work assigned to people, on which a Workflow Instance waits.
+_Avoid_: Job, ticket, work item
+
+**Assignment**:
+The binding of a Human Task to a user, group or rule-resolved set of users.
+
+**Task Inbox**:
+The unified, cross-Application list of a user's Human Tasks.
+
+**Poll**:
+A committee Activity collecting independent Votes against a quorum and threshold.
+_Avoid_: Using "poll" for periodic data reloading (that's a Refresh)
+
+**Vote**:
+One eligible voter's audited decision in a Poll.
+
+**Refresh**:
+Periodic or event-driven reloading of grid or dashboard data.
+_Avoid_: Polling
+
+**Incident**:
+A failed or uncertain Activity execution needing visibility and controlled operator action.
+_Avoid_: Error, failure (as nouns for the tracked thing)
+
+### Design and runtime surfaces
+
+**Form**:
+A Definition describing a data entry/view screen, rendered from a Form.io-compatible schema.
+
+**Form Submission**:
+An immutable snapshot of data submitted through a Form Version.
+
+**Rule**:
+A Definition of a typed condition and action (visibility, validation, routing, assignment, SLA, voting, calculation).
+_Avoid_: Script, expression (for the whole rule)
+
+**Page**:
+A Definition laying out registered Components into a screen of an Application.
+
+**Component**:
+A developer-registered UI building block with a schema, designer controls, renderer and server-side contract.
+_Avoid_: Widget (except "custom business widget"), plugin
+
+**Grid**:
+A Definition presenting an approved data source as a paged, filterable table.
+_Avoid_: Table (in prose), list view
+
+**Dashboard**:
+A Definition composed of KPI, chart and Grid Components with user-aware filtering.
+
+**Endpoint**:
+A runtime REST route published by an Application, targeting a Workflow Entry Point or Data Operation.
+_Avoid_: Dynamic API (for a single route), web service
+
+**Execution**:
+A durable record of an accepted asynchronous Endpoint request and its outcome.
+
+### Data and integration
+
+**Data Model**:
+A Definition of business Entities, fields and relationships from which physical tables are generated.
+_Avoid_: Schema (unqualified), form table
+
+**Entity**:
+A business concept within a Data Model (e.g. PurchaseRequest).
+
+**Business Record**:
+A stored instance of an Entity, shared across all Forms, Workflow steps and Endpoints that use it.
+_Avoid_: Submission (that's the Form Submission snapshot)
+
+**Data Source**:
+A registered connection to an approved external system (database, API, queue).
+_Avoid_: Connection string, integration (as a noun for the connection)
+
+**Data Operation**:
+A specific approved query, command or API call on a Data Source, with typed inputs and outputs.
+_Avoid_: Query (unqualified), raw SQL
+
+**Connector**:
+The developer-built adapter type (REST, Oracle, SQL Server, SOAP, …) that Data Sources are created from.
+
+**Secret Reference**:
+A pointer to a credential held in the secret store; the only form in which credentials appear in Definitions.
+
+### People
+
+**Platform Administrator**:
+Manages infrastructure, identity, global policies and approved Connectors.
+
+**Application Administrator**:
+Manages one Application's settings, membership, roles and navigation.
+
+**Designer**:
+Builds Definitions within granted Application scope.
+_Avoid_: Developer (reserved for Platform Developer), citizen developer
+
+**Publisher**:
+Reviews and approves Releases and performs Publish and Rollback.
+_Avoid_: Reviewer (unqualified)
+
+**Integration Administrator**:
+Registers Data Sources and Data Operations and manages their credentials.
+
+**Business User**:
+Starts requests, submits Forms and completes assigned Human Tasks.
+_Avoid_: End user, customer
+
+**Platform Developer**:
+Writes platform code: engines, Connectors, Components and custom Activities.
