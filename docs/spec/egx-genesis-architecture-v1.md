@@ -2,7 +2,7 @@
 
 **Status:** Accepted architecture, from the wayfinder map (GitHub issue #1) and the architecture grilling. Several items still need stakeholder sign-off (§11).
 **Replaces:** `enterprise-low-code-platform-specification-v0.3.md` as the source of truth. The v0.3 spec stays as background; where they differ, this document and the ADRs win.
-**Decisions:** 48 accepted ADRs in `docs/adr/`. This document summarises them and never overrides them.
+**Decisions:** 49 accepted ADRs in `docs/adr/`. This document summarises them and never overrides them.
 **Vocabulary:** `GLOSSARY.md`.
 
 ---
@@ -48,13 +48,13 @@ One modular .NET 10 backend plus a worker process. Each module owns its PostgreS
 
 | Module | Owns |
 |---|---|
-| **Applications** | Drafts, Versions, Release manifests, Publish, Rollback, Application Packages, domains, Themes |
-| **Access** | Keycloak claims, Membership, Application Roles, Creator/Reviewer/Admin, Partner scoping, field permissions, Personal API Tokens |
-| **Records** | Data Models, both Storage Modes, validation, migrations, Retired Fields, Grid queries and exports |
-| **Workflows** | Elsa integration, Human Tasks, Task Queues, Assignment, Delegation, Task Inbox, Due Times and Escalation |
+| **Applications** | Drafts, Versions, Release manifests, Publish, Rollback, Application Packages, domains, Themes, Outage Notices |
+| **Access** | Keycloak claims, Membership, Application Roles, Creator/Reviewer/Admin, Partners and Partner Administrators, Partner scoping, field permissions, Personal API Tokens |
+| **Records** | Data Models, both Storage Modes, validation, migrations, Retired Fields, Grid queries and exports, Attachments and scanning |
+| **Workflows** | Elsa integration, Human Tasks, Task Queues, Assignment, Delegation, Task Inbox, Due Times and Escalation, Distinct-Actor Rule, Submission Points and Receipts |
 | **Rules** | The .NET Rule evaluator and the conformance suite |
 | **Integrations** | Data Sources, Data Operations, Connectors, Secret References, egress allowlist, retries and Incidents |
-| **Endpoints** | Dispatcher, route registry, Step Endpoints, OpenAPI, idempotency, rate limits |
+| **Endpoints** | Dispatcher, route registry, Step Endpoints, Executions, OpenAPI, idempotency, rate limits |
 | **Audit & Outbox** | Hash-chained audit, external copy, outbox delivery, notifications |
 
 ### 2.2 Runtime topology
@@ -125,7 +125,7 @@ Every capability is **MVP** unless marked **Future**.
 - Elsa executes; Creators design in Elsa Studio (drafts only); EGX Genesis publishes through Releases (ADR-0002, ADR-0026).
 - Platform-owned Human Tasks.
   - **Completion transaction:** the Human Task completion, bookmark consumption and outbox message commit in one narrow transaction. If Phase 0 test P1 fails, the outbox fallback is used instead (ADR-0013).
-  - **Task model:** Task Queues, Return, the distinct-actor rule, optional Due Time / Reminders / Escalation (ADR-0034), and limited Delegation (ADR-0048).
+  - **Task model:** Task Queues, Return, the Distinct-Actor Rule (ADR-0049), optional Due Time / Reminders / Escalation (ADR-0034), and limited Delegation (ADR-0048).
 - Custom Elsa Activities: **Run Data Operation**, **Evaluate Rule**.
 - Routing uses Elsa expressions; values shared by Forms and Workflows are Rules (ADR-0007).
 - Retry by operation type; Incidents with Retry / Cancel / Resolve manually (ADR-0040).
@@ -143,7 +143,8 @@ Every capability is **MVP** unless marked **Future**.
 ### 3.4 Dynamic REST API
 
 - Catch-all metadata dispatcher; OpenAPI 3.1 generated per Release; locally bundled Swagger UI (ADR-0008).
-- Step Endpoints for every Workflow start and step action (ADR-0030).
+- Step Endpoints for every Workflow start and step action (ADR-0030). Endpoints dispatch only to Workflows or `Records`, never to a Data Operation directly.
+- Asynchronous Endpoints return `202` with an Execution id and a status URL (ADR-0008).
 - Callers authenticate in one of two ways:
   - **People** use Personal API Tokens. They are created after an MFA login, stored hashed, and checked against a user-status cache fed by Keycloak events, with a 5-minute fallback (ADR-0031).
   - **Internal systems** use Service Identities (ADR-0032).
@@ -230,7 +231,7 @@ flowchart LR
 | AC-02 | A Creator builds the Disclosure Workflow in Elsa Studio and its Forms in Form.io; the Workflow can't go live from Studio, only through a Reviewer Publish. | 0015, 0026 |
 | AC-03 | A Workflow suspends at a Human Task, survives a restart of every host, and resumes after authorized completion; completion and resume never diverge silently. | 0013 |
 | AC-04 | Form step validations and Data Model constraints are enforced on the server, including when the request bypasses the UI or comes through a Step Endpoint. | 0017, 0030 |
-| AC-05 | Return, Accept and Reject work with full history; Examiner L1 and L2 must be different people. | 0013 |
+| AC-05 | Return, Accept and Reject work with full history; Examiner L1 and L2 must be different people on every path. | 0013, 0049 |
 | AC-06 | A Partner User sees and acts only on their own Partner's records, via UI, Grid, export or Endpoint; others' records return 404. | 0022, 0047 |
 | AC-07 | Field permissions hide `examinerNotes` from Partner Users on every path. | 0047 |
 | AC-08 | Publishing a new Release doesn't change running instances; Rollback works after a Data Model change. | 0006, 0018 |
@@ -283,7 +284,7 @@ Each phase builds on the previous one. The Disclosure pilot goes live at the end
 - **Work:**
   1. Elsa integration on two hosts: distributed lock, clustered timers, definition refresh (ADR-0002, 0044, 0045).
   2. Elsa Studio in dev/test behind Keycloak, drafts only; draft export into Releases (ADR-0026).
-  3. Human Tasks: narrow completion transaction (or outbox fallback), Task Queues, claim, Return, distinct-actor rule, Task Inbox; resolve people facts at creation (ADR-0013, 0016).
+  3. Human Tasks: narrow completion transaction (or outbox fallback), Task Queues, claim, Return, Distinct-Actor Rule (ADR-0049), Task Inbox; resolve people facts at creation (ADR-0013, 0016).
   4. `Records` with Record Store Entities, Data Model Versions, Data Model constraints (ADR-0009, 0017).
   5. Form.io builder and renderer: offline mirror, `noeval`, builder overrides, Publish allowlist, server validators with parity corpus (ADR-0003, 0017).
   6. Rules: JSON format, TS + .NET evaluators, conformance suite, Form.io adapter, Evaluate Rule Activity (ADR-0007).
@@ -313,7 +314,7 @@ Each phase builds on the previous one. The Disclosure pilot goes live at the end
   1. Data Sources (Admin) and Data Operations (Creator): parameterized SQL, API allowlists, typed I/O, timeouts, row limits, Test against non-production (ADR-0024).
   2. Connectors: REST, Oracle, SQL Server, PostgreSQL, SMTP.
   3. Run Data Operation Activity; retries by operation type; Incidents with Retry / Cancel / Resolve manually (ADR-0040).
-  4. Dynamic API dispatcher, route registry, OpenAPI 3.1 per Release, Swagger UI, idempotency, Problem Details (ADR-0008).
+  4. Dynamic API dispatcher, route registry, OpenAPI 3.1 per Release, Swagger UI, idempotency, asynchronous Endpoints with Executions, Problem Details (ADR-0008).
   5. Step Endpoints for starts and step actions (ADR-0030).
   6. Personal API Tokens with the user-status cache and Keycloak event listener; Service Identities (ADR-0031, 0032).
   7. Partner Endpoint gateway over private links; approximate per-node rate limits (ADR-0019, 0042).
@@ -478,3 +479,4 @@ These are prioritised from pilot feedback (§9) and become new phases.
 | 0046 | Infrastructure baseline + exceptions |
 | 0047 | Authorization in `Access`, enforced by `Records` |
 | 0048 | Limited out-of-office Delegation |
+| 0049 | Distinct-Actor Rule per step |

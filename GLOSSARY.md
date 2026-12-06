@@ -100,7 +100,7 @@ A person's date-ranged hand-over of their newly assigned named Human Tasks to a 
 _Avoid_: Proxy, substitute
 
 **Distinct-Actor Rule**:
-A per-step setting requiring the person acting on a Human Task to differ from the person who acted on named earlier steps (e.g. EGX Examiner L2 must not be L1). A runtime check; unrelated to Publishing, which has no four-eyes rule.
+A per-step setting (ADR-0049) requiring the person acting on a Human Task to differ from the person who acted on named earlier steps (e.g. EGX Examiner L2 must not be L1). A runtime check; unrelated to Publishing, which has no four-eyes rule.
 _Avoid_: Four-eyes (that's the rejected design-time rule)
 
 **Submission Point**:
@@ -193,7 +193,7 @@ A Keycloak account for an internal EGX system or a call between Applications; ne
 _Avoid_: Service account (in prose), bot, system user
 
 **Execution**:
-A durable record of an accepted asynchronous Endpoint request and its outcome (Future, with Endpoint callbacks).
+A durable record of an accepted asynchronous Endpoint request, its state and its outcome, readable through a status URL.
 
 ### Data and integration
 
