@@ -1,7 +1,18 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Dynamic API through a metadata dispatcher, not code generation
 
-Application Endpoints are served under a reserved prefix (`/api/runtime/{appSlug}/v{major}/...`) by a dispatcher that looks up the active Release's route registry, then authenticates, validates, maps and dispatches to Elsa or a Data Operation. No C# source, controllers or assemblies are generated and no restart is needed on Publish. Elsa's own HTTP routing is not the public boundary, so security, versioning and documentation stay platform-owned. A custom ASP.NET Core `EndpointDataSource` remains the alternative if Phase 0 shows per-route framework metadata is required. Source: spec §16.2.3.
+Application Endpoints (including Step Endpoints, ADR-0030) are served under one fixed catch-all route, `/api/runtime/{appSlug}/v{major}/...`. A dispatcher looks up the active Release's route table, then authenticates, authorises, validates, maps and dispatches to Elsa or `Records`. No C# source, controllers or assemblies are generated and no restart is needed on Publish; hosts refresh their route tables via ADR-0045.
+
+- **OpenAPI 3.1** is generated once per Release at Publish with `Microsoft.OpenApi` (MIT), stored with the immutable Release and served with a locally bundled Swagger UI.
+- **Validation** reuses the server-side validators already generated for Forms and Data Models (ADR-0017). A JSON Schema library (Corvus, Apache-2.0) is added only if external schema import is in scope; JsonSchema.Net is excluded because its packages carry a maintenance fee.
+- **Idempotency** records live in PostgreSQL. Reusing an Idempotency-Key with a different payload returns **422 Unprocessable Content** (IETF idempotency draft); **409 Conflict** is reserved for genuine state conflicts such as a stale Human Task revision.
+- Errors are RFC 9457 Problem Details with a correlation id.
+- Rate limits follow ADR-0042.
+
+## Considered Options
+
+- Custom ASP.NET Core `EndpointDataSource` with change tokens: rebuilds every Application's routes on each publish and still gets no automatic OpenAPI.
+- Elsa's own HTTP routing as the public boundary: security, versioning and documentation must stay platform-owned.
