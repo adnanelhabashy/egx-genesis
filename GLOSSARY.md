@@ -92,6 +92,10 @@ _Avoid_: SLA (for the single value), deadline (reserved for regulatory deadlines
 Notifying a chosen Application Role when a Human Task is overdue, so it can be reassigned.
 _Avoid_: Auto-reassign
 
+**Delegation**:
+A person's date-ranged hand-over of their newly assigned named Human Tasks to a colleague holding the same Application Role.
+_Avoid_: Proxy, substitute
+
 **Task Inbox**:
 The unified, cross-Application list of a user's Human Tasks.
 
