@@ -127,7 +127,7 @@ Proof given to a submitter of a Form Submission at a submission point: reference
 _Avoid_: Acknowledgement, confirmation
 
 **Rule**:
-A Definition of a typed condition and action (visibility, validation, routing, assignment, SLA, voting, calculation).
+A Definition of a typed condition and action for Form behaviour (visibility, conditional required, calculation) and record validation, evaluated identically in browser and server. Workflow routing uses Elsa expressions instead.
 _Avoid_: Script, expression (for the whole rule)
 
 **Page**:
@@ -180,6 +180,10 @@ _Avoid_: Schema (unqualified), form table
 **Entity**:
 A business concept within a Data Model (e.g. PurchaseRequest).
 
+**Localised Text**:
+A Data Model field type holding an Arabic and an English value, with a per-field rule for which languages are required.
+_Avoid_: Translated field, bilingual string
+
 **Storage Mode**:
 How an Entity's Business Records are stored: **Record Store** (flexible, versioned payload) or **Managed Table** (generated typed table).
 
@@ -217,6 +221,10 @@ A pointer to a credential held in the secret store; the only form in which crede
 **Partner**:
 An outside organisation (listed company, member firm, broker, regulator) whose users or systems use EGX Genesis.
 _Avoid_: External client, customer, tenant
+
+**Partner Administrator**:
+A Partner's nominated user who manages that Partner's own users and their Application Roles, and confirms the list every 90 days.
+_Avoid_: Company admin, Admin (that's the platform-wide role)
 
 **Partner User**:
 A person working for a Partner who uses an External Application's Runtime.

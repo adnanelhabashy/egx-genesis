@@ -19,3 +19,5 @@ Clients never see or send Elsa bookmark ids; they act on Human Task ids and the 
 ## Consequences
 
 Phase 0 must prove that Elsa can enlist in an externally owned PostgreSQL transaction. If it cannot, fall back to separate commits with outbox, idempotent resume keyed on the Human Task id, a reconciliation job, and an Incident when resume keeps failing; users see the same "Completed, processing" state either way.
+
+Elsa's own User Tasks module is not used and stays disabled; Human Tasks are platform-owned.
