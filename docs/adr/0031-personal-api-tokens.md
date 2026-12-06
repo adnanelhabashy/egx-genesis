@@ -22,3 +22,7 @@ Keycloak has no built-in personal access tokens, so EGX Genesis issues them: ran
 ## Consequences
 
 Tokens are stored only as hashes, shown once at creation, and listed for the owner and Admin with last-used time. Token creation and revocation are audited.
+
+## Research
+
+- [identity-authz](../research/identity-authz.md)

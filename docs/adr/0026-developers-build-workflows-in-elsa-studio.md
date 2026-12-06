@@ -21,3 +21,7 @@ Elsa Studio only saves **Drafts**. Going live always goes through EGX Genesis: a
 - Elsa Studio is a Blazor app: its look, Arabic RTL and Themes do not apply to it, which is acceptable for a developer tool.
 - Whether Elsa Studio can be restricted to saving Drafts (and how its Draft is handed to the EGX Release) is verified in Phase 0 test P2; if it cannot, this decision is reopened.
 - Workflow expressions run with the worker's privileges; a stolen Creator account can execute code in the worker, so Creator grants must be few and audited.
+
+## Research
+
+- [elsa-fit](../research/elsa-fit.md)

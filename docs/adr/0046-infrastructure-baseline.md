@@ -21,3 +21,7 @@ status: accepted
 ## Consequences
 
 Several licences in the research are marked unverified (OTel, cosign, Syft, Grype, HAProxy, Garage) and are re-checked in Phase 0.
+
+## Research
+
+- [infra-licensing](../research/infra-licensing.md)

@@ -11,3 +11,7 @@ Example: a Disclosure's `examinerNotes` field readable and writable by EGX Exami
 ## Considered Options
 
 - External policy engines: OpenFGA list queries stop at 1,000 results by default; OPA adds a Go service and a new policy language; Casbin cannot filter lists; Cedar has no .NET binding.
+
+## Research
+
+- [identity-authz](../research/identity-authz.md)

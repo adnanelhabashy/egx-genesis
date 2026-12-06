@@ -16,3 +16,7 @@ Publishing in production is rare and deliberate (ADR-0035), so a confirmed direc
 ## Consequences
 
 Elsa must be configured with a cache-invalidation hook the refresh Endpoint can call (verify in Phase 0). The refresh Endpoint is internal-only, reachable from the platform network and authenticated as a Service Identity.
+
+## Research
+
+- [elsa-fit](../research/elsa-fit.md)

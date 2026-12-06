@@ -16,3 +16,7 @@ Form.io renders Bootstrap 5 markup. Bootstrap 5 CSS (including its official RTL 
 
 - Theme tokens only: safe, but Applications look too alike.
 - Theme tokens plus custom CSS: maximum freedom, but it reintroduces designer code with data-leak and accessibility risks.
+
+## Research
+
+- [form-engines](../research/form-engines.md)

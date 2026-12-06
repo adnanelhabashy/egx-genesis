@@ -16,3 +16,7 @@ Because Listed Companies have legal disclosure deadlines, an Admin can record an
 ## Consequences
 
 Elsa workers on multiple nodes need the distributed locking Elsa requires (verified in Phase 0 test P3). Failover, restore and Outage Notice procedures need written runbooks and periodic drills.
+
+## Research
+
+- [elsa-fit](../research/elsa-fit.md)

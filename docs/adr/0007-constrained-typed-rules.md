@@ -35,3 +35,7 @@ Form.io does not evaluate Rules itself: a small adapter applies Rule results (vi
 ## Consequences
 
 Advanced behaviour is added only through developer-registered trusted functions implemented in both evaluators.
+
+## Research
+
+- [rule-engines](../research/rule-engines.md)

@@ -19,3 +19,8 @@ Production uses plain Docker with Docker Compose, no orchestrator. High availabi
 ## Consequences
 
 "For now": Swarm or k3s is the upgrade path if host count or operational load grows. Deployment scripts must be idempotent and host-by-host. Elsa's multi-node requirements (distributed lock, clustered Quartz, cache invalidation) apply across the identical hosts.
+
+## Research
+
+- [elsa-fit](../research/elsa-fit.md)
+- [infra-licensing](../research/infra-licensing.md)

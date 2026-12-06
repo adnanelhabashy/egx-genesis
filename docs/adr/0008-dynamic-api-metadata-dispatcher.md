@@ -17,3 +17,7 @@ Application Endpoints (including Step Endpoints, ADR-0030) are served under one 
 
 - Custom ASP.NET Core `EndpointDataSource` with change tokens: rebuilds every Application's routes on each publish and still gets no automatic OpenAPI.
 - Elsa's own HTTP routing as the public boundary: security, versioning and documentation must stay platform-owned.
+
+## Research
+
+- [runtime-endpoints](../research/runtime-endpoints.md)

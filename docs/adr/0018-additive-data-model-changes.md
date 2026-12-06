@@ -27,3 +27,7 @@ Any other change (e.g. `int` to `bigint`) is done as add new field, copy in batc
 - Separate Data Model lifecycle with Rollback not touching models: older Releases can break against newer models.
 - Block Rollback for Releases that changed a Data Model: Rollback fails exactly when it is needed.
 - Allow all widening and run large migrations in maintenance windows: needs planned downtime.
+
+## Research
+
+- [schema-migrations](../research/schema-migrations.md)

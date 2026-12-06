@@ -20,3 +20,7 @@ A forgotten filter in code therefore returns nothing from another Application in
 ## Consequences
 
 Every runtime database call runs inside a transaction (`SET LOCAL` is ignored outside one); RLS policies deny access when the Application setting is missing; tables are owned by the migration role and use `FORCE ROW LEVEL SECURITY`; the runtime role owns nothing and must not bypass RLS (no superuser or `BYPASSRLS`), and isolation needs explicit negative tests (Phase 0 test P6, AC-01). The cross-application Task Inbox query runs under a deliberate, audited policy that only returns tasks allowed by ADR-0012.
+
+## Research
+
+- [schema-migrations](../research/schema-migrations.md)

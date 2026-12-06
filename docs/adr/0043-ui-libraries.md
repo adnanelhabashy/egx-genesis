@@ -18,3 +18,7 @@ status: accepted
 ## Consequences
 
 Puck editor RTL behaviour, ECharts RTL and the licence of a .NET Excel writer for server-side export are verified in Phase 0.
+
+## Research
+
+- [ui-licensing](../research/ui-licensing.md)

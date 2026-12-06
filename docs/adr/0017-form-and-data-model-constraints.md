@@ -20,3 +20,7 @@ A Form may only be stricter than its Data Model, never looser; Publish fails if 
 ## Consequences
 
 EGX Genesis needs a translator from the supported Form.io validation subset to .NET validators, with tests proving browser and server agree on that subset.
+
+## Research
+
+- [form-engines](../research/form-engines.md)
