@@ -16,7 +16,7 @@ Open stakeholder decisions are listed in spec §23.1. Don't silently decide them
 
 ## Proposed stack
 
-.NET 10 modular backend + worker · Elsa Workflows 3 (Elsa Studio as the workflow designer) · React / TypeScript (Vite SPA, .NET BFF) · Tailwind + shadcn/ui · Form.io frontend packages · PostgreSQL · Keycloak (OIDC) · OpenTelemetry · Docker on-prem. Exact versions and licenses are unverified until Phase 0 (spec §18.2).
+.NET 10 modular backend + worker · Elsa Workflows 3 (Elsa Studio as the workflow designer) · React / TypeScript (Vite SPA, .NET BFF) · Tailwind + shadcn/ui · Form.io frontend packages · TanStack Table · Puck · ECharts · PostgreSQL · Keycloak (OIDC) · OpenTelemetry · Docker on-prem. Exact versions and licenses are unverified until Phase 0 (spec §18.2).
 
 ## Platform invariants
 

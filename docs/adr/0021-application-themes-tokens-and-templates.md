@@ -8,6 +8,10 @@ Each Application has its own Theme: logo and favicon, primary and secondary colo
 
 Custom CSS is not allowed: CSS alone can exfiltrate typed values through attribute selectors and remote URLs, hide actions such as Reject, or fake read-only fields. New Layout Templates are added by Platform Developers through normal software releases.
 
+## Forms
+
+Form.io renders Bootstrap 5 markup. Bootstrap 5 CSS (including its official RTL build) is bundled locally and scoped to the Form area so it cannot clash with Tailwind; the platform sets Bootstrap's CSS variables (colours, font, radius, spacing) from the Application's Theme tokens. Forms look close to, not pixel-identical with, the shadcn/ui screens. A custom Form.io template pack rendering shadcn/Tailwind markup was deferred as maintenance-heavy.
+
 ## Considered Options
 
 - Theme tokens only: safe, but Applications look too alike.
