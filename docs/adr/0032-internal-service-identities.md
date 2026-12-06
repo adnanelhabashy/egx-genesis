@@ -1,0 +1,13 @@
+---
+status: accepted
+---
+
+# Service identities exist for internal systems only and never act on Human Tasks
+
+The Admin can create Service Identities in Keycloak for EGX internal systems and for calls between Applications (ADR-0012), e.g. a background HR Workflow calling an IT Endpoint at 03:00, or the EGX website reading accepted Disclosures. A Service Identity may call ordinary Endpoints it is granted. It can never perform a Human Task action (Step Endpoints are person-only, ADR-0030) and is never issued to Partners. Its calls are audited under the service's name.
+
+Background Workflows and internal integrations have no person behind them; borrowing the identity of whoever started the Workflow would misrepresent who acted in the audit.
+
+## Considered Options
+
+- No service identities, every call as a person: fragile (the starter may have left) and falsifies the audit.

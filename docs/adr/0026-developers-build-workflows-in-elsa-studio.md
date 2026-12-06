@@ -8,7 +8,7 @@ The people who build Applications (Creators) are EGX developers, not business an
 
 Workflows are therefore designed in **Elsa Studio**, Elsa's own designer, instead of a custom React Flow designer. Developers may use Elsa's code expressions (C# or JavaScript) in Activities. This removes one of the largest custom builds for a two-person team.
 
-Elsa Studio only saves **Drafts**. Going live always goes through EGX Genesis: a Reviewer approves, the Workflow Version joins a Release, and Workflow Instances pin to it (ADR-0006, ADR-0015). Elsa Studio's direct publish to production is disabled or blocked. Elsa Studio sits behind Keycloak and is reachable only by Creators, Reviewers and Admins.
+Elsa Studio only saves **Drafts**. Going live always goes through EGX Genesis: a Reviewer approves, the Workflow Version joins a Release, and Workflow Instances pin to it (ADR-0006, ADR-0015). Elsa Studio's direct publish to production is disabled or blocked. Elsa Studio sits behind Keycloak, is reachable only by Creators, Reviewers and Admins, and runs only outside production (ADR-0035).
 
 ## Considered Options
 

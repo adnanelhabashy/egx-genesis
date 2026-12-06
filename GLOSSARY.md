@@ -14,6 +14,10 @@ _Avoid_: EGX Forge, Enterprise Low-Code Platform, the factory
 An independently scoped business system built on the platform (e.g. Procurement, HR), owning its own Definitions, roles and data.
 _Avoid_: App (in formal text), tenant, project, module
 
+**External Application**:
+An Application whose Runtime is published to the internet for Partner Users.
+_Avoid_: Public app, portal (as a type)
+
 **Membership**:
 A user's or group's admission to one Application, a prerequisite for any role or Human Task in it.
 _Avoid_: Access, enrollment
@@ -72,6 +76,22 @@ _Avoid_: Job, ticket, work item
 **Assignment**:
 The binding of a Human Task to a user, group or rule-resolved set of users.
 
+**Task Queue**:
+A Human Task assigned to an Application Role rather than a person; any holder may claim it.
+_Avoid_: Pool, group task
+
+**Return**:
+An outcome that sends work back to an earlier step for correction, as opposed to Reject, which ends it.
+_Avoid_: Send back, reopen
+
+**Due Time**:
+The optional moment by which a Human Task should be completed; drives Reminders and Escalation.
+_Avoid_: SLA (for the single value), deadline (reserved for regulatory deadlines)
+
+**Escalation**:
+Notifying a chosen Application Role when a Human Task is overdue, so it can be reassigned.
+_Avoid_: Auto-reassign
+
 **Task Inbox**:
 The unified, cross-Application list of a user's Human Tasks.
 
@@ -86,6 +106,10 @@ One eligible voter's audited decision in a Poll.
 Periodic or event-driven reloading of grid or dashboard data.
 _Avoid_: Polling
 
+**Outage Notice**:
+An audited record, made by an Admin, that EGX Genesis was unavailable for a period; deadlines inside it are formally extended.
+_Avoid_: Downtime log, incident (that's an execution failure)
+
 **Incident**:
 A failed or uncertain Activity execution needing visibility and controlled operator action.
 _Avoid_: Error, failure (as nouns for the tracked thing)
@@ -97,6 +121,10 @@ A Definition describing a data entry/view screen, rendered from a Form.io-compat
 
 **Form Submission**:
 An immutable snapshot of data submitted through a Form Version.
+
+**Submission Receipt**:
+Proof given to a submitter of a Form Submission at a submission point: reference, Submission number, server UTC time and content hash.
+_Avoid_: Acknowledgement, confirmation
 
 **Rule**:
 A Definition of a typed condition and action (visibility, validation, routing, assignment, SLA, voting, calculation).
@@ -128,6 +156,18 @@ A Definition composed of KPI, chart and Grid Components with user-aware filterin
 A runtime REST route published by an Application, targeting a Workflow Entry Point or Data Operation.
 _Avoid_: Dynamic API (for a single route), web service
 
+**Step Endpoint**:
+An Endpoint, enabled per Workflow start or step action, that performs that action exactly as its Form would.
+_Avoid_: Task API, action API
+
+**Personal API Token**:
+A time-limited, revocable credential a person creates after an MFA login so a system can call Endpoints as them.
+_Avoid_: API key, service token
+
+**Service Identity**:
+A Keycloak account for an internal EGX system or a call between Applications; never acts on Human Tasks and never given to Partners.
+_Avoid_: Service account (in prose), bot, system user
+
 **Execution**:
 A durable record of an accepted asynchronous Endpoint request and its outcome.
 
@@ -154,6 +194,10 @@ _Avoid_: Deleted field, deprecated field
 A stored instance of an Entity, shared across all Forms, Workflow steps and Endpoints that use it.
 _Avoid_: Submission (that's the Form Submission snapshot)
 
+**Attachment**:
+A file attached to a Business Record or Human Task, openable only after it passes scanning.
+_Avoid_: Document (too broad), upload
+
 **Data Source**:
 A registered connection to an approved external system (database, API, queue).
 _Avoid_: Connection string, integration (as a noun for the connection)
@@ -171,8 +215,12 @@ A pointer to a credential held in the secret store; the only form in which crede
 ### People
 
 **Partner**:
-An outside organisation (member firm, broker, regulator) that calls Endpoints over EGX's private links.
+An outside organisation (listed company, member firm, broker, regulator) whose users or systems use EGX Genesis.
 _Avoid_: External client, customer, tenant
+
+**Partner User**:
+A person working for a Partner who uses an External Application's Runtime.
+_Avoid_: External user, client user
 
 **Creator**:
 An EGX developer who builds and edits Drafts of Definitions in the Applications they are granted; cannot Publish. Not the Business User who creates a request at runtime.
@@ -192,3 +240,27 @@ _Avoid_: End user, customer
 
 **Platform Developer**:
 Writes platform code: engines, Connectors, Components and custom Activities.
+
+### Disclosure pilot
+
+These are Application Roles and concepts of the pilot Disclosure Application, not platform roles.
+
+**Disclosure**:
+A statement a Listed Company submits to EGX for examination.
+_Avoid_: Filing, report, submission (that's the Form Submission)
+
+**Listed Company**:
+A Partner whose securities are listed on EGX and who submits Disclosures.
+_Avoid_: Client, issuer (unless the business adopts it)
+
+**Preparer**:
+The Listed Company's Partner User who enters a Disclosure.
+_Avoid_: Entry user, maker
+
+**Company Approver**:
+The Listed Company's Partner User who checks a Disclosure before it is sent to EGX.
+_Avoid_: Company reviewer, checker
+
+**EGX Examiner**:
+An EGX Business User who examines a Disclosure after the Company Approver sends it.
+_Avoid_: EGX reviewer (Reviewer is the design-time role)

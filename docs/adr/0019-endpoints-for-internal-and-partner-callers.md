@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted (Runtime exposure amended by ADR-0027)
 ---
 
 # Endpoints serve internal and outside parties from the MVP, over private links only
