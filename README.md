@@ -6,9 +6,10 @@ Enterprise-grade, self-hosted, full-stack low-code platform for the Egyptian Exc
 
 ## Documentation
 
-- [Product specification v0.3](./enterprise-low-code-platform-specification-v0.3.md): initial product vision and architecture
+- [Architecture and delivery plan v1.0](./docs/spec/egx-genesis-architecture-v1.md): accepted architecture, MVP acceptance criteria, Phases 0–6
+- [Product specification v0.3](./enterprise-low-code-platform-specification-v0.3.md): original vision (background)
 - [Glossary](./GLOSSARY.md): canonical domain vocabulary
-- [Architecture decision records](./docs/adr/): proposed decisions taken from the spec
+- [Architecture decision records](./docs/adr/): 48 accepted architecture decisions
 - [AGENTS.md](./AGENTS.md): platform invariants and working conventions (for humans and coding agents)
 
 Work is tracked in GitHub Issues.

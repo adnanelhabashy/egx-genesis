@@ -10,9 +10,10 @@ Read in this order before proposing or changing anything:
 
 1. `GLOSSARY.md`: canonical domain vocabulary. Use its terms in issues, code, tests and docs.
 2. `docs/adr/`: architectural decisions. Accepted ADRs are binding; `proposed` ones are still open. Flag any change that contradicts one.
-3. `enterprise-low-code-platform-specification-v0.3.md`: the initial product vision (draft for architectural review). Where it conflicts with an accepted ADR, the ADR wins.
+3. `docs/spec/egx-genesis-architecture-v1.md`: the architecture and phased delivery plan (Phases 0–6), summarising the ADRs.
+4. `enterprise-low-code-platform-specification-v0.3.md`: the original vision, background only; superseded where it differs.
 
-Open stakeholder decisions are listed in spec §23.1. Don't silently decide them in code; raise them as issues.
+Open stakeholder sign-offs and facts are listed in the architecture spec §11. Don't silently decide them in code; raise them as issues.
 
 ## Proposed stack
 
@@ -36,7 +37,7 @@ Every change must hold these. They come from the spec and ADRs; breaking one nee
 ## Working conventions
 
 - Work is tracked as GitHub issues; one branch and one PR per issue, and the PR references its issue.
-- Build thin vertical slices per the roadmap (spec §22) rather than finishing one designer at a time.
+- Build in the phase order of the architecture spec §6, starting with the Phase 0 tests (§7).
 - New non-trivial logic ships with tests (spec §21.2). Security-sensitive paths (authorization, isolation, idempotency) get explicit negative tests.
 - Record hard-to-reverse, surprising, trade-off decisions as ADRs (`docs/adr/NNNN-slug.md`). Add resolved terms to `GLOSSARY.md` as they're agreed.
 - Dates and times are UTC internally, localized for display. Money is EGP unless stated otherwise.
