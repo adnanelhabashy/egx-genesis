@@ -22,7 +22,14 @@ Since Creators are developers who design Workflows in Elsa Studio (ADR-0026), lo
 
 - Server-only evaluation: one engine, but a round trip and lag on every conditional field.
 - Form.io conditional logic in the browser plus our engine on the server: two languages, parity unprovable.
+- JsonLogic: loose JS typing and float maths; JS and .NET libraries fail different compatibility cases.
+- CEL: no decimal type, immature .NET and JS libraries; would need forks of two third-party libraries.
+- Microsoft RulesEngine: .NET only, Dynamic LINQ with a past remote-code-execution flaw.
 
-## Consequences
+## Evaluator
 
-The evaluator choice (JsonLogic, CEL or a custom language) is still open and waits for the rules engine research. Advanced behaviour is added only through developer-registered trusted functions implemented in both evaluators.
+Rules use a custom typed JSON Rule format with a small operator set (comparisons, and/or/not, in-list, empty, date comparison, arithmetic for calculations, registered trusted functions), evaluated by our own TypeScript and .NET evaluators. One shared conformance test suite runs against both on every change. Money is decimal, dates and nulls have defined semantics. The Rule editor writes the JSON; nobody types expressions.
+
+Form.io does not evaluate Rules itself: a small adapter applies Rule results (visibility, required) to the Form. Because Form.io clears hidden fields by default, the server re-runs the same visibility Rules to decide which fields were really submitted.
+
+## Consequences Advanced behaviour is added only through developer-registered trusted functions implemented in both evaluators.
