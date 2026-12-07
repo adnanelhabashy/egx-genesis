@@ -22,6 +22,17 @@ Elsa Studio only saves **Drafts**. Going live always goes through EGX Genesis: a
 - Whether Elsa Studio can be restricted to saving Drafts (and how its Draft is handed to the EGX Release) is verified in Phase 0 test P2; if it cannot, this decision is reopened.
 - Workflow expressions run with the worker's privileges; a stolen Creator account can execute code in the worker, so Creator grants must be few and audited.
 
+## Phase 0 P2 result
+
+P2 passed with Elsa Studio 3.7.1 (the pin already chosen for ADR-0050) and Keycloak 26.8; **ADR-0026 is not reopened.** [Issue #44](https://github.com/adnanelhabashy/egx-genesis/issues/44)
+
+- **Login.** The studio host (Blazor, upstream's `Elsa.Studio.Host.Server` wiring with the OpenIdConnect provider) sits behind a Keycloak OIDC code flow with PKCE and pushed authorization requests. Creator, Reviewer and Admin realm roles enter; an authenticated user with no design-time role is bounced to the denied path (ADR-0015).
+- **Draft-only.** EGX maps realm roles to Elsa permissions (`permissions` claims) at the API boundary: Creator and Admin can read and save Drafts. Reviewer can read Drafts. All three roles can read the descriptors and feature metadata used by the designer. Publish and retract permissions belong to the Release Service Identity. Publish is held only by a platform service identity: the mechanism ADR-0035 describes as "a Reviewer (or Admin) imports and Publishes" is executed by the platform under that identity on the approving Reviewer's behalf; the acting-user linkage is Phase 1 work (#61).
+- **Save authorization.** Elsa 3.7.1 grants the save endpoint to callers with `write:workflow-definitions`. The spike checks `publish:workflow-definitions` against the same bound save request Elsa uses, before the handler can publish. Verify the upstream authorization before removing the guard during an Elsa upgrade.
+- **Draft into a Release.** The spike exports the Draft JSON in a minimal Application Package. The Release Service Identity imports it as a Draft and Publishes in the production-like host. The Release manifest preserves the source Workflow Version and records the exact Elsa version-row ID that resolves it in the target. Elsa independently assigns its target sequence number. The Release row and manifest entry commit together.
+
+`StudioDraftOnlyTests` runs a real Keycloak realm, PostgreSQL, the Elsa hosts and headless Chromium. A Creator signs in through Keycloak, adds an Activity in Elsa Studio and verifies that the exported Workflow remains a Draft. [Elsa fit, sections 7–8](../research/elsa-fit.md)
+
 ## Research
 
 - [elsa-fit](../research/elsa-fit.md)

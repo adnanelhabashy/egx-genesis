@@ -2,7 +2,7 @@
 
 Research for issue #2. Researched 2026-12-06 against Elsa **3.10.3** (latest stable, released 2026-11-26), read from tag `3.10.3` of [elsa-workflows/elsa-core](https://github.com/elsa-workflows/elsa-core/tree/3.10.3) and the official docs repo [elsa-workflows/elsa-gitbook](https://github.com/elsa-workflows/elsa-gitbook) (published at [docs.elsaworkflows.io](https://docs.elsaworkflows.io/)). Source paths below are relative to the `3.10.3` tag unless a link says otherwise.
 
-**Verdict: Elsa fits.** P1 verified Human Task resume through the platform outbox. Multi-node operation without a new message broker remains a separate Phase 0 check (ADR-0033). [P1 result in ADR-0013](../adr/0013-platform-owns-human-tasks.md#phase-0-p1-result)
+**Verdict: Elsa fits.** P1 verified Human Task resume through the platform outbox; P2 verified Elsa Studio draft-only behind Keycloak with Draft export into a Release. Multi-node operation without a new message broker remains a separate Phase 0 check (ADR-0033). [P1 result in ADR-0013](../adr/0013-platform-owns-human-tasks.md#phase-0-p1-result) · [P2 result in ADR-0026](../adr/0026-developers-build-workflows-in-elsa-studio.md#phase-0-p2-result)
 
 P1 pins Elsa 3.7.1 for its tests. The published Elsa Workflow Core 3.10.3 package requires `JsonSchema.Net` 9.4.0, which ADR-0050 excludes because its publisher binaries carry a maintenance-fee EULA. Any newer Elsa version needs a dependency review before it is pinned. The API details below describe the 3.10.3 source. [Elsa 3.10.3 package manifest](https://api.nuget.org/v3-flatcontainer/elsa.workflows.core/3.10.3/elsa.workflows.core.nuspec)
 
@@ -73,23 +73,24 @@ How much to trust each source: source code is the strongest evidence. The gitboo
 
 ### 7. Restricting Studio to saving Drafts only (ADR-0026)
 
-**Yes, enforced server-side by permission.** Since the `{resource}:{verb}` permission model (after 3.8.0-rc2), publishing has its own permission:
+**Yes, enforced server-side by permission — with one gap at the pinned version, closed by the platform.** P2 verified this against the pinned **3.7.1**, whose permission names are the older `verb:resource` form (`publish:workflow-definitions`); 3.10.3 renamed them to `{resource}:{verb}` (`workflows/definitions:publish`) with identical semantics.
 
-- `POST /workflow-definitions` (save) requires `workflows/definitions:write`. If the request sets `publish: true`, the endpoint additionally checks `workflows/definitions:publish` (`Post/Endpoint.cs`).
-- `POST /workflow-definitions/{id}/publish` and `/bulk-actions/publish/...` require `workflows/definitions:publish` (`Publish/Endpoint.cs`, `BulkPublish/Endpoint.cs`). Retract needs `workflows/definitions:retract`.
-- Permission names come from the [HTTP endpoint security guide](https://github.com/elsa-workflows/elsa-gitbook/blob/main/guides/security/http-endpoint-security.md) and the [permissions guide](https://github.com/elsa-workflows/elsa-gitbook/blob/main/guides/authentication/permissions.md).
-- Grant Creators `workflows/definitions:view` and `:write` plus the designer descriptor permissions, but **not** `:publish` or `:retract`. Studio 3.8.4+ also hides actions by permission ([elsa-studio#1076](https://github.com/elsa-workflows/elsa-studio/pull/1076)), but the server check is what counts.
-- Handing a Draft to the release process: `GET /workflow-definitions/{id}/export` returns the draft JSON. The platform stores it in the Application Package, and in production imports it (always as a draft) and publishes it with a platform service identity that holds `:publish`.
-- Still to verify in the spike: that `ImportFiles`, `UpdateReferences`, `Dispatch`/`Execute` (which run definitions in dev/test) and the Alterations module have no publish side effect.
+- `POST /workflow-definitions` (save) requires `write:workflow-definitions`. **3.7.1 does not re-check a publish permission when the body sets `publish: true`** (`Post/Endpoint.cs` runs `PublishAsync` on the write permission alone); upstream added that extra check only after 3.8.0-rc2. Since every 3.8+ release depends on the JsonSchema.Net version ADR-0050 excludes, EGX keeps 3.7.1 and a FastEndpoints preprocessor requires `publish:workflow-definitions` on the bound save request whenever it requests Publish. Dropping the guard is an upgrade task.
+- `POST /workflow-definitions/{id}/publish` requires `publish:workflow-definitions`; retract and bulk publish/retract require `retract:workflow-definitions` / `publish:workflow-definitions`; delete requires `delete:workflow-definitions`; import requires `write:workflow-definitions` and **always saves a draft** (`Publish = false` in `Import/Endpoint.cs`).
+- Enforcement is FastEndpoints' claim check: the principal needs a `permissions` claim holding the string. EGX maps realm roles to those claims in a claims transformation at the API boundary — Creator/Admin: read+write; Reviewer: read; **nobody interactive: publish or retract**.
+- Handing a Draft to the release process: `GET /workflow-definitions/{id}/export` (needs `read:workflow-definitions`) returns the definition JSON. The platform stores it in the Application Package, imports it in production (always as a draft) and publishes it with the Release service identity that holds `publish:workflow-definitions` (ADR-0035). Elsa’s importer preserves the definition identity and version-row ID and assigns a target sequence starting at 1 for a new definition. The Application Package carries the source Workflow Version. P2 verifies that the Release manifest retains that Version and resolves the exact published Elsa row by ID.
+- Still open for later spikes: that `ImportFiles`, `UpdateReferences`, `Dispatch`/`Execute` and the Alterations module have no publish side effect.
 
 ### 8. Studio behind Keycloak OIDC
 
-**Yes, documented.** There are two routes:
+**Yes.** Headless Chromium signed in as a Creator through Keycloak 26.8 and saved an Activity-bearing Draft in Elsa Studio 3.7.1. Observed specifics:
 
-- **Direct OIDC**: Studio's OpenIdConnect module; Blazor Server callbacks are `/signin-oidc` and `/signout-callback-oidc` ([direct OIDC guide](https://github.com/elsa-workflows/elsa-gitbook/blob/main/guides/authentication/direct-openid-connect.md)).
-- **External Authentication broker**, released in 3.8.0, with a [Keycloak walkthrough](https://github.com/elsa-workflows/elsa-gitbook/blob/main/guides/authentication/external-authentication/keycloak.md).
-
-Elsa authorizes the **`permissions` claim**, not ASP.NET roles. A Keycloak role does not grant Elsa permissions by itself, so either add a Keycloak mapper that emits `permissions` or map roles to permissions in the Elsa host. That mapping is where Creator, Reviewer and Admin turn into Elsa permissions (ADR-0015).
+- The module sets up a cookie session (`/signin-oidc`, `/signout-callback-oidc`) and attaches the **user's OIDC access token** to backend API calls (`OidcAuthenticatingApiHttpMessageHandler`). Its cookie is hardcoded `Secure`, so the host must serve TLS.
+- .NET 10's OIDC handler negotiates **PAR** and Keycloak answers the authorization response in **`form_post`** mode; both work against Keycloak 26.8.
+- Keycloak realm cookies are `Secure`, so any non-browser driver must keep its own jar over plain http.
+ Elsa authorizes the **`permissions` claim**, not ASP.NET roles; EGX maps `realm_access.roles` to permissions in the host (ADR-0015). Realm roles reach the ID token only through a `oidc-usermodel-realm-role-mapper` on the studio client; access tokens carry the standard nested `realm_access` claim.
+- Audience mappers **silently drop an audience whose client does not exist in the realm** — the API audience needs an anchor client. The API hosts validate `aud` explicitly.
+- Design-role gating happens at the studio host endpoint policy, before any Elsa API call; an authenticated non-design user is redirected to the denied path.
 
 ### 9. HTTP activities and disabling public routing
 
@@ -111,7 +112,7 @@ None found.
 
 ## Effect on accepted ADRs
 
-- **ADR-0026: not reopened.** Draft-only is enforceable through `workflows/definitions:publish`, and Drafts can be exported as JSON.
+- **ADR-0026: not reopened (P2 PASS).** Draft-only is enforceable through the publish permission plus the platform's save-with-publish guard at 3.7.1, and the Release manifest preserves the source Version and pins the imported Elsa row.
 - **ADR-0013: P1 selected the platform outbox.** The worker resumes the bookmark after commit and reconciliation handles pending resumes.
 - **ADR-0033: holds**, but needs Quartz clustering and possibly a message broker (RabbitMQ) for cache invalidation. If a broker is added, record it in a new ADR, since it adds an operated component on top of ADR-0001 and ADR-0010.
 - **ADR-0002, 0006, 0035: consistent.** Postgres in its own schema, version-pinned instances, and draft import in production all match.

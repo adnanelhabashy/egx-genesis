@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Elsa Studio 3.7.1, pinned like the rest of Elsa (ADR-0050; see docs/dependency-register.md). -->
+    <PackageReference Include="Elsa.Studio" Version="3.7.1" />
+    <PackageReference Include="Elsa.Studio.Authentication.OpenIdConnect" Version="3.7.1" />
+    <PackageReference Include="Elsa.Studio.Authentication.OpenIdConnect.BlazorServer" Version="3.7.1" />
+    <PackageReference Include="Elsa.Studio.Core.BlazorServer" Version="3.7.1" />
+    <!-- Pin Studio's transitive dependencies past GHSA-334f-vvp4-7g6p and GHSA-x33c-w48q-qrgc. -->
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Common" Version="10.0.15" NoWarn="NU1510" />
+    <PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="10.0.15" NoWarn="NU1510" />
+    <PackageReference Include="Microsoft.AspNetCore.App.Internal.Assets" Version="10.0.10" GeneratePathProperty="true" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- The .NET SDK only includes its Blazor boot script automatically for executable web projects. -->
+    <EmbeddedResource Include="$(PkgMicrosoft_AspNetCore_App_Internal_Assets)/_framework/blazor.web.js"
+                      LogicalName="BlazorWebScript" />
+  </ItemGroup>
+
+</Project>

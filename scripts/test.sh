@@ -3,8 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The Phase 0 spikes run against PostgreSQL.
-docker compose up -d --wait postgres
+# The Phase 0 spikes run against PostgreSQL; P2 also needs Keycloak (ADR-0014).
+docker compose up -d --wait postgres keycloak
+
+npm exec --prefix web --no -- playwright install --only-shell chromium
 
 dotnet test src/EgxGenesis.slnx
 npm test --prefix web
