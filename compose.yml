@@ -2,7 +2,8 @@
 # defaults, never real ones (ADR-0039). Override via environment or .env.
 services:
   postgres:
-    image: postgres:19-alpine
+    # Digest captured 2026-12-07 (issue #52).
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-egx}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-egx-dev-only}
@@ -19,7 +20,8 @@ services:
       retries: 12
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8
+    # The 26.8 tag on quay.io is rolling (re-pushed 2026-12-07), so pin by digest (issue #52).
+    image: quay.io/keycloak/keycloak:26.8@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
     command: start-dev
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
