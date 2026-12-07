@@ -2,7 +2,7 @@
 
 Enterprise-grade, self-hosted, full-stack low-code platform for the Egyptian Exchange (EGX). Authorized staff build and publish many independent business **Applications** (workflows, forms, pages, grids, dashboards, runtime REST endpoints) without a custom deployment per app.
 
-**Status: pre-implementation.** No code exists yet. Do not scaffold projects or write implementation code unless an issue explicitly asks for it.
+**Status: Phase 0 (technical validation).** Only the spike harness exists (issue #41). Do not write further implementation code unless an issue explicitly asks for it.
 
 ## Sources of truth
 

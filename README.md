@@ -10,6 +10,8 @@ Enterprise-grade, self-hosted, full-stack low-code platform for the Egyptian Exc
 - [Product specification v0.3](./enterprise-low-code-platform-specification-v0.3.md): original vision (background)
 - [Glossary](./GLOSSARY.md): canonical domain vocabulary
 - [Architecture decision records](./docs/adr/): 51 accepted architecture decisions
+- [Developer setup](./docs/dev-setup.md): WSL 2 Docker Engine, build and test scripts
+- [Dependency register](./docs/dependency-register.md): versions and licences (ADR-0050)
 - [Research reports](./docs/research/): evidence behind the ADRs
 - [AGENTS.md](./AGENTS.md): platform invariants and working conventions (for humans and coding agents)
 

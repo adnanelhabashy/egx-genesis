@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="EgxGenesis.Api.Tests/EgxGenesis.Api.Tests.csproj" />
+  <Project Path="EgxGenesis.Api/EgxGenesis.Api.csproj" />
+</Solution>
