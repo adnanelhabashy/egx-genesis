@@ -378,6 +378,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 - **P2 — PASS** (issue #44). Elsa Studio is draft-only behind Keycloak; a Draft exports and imports into a Release through the service identity. [ADR-0026](../adr/0026-developers-build-workflows-in-elsa-studio.md#phase-0-p2-result)
 - **P5 — PASS** (issue #47). [Rule evaluator parity results](../research/rule-evaluator-parity.md)
 - **P6 — PASS** (issue #42). [RLS isolation results](../research/rls-isolation.md)
+- **P7 — PASS** (issue #48). Allowlisted changes never block users on a 1-million-row Managed Table; the Record Store → Managed Table switch runs online with pinned readers intact. [Migration planner results](../research/migration-planner.md)
 
 ---
 
