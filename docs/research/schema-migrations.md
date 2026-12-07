@@ -90,6 +90,7 @@ Implications:
 
 - **Every runtime database call must run inside an explicit transaction that starts with `set_config('app.application_id', $1, true)`.** Make this the only way to get a connection (a unit-of-work wrapper or an EF interceptor), and test it.
 - Write policies so that a missing setting fails closed: `application_id = current_setting('app.application_id', true)::uuid`. Missing → NULL → no rows. Never write it as `OR current_setting(...) IS NULL`.
+- **Correction (verified on PostgreSQL 19, see [rls-isolation.md](rls-isolation.md)):** after a transaction that set the GUC commits, a pooled session sees `''`, not NULL, and the plain cast throws `22P02` — fail-closed but an error. Real policies must be written `application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid`.
 - Performance: wrap the setting in a scalar subselect, `(select current_setting(...))`, so PostgreSQL evaluates it once per statement (InitPlan) rather than per row. Lead every index on shared tables with `application_id`. Supabase measured 179 ms → 9 ms with the wrap, and 171 ms → <0.1 ms with an index on the policy column ([Supabase RLS performance](https://supabase.com/docs/guides/database/postgres/row-level-security-performance)).
 
 ## 6. Migrating a JSONB-backed Entity to a Managed Table (one-way switch, ADR-0009)
