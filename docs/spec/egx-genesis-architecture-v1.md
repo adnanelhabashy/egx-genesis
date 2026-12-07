@@ -376,6 +376,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 
 - **P1 — PASS with outbox fallback** (issue #43). The worker resumes the Workflow after the Human Task completion commits. [ADR-0013](../adr/0013-platform-owns-human-tasks.md#phase-0-p1-result)
 - **P2 — PASS** (issue #44). A Creator saved an Activity-bearing Draft in Elsa Studio behind Keycloak. The Release Service Identity promoted the Draft with its source Workflow Version preserved in the Release manifest. [ADR-0026](../adr/0026-developers-build-workflows-in-elsa-studio.md#phase-0-p2-result)
+- **P4 — PASS** (issue #46). Form.io builder and renderer load with zero external requests, Arabic RTL renders on the official Bootstrap RTL build, theme tokens reach the form through Bootstrap variables, custom JS/calculated values/logic never execute (global noeval + builder edit-form overrides) while the supported validations keep firing, the minimal Attachment component renders offline in RTL, and .NET agrees with the browser on all 21 corpus cases. [Form.io Phase 0 results](../research/formio-phase0.md)
 - **P5 — PASS** (issue #47). [Rule evaluator parity results](../research/rule-evaluator-parity.md)
 - **P6 — PASS** (issue #42). [RLS isolation results](../research/rls-isolation.md)
 - **P7 — PASS** (issue #48). Allowlisted changes never block users on a 1-million-row Managed Table; the Record Store → Managed Table switch runs online with pinned readers intact. [Migration planner results](../research/migration-planner.md)

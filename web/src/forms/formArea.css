@@ -1,0 +1,24 @@
+/*
+ * Form area (ADR-0021): the Application Theme tokens land on Bootstrap 5 CSS
+ * variables (set by themeVariables in themeTokens.ts). The Bootstrap RTL build
+ * and Form.io stylesheets are imported from FormSpike.tsx so Vite resolves
+ * the packages and rewrites every asset URL (fonts, icons) to local bundles.
+ *
+ * Scoping note: Tailwind is not in the repo yet; when it lands (Phase 2 UI)
+ * this stylesheet must be prefix-scoped or shadow-scoped so it cannot clash —
+ * recorded in docs/research/formio-phase0.md.
+ */
+
+.form-area {
+  border: var(--bs-border-width) solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius-lg);
+  padding: 1rem;
+  margin-block-end: 1.5rem;
+  font-family: var(--bs-body-font-family);
+  text-align: start;
+}
+
+.form-area h2 {
+  font-size: 1rem;
+  color: var(--bs-secondary);
+}

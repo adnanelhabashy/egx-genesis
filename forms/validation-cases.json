@@ -1,0 +1,380 @@
+{
+  "subset": [
+    "required",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "invalid_email",
+    "min",
+    "max",
+    "invalid_day"
+  ],
+  "notes": "Phase 0 gate P4 parity corpus (ADR-0017). Each case is a Form.io component schema plus a submitted value; expect.errors lists the canonical rule keys that must fire (Form.io's own error catalog keys). The same file runs in real Chromium via web/tests/formio-offline.mjs and in .NET via EgxGenesis.Api.Tests/FormValidationConformanceTests.cs. Any disagreement blocks a Release.",
+  "cases": [
+    {
+      "name": "required textfield rejects empty",
+      "component": {
+        "type": "textfield",
+        "key": "company",
+        "label": "اسم الشركة",
+        "validate": {
+          "required": true
+        }
+      },
+      "value": "",
+      "expect": {
+        "errors": [
+          "required"
+        ]
+      }
+    },
+    {
+      "name": "required textfield accepts Arabic value",
+      "component": {
+        "type": "textfield",
+        "key": "company",
+        "label": "اسم الشركة",
+        "validate": {
+          "required": true
+        }
+      },
+      "value": "البورصة المصرية",
+      "expect": {
+        "errors": []
+      }
+    },
+    {
+      "name": "minLength rejects short value",
+      "component": {
+        "type": "textfield",
+        "key": "company",
+        "label": "اسم الشركة",
+        "validate": {
+          "minLength": 3
+        }
+      },
+      "value": "EG",
+      "expect": {
+        "errors": [
+          "minLength"
+        ]
+      }
+    },
+    {
+      "name": "minLength accepts boundary value",
+      "component": {
+        "type": "textfield",
+        "key": "company",
+        "label": "اسم الشركة",
+        "validate": {
+          "minLength": 3
+        }
+      },
+      "value": "EGX",
+      "expect": {
+        "errors": []
+      }
+    },
+    {
+      "name": "maxLength rejects long value",
+      "component": {
+        "type": "textfield",
+        "key": "company",
+        "label": "اسم الشركة",
+        "validate": {
+          "maxLength": 5
+        }
+      },
+      "value": "EGX-CAPITAL",
+      "expect": {
+        "errors": [
+          "maxLength"
+        ]
+      }
+    },
+    {
+      "name": "maxLength accepts boundary value",
+      "component": {
+        "type": "textfield",
+        "key": "company",
+        "label": "اسم الشركة",
+        "validate": {
+          "maxLength": 5
+        }
+      },
+      "value": "EGX12",
+      "expect": {
+        "errors": []
+      }
+    },
+    {
+      "name": "pattern rejects mismatch",
+      "component": {
+        "type": "textfield",
+        "key": "ticker",
+        "label": "رمز الورقة",
+        "validate": {
+          "pattern": "^[A-Z]{3}$"
+        }
+      },
+      "value": "abcd1",
+      "expect": {
+        "errors": [
+          "pattern"
+        ]
+      }
+    },
+    {
+      "name": "pattern accepts match",
+      "component": {
+        "type": "textfield",
+        "key": "ticker",
+        "label": "رمز الورقة",
+        "validate": {
+          "pattern": "^[A-Z]{3}$"
+        }
+      },
+      "value": "EGX",
+      "expect": {
+        "errors": []
+      }
+    },
+    {
+      "name": "email rejects malformed address",
+      "component": {
+        "type": "email",
+        "key": "contact",
+        "label": "البريد الإلكتروني",
+        "validate": {
+          "required": false
+        }
+      },
+      "value": "not-an-email",
+      "expect": {
+        "errors": [
+          "invalid_email"
+        ]
+      }
+    },
+    {
+      "name": "email accepts valid address",
+      "component": {
+        "type": "email",
+        "key": "contact",
+        "label": "البريد الإلكتروني",
+        "validate": {
+          "required": false
+        }
+      },
+      "value": "disclosure@egx.com.eg",
+      "expect": {
+        "errors": []
+      }
+    },
+    {
+      "name": "number min rejects below range",
+      "component": {
+        "type": "number",
+        "key": "shares",
+        "label": "عدد الأسهم",
+        "validate": {
+          "min": 100
+        }
+      },
+      "value": 99,
+      "expect": {
+        "errors": [
+          "min"
+        ]
+      }
+    },
+    {
+      "name": "number min accepts boundary value",
+      "component": {
+        "type": "number",
+        "key": "shares",
+        "label": "عدد الأسهم",
+        "validate": {
+          "min": 100
+        }
+      },
+      "value": 100,
+      "expect": {
+        "errors": []
+      }
+    },
+    {
+      "name": "number max rejects above range",
+      "component": {
+        "type": "number",
+        "key": "shares",
+        "label": "عدد الأسهم",
+        "validate": {
+          "max": 1000
+        }
+      },
+      "value": 1001,
+      "expect": {
+        "errors": [
+          "max"
+        ]
+      }
+    },
+    {
+      "name": "number required rejects null",
+      "component": {
+        "type": "number",
+        "key": "shares",
+        "label": "عدد الأسهم",
+        "validate": {
+          "required": true
+        }
+      },
+      "value": null,
+      "expect": {
+        "errors": [
+          "required"
+        ]
+      }
+    },
+    {
+      "name": "day rejects impossible date",
+      "component": {
+        "type": "day",
+        "key": "meeting",
+        "label": "تاريخ الاجتماع",
+        "validate": {
+          "required": false
+        }
+      },
+      "value": "02/31/2026",
+      "expect": {
+        "errors": [
+          "invalid_day"
+        ]
+      }
+    },
+    {
+      "name": "day accepts valid date",
+      "component": {
+        "type": "day",
+        "key": "meeting",
+        "label": "تاريخ الاجتماع",
+        "validate": {
+          "required": false
+        }
+      },
+      "value": "03/15/2026",
+      "expect": {
+        "errors": []
+      }
+    },
+    {
+      "name": "day required rejects empty",
+      "component": {
+        "type": "day",
+        "key": "meeting",
+        "label": "تاريخ الاجتماع",
+        "validate": {
+          "required": true
+        }
+      },
+      "value": null,
+      "expect": {
+        "errors": [
+          "required"
+        ]
+      }
+    },
+    {
+      "name": "textarea minLength rejects short value",
+      "component": {
+        "type": "textarea",
+        "key": "notes",
+        "label": "ملاحظات",
+        "validate": {
+          "minLength": 10
+        }
+      },
+      "value": "قصير",
+      "expect": {
+        "errors": [
+          "minLength"
+        ]
+      }
+    },
+    {
+      "name": "select required rejects empty",
+      "component": {
+        "type": "select",
+        "key": "market",
+        "label": "السوق",
+        "data": {
+          "values": [
+            {
+              "label": "الرئيسي",
+              "value": "main"
+            },
+            {
+              "label": "النمو",
+              "value": "growth"
+            }
+          ]
+        },
+        "validate": {
+          "required": true
+        }
+      },
+      "value": "",
+      "expect": {
+        "errors": [
+          "required"
+        ]
+      }
+    },
+    {
+      "name": "select required accepts chosen value",
+      "component": {
+        "type": "select",
+        "key": "market",
+        "label": "السوق",
+        "data": {
+          "values": [
+            {
+              "label": "الرئيسي",
+              "value": "main"
+            },
+            {
+              "label": "النمو",
+              "value": "growth"
+            }
+          ]
+        },
+        "validate": {
+          "required": true
+        }
+      },
+      "value": "main",
+      "expect": {
+        "errors": []
+      }
+    },
+    {
+      "name": "checkbox required rejects empty",
+      "component": {
+        "type": "checkbox",
+        "key": "confirmed",
+        "label": "أقر وأتعهد",
+        "validate": {
+          "required": true
+        }
+      },
+      "value": "",
+      "expect": {
+        "errors": [
+          "required"
+        ]
+      }
+    }
+  ]
+}

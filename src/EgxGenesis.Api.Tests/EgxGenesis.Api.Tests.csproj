@@ -34,12 +34,15 @@
   <ItemGroup>
     <ProjectReference Include="..\EgxGenesis.Api\EgxGenesis.Api.csproj" />
     <ProjectReference Include="..\EgxGenesis.StudioHost\EgxGenesis.StudioHost.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Forms\EgxGenesis.Forms.csproj" />
     <ProjectReference Include="..\EgxGenesis.Rules\EgxGenesis.Rules.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- Shared Rule conformance corpus (ADR-0007, gate P5); the same file runs against the TypeScript evaluator. -->
     <Content Include="..\..\rules\conformance-cases.json" Link="conformance-cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Shared Form.io validation parity corpus (ADR-0017, gate P4); the same file runs against Form.io in Chromium. -->
+    <Content Include="..\..\forms\validation-cases.json" Link="validation-cases.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
