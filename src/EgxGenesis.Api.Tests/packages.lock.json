@@ -1191,6 +1191,9 @@
       "egxgenesis.api": {
         "type": "Project"
       },
+      "egxgenesis.forms": {
+        "type": "Project"
+      },
       "egxgenesis.rules": {
         "type": "Project"
       },

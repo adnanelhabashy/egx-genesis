@@ -1,0 +1,44 @@
+/*
+ * Theme token mapping (ADR-0021): the once-written stylesheet that maps
+ * Application Theme tokens (set as --egx-* by themeVariables) onto Bootstrap 5.
+ * Bootstrap compiles many component colours to their own --bs-btn-* variables,
+ * so --bs-primary alone does not recolour buttons; these rules bridge that.
+ */
+
+.form-area .btn-primary {
+  --bs-btn-bg: var(--egx-primary);
+  --bs-btn-border-color: var(--egx-primary);
+  --bs-btn-hover-bg: var(--egx-primary);
+  --bs-btn-hover-border-color: var(--egx-primary);
+  --bs-btn-active-bg: var(--egx-primary);
+  --bs-btn-active-border-color: var(--egx-primary);
+  --bs-btn-disabled-bg: var(--egx-primary);
+  --bs-btn-disabled-border-color: var(--egx-primary);
+}
+
+.form-area .btn-secondary {
+  --bs-btn-bg: var(--egx-secondary);
+  --bs-btn-border-color: var(--egx-secondary);
+  --bs-btn-hover-bg: var(--egx-secondary);
+  --bs-btn-hover-border-color: var(--egx-secondary);
+  --bs-btn-active-bg: var(--egx-secondary);
+  --bs-btn-active-border-color: var(--egx-secondary);
+  --bs-btn-disabled-bg: var(--egx-secondary);
+  --bs-btn-disabled-border-color: var(--egx-secondary);
+}
+
+.form-area .form-check-input:checked {
+  background-color: var(--egx-primary);
+  border-color: var(--egx-primary);
+}
+
+.form-area .form-control:focus,
+.form-area .form-select:focus {
+  border-color: var(--egx-primary);
+  box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--egx-primary) 25%, transparent);
+}
+
+.form-area legend,
+.form-area .form-label {
+  color: var(--bs-body-color);
+}

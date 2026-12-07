@@ -76,6 +76,9 @@ AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback
 | Dependency | Version | Licence | Source (mirror) | Used for |
 |---|---|---|---|---|
 | React / react-dom | 19.3.1 | MIT | npmjs | Web UI |
+| @formio/js | 5.7.3 | MIT | npmjs | P4 Form.io OSS builder + renderer (ADR-0003), offline-bundled |
+| bootstrap | 5.3.3 | MIT | npmjs | P4 Form area styling, official RTL build (ADR-0021); matches @formio/js's own CDN pin |
+| @fontsource/noto-sans-arabic | 5.3.1 | OFL-1.1 | npmjs | P4 bundled Arabic Theme font (ADR-0021) |
 | decimal.js | 10.6.0 | MIT | npmjs | Exact decimal arithmetic in the TS Rule evaluator (ADR-0007) |
 | Vite | 8.4.x | MIT | npmjs | Web build |
 | TypeScript | 7.0.x | Apache-2.0 | npmjs | Web type checking |
@@ -86,8 +89,21 @@ AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback
 | @vitejs/plugin-react | 6.3.x | MIT | npmjs | Vite React plugin |
 | @types/node, @types/react, @types/react-dom | 26.x / 19.x | MIT | npmjs | TypeScript type definitions |
 
-Full graph (155 packages, all permissive: MIT / Apache-2.0 / MPL-2.0 / ISC / BSD /
-BlueOak-1.0.0; MPL-2.0 is the `lightningcss` platform binaries): `web/package-lock.json`.
+The [npm lockfile](../web/package-lock.json) records 225 resolved package entries
+with exact versions and licence metadata. It includes MIT, Apache-2.0, ISC,
+BSD-2-Clause, BSD-3-Clause, MPL-2.0, BlueOak-1.0.0, OFL-1.1, Unlicense, WTFPL
+and CC0-1.0. Some upstream declarations need clarification from package text:
+
+| Dependency | Version | Verified licence |
+|---|---|---|
+| @formio/bootstrap / @formio/core | 4.0.6 / 2.9.3 | MIT |
+| @formio/text-mask-addons / @formio/vanilla-text-mask | 3.8.0-formio.4 / 5.1.1-formio.1 | Unlicense |
+| browser-cookies | 1.2.0 | Unlicense (metadata uses “Unlicence”) |
+| dialog-polyfill | 0.5.6 | BSD-3-Clause (metadata says “BSD”) |
+| dom-set / spark-md5 | 1.1.1 / 2.0.2 | WTFPL-2.0 |
+| DOMPurify | 3.5.1 | Apache-2.0 or MPL-2.0 |
+| jstimezonedetect | 1.0.7 | MIT (see the package’s LICENCE.txt) |
+| string-hash | 1.1.3 | CC0-1.0 |
 
 ### Images and local tooling
 

@@ -1,5 +1,7 @@
+import FormSpike from './forms/FormSpike.tsx'
+
 function App() {
-  return <h1>EGX Genesis</h1>
+  return <FormSpike />
 }
 
 export default App
