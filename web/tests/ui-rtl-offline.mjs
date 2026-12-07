@@ -25,17 +25,22 @@ try {
 const port = stdinConfig.port ?? 4181;
 const baseUrl = `http://localhost:${port}/ui-rtl.html`;
 
+const allowedOrigin = new URL(baseUrl).origin;
 const log = (...args) => console.error("[ui-rtl-offline]", ...args);
 
 async function startPreviewServer() {
   const vite = spawn(join(webRoot, "node_modules", ".bin", "vite"), ["preview", "--strictPort", "--port", String(port)], {
     cwd: webRoot,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["ignore", "ignore", "pipe"],
   });
+  let spawnError;
+  vite.on("error", (error) => { spawnError = error; });
   vite.stderr.on("data", (data) => log("vite:", String(data).trim()));
   for (let attempt = 0; attempt < 50; attempt++) {
+    if (spawnError) throw spawnError;
+    if (vite.exitCode !== null) throw new Error("Vite preview exited before it was ready");
     try {
-      const response = await fetch(baseUrl);
+      const response = await fetch(baseUrl, { signal: AbortSignal.timeout(500) });
       if (response.ok) return vite;
     } catch {
       // server not up yet
@@ -61,16 +66,19 @@ async function main() {
     browser = await chromium.launch();
     const context = await browser.newContext({ serviceWorkers: "block" });
     const { externalRequests, sameOriginFailures } = summary.offline;
-    const isLocalHost = (hostname) => ["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname);
     context.on("response", (response) => {
-      const url = new URL(response.url());
-      if (isLocalHost(url.hostname) && response.status() >= 400) {
+      if (new URL(response.url()).origin === allowedOrigin && response.status() >= 400) {
         sameOriginFailures.push({ url: response.url(), status: response.status() });
+      }
+    });
+    context.on("requestfailed", (request) => {
+      if (new URL(request.url()).origin === allowedOrigin) {
+        sameOriginFailures.push({ url: request.url(), error: request.failure()?.errorText });
       }
     });
     await context.route("**/*", (route) => {
       const url = new URL(route.request().url());
-      if (!isLocalHost(url.hostname)) {
+      if (url.origin !== allowedOrigin) {
         externalRequests.push({ url: url.toString(), type: route.request().resourceType() });
         return route.abort();
       }
@@ -86,7 +94,7 @@ async function main() {
 
     await page.goto(baseUrl);
     await page.waitForSelector("[data-testid='p9-grid']");
-    await page.waitForFunction(() => window.__uiRtlSpike?.chart !== null && window.__uiRtlSpike?.chart !== undefined);
+    await page.waitForFunction(() => typeof window.__uiRtlSpike?.readChart === "function");
     // Let late asset loads surface before judging offline.
     await delay(1_500);
 
@@ -99,10 +107,19 @@ async function main() {
       }),
     );
     const firstRowBefore = await page.locator("[data-testid='p9-grid-row'] td").first().innerText();
-    await page.locator("[data-testid='p9-sort-value']").click();
+    const sortButton = page.locator("[data-testid='p9-sort-value']");
+    const sortHeader = page.locator("[data-testid='p9-th-value']");
+    await page.keyboard.press("Tab");
+    const keyboardFocusVisible = await sortButton.evaluate((button) => {
+      const style = getComputedStyle(button);
+      return button.matches(":focus-visible") && style.outlineStyle !== "none" && style.outlineWidth !== "0px";
+    });
+    await page.keyboard.press("Enter");
     const firstRowAfterDesc = await page.locator("[data-testid='p9-grid-row'] td").first().innerText();
-    await page.locator("[data-testid='p9-sort-value']").click();
+    const descSort = await sortHeader.getAttribute("aria-sort");
+    await page.keyboard.press("Enter");
     const firstRowAfterAsc = await page.locator("[data-testid='p9-grid-row'] td").first().innerText();
+    const ascSort = await sortHeader.getAttribute("aria-sort");
     summary.grid = {
       direction: await page.locator("[data-testid='p9-grid']").evaluate((el) => getComputedStyle(el).direction),
       headers,
@@ -112,27 +129,22 @@ async function main() {
       firstRowBefore,
       firstRowAfterDesc,
       firstRowAfterAsc,
+      keyboardFocusVisible,
+      descSort,
+      ascSort,
     };
 
     // --- ECharts (AC 1) ----------------------------------------------------
     const chart = page.locator("[data-testid='p9-chart']");
     await chart.hover({ position: { x: 230, y: 160 } });
-    await delay(600);
-    summary.chart = await page.evaluate(async () => {
-      const facts = window.__uiRtlSpike.chart;
-      const canvas = document.querySelector("[data-testid='p9-chart'] canvas");
-      const tooltipHost = [...document.querySelectorAll("div")].find(
-        (div) => div.style.position === "absolute" && div.textContent?.includes("حجم التداول"),
-      );
-      return {
-        locale: facts.locale,
-        firstCategory: facts.categories[0],
-        yAxisPosition: facts.yAxisPosition,
-        xAxisInverse: facts.xAxisInverse,
-        canvasPixels: canvas ? canvas.width * canvas.height : 0,
-        tooltipText: (await Promise.resolve(tooltipHost?.textContent)) ?? null,
-      };
-    });
+    const tooltip = chart.getByText("حجم التداول", { exact: true });
+    await tooltip.waitFor({ state: "visible" });
+    summary.chart = {
+      ...await page.evaluate(() => window.__uiRtlSpike.readChart()),
+      description: await chart.getAttribute("aria-label"),
+      canvasPixels: await chart.locator("canvas").first().evaluate((canvas) => canvas.width * canvas.height),
+      tooltipText: await tooltip.textContent(),
+    };
 
     // --- Puck (AC 1) -------------------------------------------------------
     // Puck renders the canvas inside a srcdoc iframe (#preview-frame); the
@@ -148,10 +160,12 @@ async function main() {
     // fold, so bring it fully into view before reading boxes.
     await page.locator("[data-testid='p9-puck']").scrollIntoViewIfNeeded();
     const itemBox = await drawerItem.boundingBox();
-    const frameBox = await page.locator("#preview-frame").boundingBox();
+    const dropZone = frame.getByTestId("p9-puck-canvas").locator("[data-puck-dropzone]").first();
+    const dropBox = await dropZone.boundingBox();
+    if (!itemBox || !dropBox) throw new Error("The Puck drawer or canvas drop zone is not visible");
     await page.mouse.move(itemBox.x + itemBox.width / 2, itemBox.y + itemBox.height / 2);
     await page.mouse.down();
-    const target = { x: frameBox.x + frameBox.width * 0.5, y: frameBox.y + frameBox.height * 0.5 };
+    const target = { x: dropBox.x + dropBox.width / 2, y: dropBox.y + dropBox.height / 2 };
     for (let step = 1; step <= 12; step++) {
       await page.mouse.move(
         itemBox.x + itemBox.width / 2 + ((target.x - itemBox.x - itemBox.width / 2) * step) / 12,
@@ -161,26 +175,23 @@ async function main() {
     }
     await delay(400);
     await page.mouse.up();
-    const arabicTitleField = page.getByText("العنوان", { exact: true }).last();
-    const dragWorked = await card
-      .waitFor({ state: "visible", timeout: 8_000 })
-      .then(() => true)
-      .catch(() => false);
-    if (dragWorked) {
-      await card.click();
-      await arabicTitleField.waitFor({ state: "visible", timeout: 8_000 }).catch(() => undefined);
-    }
+    await card.waitFor({ state: "visible" });
+    const cardText = await card.innerText();
+    await card.click();
+    const titleInput = page.getByRole("textbox", { name: "العنوان", exact: true });
+    await titleInput.waitFor({ state: "visible" });
+    const editedTitle = "إجمالي الأرباح";
+    await titleInput.fill(editedTitle);
+    await titleInput.press("Tab");
+    await card.getByText(editedTitle, { exact: true }).waitFor({ state: "visible" });
+    const canvas = frame.getByTestId("p9-puck-canvas");
     summary.puck = {
       drawerDirection: await drawerItem.evaluate((el) => getComputedStyle(el).direction),
-      drawerLabel: await drawerItem.innerText(),
-      dragWorked,
-      cardText: dragWorked ? await card.innerText() : null,
+      canvasDirection: await canvas.evaluate((el) => getComputedStyle(el).direction),
+      canvasLanguage: await canvas.getAttribute("lang"),
+      cardText,
+      editedTitle: await card.getByText(editedTitle, { exact: true }).textContent(),
       contentCount: await page.evaluate(() => window.__uiRtlSpike.puckData?.content?.length ?? -1),
-      editPanelHasArabicField: dragWorked
-        ? await arabicTitleField
-            .isVisible()
-            .catch(() => false)
-        : false,
     };
 
     const offlineOk =
@@ -199,24 +210,31 @@ async function main() {
       summary.grid.firstColumnIsRightmost &&
       summary.grid.firstRowAfterDesc === "الوادي لصناعة السكر" &&
       summary.grid.firstRowAfterAsc === "النيل للاتصالات" &&
-      // Chart: AR locale, Arabic categories, right-side value axis, inverted
-      // x-axis (RTL reading order), real canvas pixels, Arabic tooltip.
-      summary.chart.locale === "AR" &&
+      summary.grid.keyboardFocusVisible &&
+      summary.grid.descSort === "descending" &&
+      summary.grid.ascSort === "ascending" &&
+      // Chart: generated Arabic description, right-side axis, RTL category
+      // coordinates, real canvas pixels and Arabic tooltip.
+      (summary.chart.description ?? "").startsWith("هذا رسم بياني") &&
+      summary.chart.description.includes("4.2") &&
       summary.chart.firstCategory === "يناير" &&
       summary.chart.yAxisPosition === "right" &&
-      summary.chart.xAxisInverse === true &&
+      summary.chart.firstCategoryIsRightmost &&
       summary.chart.canvasPixels > 0 &&
       (summary.chart.tooltipText ?? "").includes("حجم التداول") &&
-      // Puck: drawer in RTL, KPI card dragged in with Arabic content, edit
-      // panel offers the Arabic field label.
+      // Puck: insert and edit an Arabic card in the RTL preview.
       summary.puck.drawerDirection === "rtl" &&
-      summary.puck.dragWorked &&
+      summary.puck.canvasDirection === "rtl" &&
+      summary.puck.canvasLanguage === "ar" &&
       (summary.puck.cardText ?? "").includes("صافي الأرباح") &&
       summary.puck.contentCount === 1 &&
-      summary.puck.editPanelHasArabicField;
+      summary.puck.editedTitle === "إجمالي الأرباح";
   } finally {
-    await browser?.close();
-    vite.kill();
+    try {
+      await browser?.close();
+    } finally {
+      vite.kill();
+    }
   }
 }
 

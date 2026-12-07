@@ -7,6 +7,11 @@ type KpiCardProps = {
 }
 
 const puckConfig: Config<{ KpiCard: KpiCardProps }> = {
+  root: {
+    render: ({ children }) => (
+      <div className="p9-canvas" dir="rtl" lang="ar" data-testid="p9-puck-canvas">{children}</div>
+    ),
+  },
   components: {
     KpiCard: {
       fields: {

@@ -21,12 +21,16 @@ const columns = columnHelper.columns([
   columnHelper.accessor('trades', { header: 'عدد الصفقات' }),
   columnHelper.accessor('value', {
     header: ({ column }) => (
-      <button data-testid="p9-sort-value" onClick={column.getToggleSortingHandler()}>
+      <button type="button" data-testid="p9-sort-value" onClick={column.getToggleSortingHandler()}>
         القيمة (ج.م)
       </button>
     ),
   }),
 ])
+
+function sortDirection(direction: 'asc' | 'desc' | false) {
+  return direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none'
+}
 
 /**
  * TanStack Table v9 grid with Arabic headers and data, sorted by clicking the
@@ -43,7 +47,14 @@ export function GridSpike() {
           {table.getHeaderGroups().map((group) => (
             <tr key={group.id}>
               {group.headers.map((header) => (
-                <th key={header.id} data-testid={`p9-th-${header.column.id}`}>
+                <th
+                  key={header.id}
+                  scope="col"
+                  data-testid={`p9-th-${header.column.id}`}
+                  aria-sort={header.column.id === 'value'
+                    ? sortDirection(header.column.getIsSorted())
+                    : undefined}
+                >
                   {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                 </th>
               ))}

@@ -1,6 +1,11 @@
+.ui-area,
+.p9-canvas {
+  font-family: 'Noto Sans Arabic', sans-serif;
+}
+
 .ui-area {
   direction: rtl;
-  font-family: 'Geeza Pro', 'Segoe UI', system-ui, sans-serif;
+  --puck-font-family: 'Noto Sans Arabic', sans-serif;
   margin: 1rem;
 }
 
@@ -30,6 +35,11 @@
   all: unset;
   cursor: pointer;
   font-weight: 600;
+}
+
+.p9-grid th button:focus-visible {
+  outline: 2px solid #0f766e;
+  outline-offset: 3px;
 }
 
 .p9-chart {

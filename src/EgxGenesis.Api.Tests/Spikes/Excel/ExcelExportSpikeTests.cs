@@ -74,7 +74,7 @@ public sealed class ExcelExportSpikeTests : IDisposable
         using var workbook = ExportAndReopen();
         var sheet = workbook.Worksheet("الإفصاحات");
 
-        Assert.Equal(152, sheet.Cell(2, 2).GetValue<double>());
-        Assert.Equal(5_102_750.5m, sheet.Cell(3, 3).GetValue<decimal>());
+        Assert.Equal(152, sheet.Cell(2, 2).Value.GetNumber());
+        Assert.Equal(5_102_750.5, sheet.Cell(3, 3).Value.GetNumber());
     }
 }

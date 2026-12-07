@@ -28,6 +28,12 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | Microsoft.OpenApi | 2.13.1 | MIT | nuget.org | OpenAPI 3.1 documents for runtime Endpoints (P8) |
 | Swashbuckle.AspNetCore.SwaggerUI | 10.3.1 | MIT | nuget.org | Bundled (offline) Swagger UI (ADR-0010) |
 | ClosedXML | 0.105.1 | MIT | nuget.org | P9 server-side Excel export (ADR-0043, ADR-0050; EPPlus/Aspose excluded) |
+| ClosedXML.Parser | 2.0.0 | MIT | nuget.org | P9 ClosedXML formula parser (transitive) |
+| DocumentFormat.OpenXml / DocumentFormat.OpenXml.Framework | 3.1.1 | MIT | nuget.org | P9 Excel workbook package writing (transitive) |
+| ExcelNumberFormat | 1.1.0 | MIT | nuget.org | P9 Excel cell formatting (transitive) |
+| RBush.Signed | 4.0.0 | MIT | nuget.org | P9 ClosedXML range indexing (transitive) |
+| SixLabors.Fonts | 1.0.0 | Apache-2.0 | nuget.org | P9 ClosedXML font metrics (transitive) |
+| System.IO.Packaging | 8.0.1 | MIT | nuget.org | P9 Open XML package handling (transitive) |
 | Microsoft.AspNetCore.Mvc.Testing | 10.0.15 | MIT | nuget.org | API smoke tests |
 | xunit | 2.9.3 | Apache-2.0 | nuget.org | .NET tests |
 | xunit.runner.visualstudio | 3.1.x | Apache-2.0 | nuget.org | xunit VSTest adapter |
@@ -79,7 +85,7 @@ AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback
 | React / react-dom | 19.3.1 | MIT | npmjs | Web UI |
 | @formio/js | 5.7.3 | MIT | npmjs | P4 Form.io OSS builder + renderer (ADR-0003), offline-bundled |
 | bootstrap | 5.3.3 | MIT | npmjs | P4 Form area styling, official RTL build (ADR-0021); matches @formio/js's own CDN pin |
-| @fontsource/noto-sans-arabic | 5.3.1 | OFL-1.1 | npmjs | P4 bundled Arabic Theme font (ADR-0021) |
+| @fontsource/noto-sans-arabic | 5.3.1 | OFL-1.1 | npmjs | P4/P9 bundled Arabic Theme font (ADR-0021) |
 | @tanstack/react-table | 9.3.1 | MIT | npmjs | P9 grid headless core (ADR-0043); v9 `useTable` API |
 | echarts | 6.1.0 | Apache-2.0 | npmjs | P9 charts (ADR-0043); ships an Arabic locale, bundled offline |
 | @puckeditor/core (Puck) | 0.24.2 | MIT | npmjs | P9 page editor (ADR-0043), the audited rename of @measured/puck; `no-external.css` build avoids its Inter-font CDN import |
@@ -93,9 +99,9 @@ AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback
 | @vitejs/plugin-react | 6.3.x | MIT | npmjs | Vite React plugin |
 | @types/node, @types/react, @types/react-dom | 26.x / 19.x | MIT | npmjs | TypeScript type definitions |
 
-The [npm lockfile](../web/package-lock.json) records 225 resolved package entries
+The [npm lockfile](../web/package-lock.json) records 357 resolved package entries
 with exact versions and licence metadata. It includes MIT, Apache-2.0, ISC,
-BSD-2-Clause, BSD-3-Clause, MPL-2.0, BlueOak-1.0.0, OFL-1.1, Unlicense, WTFPL
+0BSD, BSD-2-Clause, BSD-3-Clause, MPL-2.0, BlueOak-1.0.0, OFL-1.1, Unlicense, WTFPL
 and CC0-1.0. Some upstream declarations need clarification from package text:
 
 | Dependency | Version | Verified licence |

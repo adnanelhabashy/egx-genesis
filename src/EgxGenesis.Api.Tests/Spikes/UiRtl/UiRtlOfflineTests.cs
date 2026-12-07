@@ -28,15 +28,19 @@ public sealed class UiRtlOfflineTests(UiRtlOfflineSpike spike) : IClassFixture<U
         // Interaction: clicking the value header sorts desc, then asc.
         Assert.Equal("الوادي لصناعة السكر", spike.Text("grid", "firstRowAfterDesc"));
         Assert.Equal("النيل للاتصالات", spike.Text("grid", "firstRowAfterAsc"));
+        Assert.True(spike.Flag("grid", "keyboardFocusVisible"));
+        Assert.Equal("descending", spike.Text("grid", "descSort"));
+        Assert.Equal("ascending", spike.Text("grid", "ascSort"));
     }
 
     [Fact]
     public void ECharts_renders_arabic_charts_with_right_side_axis()
     {
-        Assert.Equal("AR", spike.Text("chart", "locale"));
+        Assert.StartsWith("هذا رسم بياني", spike.Text("chart", "description"));
+        Assert.Contains("4.2", spike.Text("chart", "description"));
         Assert.Equal("يناير", spike.Text("chart", "firstCategory"));
         Assert.Equal("right", spike.Text("chart", "yAxisPosition"));
-        Assert.True(spike.Flag("chart", "xAxisInverse"));
+        Assert.True(spike.Flag("chart", "firstCategoryIsRightmost"));
         Assert.True(spike.Number("chart", "canvasPixels") > 0);
         Assert.Contains("حجم التداول", spike.Text("chart", "tooltipText"));
     }
@@ -45,9 +49,10 @@ public sealed class UiRtlOfflineTests(UiRtlOfflineSpike spike) : IClassFixture<U
     public void Puck_editor_works_in_rtl()
     {
         Assert.Equal("rtl", spike.Text("puck", "drawerDirection"));
-        Assert.True(spike.Flag("puck", "dragWorked"));
+        Assert.Equal("rtl", spike.Text("puck", "canvasDirection"));
+        Assert.Equal("ar", spike.Text("puck", "canvasLanguage"));
         Assert.Contains("صافي الأرباح", spike.Text("puck", "cardText"));
         Assert.Equal(1, spike.Number("puck", "contentCount"));
-        Assert.True(spike.Flag("puck", "editPanelHasArabicField"));
+        Assert.Equal("إجمالي الأرباح", spike.Text("puck", "editedTitle"));
     }
 }
