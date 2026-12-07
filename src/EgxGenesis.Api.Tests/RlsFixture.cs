@@ -12,9 +12,6 @@ public sealed class RlsFixture : IAsyncLifetime
 
     private const string RuntimePassword = "egx-runtime-dev-only";
 
-    private const string AdminConnectionString =
-        "Host=localhost;Port=5432;Username=egx;Password=egx-dev-only;Database=egx_genesis";
-
     public static readonly string RuntimeConnectionString =
         $"Host=localhost;Port=5432;Username=egx_runtime;Password={RuntimePassword};Database=egx_genesis";
 
@@ -27,7 +24,7 @@ public sealed class RlsFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        await using var conn = new NpgsqlConnection(AdminConnectionString);
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
         await conn.OpenAsync();
         await using (var reset = new NpgsqlCommand(
             $"""
@@ -108,7 +105,7 @@ public sealed class RlsFixture : IAsyncLifetime
     // starts from empty tables and seeds exactly what it asserts on.
     public async Task ResetDataAsync()
     {
-        await using var conn = new NpgsqlConnection(AdminConnectionString);
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand(
             $"TRUNCATE {string.Join(", ", IsolatedTables)}", conn);
@@ -165,7 +162,7 @@ public sealed class RlsFixture : IAsyncLifetime
 
     public async Task<T> AdminQuerySingleAsync<T>(string sql)
     {
-        await using var conn = new NpgsqlConnection(AdminConnectionString);
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand(sql, conn);
         var result = await cmd.ExecuteScalarAsync();
