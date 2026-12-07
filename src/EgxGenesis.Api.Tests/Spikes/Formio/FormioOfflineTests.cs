@@ -4,6 +4,7 @@ namespace EgxGenesis.Api.Tests.Spikes.Formio;
 /// Phase 0 gate P4 acceptance criteria (issue #46). Offline or RTL failure
 /// reopens ADR-0003.
 /// </summary>
+[Collection("web-offline-spikes")]
 public sealed class FormioOfflineTests(FormioOfflineSpike spike) : IClassFixture<FormioOfflineSpike>
 {
     [Fact]
