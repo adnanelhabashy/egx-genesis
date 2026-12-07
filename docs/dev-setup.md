@@ -1,0 +1,52 @@
+# Developer setup
+
+Prerequisites (all free and open source, ADR-0050):
+
+- .NET 10 SDK
+- Node.js 24
+- Docker Engine **inside WSL 2** — not Docker Desktop, which is paid for organisations of EGX's size
+
+## Docker Engine inside WSL 2
+
+Run these in your WSL 2 distro (Ubuntu shown):
+
+```bash
+# Docker's official repository
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] \
+  https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" | \
+  sudo tee /etc/apt/sources.list.d/docker.list
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+
+# Run docker without sudo
+sudo usermod -aG docker $USER
+# Requires systemd enabled in /etc/wsl.conf ([boot] systemd=true)
+sudo systemctl enable --now docker
+```
+
+Open a new WSL session (or `wsl --shutdown` and reopen) so the group change applies, then check:
+
+```bash
+docker version
+docker compose version
+```
+
+## Running the harness
+
+From the repository root (in WSL, or in any terminal whose `docker` points at the WSL 2 engine):
+
+```bash
+docker compose up -d        # PostgreSQL on 5432, Keycloak admin console on http://localhost:8080
+scripts/build.sh            # build the .NET solution and the web app
+scripts/test.sh             # run all tests
+docker compose down         # stop (add -v to also drop the data)
+```
+
+The credentials in `compose.yml` are throwaway local-development defaults. Override them with a
+local `.env` file (git-ignored) if you need different ones. Never put real EGX hostnames or
+credentials in the repository (ADR-0039).
