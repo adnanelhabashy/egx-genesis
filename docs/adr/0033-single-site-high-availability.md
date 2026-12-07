@@ -19,13 +19,13 @@ Elsa workers on multiple nodes need the distributed locking Elsa requires (verif
 
 ## Phase 0 P3 result
 
-P3 passed with two identical Elsa 3.7.1 hosts against one PostgreSQL database: **the redundancy this ADR relies on works, and no broker is required.** [Issue #45](https://github.com/adnanelhabashy/egx-genesis/issues/45)
+P3 passed with two independent Elsa 3.7.1 worker processes against one PostgreSQL database. The tested scenarios required no broker. [Issue #45](https://github.com/adnanelhabashy/egx-genesis/issues/45)
 
-- **Distributed locking** uses PostgreSQL advisory locks through Medallion (`DistributedLock.Postgres`); the same external stimulus delivered to both hosts at once executed the step exactly once.
-- **Timers** run on a clustered Quartz job store in the same database (`Elsa.Scheduling.Quartz.EFCore.PostgreSql`); a delay fired exactly once, and the surviving host finished the instance after the host that started it died mid-delay.
-- A workflow paused at a bookmark **resumed after both hosts were stopped and restarted**.
+- **Distributed locking** uses PostgreSQL advisory locks through Medallion (`DistributedLock.Postgres`). Both workers timed out when the test held the Workflow Instance lock in PostgreSQL. Once released, they competed to resume the same bookmark and executed the Activity once.
+- **Timers** use a clustered Quartz job store in the same database (`Elsa.Scheduling.Quartz.EFCore.PostgreSql`). The test recorded one Quartz trigger firing with both workers live and one after killing the scheduling worker before its timer was due. In the latter case the surviving worker finished the Workflow Instance.
+- A **Workflow Instance paused at a bookmark** resumed after both worker processes exited and two new workers started.
 
-Verification is `TwoHostElsaClusterTests` (real PostgreSQL, two real hosts, one killed mid-test). [elsa-fit §5](../research/elsa-fit.md) records the observed behaviour.
+`TwoHostElsaClusterTests` uses a fresh PostgreSQL database per scenario. [elsa-fit §5](../research/elsa-fit.md) records the observed behaviour.
 
 ## Research
 

@@ -128,6 +128,10 @@ _Avoid_: Downtime log, incident (that's an execution failure)
 A failed or uncertain Activity execution needing visibility and controlled operator action.
 _Avoid_: Error, failure (as nouns for the tracked thing)
 
+**Dependency register**:
+The living list in `docs/dependency-register.md` of every dependency with its pinned version or digest, licence and source mirror, as required by ADR-0050. A dependency is added to the register before it is added to the code.
+_Avoid_: BOM (a dependency register is not an SBOM; SBOMs are generated per build with Syft)
+
 ### Design and runtime surfaces
 
 **Studio**:

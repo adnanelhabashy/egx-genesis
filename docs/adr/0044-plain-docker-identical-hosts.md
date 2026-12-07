@@ -22,7 +22,7 @@ Production uses plain Docker with Docker Compose, no orchestrator. High availabi
 
 ## Phase 0 P3 result
 
-Verified as the deployment topology this ADR assumes: two identical hosts sharing one PostgreSQL database, started one at a time as a rolling deploy does, one host stopped entirely mid-test and the cluster continuing. The multi-node requirements listed under Consequences (distributed lock, clustered Quartz, cache invalidation) are all satisfied by the shared database alone — no broker or orchestrator is needed at this scale. [ADR-0033 P3 result](0033-single-site-high-availability.md#phase-0-p3-result)
+P3 verified Elsa coordination across two identical worker processes sharing PostgreSQL. Each process has its own Quartz scheduler and definition cache. The timer test kills one process and observes the survivor, and the restart test replaces both processes. The tested scenarios needed no broker or orchestrator. The spike ran both workers on one machine. Production deployment and physical host failover are covered separately in ADR-0033. [ADR-0033 P3 result](0033-single-site-high-availability.md#phase-0-p3-result)
 
 ## Research
 

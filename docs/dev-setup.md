@@ -81,8 +81,10 @@ dotnet test src/EgxGenesis.slnx --filter FullyQualifiedName~StudioDraftOnlyTests
 
 ### Running the two-host cluster spike
 
-Each P3 test creates one database and starts two identical Elsa hosts against it (one test
-stops them entirely and restarts both). Run it with:
+Each P3 test starts two independent Elsa worker processes against a fresh PostgreSQL
+database. The timer scenario runs with both workers live and with the scheduling worker
+killed before the timer is due. The restart scenario stops both processes before starting
+two new ones. Run it with:
 
 ```bash
 docker compose up -d --wait postgres
