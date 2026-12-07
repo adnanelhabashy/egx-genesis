@@ -22,17 +22,22 @@ public sealed class FormioOfflineTests(FormioOfflineSpike spike) : IClassFixture
         Assert.Equal("ar", spike.Text("rtl", "areaLang"));
         Assert.Equal("rtl", spike.Text("rtl", "inputDirection"));
         Assert.Contains("الاسم", spike.Text("rtl", "labelText"));
+        Assert.Equal("16px", spike.Text("rtl", "insideRight"));
+        Assert.Equal("0px", spike.Text("rtl", "insideLeft"));
+        Assert.Equal("0px", spike.Text("rtl", "outsideRight"));
+        Assert.Equal("0px", spike.Text("rtl", "outsideLeft"));
     }
 
     [Fact]
     public void Theme_tokens_reach_the_form_through_bootstrap_variables()
     {
-        // sampleTheme: primary #0f766e, cornerRadius 0.5rem (8px), Geeza Pro
+        // sampleTheme: primary #0f766e, cornerRadius 0.5rem (8px), Noto Sans Arabic
         // font stack (ADR-0021).
         Assert.Equal("#0f766e", spike.Text("theme", "primary"));
         Assert.Equal("rgb(15, 118, 110)", spike.Text("theme", "buttonBackground"));
         Assert.Equal("8px", spike.Text("theme", "inputBorderRadius"));
-        Assert.Contains("Geeza Pro", spike.Text("theme", "inputFont"));
+        Assert.Contains("Noto Sans Arabic", spike.Text("theme", "inputFont"));
+        Assert.True(spike.Flag("theme", "fontLoaded"));
     }
 
     [Fact]
@@ -40,7 +45,7 @@ public sealed class FormioOfflineTests(FormioOfflineSpike spike) : IClassFixture
     {
         // The malicious schema's canaries must never run (noeval), while the
         // supported subset keeps validating (validation is not evaluation).
-        Assert.Null(spike.Text("noeval", "canary"));
+        Assert.True(spike.IsNull("noeval", "canary"));
         Assert.True(spike.Flag("noeval", "validationStillWorks"));
         Assert.Equal(0, spike.Count("lockdown", "forbiddenTitles"));
         Assert.Equal(0, spike.Count("lockdown", "forbiddenKeys"));
@@ -51,8 +56,9 @@ public sealed class FormioOfflineTests(FormioOfflineSpike spike) : IClassFixture
     {
         // Premium File/Nested Form (ADR-0050) and everything outside the
         // ADR-0017 subset stay out of the builder palette.
-        Assert.Equal(0, spike.Count("lockdown", "forbiddenPaletteItems"));
+        Assert.True(spike.Flag("lockdown", "paletteMatches"));
         Assert.True(spike.Flag("lockdown", "paletteHasAttachment"));
+        Assert.True(spike.Flag("lockdown", "builderDragWorked"));
     }
 
     [Fact]

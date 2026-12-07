@@ -1,6 +1,7 @@
 // One-shot component render probe for the offline proof: renders a single
 // component in an RTL container offscreen and reports what the browser sees.
 import { Formio } from '@formio/js'
+import { destroyInstance } from './spikeHandle'
 import { formioOptions } from './lockdown'
 
 const HOST_STYLE = 'position:absolute;left:-10000px;top:0;width:600px;direction:rtl;'
@@ -13,14 +14,15 @@ export interface RenderProbeResult {
 }
 
 /** Renders `component` in an RTL container; returns layout facts for the AC. */
-export async function renderProbe(component: unknown): Promise<RenderProbeResult> {
+export async function renderProbe(surface: HTMLElement, component: unknown): Promise<RenderProbeResult> {
   const host = document.createElement('div')
   host.setAttribute('style', HOST_STYLE)
   host.setAttribute('dir', 'rtl')
   host.setAttribute('lang', 'ar')
-  document.body.appendChild(host)
+  surface.appendChild(host)
+  let form: unknown
   try {
-    await Formio.createForm(host, { display: 'form', components: [component] }, formioOptions())
+    form = await Formio.createForm(host, { display: 'form', components: [component] }, formioOptions())
     const input = host.querySelector<HTMLInputElement>('input, select, textarea')
     const label = host.querySelector('label')?.textContent?.trim() ?? ''
     return {
@@ -30,6 +32,7 @@ export async function renderProbe(component: unknown): Promise<RenderProbeResult
       inputBorderRadius: input ? getComputedStyle(input).borderRadius : '',
     }
   } finally {
+    if (form) destroyInstance(form)
     host.remove()
   }
 }

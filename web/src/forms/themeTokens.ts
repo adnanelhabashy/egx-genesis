@@ -18,7 +18,7 @@ export const sampleTheme: ThemeTokens = {
   nameEnglish: 'Disclosure',
   primary: '#0f766e',
   secondary: '#b45309',
-  font: "'Geeza Pro', 'Segoe UI', system-ui, sans-serif",
+  font: "'Noto Sans Arabic', sans-serif",
   cornerRadius: '0.5rem',
   density: 'regular',
   mode: 'light',

@@ -1,8 +1,9 @@
 // Lockdown of the Form.io builder to the supported validation subset
 // (ADR-0017): no custom JavaScript, no calculated values, no Form.io logic.
 // Three layers exist in the product; this module is the builder layer.
-//   1. the global evaluator kill switch below — the renderer never evaluates
-//      JS, JSON logic or template functions at runtime;
+//   1. the global evaluator kill switch below — blocks dynamic JavaScript. Form.io has
+//      separate declarative logic paths, so the builder and Publish must
+//      restrict their schema keys as well;
 //   2. builder edit-form overrides (below, Form.io's supported mechanism,
 //      applied per component type through `options.editForm`) — the edit
 //      forms offer no editor for `customConditional`, `calculateValue`,
@@ -45,6 +46,7 @@ const LOCKDOWN_OVERRIDES = [
       // the subset; the Widget Type selector goes with it.
       { key: 'widget', ignore: true },
       { key: 'widget.type', ignore: true },
+      { key: 'customClass', ignore: true },
     ],
   },
   // Logic tab in full: triggers with JS/JSONLogic actions.
@@ -66,6 +68,8 @@ const LOCKDOWN_OVERRIDES = [
       { key: 'allowCalculateOverride', ignore: true },
       // Form.io-server-side settings override JSON; we run no Form.io server.
       { key: 'serverOverride', ignore: true },
+      // The spike supports locally defined choices and scalar input values.
+      ...ignore('dataSrc', 'data.custom', 'data.json', 'data.url', 'data.resource', 'template', 'multiple'),
     ],
   },
   {
@@ -76,20 +80,22 @@ const LOCKDOWN_OVERRIDES = [
       { key: 'json-validation-json', ignore: true },
       { key: 'validate.custom', ignore: true },
       { key: 'validate.json', ignore: true },
+      ...ignore('unique', 'validate.unique', 'validateWhenHidden', 'validateOn',
+        'fields.day.required', 'fields.month.required', 'fields.year.required', 'minDate', 'maxDate'),
     ],
   },
-  {
-    key: 'conditional',
-    components: [
-      // Advanced Conditions (JavaScript and JSONLogic) and its panel.
-      { key: 'customConditionalPanel', ignore: true },
-      { key: 'customConditional', ignore: true },
-      { key: 'customConditional-js', ignore: true },
-      { key: 'customConditional-json', ignore: true },
-      { key: 'conditional.json', ignore: true },
-    ],
-  },
+  { key: 'conditional', ignore: true },
 ]
+
+const DAY_OVERRIDES = [
+  { key: 'day', components: ignore('fields.day.hide') },
+  { key: 'month', components: ignore('fields.month.hide') },
+  { key: 'year', components: ignore('fields.year.hide', 'fields.year.minYear', 'fields.year.maxYear') },
+]
+
+function ignore(...keys: string[]) {
+  return keys.map((key) => ({ key, ignore: true }))
+}
 
 /** Component types Creators may place on Forms (ADR-0017 subset + ours). */
 export const SUPPORTED_TYPES = [
@@ -103,7 +109,6 @@ export const SUPPORTED_TYPES = [
   'radio',
   'email',
   'day',
-  'datetime',
   'button',
   // Our own components.
   'attachment',
@@ -115,7 +120,7 @@ export const SUPPORTED_TYPES = [
 
 /** `editForm` option: the same lockdown for every supported component type. */
 export const builderEditFormLockdown: Record<string, unknown> = Object.fromEntries(
-  SUPPORTED_TYPES.map((type) => [type, LOCKDOWN_OVERRIDES]),
+  SUPPORTED_TYPES.map((type) => [type, type === 'day' ? [...LOCKDOWN_OVERRIDES, ...DAY_OVERRIDES] : LOCKDOWN_OVERRIDES]),
 )
 
 /** Sets the global evaluator kill switch (see the finding in the header). */
@@ -128,48 +133,23 @@ export type FormioOptions = Record<string, unknown>
 
 /** Base options every Form.io instance in the platform is created with. */
 export function formioOptions(extra: FormioOptions = {}): FormioOptions {
-  return { noeval: true, ...extra }
+  return { ...extra, noeval: true }
 }
 
-/**
- * Builder palette (ADR-0017 subset + our Attachment + layout containers):
- * the Premium group (File, Nested Form — ADR-0050) and the Data group are
- * gone entirely; everything outside the subset is hidden per component.
- */
+/** Only the explicit P4 palette is registered in the builder sidebar. */
 export const builderPalette: FormioOptions = {
-  basic: {
-    components: {
-      password: false,
-    },
-  },
-  advanced: {
-    components: {
-      phonenumber: false,
-      url: false,
-      tags: false,
-      address: false,
-      time: false,
-      currency: false,
-      survey: false,
-      signature: false,
-      htmlelement: false,
-      content: false,
-    },
-  },
-  layout: {
-    components: {
-      table: false,
-      tabs: false,
-      well: false,
-      hidden: false,
-      container: false,
-      datamap: false,
-      datagrid: false,
-      editgrid: false,
-    },
-  },
+  basic: false,
+  advanced: false,
+  layout: false,
   data: false,
   premium: false,
+  resource: false,
+  supported: {
+    title: 'مكوّنات النموذج',
+    weight: 0,
+    default: true,
+    components: Object.fromEntries(SUPPORTED_TYPES.map((type) => [type, true])),
+  },
 }
 
 /** Every setting key the locked-down edit modal offers for a component type. */
@@ -191,6 +171,7 @@ export function editFormSettingKeys(type: string): string[] {
   }
   const overrides = builderEditFormLockdown[type] as unknown[]
   const edit = registered[type]?.editForm?.(structuredClone(overrides))
-  if (edit?.components) walk(edit.components)
+  if (!edit?.components) throw new Error(`No edit form for ${type}`)
+  walk(edit.components)
   return keys
 }

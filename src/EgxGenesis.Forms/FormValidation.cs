@@ -1,129 +1,116 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace EgxGenesis.Forms;
 
-/// <summary>
-/// Server-side validator for the supported Form.io validation subset
-/// (ADR-0017). On Publish, Form constraints set in the builder are translated
-/// to these checks, so the browser cannot bypass them; the shared corpus
-/// forms/validation-cases.json proves .NET and Form.io's browser validation
-/// agree (Phase 0 gate P4).
-/// </summary>
+/// <summary>Evaluates the Form.io validation subset from ADR-0017.</summary>
 public static class FormioValidation
 {
-    // Form.io's own email validator, @formio/core validateEmail — mirrored so
-    // both sides accept and reject exactly the same addresses.
+    private static readonly TimeSpan PatternTimeout = TimeSpan.FromSeconds(1);
     private static readonly Regex Email =
         new("""^(([^<>()[\]\\.,;:\s@"]+(\.[^<>()[\]\\.,;:\s@"]+)*)|(".+"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$""",
-            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            RegexOptions.CultureInvariant | RegexOptions.ECMAScript, PatternTimeout);
 
-    /// <summary>
-    /// Validates one submitted value against one Form.io component schema and
-    /// returns the canonical rule keys that fired, sorted. Keys match
-    /// Form.io's error catalog (required, minLength, maxLength, min, max,
-    /// pattern, invalid_email, invalid_day).
-    /// </summary>
+    /// <summary>Returns the canonical Form.io validation rule keys that failed.</summary>
     public static IReadOnlyList<string> Validate(JsonNode? component, JsonNode? value)
     {
-        var errors = new SortedSet<string>();
         if (component is not JsonObject schema)
-        {
-            throw new InvalidOperationException("corpus case component must be a JSON object");
-        }
+            throw new ArgumentException("Expected a Form.io component object.", nameof(component));
 
-        var type = schema["type"]?.GetValue<string>() ?? "unknown";
-        var validate = schema["validate"]?.AsObject();
-        var required = validate?["required"]?.GetValue<bool>() == true;
-        var empty = IsEmpty(value);
+        var errors = new SortedSet<string>(StringComparer.Ordinal);
+        var type = schema["type"]?.GetValue<string>();
+        var settings = schema["validate"] as JsonObject;
+        var text = value is JsonValue scalar && scalar.TryGetValue<string>(out var str) ? str : null;
 
-        if (required && empty)
-        {
+        if (settings?["required"]?.GetValue<bool>() == true && !HasRequiredValue(type, value))
             errors.Add("required");
+
+        if (type is "textfield" or "textarea" or "email" && !string.IsNullOrEmpty(text))
+        {
+            if (settings?["minLength"] is { } minLength && text.Length < minLength.GetValue<int>())
+                errors.Add("minLength");
+
+            if (settings?["maxLength"] is { } maxLength && text.Length > maxLength.GetValue<int>())
+                errors.Add("maxLength");
+
+            if (type == "textfield" && settings?["pattern"]?.GetValue<string>() is { Length: > 0 } pattern
+                && !MatchesPattern(text, pattern))
+                errors.Add("pattern");
+
+            if (type == "email" && !Email.IsMatch(text))
+                errors.Add("invalid_email");
         }
 
-        // Form.io skips every other validator for empty values (its rules
-        // bail out when !value); required above already covered emptiness.
-        if (empty)
+        if (type == "number" && value is not null && text != "")
         {
-            return [.. errors];
-        }
-
-        if (validate?["minLength"] is { } minLengthNode && minLengthNode.GetValue<int>() is var minLength
-            && value!.GetValue<string>().Length < minLength)
-        {
-            errors.Add("minLength");
-        }
-
-        if (validate?["maxLength"] is { } maxLengthNode && maxLengthNode.GetValue<int>() is var maxLength
-            && value!.GetValue<string>().Length > maxLength)
-        {
-            errors.Add("maxLength");
-        }
-
-        if (validate?["pattern"] is { } patternNode && patternNode.GetValue<string>() is var pattern
-            && type == "textfield"
-            && !Regex.IsMatch(value!.GetValue<string>(), pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
-        {
-            errors.Add("pattern");
-        }
-
-        if (type == "email" && value!.GetValue<string>() is { } email && !Email.IsMatch(email))
-        {
-            errors.Add("invalid_email");
-        }
-
-        if (type == "number" && value!.GetValue<decimal>() is var number)
-        {
-            if (validate?["min"] is { } minNode && number < minNode.GetValue<decimal>())
-            {
+            var hasNumber = TryNumber(value, text, out var number);
+            if (settings?["min"] is { } min && (!hasNumber || number < min.GetValue<decimal>()))
                 errors.Add("min");
-            }
 
-            if (validate?["max"] is { } maxNode && number > maxNode.GetValue<decimal>())
-            {
+            if (settings?["max"] is { } max && (!hasNumber || number > max.GetValue<decimal>()))
                 errors.Add("max");
-            }
         }
 
-        if (type == "day" && !IsValidDay(value!.GetValue<string>()))
-        {
+        if (type == "day" && value is not null && text != "" &&
+            (text is null || !IsValidDay(text, schema["dayFirst"]?.GetValue<bool>() == true)))
             errors.Add("invalid_day");
-        }
 
         return [.. errors];
     }
 
-    private static bool IsEmpty(JsonNode? value) => value is null || (value is JsonValue v && v.TryGetValue<string>(out var s) && s.Length == 0);
+    private static bool HasRequiredValue(string? type, JsonNode? value) =>
+        type == "day" && value is JsonValue day && day.TryGetValue<string>(out var date) && date == "00/00/0000"
+            ? false
+            : HasValue(value, type is "checkbox" or "selectboxes");
 
-    // Form.io's day component stores "MM/DD/YYYY" (dayFirst is false by
-    // default) and rejects dates beyond each month's real length, including
-    // leap years (@formio/core validateDay).
-    private static bool IsValidDay(string value)
+    private static bool HasValue(JsonNode? value, bool uncheckedIsEmpty)
+    {
+        switch (value)
+        {
+            case null:
+                return false;
+            case JsonArray array:
+                return array.Any(item => HasValue(item, uncheckedIsEmpty: true));
+            case JsonObject fields:
+                return fields.Any(field => HasValue(field.Value, uncheckedIsEmpty));
+            case JsonValue scalar when scalar.TryGetValue<string>(out var text):
+                return !string.IsNullOrWhiteSpace(text);
+            case JsonValue scalar when uncheckedIsEmpty && scalar.TryGetValue<bool>(out var selected):
+                return selected;
+            default:
+                return true;
+        }
+    }
+
+    private static bool TryNumber(JsonNode value, string? text, out decimal number) =>
+        decimal.TryParse(text ?? value.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out number);
+
+    private static bool MatchesPattern(string value, string pattern)
+    {
+        try
+        {
+            // Form.io adds these anchors to the Creator's pattern.
+            return Regex.IsMatch(value, $"^{pattern}$", RegexOptions.CultureInvariant | RegexOptions.ECMAScript, PatternTimeout);
+        }
+        catch (Exception exception) when (exception is ArgumentException or RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsValidDay(string value, bool dayFirst)
     {
         var parts = value.Split('/');
-        if (parts.Length != 3)
-        {
+        if (parts.Length != 3 ||
+            !int.TryParse(parts[dayFirst ? 1 : 0], NumberStyles.None, CultureInfo.InvariantCulture, out var month) ||
+            !int.TryParse(parts[dayFirst ? 0 : 1], NumberStyles.None, CultureInfo.InvariantCulture, out var day) ||
+            !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var year) ||
+            month is < 0 or > 12 || year is < 0 or > 9999)
             return false;
-        }
 
-        if (!int.TryParse(parts[0], out var month) || !int.TryParse(parts[1], out var day) || !int.TryParse(parts[2], out var year))
-        {
-            return false;
-        }
-
-        if (month is < 1 or > 12)
-        {
-            return false;
-        }
-
-        var daysInMonth = month switch
-        {
-            1 or 3 or 5 or 7 or 8 or 10 or 12 => 31,
-            4 or 6 or 9 or 11 => 30,
-            2 => DateTime.IsLeapYear(year) ? 29 : 28,
-            _ => 31,
-        };
-        return day >= 1 && day <= daysInMonth;
+        // Form.io uses zero for parts of a Day input that are still empty.
+        var daysInMonth = month == 0 ? 31 : DateTime.DaysInMonth(year == 0 ? 400 : year, month);
+        return day >= 0 && day <= daysInMonth;
     }
 }

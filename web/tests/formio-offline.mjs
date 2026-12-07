@@ -61,9 +61,10 @@ const summary = {
 
 async function main() {
   const vite = await startPreviewServer();
-  const browser = await chromium.launch();
+  let browser;
   try {
-    const context = await browser.newContext();
+    browser = await chromium.launch();
+    const context = await browser.newContext({ serviceWorkers: "block" });
     const { externalRequests, sameOriginFailures } = summary.offline;
     const isLocalHost = (hostname) => ["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname);
     context.on("response", (response) => {
@@ -101,26 +102,44 @@ async function main() {
 
     // --- RTL (AC 2) -------------------------------------------------------
     summary.rtl = await page.evaluate(() => {
-      const area = document.querySelector(".form-area");
-      const input = document.querySelector(".form-area-renderer input");
-      const label = document.querySelector(".form-area-renderer label");
+      const root = document.querySelector("#p4-form-surface");
+      const area = root.querySelector(".form-area");
+      const input = root.querySelector(".form-area-renderer input");
+      const label = root.querySelector(".form-area-renderer label");
+      const inside = document.createElement("div");
+      const outside = document.createElement("div");
+      inside.className = outside.className = "ms-3";
+      area.append(inside);
+      document.body.append(outside);
+      const spacing = {
+        insideLeft: getComputedStyle(inside).marginLeft,
+        insideRight: getComputedStyle(inside).marginRight,
+        outsideLeft: getComputedStyle(outside).marginLeft,
+        outsideRight: getComputedStyle(outside).marginRight,
+      };
+      inside.remove();
+      outside.remove();
       return {
         areaDirection: area ? getComputedStyle(area).direction : null,
         areaLang: area?.getAttribute("lang") ?? null,
         inputDirection: input ? getComputedStyle(input).direction : null,
         labelText: label?.textContent?.trim() ?? null,
+        ...spacing,
       };
     });
 
     // --- Theme variables (AC 2, ADR-0021) ---------------------------------
-    summary.theme = await page.evaluate(() => {
-      const button = document.querySelector(".form-area-renderer .btn-primary");
-      const input = document.querySelector(".form-area-renderer .form-control");
+    summary.theme = await page.evaluate(async () => {
+      const root = document.querySelector("#p4-form-surface");
+      const button = root.querySelector(".form-area-renderer .btn-primary");
+      const input = root.querySelector(".form-area-renderer .form-control");
+      const fonts = await document.fonts.load('400 16px "Noto Sans Arabic"', "الاسم");
       return {
         primary: window.__formioSpike.theme.primary,
         buttonBackground: button ? getComputedStyle(button).backgroundColor : null,
         inputBorderRadius: input ? getComputedStyle(input).borderRadius : null,
         inputFont: input ? getComputedStyle(input).fontFamily : null,
+        fontLoaded: fonts.some((font) => font.status === "loaded"),
       };
     });
 
@@ -134,27 +153,12 @@ async function main() {
 
     // Validation is NOT JavaScript evaluation: the sample form (required
     // name, empty) must still show its browser errors under noeval.
-    await page
-      .locator(".form-area-renderer button[type='submit'], .form-area-renderer .btn-primary")
-      .first()
-      .click()
-      .catch(() => {});
-    await delay(500);
-    summary.noeval.validationStillWorks = await page.evaluate(
-      () =>
-        document.querySelectorAll(
-          ".form-area-renderer .is-invalid, .form-area-renderer .alert-danger, .form-area-renderer [class*='error']",
-        ).length > 0,
-    );
+    await page.locator(".form-area-renderer button[type='submit']").click();
+    await page.locator(".form-area-renderer .is-invalid").first().waitFor();
+    summary.noeval.validationStillWorks = true;
 
-    // --- Builder lockdown (AC 3): no JS/logic editors in component settings -
-    // The settings buttons are hover-only in the canvas; dispatch the click
-    // directly instead of waiting for hover-only visibility.
-    await page.evaluate(() => {
-      document
-        .querySelector(".form-area-builder .component-settings-button-edit")
-        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
+    // Verify actual builder settings and the merged edit schema for every palette type.
+    await page.locator(".form-area-builder .component-settings-button-edit").first().dispatchEvent("click");
     await page.waitForSelector(".component-edit-container", { state: "visible" });
     const settingsText = await page.locator(".component-edit-container").innerText();
     await page
@@ -167,40 +171,39 @@ async function main() {
       "Custom Validation",
       "JSONLogic Validation",
       "Calculated Value",
-      "Advanced Conditions",
-      "Custom Conditional",
+      "Conditional",
     ];
     summary.lockdown.forbiddenTitles = forbidden.filter((title) => settingsText.includes(title));
-    const paletteText = await page.locator(".form-area-builder").innerText();
-    summary.lockdown.forbiddenPaletteItems = [
-      "File",
-      "Nested Form",
-      "HTML Element",
-      "Content",
-      "Signature",
-      "Survey",
-      "Tags",
-      "Address",
-      "Password",
-      "Phone Number",
-      "Time",
-      "Currency",
-      "URL",
-      "Url",
-      "Edit Grid",
-      "Data Grid",
-      "Data Map",
-    ].filter((title) => paletteText.includes(title));
-    summary.lockdown.forbiddenKeys = await page.evaluate(() =>
-      ["logic", "customConditional", "calculateValue", "customDefaultValue", "validate.custom", "validate.json"]
-        .filter((key) => window.__formioSpike.editFormSettingKeys("textfield").includes(key)),
-    );
-    summary.lockdown.paletteHasAttachment = await page
-      .locator(".form-area-builder")
-      .getByText("مرفق (Attachment)")
-      .first()
-      .isVisible()
-      .catch(() => false);
+    const offeredTypes = await page.locator(".form-area-builder [ref=\"sidebar-component\"][data-type]")
+      .evaluateAll((elements) => elements.map((element) => element.dataset.type).sort());
+    const supportedTypes = await page.evaluate(() => [...window.__formioSpike.supportedTypes].sort());
+    summary.lockdown.offeredTypes = offeredTypes;
+    summary.lockdown.paletteMatches = JSON.stringify(offeredTypes) === JSON.stringify(supportedTypes);
+    summary.lockdown.paletteHasAttachment = offeredTypes.includes("attachment");
+    summary.lockdown.forbiddenKeys = await page.evaluate(() => {
+      const forbiddenKeys = [
+        "logic", "conditional", "conditional.show", "conditional.when", "conditional.eq",
+        "customConditional", "calculateValue", "customDefaultValue", "validate.custom", "validate.json",
+        "dataSrc", "data.custom", "data.json", "data.url", "template",
+      ];
+      const spike = window.__formioSpike;
+      return spike.supportedTypes.flatMap((type) =>
+        spike.editFormSettingKeys(type)
+          .filter((key) => forbiddenKeys.includes(key))
+          .map((key) => type + ":" + key),
+      );
+    });
+
+    const textarea = page.locator(".form-area-builder .formio-component-textarea");
+    const paletteTextarea = page.locator(".form-area-builder [ref='sidebar-component'][data-type='textarea']");
+    const firstField = page.locator(".form-area-builder .formio-component-name").first();
+    await paletteTextarea.dragTo(firstField, { targetPosition: { x: 20, y: 8 } });
+    await page.locator(".component-edit-container [ref='saveButton']").click();
+    await page.waitForSelector(".component-edit-container", { state: "detached" });
+    await textarea.waitFor({ state: "visible" });
+    summary.lockdown.builderDragWorked = true;
+
+    await page.evaluate(() => window.__formioSpike.renderPalette());
 
     // --- Custom Attachment component (AC 5) -------------------------------
     summary.attachment = await page.evaluate(() =>
@@ -228,20 +231,32 @@ async function main() {
       summary.rtl.areaDirection === "rtl" &&
       summary.rtl.areaLang === "ar" &&
       summary.rtl.inputDirection === "rtl" &&
+      summary.rtl.labelText?.includes("الاسم") &&
+      summary.rtl.insideLeft === "0px" &&
+      summary.rtl.insideRight === "16px" &&
+      summary.rtl.outsideLeft === "0px" &&
+      summary.rtl.outsideRight === "0px" &&
       summary.noeval.canary === null &&
       summary.noeval.validationStillWorks &&
       summary.lockdown.forbiddenTitles.length === 0 &&
       summary.lockdown.forbiddenKeys.length === 0 &&
-      summary.lockdown.forbiddenPaletteItems.length === 0 &&
+      summary.lockdown.paletteMatches &&
       summary.lockdown.paletteHasAttachment &&
+      summary.lockdown.builderDragWorked &&
       summary.attachment.rendered &&
       summary.attachment.inputDirection === "rtl" &&
+      summary.attachment.label === "مرفق القرار" &&
       summary.theme.buttonBackground === "rgb(15, 118, 110)" &&
-      (summary.theme.inputFont ?? "").includes("Geeza Pro") &&
+      summary.theme.inputBorderRadius === "8px" &&
+      summary.theme.fontLoaded &&
+      (summary.theme.inputFont ?? "").includes("Noto Sans Arabic") &&
       summary.corpus.every((testCase) => testCase.pass);
   } finally {
-    await browser.close();
-    vite.kill();
+    try {
+      await browser?.close();
+    } finally {
+      vite.kill();
+    }
   }
 }
 

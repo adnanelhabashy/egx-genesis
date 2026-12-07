@@ -17,6 +17,16 @@ Because Listed Companies have legal disclosure deadlines, an Admin can record an
 
 Elsa workers on multiple nodes need the distributed locking Elsa requires (verified in Phase 0 test P3). Failover, restore and Outage Notice procedures need written runbooks and periodic drills.
 
+## Phase 0 P3 result
+
+P3 passed with two independent Elsa 3.7.1 worker processes against one PostgreSQL database. The tested scenarios required no broker. [Issue #45](https://github.com/adnanelhabashy/egx-genesis/issues/45)
+
+- **Distributed locking** uses PostgreSQL advisory locks through Medallion (`DistributedLock.Postgres`). Both workers timed out when the test held the Workflow Instance lock in PostgreSQL. Once released, they competed to resume the same bookmark and executed the Activity once.
+- **Timers** use a clustered Quartz job store in the same database (`Elsa.Scheduling.Quartz.EFCore.PostgreSql`). The test recorded one Quartz trigger firing with both workers live and one after killing the scheduling worker before its timer was due. In the latter case the surviving worker finished the Workflow Instance.
+- A **Workflow Instance paused at a bookmark** resumed after both worker processes exited and two new workers started.
+
+`TwoHostElsaClusterTests` uses a fresh PostgreSQL database per scenario. [elsa-fit §5](../research/elsa-fit.md) records the observed behaviour.
+
 ## Research
 
 - [elsa-fit](../research/elsa-fit.md)

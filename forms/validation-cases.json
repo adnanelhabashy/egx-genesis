@@ -375,6 +375,183 @@
           "required"
         ]
       }
+    },
+    {
+      "name": "pattern matches the entire field",
+      "component": {
+        "type": "textfield",
+        "key": "field",
+        "label": "Field",
+        "validate": {
+          "pattern": "[0-9]{2}"
+        }
+      },
+      "value": "A-17",
+      "expect": {
+        "errors": [
+          "pattern"
+        ]
+      }
+    },
+    {
+      "name": "pattern accepts a whole field without explicit anchors",
+      "component": {
+        "type": "textfield",
+        "key": "field",
+        "label": "Field",
+        "validate": {
+          "pattern": "[0-9]{2}"
+        }
+      },
+      "value": "17",
+      "expect": {
+        "errors": []
+      }
+    },
+    {
+      "name": "day-first accepts a valid February date",
+      "component": {
+        "type": "day",
+        "key": "field",
+        "label": "Field",
+        "validate": {},
+        "dayFirst": true
+      },
+      "value": "25/02/2024",
+      "expect": {
+        "errors": []
+      }
+    },
+    {
+      "name": "day-first validates leap year",
+      "component": {
+        "type": "day",
+        "key": "field",
+        "label": "Field",
+        "validate": {},
+        "dayFirst": true
+      },
+      "value": "29/02/2023",
+      "expect": {
+        "errors": [
+          "invalid_day"
+        ]
+      }
+    },
+    {
+      "name": "required checkbox rejects unchecked",
+      "component": {
+        "type": "checkbox",
+        "key": "field",
+        "label": "Field",
+        "validate": {
+          "required": true
+        }
+      },
+      "value": false,
+      "expect": {
+        "errors": [
+          "required"
+        ]
+      }
+    },
+    {
+      "name": "required checkbox accepts checked",
+      "component": {
+        "type": "checkbox",
+        "key": "field",
+        "label": "Field",
+        "validate": {
+          "required": true
+        }
+      },
+      "value": true,
+      "expect": {
+        "errors": []
+      }
+    },
+    {
+      "name": "required selectboxes rejects unchecked options",
+      "component": {
+        "type": "selectboxes",
+        "key": "field",
+        "label": "Field",
+        "validate": {
+          "required": true
+        },
+        "values": [
+          {
+            "label": "First",
+            "value": "first"
+          }
+        ]
+      },
+      "value": {
+        "first": false
+      },
+      "expect": {
+        "errors": [
+          "required"
+        ]
+      }
+    },
+    {
+      "name": "required selectboxes accepts a checked option",
+      "component": {
+        "type": "selectboxes",
+        "key": "field",
+        "label": "Field",
+        "validate": {
+          "required": true
+        },
+        "values": [
+          {
+            "label": "First",
+            "value": "first"
+          }
+        ]
+      },
+      "value": {
+        "first": true
+      },
+      "expect": {
+        "errors": []
+      }
+    },
+    {
+      "name": "required select rejects an empty selection array",
+      "component": {
+        "type": "select",
+        "key": "field",
+        "label": "Field",
+        "validate": {
+          "required": true
+        },
+        "multiple": true
+      },
+      "value": [],
+      "expect": {
+        "errors": [
+          "required"
+        ]
+      }
+    },
+    {
+      "name": "required textfield rejects whitespace only",
+      "component": {
+        "type": "textfield",
+        "key": "field",
+        "label": "Field",
+        "validate": {
+          "required": true
+        }
+      },
+      "value": "   ",
+      "expect": {
+        "errors": [
+          "required"
+        ]
+      }
     }
   ]
 }

@@ -8,6 +8,16 @@
         "resolved": "6.0.4",
         "contentHash": "lkhqpF8Pu2Y7IiN7OntbsTtdbpR1syMsm2F3IgX6ootA4ffRqWL5jF7XipHuZQTdVuWG/gVAAcf8mjk8Tz0xPg=="
       },
+      "DistributedLock.Postgres": {
+        "type": "Direct",
+        "requested": "[1.3.0, )",
+        "resolved": "1.3.0",
+        "contentHash": "CyjXmbhFgG30qPg4DwGnsmZO63y5DBRo+PI2xW0NwtFrsYsMVt/T1RcEUlb36JMKhDkf+euhnkanv/nU+W35qA==",
+        "dependencies": {
+          "DistributedLock.Core": "[1.0.8, 1.1.0)",
+          "Npgsql": "8.0.6"
+        }
+      },
       "Elsa": {
         "type": "Direct",
         "requested": "[3.7.1, )",
@@ -30,6 +40,42 @@
           "Npgsql.EntityFrameworkCore.PostgreSQL": "10.0.0"
         }
       },
+      "Elsa.Scheduling": {
+        "type": "Direct",
+        "requested": "[3.7.1, )",
+        "resolved": "3.7.1",
+        "contentHash": "C5ShVXokDYNHh2epUdOdVM/edDtDG/WPlq3Y9hrJnQNj04OogS0+Kp+aHldcPMqMW4ksd7yhUSkigpBDwNwSkA==",
+        "dependencies": {
+          "Cronos": "0.11.1",
+          "Elsa.Workflows.Runtime": "3.7.1"
+        }
+      },
+      "Elsa.Scheduling.Quartz": {
+        "type": "Direct",
+        "requested": "[3.7.1, )",
+        "resolved": "3.7.1",
+        "contentHash": "requUk01nRvjCMMw613SEJ2wObozXW6mCslzNuLRYQEBQ5EL5E6UgG94gRVwxUFWzTbXNa7Sp+ABlLoXI9z+YQ==",
+        "dependencies": {
+          "CShells.Abstractions": "0.0.21",
+          "Elsa.Resilience": "3.7.1",
+          "Elsa.Scheduling": "3.7.1",
+          "Quartz.Extensions.Hosting": "3.15.1"
+        }
+      },
+      "Elsa.Scheduling.Quartz.EFCore.PostgreSql": {
+        "type": "Direct",
+        "requested": "[3.7.1, )",
+        "resolved": "3.7.1",
+        "contentHash": "RAVylGHlGRI+qTbrXexng8pOW8bc8YRjVrtly5sglEt8JbhpU12tBtZt0mebgdMoTMx0EMyj6gbGmMtjIwraXw==",
+        "dependencies": {
+          "AppAny.Quartz.EntityFrameworkCore.Migrations.PostgreSQL": "0.5.1",
+          "Elsa.Persistence.EFCore.Common": "3.7.1",
+          "Elsa.Scheduling.Quartz": "3.7.1",
+          "Microsoft.EntityFrameworkCore": "10.0.3",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "10.0.0",
+          "Quartz.Serialization.Json": "3.15.1"
+        }
+      },
       "Elsa.Workflows.Api": {
         "type": "Direct",
         "requested": "[3.7.1, )",
@@ -41,6 +87,19 @@
           "Elsa.SasTokens": "3.7.1",
           "Elsa.Workflows.Management": "3.7.1",
           "Elsa.Workflows.Runtime": "3.7.1"
+        }
+      },
+      "Elsa.Workflows.Runtime.Distributed": {
+        "type": "Direct",
+        "requested": "[3.7.1, )",
+        "resolved": "3.7.1",
+        "contentHash": "5ulD3HlkC0YZufx6XS/SE0J2Oouul6Np5lwKuZWeK0P6yN3myT5LnBEgj9RtLAhAFG95g+dchJ1qbzNSxPIGsw==",
+        "dependencies": {
+          "DistributedLock.FileSystem": "1.0.3",
+          "Elsa.Resilience": "3.7.1",
+          "Elsa.Workflows.Runtime": "3.7.1",
+          "Open.Linq.AsyncExtensions": "1.2.0",
+          "Polly": "8.6.5"
         }
       },
       "Microsoft.AspNetCore.Mvc.Testing": {
@@ -103,6 +162,23 @@
         "resolved": "1.2.0",
         "contentHash": "pT3kn/WrVzz4NmrzN5zOAVDOK2VuQFJ7VivKviKmKbbzppMVEToEvnAaVhxerXclptvjpBUudhOwUtDsRjrMYQ=="
       },
+      "AppAny.Quartz.EntityFrameworkCore.Migrations": {
+        "type": "Transitive",
+        "resolved": "0.5.1",
+        "contentHash": "NyqwGMTtHf9eNGogDCG4Zmsr83j7q0EOLcUA6vdCOHtq7E5yyZTS651kMiQuZioVDmvwLcghaSDnxf3F0WLmlw==",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "8.0.2"
+        }
+      },
+      "AppAny.Quartz.EntityFrameworkCore.Migrations.PostgreSQL": {
+        "type": "Transitive",
+        "resolved": "0.5.1",
+        "contentHash": "S77GXEBKFrkbw4F14tR1I8bZqvA/2G6IdNciLXGgODOY3qrq3j4QySKYlYffOj6NFzSlyv8h6Vt3zpAiJv+AjQ==",
+        "dependencies": {
+          "AppAny.Quartz.EntityFrameworkCore.Migrations": "0.5.1",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "8.0.2"
+        }
+      },
       "AspNetCore.Authentication.ApiKey": {
         "type": "Transitive",
         "resolved": "9.0.0",
@@ -141,8 +217,8 @@
       },
       "CShells.Abstractions": {
         "type": "Transitive",
-        "resolved": "0.0.14",
-        "contentHash": "V3drl8C3qqwy4TVi2VQr74R0u2OGkNFD+Ihd7TR84+unICQ3N1ujKpg5AuNXSGghs8DnyYgUhwbCf0JXY/7CxA==",
+        "resolved": "0.0.21",
+        "contentHash": "k+LGeIvlGGSE+yuSguGbMYkLv0CU5ZEmPEQDU9XUJ+BQycAO5QHceS/9mmQecILTK+5uKS6F8Pngf9iClEHcYw==",
         "dependencies": {
           "JetBrains.Annotations": "2025.2.4"
         }
@@ -331,6 +407,27 @@
           "Open.Linq.AsyncExtensions": "1.2.0",
           "Scrutor": "7.0.0",
           "System.CommandLine": "2.0.0"
+        }
+      },
+      "Elsa.Resilience": {
+        "type": "Transitive",
+        "resolved": "3.7.1",
+        "contentHash": "xHkGx7hyI39bm+SB0BzY7M4C2oORI/FRRWkixPcp/AfSUR6mHhav9ZWggB45Co2PbnmCo6BJepiew+tbjoKb2w==",
+        "dependencies": {
+          "Elsa.Api.Common": "3.7.1",
+          "Elsa.Resilience.Core": "3.7.1",
+          "Elsa.Workflows.Runtime": "3.7.1",
+          "Polly": "8.6.5"
+        }
+      },
+      "Elsa.Resilience.Core": {
+        "type": "Transitive",
+        "resolved": "3.7.1",
+        "contentHash": "qYdvXIn5OhnnVVSrSfzAcTssTOO9qFfkle7PB/T1Mg24Rd6Z3hnqfDiOtH+k02Wrp6k5XC5X6Nqu9Su9JhHK2w==",
+        "dependencies": {
+          "Elsa.Workflows.Core": "3.7.1",
+          "Polly": "8.6.5",
+          "Polly.Extensions": "8.6.5"
         }
       },
       "Elsa.SasTokens": {
@@ -935,12 +1032,50 @@
         "resolved": "8.6.5",
         "contentHash": "t+sUVrIwvo7UmsgHGgOG9F0GDZSRIm47u2ylH17Gvcv1q5hNEwgD5GoBlFyc0kh/pebmPyrAgvGsR/65ZBaXlg=="
       },
+      "Polly.Extensions": {
+        "type": "Transitive",
+        "resolved": "8.6.5",
+        "contentHash": "Ui+qN9zCgcy0/YEthA0wVm1mrDQe7+ud82Vz5wedbk22t17t6G+6nm/Q3GYxyCyTl5UFVoO2MbfmDv7a0K6Zww==",
+        "dependencies": {
+          "Polly.Core": "8.6.5"
+        }
+      },
       "Polly.Extensions.Http": {
         "type": "Transitive",
         "resolved": "3.0.0",
         "contentHash": "drrG+hB3pYFY7w1c3BD+lSGYvH2oIclH8GRSehgfyP5kjnFnHKQuuBhuHLv+PWyFuaTDyk/vfRpnxOzd11+J8g==",
         "dependencies": {
           "Polly": "7.1.0"
+        }
+      },
+      "Quartz": {
+        "type": "Transitive",
+        "resolved": "3.15.1",
+        "contentHash": "XIbhzUAKSm3xdl1ORLPnK7mc5XANP3cuvYQhCtuX/8888IN41e9OXJak4R9OlmAGRnyAMqHE40yojVa89NS1wg=="
+      },
+      "Quartz.Extensions.DependencyInjection": {
+        "type": "Transitive",
+        "resolved": "3.15.1",
+        "contentHash": "LinB9z54aPn49C/DGM1v3OflX2nosrEo4zNz10vfYqcCndFJ8MNU9k++Ap9T7vxeZc355WStPDggpX60TYj1Lg==",
+        "dependencies": {
+          "Quartz": "3.15.1"
+        }
+      },
+      "Quartz.Extensions.Hosting": {
+        "type": "Transitive",
+        "resolved": "3.15.1",
+        "contentHash": "svqLTEnVLb0VPUcNCd/khRqagwxM/yybUZ2sEOd7HFdPO+5dAOttL+ARtXSyBeaGWPWAaxY4VvU7pJTZzYhORw==",
+        "dependencies": {
+          "Quartz.Extensions.DependencyInjection": "3.15.1"
+        }
+      },
+      "Quartz.Serialization.Json": {
+        "type": "Transitive",
+        "resolved": "3.15.1",
+        "contentHash": "teDJjL9tHdHYDJeE8seeB1aoUd+1yTGE/y5mpcB5BdgN6dJEYon4lFBPn+MdryneUimY0bBeAJ7TNx58/cNAJQ==",
+        "dependencies": {
+          "Newtonsoft.Json": "13.0.3",
+          "Quartz": "3.15.1"
         }
       },
       "Radzen.Blazor": {

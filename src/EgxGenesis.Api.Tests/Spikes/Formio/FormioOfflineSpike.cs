@@ -20,28 +20,28 @@ public sealed class FormioOfflineSpike : IAsyncLifetime
 
     internal JsonDocument Summary { get; private set; } = null!;
 
-    public Task InitializeAsync()
+    public async Task InitializeAsync()
     {
         var repoRoot = FindRepoRoot();
-        Run(repoRoot, "npm", ["run", "build", "--prefix", "web"]);
-
-        var (stdout, exitCode) = Run(repoRoot, "node", ["web/tests/formio-offline.mjs"], $$"""{"port":{{port}}}""");
+        await RunAsync(repoRoot, "npm", ["run", "build", "--prefix", "web"]);
+        var stdout = await RunAsync(repoRoot, "node", ["web/tests/formio-offline.mjs"], $$"""{"port":{{port}}}""");
         Summary = JsonDocument.Parse(stdout);
-        if (exitCode != 0)
-        {
-            throw new InvalidOperationException($"formio-offline.mjs exited with {exitCode}; summary on stdout");
-        }
-
-        return Task.CompletedTask;
     }
 
-    public Task DisposeAsync() => Task.CompletedTask;
+    public Task DisposeAsync()
+    {
+        Summary?.Dispose();
+        return Task.CompletedTask;
+    }
 
     internal string? Text(params string[] path) =>
         TryGet(path, out var node) && node.ValueKind == JsonValueKind.String ? node.GetString() : null;
 
     internal int Count(params string[] path) =>
         TryGet(path, out var node) && node.ValueKind == JsonValueKind.Array ? node.GetArrayLength() : -1;
+
+    internal bool IsNull(params string[] path) =>
+        TryGet(path, out var node) && node.ValueKind == JsonValueKind.Null;
 
     internal bool Flag(params string[] path) =>
         TryGet(path, out var node) && node.ValueKind == JsonValueKind.True;
@@ -66,7 +66,7 @@ public sealed class FormioOfflineSpike : IAsyncLifetime
         return true;
     }
 
-    private static (string Stdout, int ExitCode) Run(string workingDirectory, string fileName, string[] arguments, string? standardInput = null)
+    private static async Task<string> RunAsync(string workingDirectory, string fileName, string[] arguments, string? standardInput = null)
     {
         var start = new ProcessStartInfo(fileName)
         {
@@ -80,26 +80,32 @@ public sealed class FormioOfflineSpike : IAsyncLifetime
             start.ArgumentList.Add(argument);
         }
 
-        using var process = Process.Start(start)!;
-        if (standardInput is not null)
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException($"Could not start {fileName}.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
+        try
         {
-            process.StandardInput.Write(standardInput);
-            process.StandardInput.Close();
-        }
+            if (standardInput is not null)
+            {
+                await process.StandardInput.WriteAsync(standardInput.AsMemory(), timeout.Token);
+                process.StandardInput.Close();
+            }
 
-        var stdout = process.StandardOutput.ReadToEnd();
-        if (!process.WaitForExit(180_000))
+            await Task.WhenAll(process.WaitForExitAsync(timeout.Token), stdout, stderr);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
-            process.Kill();
-            throw new InvalidOperationException($"{fileName} timed out");
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+            throw new TimeoutException($"{fileName} {string.Join(' ', arguments)} did not finish within three minutes.");
         }
 
         if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"{fileName} {string.Join(' ', arguments)} failed:\n{stdout}\n{process.StandardError.ReadToEnd()}");
-        }
+            throw new InvalidOperationException($"{fileName} {string.Join(' ', arguments)} failed:\n{await stdout}\n{await stderr}");
 
-        return (stdout, process.ExitCode);
+        return await stdout;
     }
 
     private static string FindRepoRoot()

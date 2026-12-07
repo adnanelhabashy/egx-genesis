@@ -19,6 +19,8 @@ export interface FormioSpikeHandle {
   theme: { nameArabic: string; nameEnglish: string; primary: string }
   runCase(component: unknown, value: unknown): Promise<string[]>
   renderProbe(component: unknown): Promise<RenderProbeResult>
+  renderPalette(): Promise<void>
+  supportedTypes: readonly string[]
   editFormSettingKeys(type: string): string[]
 }
 
