@@ -13,6 +13,8 @@ and the .NET project files. The .NET tests lock the resolved NuGet graph in `pac
 | coverlet.collector | 6.0.x | MIT | .NET coverage |
 | Npgsql | 10.0.3 | PostgreSQL Licence | PostgreSQL driver for the P1 and P6 spikes |
 | Microsoft.AspNetCore.Mvc.Testing | 10.0.x | MIT | API smoke tests |
+| Microsoft.OpenApi | 2.13.1 | MIT | OpenAPI 3.1 document generation for runtime Endpoints (ADR-0008) |
+| Swashbuckle.AspNetCore.SwaggerUI | 10.3.1 | MIT | Bundled (offline) Swagger UI for the per-Release OpenAPI documents (ADR-0008, ADR-0010) |
 | Elsa / Elsa.Persistence.EFCore.PostgreSql | 3.7.1 | MIT | P1 Workflow execution and PostgreSQL persistence |
 | DistributedLock.Core | 1.0.8 | MIT | P1 Elsa resume lock contention test (transitive) |
 | Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.0 | PostgreSQL Licence | P1 Elsa EF Core provider (transitive) |

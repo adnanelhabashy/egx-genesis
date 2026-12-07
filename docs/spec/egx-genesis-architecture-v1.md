@@ -379,6 +379,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 - **P5 — PASS** (issue #47). [Rule evaluator parity results](../research/rule-evaluator-parity.md)
 - **P6 — PASS** (issue #42). [RLS isolation results](../research/rls-isolation.md)
 - **P7 — PASS** (issue #48). Allowlisted changes never block users on a 1-million-row Managed Table; the Record Store → Managed Table switch runs online with pinned readers intact. [Migration planner results](../research/migration-planner.md)
+- **P8 — PASS** (issue #49). A publish serves a new route on two hosts without restart via the ADR-0045 refresh; OpenAPI 3.1 documents are generated at Publish and served with a bundled (offline) Swagger UI; idempotency returns 422 on key reuse with a different payload and replays the stored response otherwise; a disabled user's token is rejected within the cache-TTL bound (≤ 5 minutes); per-node rate limits reject with 429 + Retry-After without affecting the other node. [Dynamic API dispatcher results](../research/dynamic-api-dispatcher.md)
 
 ---
 
