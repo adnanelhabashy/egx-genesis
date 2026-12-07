@@ -13,6 +13,10 @@ Business Records and Human Tasks may carry Attachments (needed for Disclosures: 
 - Files live in private object storage under an Application-scoped prefix and are downloaded only through an authorized Endpoint.
 - Scanning uses EGX's existing antivirus through ICAP if one exists, otherwise ClamAV with signatures from an internal mirror (no outbound internet, ADR-0010).
 
+## Phase 0 P10 result
+
+P10 passed: the whole ADR-0028 pipeline works over real ClamAV, with zero new code dependencies — an upload is type-checked from its content (a renamed `MZ` executable is rejected by signature), lands in quarantine, and is unopenable (403) until the verdict; EICAR inside a PDF content stream is caught and isolated; with clamd unreachable the Attachment stays unopenable (fail closed). The clamd INSTREAM protocol is spoken directly (~40 lines, no client package). One caveat recorded for the platform: ClamAV scans parsed PDF content, not comments — signature scanning is not a sandbox, so the quarantine ordering (and the open §11 ICAP question) remains the real control. Full evidence: [attachment-scanning results](../research/attachment-scanning.md).
+
 ## Considered Options
 
 - No attachments in the MVP: unusable for real disclosures.
