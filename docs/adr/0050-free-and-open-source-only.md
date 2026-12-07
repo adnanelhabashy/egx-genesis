@@ -22,7 +22,7 @@ Before adding any dependency, check this ADR and record the dependency, version 
 | Messaging / Elsa clustering | MassTransit v9+ (commercial) | None needed: direct Release refresh (ADR-0045); Elsa clustering uses its distributed lock, not MassTransit | Removes a component as well as a licence |
 | In-process mediator | MediatR 13+ (commercial) | None: modules expose plain interfaces (ADR-0001) | Less indirection |
 | Object mapping | AutoMapper 15+ (commercial) | Hand-written mapping, or **Mapperly** (Apache-2.0, source generator) where it saves real work | Compile-time, no reflection |
-| Test assertions | FluentAssertions 8+ (commercial) | **Shouldly** (BSD-3) or **AwesomeAssertions** (Apache-2.0, FluentAssertions 7 fork) | Both widely used; pick one in Phase 0 |
+| Test assertions | FluentAssertions 8+ (commercial) | **Shouldly** (BSD-3) or **AwesomeAssertions** (Apache-2.0, FluentAssertions 7 fork) | **Shouldly 4.3.0 chosen** in Phase 0 (issue #52); AwesomeAssertions is the fallback |
 | PDF (e.g. Submission Receipts, if needed) | QuestPDF (free only under a revenue cap), iText (AGPL/commercial) | **PDFsharp + MigraDoc** (MIT) | Mature, Arabic text needs a Phase 0 check |
 | Image processing (if needed) | ImageSharp (commercial above a revenue cap) | **SkiaSharp** (MIT) | Microsoft-backed |
 | Data grid | AG Grid Enterprise, MUI X Pro/Premium | TanStack Table (MIT) (ADR-0043) | Licences of the paid ones forbid low-code use |
