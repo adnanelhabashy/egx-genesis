@@ -1,11 +1,12 @@
 using System.Security.Claims;
-using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using EgxGenesis.StudioHost;
 using Elsa.Extensions;
 using Elsa.Persistence.EFCore.Extensions;
 using Elsa.Persistence.EFCore.Modules.Management;
 using Elsa.Persistence.EFCore.Modules.Runtime;
+using Elsa.Workflows.Management.Models;
+using FastEndpoints;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
@@ -31,16 +32,31 @@ internal static class ElsaPermissions
     public const string WriteDefinitions = "write:workflow-definitions";
     public const string PublishDefinitions = "publish:workflow-definitions";
     public const string RetractDefinitions = "retract:workflow-definitions";
+
+    public static readonly string[] ReadDrafts =
+    [
+        ReadDefinitions,
+        "read:activity-descriptors",
+        "read:commit-strategies",
+        "read:expression-descriptors",
+        "read:incident-strategies",
+        "read:installed-features",
+        "read:log-persistence-strategies",
+        "read:variable-descriptors",
+        "read:workflow-activation-strategies",
+    ];
+
+    public static readonly string[] EditDrafts = [.. ReadDrafts, WriteDefinitions];
 }
 
 internal static class EgxDesignPermissions
 {
     public static readonly IReadOnlyDictionary<string, string[]> ByRole = new Dictionary<string, string[]>
     {
-        ["creator"] = [ElsaPermissions.ReadDefinitions, ElsaPermissions.WriteDefinitions],
-        ["reviewer"] = [ElsaPermissions.ReadDefinitions],
-        ["admin"] = [ElsaPermissions.ReadDefinitions, ElsaPermissions.WriteDefinitions],
-        ["release-service"] =
+        ["creator"] = ElsaPermissions.EditDrafts,
+        ["reviewer"] = ElsaPermissions.ReadDrafts,
+        ["admin"] = ElsaPermissions.EditDrafts,
+        [KeycloakSpike.ReleaseServiceRole] =
         [
             ElsaPermissions.ReadDefinitions, ElsaPermissions.WriteDefinitions, ElsaPermissions.PublishDefinitions, ElsaPermissions.RetractDefinitions,
         ],
@@ -124,7 +140,7 @@ internal sealed class ElsaApiHost : IAsyncDisposable
             {
                 jwt.Authority = realmUrl;
                 jwt.RequireHttpsMetadata = false; // throwaway dev realm over http
-                jwt.TokenValidationParameters = new() { ValidAudience = "egx-elsa-api" };
+                jwt.TokenValidationParameters = new() { ValidAudience = KeycloakSpike.ApiAudience };
             });
         builder.Services.AddSingleton<IClaimsTransformation>(new EgxPermissionClaims(mappedRoles));
         builder.Services.AddAuthorization();
@@ -132,7 +148,11 @@ internal sealed class ElsaApiHost : IAsyncDisposable
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.UseMiddleware<BlockSaveWithPublish>();
+        app.Services.GetRequiredService<Config>().Endpoints.Configurator = endpoint =>
+        {
+            if (endpoint.ReqDtoType == typeof(SaveWorkflowDefinitionRequest))
+                endpoint.PreProcessor<RequirePublishPermission>(Order.Before);
+        };
         app.UseWorkflowsApi();
         await app.StartAsync();
 
@@ -158,46 +178,17 @@ internal sealed class ElsaApiHost : IAsyncDisposable
     }
 }
 
-/// <summary>
-/// Elsa 3.7.1's save endpoint checks only <c>write:workflow-definitions</c>, so a request
-/// body with <c>publish = true</c> publishes without any publish permission; upstream
-/// added the extra check only after 3.8.0-rc2. The platform therefore rejects
-/// save-with-publish itself for callers without <c>publish:workflow-definitions</c>:
-/// from Elsa Studio, publishing is impossible (ADR-0026).
-/// </summary>
-internal sealed class BlockSaveWithPublish(RequestDelegate next)
+/// <summary>Authorizes Publish on the same bound request the Elsa handler will use.</summary>
+internal sealed class RequirePublishPermission : IGlobalPreProcessor
 {
-    public async Task InvokeAsync(HttpContext context)
+    public Task PreProcessAsync(IPreProcessorContext context, CancellationToken cancellationToken)
     {
-        if (context.Request.Method == HttpMethods.Post && context.Request.Path == "/elsa/api/workflow-definitions"
-            && !context.User.HasClaim("permissions", ElsaPermissions.PublishDefinitions)
-            && await PublishesTheDraftAsync(context))
+        if (context.Request is SaveWorkflowDefinitionRequest { Publish: true }
+            && !context.HttpContext.User.HasClaim("permissions", ElsaPermissions.PublishDefinitions))
         {
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            await context.Response.WriteAsync("publish=true requires publish:workflow-definitions");
-            return;
+            return context.HttpContext.Response.SendForbiddenAsync(cancellationToken);
         }
 
-        await next(context);
-    }
-
-    private static async Task<bool> PublishesTheDraftAsync(HttpContext context)
-    {
-        context.Request.EnableBuffering();
-        try
-        {
-            using var reader = new StreamReader(context.Request.Body, leaveOpen: true);
-            var body = await reader.ReadToEndAsync();
-            context.Request.Body.Seek(0L, SeekOrigin.Begin);
-            using var document = JsonDocument.Parse(body);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("publish", out var publish)
-                && publish.ValueKind == JsonValueKind.True;
-        }
-        catch (Exception exception) when (exception is JsonException or IOException)
-        {
-            context.Request.Body.Seek(0L, SeekOrigin.Begin);
-            return false; // not JSON here; the API rejects the request itself
-        }
+        return Task.CompletedTask;
     }
 }

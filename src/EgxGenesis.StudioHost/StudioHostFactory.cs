@@ -14,7 +14,6 @@ using EgxGenesis.StudioHost.Components;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -97,15 +96,11 @@ public static class StudioHostFactory
         app.UseAuthorization();
         app.UseAntiforgery();
 
+        app.MapGet("/_framework/blazor.web.js", () => Results.Stream(
+            typeof(StudioHostFactory).Assembly.GetManifestResourceStream("BlazorWebScript")!, "text/javascript"));
+
         // /authentication/login and /authentication/logout from the OIDC module.
         app.MapControllers();
-
-        // Spike-only observability point: returns the exact access token the studio would
-        // attach to backend API calls, so tests prove that token cannot publish.
-        app.MapGet("/spike/access-token", async (HttpContext context) =>
-            await context.GetTokenAsync("access_token") is { Length: > 0 } token
-                ? Results.Content(token, "text/plain")
-                : Results.NotFound()).RequireAuthorization(DesignRolesPolicy);
 
         // The studio's routable pages live in the module assemblies (Dashboard,
         // Workflows, ...), not in this host; MapRazorComponents maps the root

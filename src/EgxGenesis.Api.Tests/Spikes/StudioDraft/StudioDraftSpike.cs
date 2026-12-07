@@ -64,7 +64,7 @@ public sealed class StudioDraftSpike : IAsyncLifetime
         prodApi = await ElsaApiHost.StartAsync(
             $"egx_p2_prod_{Guid.NewGuid():N}",
             keycloak.RealmUrl,
-            new HashSet<string>(["release-service"]));
+            new HashSet<string>([KeycloakSpike.ReleaseServiceRole]));
 
         await ExecuteAsync(prodApi.ConnectionString, """
             create table releases (
@@ -79,6 +79,7 @@ public sealed class StudioDraftSpike : IAsyncLifetime
                 release_id uuid not null references releases (id),
                 workflow_definition_id text not null,
                 workflow_version integer not null,
+                elsa_version_id text not null,
                 exported_at timestamptz not null default now(),
                 primary key (release_id, workflow_definition_id)
             );
@@ -102,15 +103,6 @@ public sealed class StudioDraftSpike : IAsyncLifetime
 
     public Task<HttpClient> LoginAsync(string username) =>
         KeycloakLogin.LoginAsync(StudioBaseUrl, username, KeycloakSpike.UserPassword);
-
-    /// <summary>The access token the signed-in studio user's requests would carry.</summary>
-    public async Task<string> StudioAccessTokenAsync(string username)
-    {
-        using var client = await LoginAsync(username);
-        using var response = await client.GetAsync(StudioUrl("/spike/access-token"));
-        Assert.True(response.IsSuccessStatusCode, $"access token: {(int)response.StatusCode}");
-        return (await response.Content.ReadAsStringAsync()).Trim();
-    }
 
     public Task<string> UserTokenAsync(string username) => keycloak.UserTokenAsync(username);
 
@@ -164,56 +156,85 @@ public sealed class StudioDraftSpike : IAsyncLifetime
         return root;
     }
 
-    /// <summary>
-    /// The platform-side Release promotion (ADR-0035): the exported Draft joins a Release,
-    /// is imported into the production-like host — import must land as a draft at the
-    /// exported version — and is published there by the service identity.
-    /// </summary>
-    public async Task<(string DefinitionId, int Version)> PromoteIntoReleaseAsync(int releaseVersion, byte[] exported, int expectedVersion)
+    internal sealed record WorkflowPin(string DefinitionId, int Version, string ElsaVersionId)
     {
-        var token = await ReleaseServiceTokenAsync();
-
-        using var import = await ImportAsync(prodApi, token, exported);
-        Assert.True(import.IsSuccessStatusCode, $"import: {(int)import.StatusCode} {await import.Content.ReadAsStringAsync()}");
-        using var importedDocument = JsonDocument.Parse(await import.Content.ReadAsStringAsync());
-        var imported = Definition(importedDocument);
-        var definitionId = imported.GetProperty("definitionId").GetString()!;
-        Assert.False(imported.GetProperty("isPublished").GetBoolean(), "import must save a draft, never publish");
-        Assert.Equal(expectedVersion, imported.GetProperty("version").GetInt32());
-
-        using var publish = await PublishAsync(prodApi, token, definitionId);
-        Assert.True(publish.IsSuccessStatusCode, $"publish: {(int)publish.StatusCode} {await publish.Content.ReadAsStringAsync()}");
-
-        using var published = JsonDocument.Parse(await (await GetDefinitionAsync(prodApi, token, definitionId)).Content.ReadAsStringAsync());
-        var definition = Definition(published);
-        var version = definition.GetProperty("version").GetInt32();
-
-        await ExecuteAsync(prodApi.ConnectionString, """
-            insert into releases (id, application_id, version, state) values (@release, @application, @version, 'Published');
-            """, ("release", Guid.NewGuid()), ("application", applicationId), ("version", releaseVersion));
-        await ExecuteAsync(prodApi.ConnectionString, """
-            insert into release_workflows (release_id, workflow_definition_id, workflow_version)
-            select id, @workflow, @workflowVersion from releases where application_id = @application and version = @version;
-            """, ("application", applicationId), ("version", releaseVersion), ("workflow", definitionId), ("workflowVersion", version));
-
-        return (definitionId, version);
+        public static WorkflowPin Read(JsonElement definition) => new(
+            definition.GetProperty("definitionId").GetString()!,
+            definition.GetProperty("version").GetInt32(),
+            definition.GetProperty("id").GetString()!);
     }
 
-    public async Task<IReadOnlyList<(Guid Id, int Version, string State, int Workflows)>> ReleasesAsync()
+    internal sealed record ApplicationPackage(int ReleaseVersion, WorkflowPin Workflow, JsonElement Definition);
+
+    internal async Task<byte[]> ExportPackageAsync(int releaseVersion, string token, string definitionId)
     {
-        await using var database = await OpenAsync(prodApi.ConnectionString);
+        using var exported = await ExportAsync(DevApi, token, definitionId);
+        exported.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await exported.Content.ReadAsByteArrayAsync());
+        var definition = Definition(document);
+        return JsonSerializer.SerializeToUtf8Bytes(new ApplicationPackage(releaseVersion, WorkflowPin.Read(definition), definition));
+    }
+
+    internal async Task PromoteIntoReleaseAsync(byte[] exportedPackage)
+    {
+        var package = JsonSerializer.Deserialize<ApplicationPackage>(exportedPackage)!;
+        Assert.Equal(package.Workflow, WorkflowPin.Read(package.Definition));
+        var token = await ReleaseServiceTokenAsync();
+
+        using var import = await ImportAsync(ProdApi, token, JsonSerializer.SerializeToUtf8Bytes(package.Definition));
+        import.EnsureSuccessStatusCode();
+        using var importedDocument = JsonDocument.Parse(await import.Content.ReadAsByteArrayAsync());
+        var imported = Definition(importedDocument);
+        Assert.False(imported.GetProperty("isPublished").GetBoolean());
+        var importedWorkflow = WorkflowPin.Read(imported);
+        Assert.Equal(package.Workflow.DefinitionId, importedWorkflow.DefinitionId);
+
+        using var publish = await PublishAsync(ProdApi, token, importedWorkflow.DefinitionId);
+        publish.EnsureSuccessStatusCode();
+        var published = await GetPublishedVersionAsync(importedWorkflow.ElsaVersionId, token);
+        Assert.Equal(importedWorkflow, published);
+
+        // Activate a complete Release in one statement. Preserve the source Version
+        // in the manifest and use Elsa's exact target row identity for execution.
+        await ExecuteAsync(ProdApi.ConnectionString, """
+            with release as (
+                insert into releases (id, application_id, version, state)
+                values (@release, @application, @version, 'Published') returning id
+            )
+            insert into release_workflows (release_id, workflow_definition_id, workflow_version, elsa_version_id)
+            select id, @workflow, @workflowVersion, @elsaVersionId from release;
+            """, ("release", Guid.NewGuid()), ("application", applicationId), ("version", package.ReleaseVersion),
+            ("workflow", package.Workflow.DefinitionId), ("workflowVersion", package.Workflow.Version),
+            ("elsaVersionId", published.ElsaVersionId));
+    }
+
+    internal async Task<WorkflowPin> GetPublishedVersionAsync(string rowId, string token)
+    {
+        using var result = await SendAsync(ProdApi, token, HttpMethod.Get, $"/workflow-definitions/by-id/{rowId}");
+        result.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await result.Content.ReadAsByteArrayAsync());
+        var definition = Definition(document);
+        Assert.True(definition.GetProperty("isPublished").GetBoolean());
+        return WorkflowPin.Read(definition);
+    }
+
+    internal async Task<IReadOnlyList<(int Version, string State, WorkflowPin Workflow)>> ReleasesAsync()
+    {
+        await using var database = await OpenAsync(ProdApi.ConnectionString);
         await using var command = new NpgsqlCommand("""
-            select r.id, r.version, r.state, count(w.workflow_definition_id)
+            select r.version, r.state, w.workflow_definition_id, w.workflow_version, w.elsa_version_id
             from releases r left join release_workflows w on w.release_id = r.id
             where r.application_id = @application
-            group by r.id, r.version, r.state
             order by r.version
             """, database);
         command.Parameters.AddWithValue("application", applicationId);
         await using var rows = await command.ExecuteReaderAsync();
-        var releases = new List<(Guid, int, string, int)>();
+        var releases = new List<(int, string, WorkflowPin)>();
         while (await rows.ReadAsync())
-            releases.Add((rows.GetGuid(0), rows.GetInt32(1), rows.GetString(2), Convert.ToInt32(rows.GetInt64(3))));
+        {
+            releases.Add((rows.GetInt32(0), rows.GetString(1),
+                new WorkflowPin(rows.GetString(2), rows.GetInt32(3), rows.GetString(4))));
+        }
         return releases;
     }
 

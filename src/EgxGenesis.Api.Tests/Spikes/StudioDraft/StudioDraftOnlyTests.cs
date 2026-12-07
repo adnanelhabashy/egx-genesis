@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 
@@ -48,9 +49,58 @@ public sealed class StudioDraftOnlyTests(StudioDraftSpike spike) : IClassFixture
     }
 
     [Fact]
-    public async Task The_token_a_studio_session_carries_cannot_publish()
+    public async Task Creator_adds_an_activity_and_saves_a_draft_in_studio()
     {
-        var token = await spike.StudioAccessTokenAsync("creator1");
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "web", "package.json")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+
+        var start = new ProcessStartInfo("node")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+            ArgumentList = { Path.Combine(directory.FullName, "web", "tests", "studio-draft.mjs") },
+        };
+        using var browser = Process.Start(start)!;
+        var error = browser.StandardError.ReadToEndAsync();
+        var output = browser.StandardOutput.ReadToEndAsync();
+        await browser.StandardInput.WriteAsync(JsonSerializer.Serialize(new
+        {
+            studioUrl = spike.StudioUrl("/workflows/definitions"),
+            username = "creator1",
+            password = KeycloakSpike.UserPassword,
+        }));
+        browser.StandardInput.Close();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try
+        {
+            await browser.WaitForExitAsync(timeout.Token);
+        }
+        finally
+        {
+            if (!browser.HasExited)
+                browser.Kill(entireProcessTree: true);
+        }
+        Assert.True(browser.ExitCode == 0, await error);
+        var definitionId = (await output).Trim();
+        Assert.NotEmpty(definitionId);
+        var token = await spike.UserTokenAsync("creator1");
+
+        using var exported = await spike.ExportAsync(spike.DevApi, token, definitionId);
+        exported.EnsureSuccessStatusCode();
+        using var draftDocument = JsonDocument.Parse(await exported.Content.ReadAsByteArrayAsync());
+        var draft = StudioDraftSpike.Definition(draftDocument);
+        Assert.False(draft.GetProperty("isPublished").GetBoolean());
+        Assert.Contains(draft.GetProperty("root").GetProperty("activities").EnumerateArray(),
+            activity => activity.GetProperty("type").GetString() == "Elsa.WriteLine");
+    }
+
+    [Fact]
+    public async Task Design_roles_cannot_publish()
+    {
+        var token = await spike.UserTokenAsync("creator1");
 
         // Saving a Draft is exactly what Elsa Studio does.
         using var saved = await spike.SaveDraftAsync(spike.DevApi, token, "Disclosure routing");
@@ -60,20 +110,23 @@ public sealed class StudioDraftOnlyTests(StudioDraftSpike spike) : IClassFixture
         var definitionId = definition.GetProperty("definitionId").GetString()!;
         Assert.False(definition.GetProperty("isPublished").GetBoolean());
 
-        // The dedicated publish endpoint refuses the studio's token, and so does the
-        // bulk publish route.
-        using var publish = await spike.PublishAsync(spike.DevApi, token, definitionId);
-        Assert.Equal(HttpStatusCode.Forbidden, publish.StatusCode);
-        using var bulkPublish = await spike.BulkPublishAsync(spike.DevApi, token, definitionId);
-        Assert.Equal(HttpStatusCode.Forbidden, bulkPublish.StatusCode);
+        foreach (var username in new[] { "creator1", "reviewer1", "admin1" })
+        {
+            var designToken = await spike.UserTokenAsync(username);
+            using var publish = await spike.PublishAsync(spike.DevApi, designToken, definitionId);
+            Assert.Equal(HttpStatusCode.Forbidden, publish.StatusCode);
+            using var bulkPublish = await spike.BulkPublishAsync(spike.DevApi, designToken, definitionId);
+            Assert.Equal(HttpStatusCode.Forbidden, bulkPublish.StatusCode);
+            using var saveAndPublish = await spike.SaveDraftAsync(spike.DevApi, designToken, "Disclosure routing", definitionId, publish: true);
+            Assert.Equal(HttpStatusCode.Forbidden, saveAndPublish.StatusCode);
+        }
 
-        // Elsa 3.7.1's save endpoint would publish on publish=true without a publish
-        // permission; the platform's guard refuses it (see BlockSaveWithPublish).
-        using var saveAndPublish = await spike.SaveDraftAsync(spike.DevApi, token, "Disclosure routing", publish: true);
-        Assert.Equal(HttpStatusCode.Forbidden, saveAndPublish.StatusCode);
+        using var afterRefusal = await spike.GetDefinitionAsync(spike.DevApi, token, definitionId);
+        using var afterRefusalDocument = JsonDocument.Parse(await afterRefusal.Content.ReadAsByteArrayAsync());
+        Assert.False(StudioDraftSpike.Definition(afterRefusalDocument).GetProperty("isPublished").GetBoolean());
 
         // The role mapping is per role: a Reviewer reads but cannot write.
-        var reviewerToken = await spike.StudioAccessTokenAsync("reviewer1");
+        var reviewerToken = await spike.UserTokenAsync("reviewer1");
         using var reviewerSave = await spike.SaveDraftAsync(spike.DevApi, reviewerToken, "Reviewer draft");
         Assert.Equal(HttpStatusCode.Forbidden, reviewerSave.StatusCode);
         using var reviewerRead = await spike.GetDefinitionAsync(spike.DevApi, reviewerToken, definitionId);
@@ -91,7 +144,7 @@ public sealed class StudioDraftOnlyTests(StudioDraftSpike spike) : IClassFixture
     [Fact]
     public async Task A_draft_exports_from_the_studio_api_and_joins_a_release_in_production()
     {
-        var token = await spike.StudioAccessTokenAsync("creator1");
+        var token = await spike.UserTokenAsync("creator1");
 
         using var saved = await spike.SaveDraftAsync(spike.DevApi, token, "Disclosure export");
         Assert.True(saved.IsSuccessStatusCode, $"save: {(int)saved.StatusCode}");
@@ -111,35 +164,26 @@ public sealed class StudioDraftOnlyTests(StudioDraftSpike spike) : IClassFixture
         Assert.Equal(2, draft.GetProperty("version").GetInt32());
         Assert.False(draft.GetProperty("isPublished").GetBoolean());
 
-        // Export the Draft as JSON (the Application Package payload, ADR-0035).
-        using var exported = await spike.ExportAsync(spike.DevApi, token, definitionId);
-        Assert.True(exported.IsSuccessStatusCode, $"export: {(int)exported.StatusCode}");
-        var package = await exported.Content.ReadAsByteArrayAsync();
-        Assert.Equal('{', (char)package[0]); // single definition JSON, not an archive
+        const int releaseVersion = 3;
+        var packageBytes = await spike.ExportPackageAsync(releaseVersion, token, definitionId);
+        var package = JsonSerializer.Deserialize<StudioDraftSpike.ApplicationPackage>(packageBytes)!;
+        var sourceWorkflow = StudioDraftSpike.WorkflowPin.Read(draft);
+        Assert.Equal(sourceWorkflow, package.Workflow);
 
-        // No design role can import into the production-like host: only the Release
-        // service identity is mapped there (ADR-0035).
-        using var refused = await spike.ImportAsync(spike.ProdApi, token, package);
+        using var refused = await spike.ImportAsync(spike.ProdApi, token, JsonSerializer.SerializeToUtf8Bytes(package.Definition));
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Empty(await spike.ReleasesAsync());
 
-        // Elsa's import never copies the model's version: a definition new to the target
-        // starts at version 1 again. What survives is the definition identity and the
-        // version-row id, which is what instances pin to (ADR-0006); the Release import
-        // must map the visible numbering (P2 finding, ADR-0035).
-        var (promotedId, version) = await spike.PromoteIntoReleaseAsync(1, package, expectedVersion: 1);
-        Assert.Equal(definitionId, promotedId);
-        Assert.Equal(1, version);
+        await spike.PromoteIntoReleaseAsync(packageBytes);
 
-        using var definitionResponse = await spike.GetDefinitionAsync(spike.ProdApi, serviceToken, promotedId);
-        using var document = JsonDocument.Parse(await definitionResponse.Content.ReadAsStringAsync());
-        var promoted = StudioDraftSpike.Definition(document);
-        Assert.True(promoted.GetProperty("isPublished").GetBoolean());
-        Assert.Equal(draft.GetProperty("id").GetString(), promoted.GetProperty("id").GetString()); // pinning anchor survives
-
-        var releases = await spike.ReleasesAsync();
-        var release = Assert.Single(releases);
-        Assert.Equal(1, release.Version);
+        var release = Assert.Single(await spike.ReleasesAsync());
+        Assert.Equal(releaseVersion, release.Version);
         Assert.Equal("Published", release.State);
-        Assert.Equal(1, release.Workflows);
+        Assert.Equal(sourceWorkflow, release.Workflow);
+
+        // Resolve the manifest pin by Elsa's target row ID. Its internal sequence
+        // restarts at 1 even though the EGX manifest retains source Version 2.
+        var published = await spike.GetPublishedVersionAsync(release.Workflow.ElsaVersionId, serviceToken);
+        Assert.Equal(sourceWorkflow with { Version = 1 }, published);
     }
 }

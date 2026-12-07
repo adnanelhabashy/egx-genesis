@@ -47,10 +47,10 @@ scripts/test.sh             # run all tests (starts PostgreSQL and Keycloak for 
 docker compose down         # stop (add -v to also drop the data)
 ```
 
-The RLS isolation (P6), Elsa completion (P1) and Elsa Studio draft-only (P2) spikes use PostgreSQL
-and Keycloak with the throwaway credentials from `compose.yml`. P2 provisions its own throwaway
-Keycloak realm over the Admin REST API at test time and deletes it afterwards. Use the Compose
-defaults when running these tests.
+The RLS isolation (P6), Elsa completion (P1) and Elsa Studio Draft-only (P2) spikes use
+PostgreSQL. P2 also provisions a temporary Keycloak realm and runs headless Chromium through
+Playwright. The browser is installed by `scripts/test.sh` after `scripts/build.sh` installs the
+locked web dependencies. The tests use the throwaway Compose credentials.
 
 The credentials in `compose.yml` are throwaway local-development defaults. Override them with a
 local `.env` file (git-ignored) if you need different ones. Never put real EGX hostnames or
@@ -68,9 +68,13 @@ dotnet test src/EgxGenesis.slnx --filter FullyQualifiedName~ElsaCompletionTests
 ### Running the Elsa Studio draft-only spike
 
 The P2 fixture provisions one throwaway Keycloak realm, two Elsa API hosts (development and
-production-like) and the real Elsa Studio host, then removes them all:
+production-like) and the real Elsa Studio host, then removes them all. On Linux install the
+Chromium system libraries once with `npm exec --prefix web --no -- playwright install-deps chromium`
+after `npm ci --prefix web`. Run the spike with:
 
 ```bash
+npm ci --prefix web
+npm exec --prefix web --no -- playwright install --only-shell chromium
 docker compose up -d --wait postgres keycloak
 dotnet test src/EgxGenesis.slnx --filter FullyQualifiedName~StudioDraftOnlyTests
 ```

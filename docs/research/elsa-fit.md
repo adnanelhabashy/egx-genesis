@@ -75,15 +75,15 @@ How much to trust each source: source code is the strongest evidence. The gitboo
 
 **Yes, enforced server-side by permission — with one gap at the pinned version, closed by the platform.** P2 verified this against the pinned **3.7.1**, whose permission names are the older `verb:resource` form (`publish:workflow-definitions`); 3.10.3 renamed them to `{resource}:{verb}` (`workflows/definitions:publish`) with identical semantics.
 
-- `POST /workflow-definitions` (save) requires `write:workflow-definitions`. **3.7.1 does not re-check a publish permission when the body sets `publish: true`** (`Post/Endpoint.cs` runs `PublishAsync` on the write permission alone); upstream added that extra check only after 3.8.0-rc2. Since every 3.8+ release depends on the JsonSchema.Net version ADR-0050 excludes, EGX keeps 3.7.1 and the platform itself rejects `publish = true` on the save route for callers without `publish:workflow-definitions` (`BlockSaveWithPublish` in the P2 spike). Dropping the guard is an upgrade task.
+- `POST /workflow-definitions` (save) requires `write:workflow-definitions`. **3.7.1 does not re-check a publish permission when the body sets `publish: true`** (`Post/Endpoint.cs` runs `PublishAsync` on the write permission alone); upstream added that extra check only after 3.8.0-rc2. Since every 3.8+ release depends on the JsonSchema.Net version ADR-0050 excludes, EGX keeps 3.7.1 and a FastEndpoints preprocessor requires `publish:workflow-definitions` on the bound save request whenever it requests Publish. Dropping the guard is an upgrade task.
 - `POST /workflow-definitions/{id}/publish` requires `publish:workflow-definitions`; retract and bulk publish/retract require `retract:workflow-definitions` / `publish:workflow-definitions`; delete requires `delete:workflow-definitions`; import requires `write:workflow-definitions` and **always saves a draft** (`Publish = false` in `Import/Endpoint.cs`).
 - Enforcement is FastEndpoints' claim check: the principal needs a `permissions` claim holding the string. EGX maps realm roles to those claims in a claims transformation at the API boundary — Creator/Admin: read+write; Reviewer: read; **nobody interactive: publish or retract**.
-- Handing a Draft to the release process: `GET /workflow-definitions/{id}/export` (needs `read:workflow-definitions`) returns the definition JSON. The platform stores it in the Application Package, imports it in production (always as a draft) and publishes it with the Release service identity that holds `publish:workflow-definitions` (ADR-0035). P2 verified the definition identity and version-row id (`WorkflowDefinitionImporter` copies `model.Id`) survive export → import → publish; the **visible version number does not** — the importer ignores `model.Version` and a definition new to the target restarts at 1, so Release imports must map numbering themselves.
+- Handing a Draft to the release process: `GET /workflow-definitions/{id}/export` (needs `read:workflow-definitions`) returns the definition JSON. The platform stores it in the Application Package, imports it in production (always as a draft) and publishes it with the Release service identity that holds `publish:workflow-definitions` (ADR-0035). Elsa’s importer preserves the definition identity and version-row ID and assigns a target sequence starting at 1 for a new definition. The Application Package carries the source Workflow Version. P2 verifies that the Release manifest retains that Version and resolves the exact published Elsa row by ID.
 - Still open for later spikes: that `ImportFiles`, `UpdateReferences`, `Dispatch`/`Execute` and the Alterations module have no publish side effect.
 
 ### 8. Studio behind Keycloak OIDC
 
-**Yes — P2 ran it end to end** (Studio 3.7.1 `Authentication.OpenIdConnect.BlazorServer` module, Keycloak 26.8). Observed specifics:
+**Yes.** Headless Chromium signed in as a Creator through Keycloak 26.8 and saved an Activity-bearing Draft in Elsa Studio 3.7.1. Observed specifics:
 
 - The module sets up a cookie session (`/signin-oidc`, `/signout-callback-oidc`) and attaches the **user's OIDC access token** to backend API calls (`OidcAuthenticatingApiHttpMessageHandler`). Its cookie is hardcoded `Secure`, so the host must serve TLS.
 - .NET 10's OIDC handler negotiates **PAR** and Keycloak answers the authorization response in **`form_post`** mode; both work against Keycloak 26.8.
@@ -112,7 +112,7 @@ None found.
 
 ## Effect on accepted ADRs
 
-- **ADR-0026: not reopened (P2 PASS).** Draft-only is enforceable through the publish permission plus the platform's save-with-publish guard at 3.7.1, and Drafts export and re-import as JSON with identity intact.
+- **ADR-0026: not reopened (P2 PASS).** Draft-only is enforceable through the publish permission plus the platform's save-with-publish guard at 3.7.1, and the Release manifest preserves the source Version and pins the imported Elsa row.
 - **ADR-0013: P1 selected the platform outbox.** The worker resumes the bookmark after commit and reconciliation handles pending resumes.
 - **ADR-0033: holds**, but needs Quartz clustering and possibly a message broker (RabbitMQ) for cache invalidation. If a broker is added, record it in a new ADR, since it adds an operated component on top of ADR-0001 and ADR-0010.
 - **ADR-0002, 0006, 0035: consistent.** Postgres in its own schema, version-pinned instances, and draft import in production all match.

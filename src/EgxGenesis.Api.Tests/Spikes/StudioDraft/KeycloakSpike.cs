@@ -24,7 +24,7 @@ internal sealed class KeycloakSpike(string realmName) : IAsyncDisposable
     public const string ReleaseServiceClientId = "egx-release-service";
     private const string TokenMinterClientId = "egx-token-minter";
     public const string ReleaseServiceRole = "release-service";
-    private const string ApiAudience = "egx-elsa-api";
+    public const string ApiAudience = "egx-elsa-api";
 
     private readonly HttpClient http = new();
     private string? adminToken;
