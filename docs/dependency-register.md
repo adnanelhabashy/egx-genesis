@@ -14,6 +14,7 @@ any dependency. The harness pins exact versions in `compose.yml` and the lockfil
 | Npgsql | 10.0.x | PostgreSQL Licence | .NET PostgreSQL driver (ADR-0005 isolation tests) |
 | Microsoft.AspNetCore.Mvc.Testing | 10.0.x | MIT | API smoke tests |
 | React / react-dom | 19.x | MIT | Web UI |
+| decimal.js | 10.6.x | MIT | Exact decimal arithmetic in the TypeScript Rule evaluator (ADR-0007); no JS floating point for money |
 | Vite | 8.x | MIT | Web build |
 | TypeScript | 7.x | Apache-2.0 | Web type checking |
 | oxlint | 1.x | MIT | Web linting |

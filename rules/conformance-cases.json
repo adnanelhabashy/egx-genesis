@@ -1,0 +1,401 @@
+{
+  "description": "Shared conformance corpus for the typed Rule format (ADR-0007, gate P5). One case runs against both the TypeScript and the .NET evaluator; any disagreement blocks the Release. Semantics are defined in docs/research/rule-evaluator-parity.md. Decimal outputs are written in canonical form: plain notation, no trailing zeros (System.Decimal G29 equivalent).",
+  "cases": [
+    {
+      "name": "decimal-add-exact-0.1+0.2",
+      "rule": { "op": "add", "args": [ { "lit": { "t": "decimal", "v": "0.1" } }, { "lit": { "t": "decimal", "v": "0.2" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "decimal", "v": "0.3" } }
+    },
+    {
+      "name": "decimal-sub-from-money-field",
+      "rule": { "op": "sub", "args": [ { "field": "balance" }, { "field": "fee" } ] },
+      "data": { "balance": { "t": "decimal", "v": "100.00" }, "fee": { "t": "decimal", "v": "0.1" } },
+      "expect": { "value": { "t": "decimal", "v": "99.9" } }
+    },
+    {
+      "name": "decimal-mul",
+      "rule": { "op": "mul", "args": [ { "lit": { "t": "decimal", "v": "10.1" } }, { "lit": { "t": "decimal", "v": "3" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "decimal", "v": "30.3" } }
+    },
+    {
+      "name": "decimal-mul-drops-trailing-zeros",
+      "rule": { "op": "mul", "args": [ { "lit": { "t": "decimal", "v": "2.50" } }, { "lit": { "t": "decimal", "v": "4" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "decimal", "v": "10" } }
+    },
+    {
+      "name": "decimal-mul-high-precision-exact",
+      "rule": { "op": "mul", "args": [ { "lit": { "t": "decimal", "v": "1.23456789" } }, { "lit": { "t": "decimal", "v": "1.23456789" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "decimal", "v": "1.5241578750190521" } }
+    },
+    {
+      "name": "decimal-add-28-digit-boundary",
+      "rule": { "op": "add", "args": [ { "lit": { "t": "decimal", "v": "0.9999999999999999999999999999" } }, { "lit": { "t": "decimal", "v": "0.0000000000000000000000000001" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "decimal", "v": "1" } }
+    },
+    {
+      "name": "decimal-div-rounded-to-8dp",
+      "rule": { "op": "div", "args": [ { "lit": { "t": "decimal", "v": "1" } }, { "lit": { "t": "decimal", "v": "3" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "decimal", "v": "0.33333333" } }
+    },
+    {
+      "name": "decimal-div-half-even-to-even-neighbor",
+      "rule": { "op": "div", "args": [ { "lit": { "t": "decimal", "v": "1.00000001" } }, { "lit": { "t": "decimal", "v": "2" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "decimal", "v": "0.5" } }
+    },
+    {
+      "name": "decimal-div-half-even-to-odd-neighbor",
+      "rule": { "op": "div", "args": [ { "lit": { "t": "decimal", "v": "1.00000003" } }, { "lit": { "t": "decimal", "v": "2" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "decimal", "v": "0.50000002" } }
+    },
+    {
+      "name": "decimal-div-exact-terminating",
+      "rule": { "op": "div", "args": [ { "lit": { "t": "decimal", "v": "7.50" } }, { "lit": { "t": "decimal", "v": "2.5" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "decimal", "v": "3" } }
+    },
+    {
+      "name": "decimal-div-by-zero-errors",
+      "rule": { "op": "div", "args": [ { "lit": { "t": "decimal", "v": "1" } }, { "lit": { "t": "decimal", "v": "0" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "decimal-eq-normalizes-scale",
+      "rule": { "op": "eq", "args": [ { "lit": { "t": "decimal", "v": "1.0" } }, { "lit": { "t": "decimal", "v": "1" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "decimal-neq",
+      "rule": { "op": "eq", "args": [ { "field": "offer" }, { "field": "ask" } ] },
+      "data": { "offer": { "t": "decimal", "v": "100.25" }, "ask": { "t": "decimal", "v": "100.26" } },
+      "expect": { "value": { "t": "bool", "v": false } }
+    },
+    {
+      "name": "decimal-lt",
+      "rule": { "op": "lt", "args": [ { "lit": { "t": "decimal", "v": "99.99" } }, { "lit": { "t": "decimal", "v": "100" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "decimal-vs-string-eq-false-not-error",
+      "rule": { "op": "eq", "args": [ { "lit": { "t": "string", "v": "1" } }, { "lit": { "t": "decimal", "v": "1" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": false } }
+    },
+    {
+      "name": "lt-type-mismatch-errors",
+      "rule": { "op": "lt", "args": [ { "lit": { "t": "decimal", "v": "1" } }, { "lit": { "t": "string", "v": "a" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "bool-ordering-errors",
+      "rule": { "op": "gt", "args": [ { "lit": { "t": "bool", "v": true } }, { "lit": { "t": "bool", "v": false } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "date-eq",
+      "rule": { "op": "eq", "args": [ { "field": "orderDate" }, { "lit": { "t": "date", "v": "2026-12-01" } } ] },
+      "data": { "orderDate": { "t": "date", "v": "2026-12-01" } },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "date-lt-across-year-boundary",
+      "rule": { "op": "lt", "args": [ { "lit": { "t": "date", "v": "2026-12-31" } }, { "lit": { "t": "date", "v": "2027-01-01" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "date-gte-same-day",
+      "rule": { "op": "gte", "args": [ { "field": "due" }, { "lit": { "t": "date", "v": "2026-12-08" } } ] },
+      "data": { "due": { "t": "date", "v": "2026-12-08" } },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "date-vs-string-eq-false-not-error",
+      "rule": { "op": "eq", "args": [ { "lit": { "t": "date", "v": "2026-12-01" } }, { "lit": { "t": "string", "v": "2026-12-01" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": false } }
+    },
+    {
+      "name": "date-comparison-with-null-errors",
+      "rule": { "op": "lt", "args": [ { "lit": { "t": "date", "v": "2026-12-01" } }, { "lit": { "t": "null" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "invalid-date-literal-errors",
+      "rule": { "op": "eq", "args": [ { "lit": { "t": "date", "v": "2026-13-40" } }, { "lit": { "t": "date", "v": "2026-13-40" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "invalid-decimal-literal-errors",
+      "rule": { "op": "add", "args": [ { "lit": { "t": "decimal", "v": "1e3" } }, { "lit": { "t": "decimal", "v": "1" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "is-null-missing-field",
+      "rule": { "op": "is_null", "args": [ { "field": "note" } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "null-eq-null",
+      "rule": { "op": "eq", "args": [ { "lit": { "t": "null" } }, { "lit": { "t": "null" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "null-field-eq-value-false",
+      "rule": { "op": "eq", "args": [ { "field": "missing" }, { "lit": { "t": "string", "v": "x" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": false } }
+    },
+    {
+      "name": "null-field-ne-value-true",
+      "rule": { "op": "ne", "args": [ { "field": "missing" }, { "lit": { "t": "string", "v": "x" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "add-with-null-errors",
+      "rule": { "op": "add", "args": [ { "field": "missing" }, { "lit": { "t": "decimal", "v": "1" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "and-with-null-errors",
+      "rule": { "op": "and", "args": [ { "lit": { "t": "bool", "v": true } }, { "lit": { "t": "null" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "not-null-errors",
+      "rule": { "op": "not", "args": [ { "lit": { "t": "null" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "if-null-cond-errors",
+      "rule": { "op": "if", "args": [ { "lit": { "t": "null" } }, { "lit": { "t": "decimal", "v": "1" } }, { "lit": { "t": "decimal", "v": "2" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "and-truth-table",
+      "rule": { "op": "and", "args": [ { "lit": { "t": "bool", "v": true } }, { "lit": { "t": "bool", "v": false } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": false } }
+    },
+    {
+      "name": "or-truth-table",
+      "rule": { "op": "or", "args": [ { "lit": { "t": "bool", "v": false } }, { "lit": { "t": "bool", "v": true } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "boolean-composite",
+      "rule": { "op": "and", "args": [ { "op": "gt", "args": [ { "lit": { "t": "decimal", "v": "2" } }, { "lit": { "t": "decimal", "v": "1" } } ] }, { "op": "or", "args": [ { "op": "eq", "args": [ { "lit": { "t": "string", "v": "a" } }, { "lit": { "t": "string", "v": "a" } } ] }, { "op": "not", "args": [ { "lit": { "t": "bool", "v": true } } ] } ] } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "and-is-strict-errors-in-unused-branch",
+      "rule": { "op": "and", "args": [ { "lit": { "t": "bool", "v": false } }, { "op": "div", "args": [ { "lit": { "t": "decimal", "v": "1" } }, { "lit": { "t": "decimal", "v": "0" } } ] } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "or-is-strict-errors-in-unused-branch",
+      "rule": { "op": "or", "args": [ { "lit": { "t": "bool", "v": true } }, { "op": "lt", "args": [ { "field": "missing" }, { "lit": { "t": "decimal", "v": "1" } } ] } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "if-takes-branch-lazily",
+      "rule": { "op": "if", "args": [ { "lit": { "t": "bool", "v": false } }, { "op": "div", "args": [ { "lit": { "t": "decimal", "v": "1" } }, { "lit": { "t": "decimal", "v": "0" } } ] }, { "lit": { "t": "string", "v": "ok" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "string", "v": "ok" } }
+    },
+    {
+      "name": "if-then-branch-with-error-still-errors",
+      "rule": { "op": "if", "args": [ { "lit": { "t": "bool", "v": true } }, { "op": "div", "args": [ { "lit": { "t": "decimal", "v": "1" } }, { "lit": { "t": "decimal", "v": "0" } } ] }, { "lit": { "t": "string", "v": "ok" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "if-discount-above-threshold",
+      "rule": { "op": "if", "args": [ { "op": "gt", "args": [ { "field": "subtotal" }, { "lit": { "t": "decimal", "v": "1000" } } ] }, { "op": "mul", "args": [ { "field": "subtotal" }, { "lit": { "t": "decimal", "v": "0.95" } } ] }, { "field": "subtotal" } ] },
+      "data": { "subtotal": { "t": "decimal", "v": "2000" } },
+      "expect": { "value": { "t": "decimal", "v": "1900" } }
+    },
+    {
+      "name": "if-discount-below-threshold",
+      "rule": { "op": "if", "args": [ { "op": "gt", "args": [ { "field": "subtotal" }, { "lit": { "t": "decimal", "v": "1000" } } ] }, { "op": "mul", "args": [ { "field": "subtotal" }, { "lit": { "t": "decimal", "v": "0.95" } } ] }, { "field": "subtotal" } ] },
+      "data": { "subtotal": { "t": "decimal", "v": "800" } },
+      "expect": { "value": { "t": "decimal", "v": "800" } }
+    },
+    {
+      "name": "in-list-hit",
+      "rule": { "op": "in", "args": [ { "field": "code" }, { "lit": { "t": "list", "v": [ { "t": "string", "v": "A-1" }, { "t": "string", "v": "B-2" } ] } } ] },
+      "data": { "code": { "t": "string", "v": "B-2" } },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "in-list-miss",
+      "rule": { "op": "in", "args": [ { "field": "code" }, { "lit": { "t": "list", "v": [ { "t": "string", "v": "A-1" }, { "t": "string", "v": "B-2" } ] } } ] },
+      "data": { "code": { "t": "string", "v": "C-3" } },
+      "expect": { "value": { "t": "bool", "v": false } }
+    },
+    {
+      "name": "in-list-from-field",
+      "rule": { "op": "in", "args": [ { "field": "code" }, { "field": "allowed" } ] },
+      "data": { "code": { "t": "string", "v": "B-2" }, "allowed": { "t": "list", "v": [ { "t": "string", "v": "A-1" }, { "t": "string", "v": "B-2" } ] } },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "in-list-decimal-membership",
+      "rule": { "op": "in", "args": [ { "field": "rate" }, { "lit": { "t": "list", "v": [ { "t": "decimal", "v": "0.14" }, { "t": "decimal", "v": "0.2" } ] } } ] },
+      "data": { "rate": { "t": "decimal", "v": "0.14" } },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "in-list-null-member",
+      "rule": { "op": "in", "args": [ { "field": "missing" }, { "lit": { "t": "list", "v": [ { "t": "null" }, { "t": "string", "v": "a" } ] } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "in-second-arg-not-list-errors",
+      "rule": { "op": "in", "args": [ { "lit": { "t": "string", "v": "a" } }, { "lit": { "t": "string", "v": "abc" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "empty-null-true",
+      "rule": { "op": "empty", "args": [ { "field": "missing" } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "empty-string-true",
+      "rule": { "op": "empty", "args": [ { "field": "s" } ] },
+      "data": { "s": { "t": "string", "v": "" } },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "empty-list-true",
+      "rule": { "op": "empty", "args": [ { "field": "items" } ] },
+      "data": { "items": { "t": "list", "v": [] } },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "empty-decimal-false",
+      "rule": { "op": "empty", "args": [ { "lit": { "t": "decimal", "v": "0" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": false } }
+    },
+    {
+      "name": "string-ordinal-lt-uppercase-before-lowercase",
+      "rule": { "op": "lt", "args": [ { "lit": { "t": "string", "v": "Apple" } }, { "lit": { "t": "string", "v": "apple" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "string-ordinal-eq-arabic",
+      "rule": { "op": "eq", "args": [ { "field": "title" }, { "lit": { "t": "string", "v": "تقرير" } } ] },
+      "data": { "title": { "t": "string", "v": "تقرير" } },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "field-dotted-path",
+      "rule": { "op": "eq", "args": [ { "field": "customer.name" }, { "lit": { "t": "string", "v": "Acme" } } ] },
+      "data": { "customer": { "name": { "t": "string", "v": "Acme" } } },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "field-through-null-is-null",
+      "rule": { "op": "is_null", "args": [ { "field": "a.b.c" } ] },
+      "data": { "a": { "t": "null" } },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "field-through-scalar-errors",
+      "rule": { "op": "is_null", "args": [ { "field": "a.b" } ] },
+      "data": { "a": { "t": "string", "v": "x" } },
+      "expect": { "error": true }
+    },
+    {
+      "name": "arithmetic-on-string-errors",
+      "rule": { "op": "add", "args": [ { "lit": { "t": "string", "v": "1" } }, { "lit": { "t": "decimal", "v": "2" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "eq-on-lists-errors",
+      "rule": { "op": "eq", "args": [ { "lit": { "t": "list", "v": [] } }, { "lit": { "t": "list", "v": [] } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "eq-bool",
+      "rule": { "op": "eq", "args": [ { "field": "approved" }, { "lit": { "t": "bool", "v": true } } ] },
+      "data": { "approved": { "t": "bool", "v": true } },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "field-untagged-json-null-is-null",
+      "rule": { "op": "is_null", "args": [ { "field": "a" } ] },
+      "data": { "a": null },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "field-through-untagged-json-null-is-null",
+      "rule": { "op": "is_null", "args": [ { "field": "a.b" } ] },
+      "data": { "a": null },
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "date-year-0001-supported",
+      "rule": { "op": "lt", "args": [ { "lit": { "t": "date", "v": "0001-01-01" } }, { "lit": { "t": "date", "v": "9999-12-31" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "date-leap-day-valid",
+      "rule": { "op": "eq", "args": [ { "lit": { "t": "date", "v": "2024-02-29" } }, { "lit": { "t": "date", "v": "2024-02-29" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "date-non-leap-day-errors",
+      "rule": { "op": "eq", "args": [ { "lit": { "t": "date", "v": "2023-02-29" } }, { "lit": { "t": "date", "v": "2023-02-29" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "op-wrong-arity-errors",
+      "rule": { "op": "eq", "args": [ { "lit": { "t": "decimal", "v": "1" } } ] },
+      "data": {},
+      "expect": { "error": true }
+    },
+    {
+      "name": "not-wrong-arity-errors",
+      "rule": { "op": "not", "args": [ { "lit": { "t": "bool", "v": true } }, { "lit": { "t": "bool", "v": false } } ] },
+      "data": {},
+      "expect": { "error": true }
+    }
+  ]
+}

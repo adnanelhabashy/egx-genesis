@@ -372,7 +372,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 | P9 | Puck, TanStack Table, ECharts and the Telerik report viewer in Arabic RTL and offline; server-side Excel export | ADR-0043 | Swap the failing library |
 | P10 | Attachments: real-type check, quarantine, scan (ClamAV or EGX ICAP) | ADR-0028 | **Blocker** for External Applications |
 
-Gates passed so far: **P6 — PASS** (issue #42, result in `docs/research/rls-isolation.md`).
+Gates passed so far: **P5 — PASS** (issue #47, result in `docs/research/rule-evaluator-parity.md`), **P6 — PASS** (issue #42, result in `docs/research/rls-isolation.md`).
 
 ---
 
