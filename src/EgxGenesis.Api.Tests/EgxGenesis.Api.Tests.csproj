@@ -26,6 +26,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EgxGenesis.Api\EgxGenesis.Api.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Rules\EgxGenesis.Rules.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Shared Rule conformance corpus (ADR-0007, gate P5); the same file runs against the TypeScript evaluator. -->
+    <Content Include="..\..\rules\conformance-cases.json" Link="conformance-cases.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

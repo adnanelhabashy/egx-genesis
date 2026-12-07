@@ -17,6 +17,7 @@ and the .NET project files. The .NET tests lock the resolved NuGet graph in `pac
 | DistributedLock.Core | 1.0.8 | MIT | P1 Elsa resume lock contention test (transitive) |
 | Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.0 | PostgreSQL Licence | P1 Elsa EF Core provider (transitive) |
 | React / react-dom | 19.x | MIT | Web UI |
+| decimal.js | 10.6.x | MIT | Exact decimal arithmetic in the TypeScript Rule evaluator (ADR-0007); no JS floating point for money |
 | Vite | 8.x | MIT | Web build |
 | TypeScript | 7.x | Apache-2.0 | Web type checking |
 | oxlint | 1.x | MIT | Web linting |
