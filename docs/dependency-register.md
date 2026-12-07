@@ -27,6 +27,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | DistributedLock.Core | 1.0.8 | MIT | nuget.org | P1 Elsa resume-lock contention test (transitive) |
 | Microsoft.OpenApi | 2.13.1 | MIT | nuget.org | OpenAPI 3.1 documents for runtime Endpoints (P8) |
 | Swashbuckle.AspNetCore.SwaggerUI | 10.3.1 | MIT | nuget.org | Bundled (offline) Swagger UI (ADR-0010) |
+| ClosedXML | 0.105.1 | MIT | nuget.org | P9 server-side Excel export (ADR-0043, ADR-0050; EPPlus/Aspose excluded) |
 | Microsoft.AspNetCore.Mvc.Testing | 10.0.15 | MIT | nuget.org | API smoke tests |
 | xunit | 2.9.3 | Apache-2.0 | nuget.org | .NET tests |
 | xunit.runner.visualstudio | 3.1.x | Apache-2.0 | nuget.org | xunit VSTest adapter |
@@ -79,6 +80,9 @@ AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback
 | @formio/js | 5.7.3 | MIT | npmjs | P4 Form.io OSS builder + renderer (ADR-0003), offline-bundled |
 | bootstrap | 5.3.3 | MIT | npmjs | P4 Form area styling, official RTL build (ADR-0021); matches @formio/js's own CDN pin |
 | @fontsource/noto-sans-arabic | 5.3.1 | OFL-1.1 | npmjs | P4 bundled Arabic Theme font (ADR-0021) |
+| @tanstack/react-table | 9.3.1 | MIT | npmjs | P9 grid headless core (ADR-0043); v9 `useTable` API |
+| echarts | 6.1.0 | Apache-2.0 | npmjs | P9 charts (ADR-0043); ships an Arabic locale, bundled offline |
+| @puckeditor/core (Puck) | 0.24.2 | MIT | npmjs | P9 page editor (ADR-0043), the audited rename of @measured/puck; `no-external.css` build avoids its Inter-font CDN import |
 | decimal.js | 10.6.0 | MIT | npmjs | Exact decimal arithmetic in the TS Rule evaluator (ADR-0007) |
 | Vite | 8.4.x | MIT | npmjs | Web build |
 | TypeScript | 7.0.x | Apache-2.0 | npmjs | Web type checking |
