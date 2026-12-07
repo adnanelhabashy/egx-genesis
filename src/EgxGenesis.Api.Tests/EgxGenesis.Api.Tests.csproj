@@ -13,6 +13,11 @@
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
     <PackageReference Include="Elsa" Version="3.7.1" />
     <PackageReference Include="Elsa.Workflows.Api" Version="3.7.1" />
+    <PackageReference Include="Elsa.Scheduling" Version="3.7.1" />
+    <PackageReference Include="Elsa.Scheduling.Quartz" Version="3.7.1" />
+    <PackageReference Include="Elsa.Scheduling.Quartz.EFCore.PostgreSql" Version="3.7.1" />
+    <PackageReference Include="Elsa.Workflows.Runtime.Distributed" Version="3.7.1" />
+    <PackageReference Include="DistributedLock.Postgres" Version="1.3.0" />
     <PackageReference Include="Elsa.Persistence.EFCore.PostgreSql" Version="3.7.1" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />

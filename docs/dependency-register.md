@@ -27,6 +27,12 @@ and the .NET project files. The .NET tests lock the resolved NuGet graph in `pac
 | Refit, Refit.HttpClientFactory | 9.0.2 | MIT | P2 Elsa Studio HTTP clients |
 | Blazored.LocalStorage / Blazored.FluentValidation | 4.5.0 / 2.2.0 | MIT | P2 Studio state and validation |
 | Jint / Acornima | 4.4.2 / 1.2.0 | BSD-2-Clause / BSD-3-Clause | P2 Elsa expression support |
+| Elsa.Workflows.Runtime.Distributed | 3.7.1 | MIT | P3 distributed workflow runtime (per-instance locks, deduplicated bookmark queue) |
+| DistributedLock.Postgres / DistributedLock.FileSystem | 1.3.0 / 1.0.3 | MIT | P3 PostgreSQL advisory locks for Elsa's distributed runtime (FileSystem is the transitive default provider) |
+| Elsa.Scheduling / Elsa.Scheduling.Quartz / Elsa.Scheduling.Quartz.EFCore.PostgreSql | 3.7.1 | MIT | P3 clustered timers (elsa-extensions repo, pinned in lockstep with core) |
+| Quartz (+ Serialization.Json, Extensions.Hosting, Extensions.DependencyInjection) | 3.15.1 | Apache-2.0 | P3 clustered Quartz job store on PostgreSQL |
+| AppAny.Quartz.EntityFrameworkCore.Migrations.PostgreSQL | 0.5.1 | MIT | P3 Quartz schema migrations (transitive) |
+| Open.Linq.AsyncExtensions | 1.2.0 | MIT | P3 transitive of the distributed runtime |
 | Microsoft.AspNetCore.Authentication.OpenIdConnect, Authorization, Components (base, Analyzers, Authorization, CustomElements, Forms, Web), Http.Connections (Client, Common), Metadata, SignalR (Client, Client.Core, Protocols.Json) | 10.0.3 | MIT | P2 Studio authentication, Blazor and SignalR client |
 | Microsoft.Extensions.Http, Http.Polly, Validation, Microsoft.JSInterop | 10.0.3 | MIT | P2 Studio HTTP clients, validation and interop |
 | Microsoft.Extensions.Localization, Localization.Abstractions | 10.0.1 | MIT | P2 Studio localization |

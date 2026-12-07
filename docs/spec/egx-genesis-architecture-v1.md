@@ -376,6 +376,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 
 - **P1 — PASS with outbox fallback** (issue #43). The worker resumes the Workflow after the Human Task completion commits. [ADR-0013](../adr/0013-platform-owns-human-tasks.md#phase-0-p1-result)
 - **P2 — PASS** (issue #44). A Creator saved an Activity-bearing Draft in Elsa Studio behind Keycloak. The Release Service Identity promoted the Draft with its source Workflow Version preserved in the Release manifest. [ADR-0026](../adr/0026-developers-build-workflows-in-elsa-studio.md#phase-0-p2-result)
+- **P3 — PASS** (issue #45). Two identical hosts on one PostgreSQL database: a duplicate stimulus executed a step exactly once (advisory locks), a Quartz-clustered timer fired once and survived the loss of the host that scheduled it, the ADR-0045 refresh hook reloaded a released definition on each host, and a paused workflow resumed after both hosts restarted. [ADR-0033](../adr/0033-single-site-high-availability.md#phase-0-p3-result)
 - **P5 — PASS** (issue #47). [Rule evaluator parity results](../research/rule-evaluator-parity.md)
 - **P6 — PASS** (issue #42). [RLS isolation results](../research/rls-isolation.md)
 - **P7 — PASS** (issue #48). Allowlisted changes never block users on a 1-million-row Managed Table; the Record Store → Managed Table switch runs online with pinned readers intact. [Migration planner results](../research/migration-planner.md)

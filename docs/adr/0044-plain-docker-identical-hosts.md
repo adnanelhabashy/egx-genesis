@@ -20,6 +20,10 @@ Production uses plain Docker with Docker Compose, no orchestrator. High availabi
 
 "For now": Swarm or k3s is the upgrade path if host count or operational load grows. Deployment scripts must be idempotent and host-by-host. Elsa's multi-node requirements (distributed lock, clustered Quartz, cache invalidation) apply across the identical hosts.
 
+## Phase 0 P3 result
+
+Verified as the deployment topology this ADR assumes: two identical hosts sharing one PostgreSQL database, started one at a time as a rolling deploy does, one host stopped entirely mid-test and the cluster continuing. The multi-node requirements listed under Consequences (distributed lock, clustered Quartz, cache invalidation) are all satisfied by the shared database alone — no broker or orchestrator is needed at this scale. [ADR-0033 P3 result](0033-single-site-high-availability.md#phase-0-p3-result)
+
 ## Research
 
 - [elsa-fit](../research/elsa-fit.md)
