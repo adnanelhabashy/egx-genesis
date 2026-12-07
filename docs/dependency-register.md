@@ -11,8 +11,11 @@ any dependency. The harness pins exact versions in `compose.yml` and the lockfil
 | xunit.runner.visualstudio | 3.1.x | Apache-2.0 | xunit VSTest adapter |
 | Microsoft.NET.Test.Sdk | 17.14.x | MIT | .NET test runner |
 | coverlet.collector | 6.0.x | MIT | .NET coverage |
-| Npgsql | 10.0.x | PostgreSQL Licence | .NET PostgreSQL driver (ADR-0005 isolation tests) |
+| Npgsql | 10.0.3 | PostgreSQL Licence | PostgreSQL driver for the P1 and P6 spikes |
 | Microsoft.AspNetCore.Mvc.Testing | 10.0.x | MIT | API smoke tests |
+| Elsa / Elsa.Persistence.EFCore.PostgreSql | 3.10.3 | MIT | P1 Workflow execution and PostgreSQL persistence |
+| DistributedLock.Core | 1.0.9 | MIT | P1 Elsa resume lock contention test (transitive) |
+| Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.2 | PostgreSQL Licence | P1 Elsa EF Core provider (transitive) |
 | React / react-dom | 19.x | MIT | Web UI |
 | Vite | 8.x | MIT | Web build |
 | TypeScript | 7.x | Apache-2.0 | Web type checking |

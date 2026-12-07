@@ -125,7 +125,7 @@ Every capability is **MVP** unless marked **Future**.
 
 - Elsa executes; Creators design in Elsa Studio (drafts only); EGX Genesis publishes through Releases (ADR-0002, ADR-0026).
 - Platform-owned Human Tasks.
-  - **Completion transaction:** the Human Task completion, bookmark consumption and outbox message commit in one narrow transaction. If Phase 0 test P1 fails, the outbox fallback is used instead (ADR-0013).
+  - **Completion transaction:** the Human Task completion and resume request commit together in the platform outbox transaction. Elsa resumes from the bookmark in the worker after commit, as verified by P1 (ADR-0013).
   - **Task model:** Task Queues, Return, the Distinct-Actor Rule (ADR-0049), optional Due Time / Reminders / Escalation (ADR-0034), and limited Delegation (ADR-0048).
 - Custom Elsa Activities: **Run Data Operation**, **Evaluate Rule**.
 - Routing uses Elsa expressions; values shared by Forms and Workflows are Rules (ADR-0007).
@@ -287,7 +287,7 @@ Each phase builds on the previous one. The Disclosure pilot goes live at the end
 - **Work:**
   1. Elsa integration on two hosts: distributed lock, clustered timers, definition refresh (ADR-0002, 0044, 0045).
   2. Elsa Studio in dev/test behind Keycloak, drafts only; draft export into Releases (ADR-0026).
-  3. Human Tasks: narrow completion transaction (or outbox fallback), Task Queues, claim, Return, Distinct-Actor Rule (ADR-0049), Task Inbox; resolve people facts at creation (ADR-0013, 0016).
+  3. Human Tasks: completion transaction with an outbox, Task Queues, claim, Return, Distinct-Actor Rule (ADR-0049), Task Inbox; resolve people facts at creation (ADR-0013, 0016).
   4. `Records` with Record Store Entities, Data Model Versions, Data Model constraints (ADR-0009, 0017).
   5. Form.io builder and renderer: offline mirror, `noeval`, builder overrides, Publish allowlist, server validators with parity corpus (ADR-0003, 0017).
   6. Rules: JSON format, TS + .NET evaluators, conformance suite, Form.io adapter, Evaluate Rule Activity (ADR-0007).
@@ -449,7 +449,7 @@ Gates passed so far: **P6 — PASS** (issue #42, result in `docs/research/rls-is
 | 0010 | Self-hosted, no outbound internet dependency |
 | 0011 | Build, not buy |
 | 0012 | Applications interact only through Endpoints |
-| 0013 | Platform owns Human Tasks; narrow completion transaction |
+| 0013 | Platform owns Human Tasks and resumes Workflows through an outbox |
 | 0014 | Keycloak; quarterly patching |
 | 0015 | Creator / Reviewer / Admin; no four-eyes rule |
 | 0016 | People facts from AD; Application Roles per Application |

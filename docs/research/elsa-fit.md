@@ -2,7 +2,7 @@
 
 Research for issue #2. Researched 2026-12-06 against Elsa **3.10.3** (latest stable, released 2026-11-26), read from tag `3.10.3` of [elsa-workflows/elsa-core](https://github.com/elsa-workflows/elsa-core/tree/3.10.3) and the official docs repo [elsa-workflows/elsa-gitbook](https://github.com/elsa-workflows/elsa-gitbook) (published at [docs.elsaworkflows.io](https://docs.elsaworkflows.io/)). Source paths below are relative to the `3.10.3` tag unless a link says otherwise.
 
-**Verdict: Elsa fits, with no showstopper found.** Every accepted ADR that depends on Elsa (0002, 0006, 0013, 0026, 0033, 0035) can be met on paper. Two items still need a Phase 0 spike before they count as proven: the single-transaction resume in ADR-0013, and multi-node operation without a new message broker (ADR-0033).
+**Verdict: Elsa fits.** P1 verified Human Task resume through the platform outbox. Multi-node operation without a new message broker remains a separate Phase 0 check (ADR-0033). [P1 result in ADR-0013](../adr/0013-platform-owns-human-tasks.md#phase-0-p1-result)
 
 How much to trust each source: source code is the strongest evidence. The gitbook docs are official but some pages are marked "simplified illustration", and their code snippets do not always match the source (for example, the lock key in the clustering guide). Where the docs and the source disagree, this note follows the source.
 
@@ -29,7 +29,7 @@ How much to trust each source: source code is the strongest evidence. The gitboo
   - `IStimulusSender.SendAsync(activityTypeName, stimulus, metadata)` resumes whatever matches the stimulus. It can also start new instances.
   - `IBookmarkQueue.EnqueueAsync(NewBookmarkQueueItem)` stores a durable resume request in the EF `BookmarkQueueStore`. `IBookmarkQueueWorker` processes it later, and failed items go to a dead-letter store (`IBookmarkQueueDeadLetterStore`).
 - Workflow instances carry a `CorrelationId`, and bookmarks can be filtered by it. Elsa also has activation strategies (`Singleton`, `CorrelatedSingleton`, `Correlation`), which are now atomic with a distributed lease on `main` (ROADMAP, [#8179](https://github.com/elsa-workflows/elsa-core/pull/8179)).
-- Fit with ADR-0013: the platform defines a custom "Wait for Human Task" activity whose bookmark payload is the Human Task id. On completion, the platform resolves the bookmark id on the server and calls `ResumeAsync(bookmarkId, outcome)`, or better, enqueues the resume through `IBookmarkQueue` so the following Activities run after commit in the worker.
+- Fit with ADR-0013: the platform defines a custom "Wait for Human Task" activity whose bookmark payload is the Human Task id. On completion, the platform writes a resume request to its outbox. After commit the worker resolves the bookmark on the server and resumes it with the recorded outcome.
 - Elsa 3.8.4+ ships its own **`Elsa.UserTasks`** module (durable tasks, lifecycle APIs, guest invitations, a Studio workbench). ADR-0013 says the platform owns Human Tasks, so **do not enable it**. Otherwise there would be two task models.
 
 ### 2. PostgreSQL persistence; sharing a database or schema
@@ -40,13 +40,13 @@ How much to trust each source: source code is the strongest evidence. The gitboo
 
 ### 3. Enlisting Elsa in an externally owned PostgreSQL transaction (ADR-0013)
 
-**Possible in principle, but fragile. Spike it in Phase 0 and keep the ADR's fallback ready.**
+**P1 verified enlistment with sequential connections and selected the platform outbox for Human Task completion.**
 
 - Every Elsa EF store opens a fresh `DbContext` per operation through `IDbContextFactory` (`Elsa.Persistence.EFCore.Common/Store.cs`). There is no API that accepts an external `DbConnection` or `DbTransaction`.
 - Elsa's own commit boundary is an **ambient** `System.Transactions` scope: `EFCoreWorkflowCommitTransaction` uses `new TransactionScope(TransactionScopeOption.Required, ReadCommitted, AsyncFlow.Enabled)` (`Elsa.Persistence.EFCore/Modules/Runtime/EFCoreWorkflowCommitTransaction.cs`). Because the option is `Required`, Elsa **joins an outer `TransactionScope`** that the platform opens.
 - Npgsql enlists automatically in ambient scopes. If connections to the same database are opened and closed **one at a time** inside the scope, Npgsql reuses one physical connection, so no distributed transaction is needed. Two connections open **at the same time** escalate to a distributed transaction. That is supported on Windows only (.NET 7+), and Npgsql discourages relying on it ([Npgsql basic usage: transactions](https://www.npgsql.org/doc/basic-usage.html)).
-- In practice, the platform's own work (Human Task update and outbox) must also run through an ambient `TransactionScope` with the **identical connection string**, and no two connections may be open at once. On Linux, any accidental overlap fails at runtime. The single transaction should cover only `IBookmarkQueue.EnqueueAsync` (recording the resume request), not a synchronous `ResumeAsync`, which runs Activities inline.
-- **Unverified (spike):** whether `EnqueueAsync` resumes inline when the bookmark already exists. Its XML doc says "If matching bookmarks are already present, they are resumed immediately". If it does, the transaction would include activity execution, which ADR-0013 forbids, and the ADR's fallback (separate commits, outbox, idempotent resume keyed on the Human Task id, reconciliation) applies.
+- The P1 spike shared a `TransactionScope` using sequential connections and the same connection string. Direct resume consumed the bookmark and ran the following Activity inline. Background dispatch could resume before the caller committed.
+- `IBookmarkQueue.EnqueueAsync` enlisted its durable resume request. The bookmark stayed present until the worker resumed and persisted the Workflow Instance after commit. The platform outbox supplies the reconciliation and Human Task idempotency required by ADR-0013.
 
 ### 4. Programmatic definitions: format, versioning, publish APIs
 
@@ -97,7 +97,7 @@ Elsa authorizes the **`permissions` claim**, not ASP.NET roles. A Keycloak role 
 ## Risks
 
 1. **Bus factor and churn** (high). Elsa is effectively one maintainer plus AI agents; there are package renames and breaking permission changes between minors. Mitigation: pin exact versions, upgrade deliberately once or twice a year, keep Elsa behind ADR-0013's small seam, and budget for upgrade work.
-2. **ADR-0013 single transaction rests on ambient-scope behaviour** (medium). It works only with sequential same-connection-string connections, and fails on Linux if escalated. Mitigation: a Phase 0 spike with a negative test that fails the build if escalation happens; keep the outbox fallback designed.
+2. **Shared Elsa transactions depend on sequential connections** (medium). P1 verified enlistment with the same connection string. Human Task completion uses the platform outbox to keep Activities after commit.
 3. **Clustered-mode maturity** (medium). Elsa's own roadmap lists bookmark races, duplicate dispatch, timer reliability and recovery as open. Mitigation: Quartz clustered on PostgreSQL, PostgreSQL advisory locks, idempotent Activities (ADR-0040), and a two-node soak test in Phase 0.
 4. **New infrastructure for cache invalidation** (medium). RabbitMQ or Proto.Actor may be needed for multi-node definition caches. Decide in the spike.
 5. **Workflow code expressions run with worker privileges** (known, accepted in ADR-0026). Elsa ROADMAP item [#7096](https://github.com/elsa-workflows/elsa-core/issues/7096) confirms that script trust boundaries are still being documented.
@@ -110,7 +110,6 @@ None found.
 ## Effect on accepted ADRs
 
 - **ADR-0026: not reopened.** Draft-only is enforceable through `workflows/definitions:publish`, and Drafts can be exported as JSON.
-- **ADR-0013: at risk until the spike.** Enlisting is feasible only through an ambient `TransactionScope`; whether `IBookmarkQueue.EnqueueAsync` resumes inline is unverified. If the spike fails, the ADR's own fallback applies, so no new ADR is needed.
+- **ADR-0013: P1 selected the platform outbox.** The worker resumes the bookmark after commit and reconciliation handles pending resumes.
 - **ADR-0033: holds**, but needs Quartz clustering and possibly a message broker (RabbitMQ) for cache invalidation. If a broker is added, record it in a new ADR, since it adds an operated component on top of ADR-0001 and ADR-0010.
 - **ADR-0002, 0006, 0035: consistent.** Postgres in its own schema, version-pinned instances, and draft import in production all match.
-- **Note:** Elsa now ships its own `Elsa.UserTasks`. ADR-0013 implies it stays disabled. Consider adding that line to the ADR or the glossary.

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The RLS isolation tests (ADR-0005, P6) run against the real PostgreSQL.
+# The Phase 0 spikes run against PostgreSQL.
 docker compose up -d --wait postgres
 
 dotnet test src/EgxGenesis.slnx
