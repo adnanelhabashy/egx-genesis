@@ -47,8 +47,8 @@ scripts/test.sh             # run all tests (starts PostgreSQL and Keycloak for 
 docker compose down         # stop (add -v to also drop the data)
 ```
 
-The RLS isolation (P6), Elsa completion (P1) and Elsa Studio Draft-only (P2) spikes use
-PostgreSQL. P2 also provisions a temporary Keycloak realm and runs headless Chromium through
+The RLS isolation (P6), Elsa completion (P1), Elsa Studio Draft-only (P2) and two-host
+cluster (P3) spikes use PostgreSQL. P2 also provisions a temporary Keycloak realm and runs headless Chromium through
 Playwright. The browser is installed by `scripts/test.sh` after `scripts/build.sh` installs the
 locked web dependencies. The tests use the throwaway Compose credentials.
 
@@ -77,4 +77,16 @@ npm ci --prefix web
 npm exec --prefix web --no -- playwright install --only-shell chromium
 docker compose up -d --wait postgres keycloak
 dotnet test src/EgxGenesis.slnx --filter FullyQualifiedName~StudioDraftOnlyTests
+```
+
+### Running the two-host cluster spike
+
+Each P3 test starts two independent Elsa worker processes against a fresh PostgreSQL
+database. The timer scenario runs with both workers live and with the scheduling worker
+killed before the timer is due. The restart scenario stops both processes before starting
+two new ones. Run it with:
+
+```bash
+docker compose up -d --wait postgres
+dotnet test src/EgxGenesis.slnx --filter FullyQualifiedName~TwoHostElsaClusterTests
 ```

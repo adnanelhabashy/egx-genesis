@@ -36,11 +36,20 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | Elsa.Studio and Elsa.Studio.* packages | 3.7.1 | MIT | nuget.org | P2 Studio shell, designer, server host and OIDC integration. Exact package names in the Studio host lockfile |
 | MudBlazor / CodeBeam.MudBlazor.Extensions / Radzen.Blazor / BlazorMonaco | 9.0.0 / 9.0.0-rc.1 / 9.0.5 / 3.4.0 | MIT | nuget.org | P2 Studio UI. BlazorMonaco bundles MIT Monaco editor assets |
 | FastEndpoints (+ Core, Attributes, JobQueues, Messaging, Messaging.Core, Security, Swagger) | 7.2.0 | MIT | nuget.org | P2 API routing, binding and authorization. Some already resolve through P1 |
-| CShells.AspNetCore / CShells.FastEndpoints (+ Abstractions) | 0.0.14 | MIT | nuget.org | P2 Elsa API integration |
+| CShells.AspNetCore / CShells.FastEndpoints | 0.0.14 | MIT | nuget.org | P2 Elsa API integration |
+| CShells.Abstractions | 0.0.21 | MIT | nuget.org | Resolved in the Phase 0 test graph after adding P3 scheduling |
 | Polly / Polly.Core / Polly.Extensions.Http | 8.6.5 / 8.6.5 / 3.0.0 | BSD-3-Clause | nuget.org | P2 OIDC token refresh retries |
 | Refit, Refit.HttpClientFactory | 9.0.2 | MIT | nuget.org | P2 Elsa Studio HTTP clients |
 | Blazored.LocalStorage / Blazored.FluentValidation | 4.5.0 / 2.2.0 | MIT | nuget.org | P2 Studio state and validation |
 | Jint / Acornima | 4.4.2 / 1.2.0 | BSD-2-Clause / BSD-3-Clause | nuget.org | P2 Elsa expression support |
+| Elsa.Workflows.Runtime.Distributed | 3.7.1 | MIT | nuget.org | P3 distributed Workflow runtime |
+| DistributedLock.Postgres / DistributedLock.FileSystem | 1.3.0 / 1.0.3 | MIT | nuget.org | P3 advisory locks and Elsa's transitive default lock provider |
+| Elsa.Scheduling / Elsa.Scheduling.Quartz / Elsa.Scheduling.Quartz.EFCore.PostgreSql | 3.7.1 | MIT | nuget.org | P3 clustered Workflow timers |
+| Quartz (+ Serialization.Json, Extensions.Hosting, Extensions.DependencyInjection) | 3.15.1 | Apache-2.0 | nuget.org | P3 clustered Quartz job store on PostgreSQL |
+| AppAny.Quartz.EntityFrameworkCore.Migrations / AppAny.Quartz.EntityFrameworkCore.Migrations.PostgreSQL | 0.5.1 | MIT | nuget.org | P3 Quartz schema migrations (transitive) |
+| Elsa.Resilience / Elsa.Resilience.Core | 3.7.1 | MIT | nuget.org | P3 scheduling resilience (transitive) |
+| Polly.Extensions | 8.6.5 | BSD-3-Clause | nuget.org | P3 Elsa resilience (transitive) |
+| Open.Linq.AsyncExtensions | 1.2.0 | MIT | nuget.org | P3 distributed runtime (transitive) |
 | Microsoft.AspNetCore.Authentication.OpenIdConnect, Authorization, Components (base, Analyzers, Authorization, CustomElements, Forms, Web), Http.Connections (Client, Common), Metadata, SignalR (Client, Client.Core, Protocols.Json) | 10.0.3 | MIT | nuget.org | P2 Studio authentication, Blazor and SignalR client |
 | Microsoft.Extensions.Http, Http.Polly, Validation, Microsoft.JSInterop | 10.0.3 | MIT | nuget.org | P2 Studio HTTP clients, validation and interop |
 | Microsoft.Extensions.Localization, Localization.Abstractions | 10.0.1 | MIT | nuget.org | P2 Studio localization |
@@ -55,9 +64,9 @@ FastEndpoints (MIT), FluentValidation (Apache-2.0), NJsonSchema + NSwag (MIT),
 Humanizer.Core (MIT), YamlDotNet (MIT), Newtonsoft.Json (MIT), Scrutor (MIT),
 Cronos (MIT), System.Linq.Dynamic.Core (Apache-2.0), ZstdSharp.Port (MIT),
 Snappier (BSD-3-Clause), ThrottleDebounce (Apache-2.0),
-Open.Linq.AsyncExtensions (MIT), LinqKit.Core (MIT), JetBrains.Annotations (MIT),
+LinqKit.Core (MIT), JetBrains.Annotations (MIT),
 Namotion.Reflection (MIT), IronCompress (Apache-2.0, aloneguid — not Iron Software), ShortGuid (MIT per repo LICENSE; the nuspec omits the
-licence element). Full graph: `src/EgxGenesis.Api.Tests/packages.lock.json` (94 pkgs).
+licence element). Full graph: `src/EgxGenesis.Api.Tests/packages.lock.json`.
 
 Assertion library decision (ADR-0050, issue #52 update): **Shouldly** (row above);
 AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback.
