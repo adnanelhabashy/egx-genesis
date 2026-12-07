@@ -9,47 +9,14 @@
 // Prints one JSON summary object on stdout (consumed by the .NET spike
 // fixture); diagnostics go to stderr. Exit code 0 iff every check passes.
 import { readFileSync } from "node:fs";
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright/test";
+import { offlinePassed, offlineReport, previewUrl, withOfflinePreview } from "./offline-browser.mjs";
 
-const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
-const repoRoot = join(webRoot, "..");
-
-let stdinConfig = {};
-try {
-  stdinConfig = JSON.parse(readFileSync(0, "utf8"));
-} catch {
-  // no config piped; defaults below
-}
-const port = stdinConfig.port ?? 4179;
-const baseUrl = `http://localhost:${port}`;
-const corpus = JSON.parse(readFileSync(join(repoRoot, "forms", "validation-cases.json"), "utf8"));
-
-const log = (...args) => console.error("[formio-offline]", ...args);
-
-async function startPreviewServer() {
-  const vite = spawn(join(webRoot, "node_modules", ".bin", "vite"), ["preview", "--strictPort", "--port", String(port)], {
-    cwd: webRoot,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  vite.stderr.on("data", (data) => log("vite:", String(data).trim()));
-  for (let attempt = 0; attempt < 50; attempt++) {
-    try {
-      const response = await fetch(baseUrl, { signal: AbortSignal.timeout(500) });
-      if (response.ok) return vite;
-    } catch {
-      await delay(200);
-    }
-  }
-  vite.kill();
-  throw new Error(`vite preview did not come up on ${baseUrl}`);
-}
+const baseUrl = previewUrl(4179);
+const corpus = JSON.parse(readFileSync(new URL("../../forms/validation-cases.json", import.meta.url), "utf8"));
 
 const summary = {
-  offline: { externalRequests: [], sameOriginFailures: [], consoleErrors: [], pageErrors: [] },
+  offline: offlineReport(),
   rtl: {},
   theme: {},
   noeval: {},
@@ -59,37 +26,8 @@ const summary = {
   pass: false,
 };
 
-async function main() {
-  const vite = await startPreviewServer();
-  let browser;
-  try {
-    browser = await chromium.launch();
-    const context = await browser.newContext({ serviceWorkers: "block" });
-    const { externalRequests, sameOriginFailures } = summary.offline;
-    const isLocalHost = (hostname) => ["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname);
-    context.on("response", (response) => {
-      const url = new URL(response.url());
-      if (isLocalHost(url.hostname) && response.status() >= 400) {
-        sameOriginFailures.push({ url: response.url(), status: response.status() });
-      }
-    });
-    await context.route("**/*", (route) => {
-      const url = new URL(route.request().url());
-      if (!isLocalHost(url.hostname)) {
-        externalRequests.push({ url: url.toString(), type: route.request().resourceType() });
-        return route.abort();
-      }
-      return route.continue();
-    });
-
-    const page = await context.newPage();
-    page.setDefaultTimeout(20_000);
-    page.on("pageerror", (error) => summary.offline.pageErrors.push(error.message));
-    page.on("console", (message) => {
-      if (message.type() === "error") summary.offline.consoleErrors.push(message.text());
-    });
-
-    await page.goto(baseUrl);
+try {
+  await withOfflinePreview(baseUrl, summary.offline, async (page) => {
     await page.waitForFunction(() => window.__formioSpike !== undefined);
     await page.waitForFunction(async () => {
       const handle = window.__formioSpike;
@@ -221,13 +159,8 @@ async function main() {
       summary.corpus.push({ name: testCase.name, pass, got, want });
     }
 
-    const offlineOk =
-      summary.offline.externalRequests.length === 0 &&
-      summary.offline.sameOriginFailures.length === 0 &&
-      summary.offline.consoleErrors.length === 0 &&
-      summary.offline.pageErrors.length === 0;
     summary.pass =
-      offlineOk &&
+      offlinePassed(summary.offline) &&
       summary.rtl.areaDirection === "rtl" &&
       summary.rtl.areaLang === "ar" &&
       summary.rtl.inputDirection === "rtl" &&
@@ -251,17 +184,7 @@ async function main() {
       summary.theme.fontLoaded &&
       (summary.theme.inputFont ?? "").includes("Noto Sans Arabic") &&
       summary.corpus.every((testCase) => testCase.pass);
-  } finally {
-    try {
-      await browser?.close();
-    } finally {
-      vite.kill();
-    }
-  }
-}
-
-try {
-  await main();
+  });
 } catch (error) {
   summary.error = String(error?.stack ?? error);
 }

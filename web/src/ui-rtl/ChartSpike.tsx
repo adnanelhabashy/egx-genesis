@@ -10,7 +10,12 @@ const yAxisPosition = 'right' as const
 
 const chartOption: echarts.EChartsOption = {
   textStyle: { fontFamily: "'Noto Sans Arabic', sans-serif" },
-  aria: { enabled: true },
+  aria: {
+    enabled: true,
+    // ECharts uses the first dimension as the category name. Announce only
+    // the trading volume as the value.
+    label: { data: { excludeDimensionId: [0] } },
+  },
   animation: false,
   tooltip: { trigger: 'axis' },
   // RTL layout: the value axis sits on the right edge, matching Arabic

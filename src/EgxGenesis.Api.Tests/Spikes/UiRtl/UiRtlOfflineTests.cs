@@ -21,11 +21,12 @@ public sealed class UiRtlOfflineTests(UiRtlOfflineSpike spike) : IClassFixture<U
     {
         Assert.Equal("rtl", spike.Text("grid", "direction"));
         Assert.Equal(3, spike.Number("grid", "headerCount"));
+        Assert.Equal("الشركة", spike.Text("grid", "firstHeader"));
         Assert.Equal("الهرم للأوراق المالية", spike.Text("grid", "firstRowBefore"));
         Assert.Equal(4, spike.Number("grid", "rowCount"));
         // Visual RTL: the first (company) column is the rightmost one.
         Assert.True(spike.Flag("grid", "firstColumnIsRightmost"));
-        // Interaction: clicking the value header sorts desc, then asc.
+        // Activating the value header with the keyboard sorts desc, then asc.
         Assert.Equal("الوادي لصناعة السكر", spike.Text("grid", "firstRowAfterDesc"));
         Assert.Equal("النيل للاتصالات", spike.Text("grid", "firstRowAfterAsc"));
         Assert.True(spike.Flag("grid", "keyboardFocusVisible"));
@@ -36,8 +37,10 @@ public sealed class UiRtlOfflineTests(UiRtlOfflineSpike spike) : IClassFixture<U
     [Fact]
     public void ECharts_renders_arabic_charts_with_right_side_axis()
     {
-        Assert.StartsWith("هذا رسم بياني", spike.Text("chart", "description"));
-        Assert.Contains("4.2", spike.Text("chart", "description"));
+        var description = spike.Text("chart", "description");
+        Assert.StartsWith("هذا رسم بياني", description);
+        Assert.Contains("قيمة العنصر يناير هي 4.2", description);
+        Assert.Contains("قيمة العنصر فبراير هي 5.8", description);
         Assert.Equal("يناير", spike.Text("chart", "firstCategory"));
         Assert.Equal("right", spike.Text("chart", "yAxisPosition"));
         Assert.True(spike.Flag("chart", "firstCategoryIsRightmost"));
