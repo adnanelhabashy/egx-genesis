@@ -377,6 +377,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 - **P1 — PASS with outbox fallback** (issue #43). The worker resumes the Workflow after the Human Task completion commits. [ADR-0013](../adr/0013-platform-owns-human-tasks.md#phase-0-p1-result)
 - **P5 — PASS** (issue #47). [Rule evaluator parity results](../research/rule-evaluator-parity.md)
 - **P6 — PASS** (issue #42). [RLS isolation results](../research/rls-isolation.md)
+- **P7 — PASS** (issue #48). Allowlisted changes never block users on a 1-million-row Managed Table; the Record Store → Managed Table switch runs online with pinned readers intact. [Migration planner results](../research/migration-planner.md)
 
 ---
 
