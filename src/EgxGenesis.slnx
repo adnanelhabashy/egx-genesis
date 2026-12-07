@@ -2,4 +2,5 @@
   <Project Path="EgxGenesis.Api.Tests/EgxGenesis.Api.Tests.csproj" />
   <Project Path="EgxGenesis.Api/EgxGenesis.Api.csproj" />
   <Project Path="EgxGenesis.Rules/EgxGenesis.Rules.csproj" />
+  <Project Path="EgxGenesis.StudioHost/EgxGenesis.StudioHost.csproj" />
 </Solution>

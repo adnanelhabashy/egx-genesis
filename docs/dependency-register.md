@@ -16,6 +16,14 @@ and the .NET project files. The .NET tests lock the resolved NuGet graph in `pac
 | Elsa / Elsa.Persistence.EFCore.PostgreSql | 3.7.1 | MIT | P1 Workflow execution and PostgreSQL persistence |
 | DistributedLock.Core | 1.0.8 | MIT | P1 Elsa resume lock contention test (transitive) |
 | Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.0 | PostgreSQL Licence | P1 Elsa EF Core provider (transitive) |
+| Elsa.Workflows.Api | 3.7.1 | MIT | P2 Elsa definitions REST API behind Keycloak (permission-checked) |
+| Elsa.Studio (+ Core.BlazorServer, Shell, Dashboard, Workflows, Designer, Authentication.OpenIdConnect.BlazorServer) | 3.7.1 | MIT | P2 Elsa Studio host (ADR-0026); versions locked in `packages.lock.json` |
+| MudBlazor / CodeBeam.MudBlazor.Extensions / Radzen.Blazor / BlazorMonaco | 9.0.0 / 9.0.0-rc.1 / 9.0.5 / 3.4.0 | MIT | P2 Elsa Studio UI (transitive; includes the MIT Monaco editor assets) |
+| FastEndpoints (+ Security, Swagger) | 7.2.0 | MIT | P2 Elsa API endpoint permission enforcement (transitive) |
+| CShells.AspNetCore / CShells.FastEndpoints | 0.0.14 | MIT | P2 Elsa 3.7.1 API plumbing (transitive) |
+| Polly (+ Core, Extensions.Http) | 8.6.5 / 3.0.0 | BSD-3-Clause | P2 OIDC token refresh retries (transitive) |
+| Refit / Blazored.LocalStorage, Blazored.FluentValidation / Jint / Acornima | 9.0.2 / 4.5.0, 2.2.0 / 4.4.2 / 1.2.0 | MIT, BSD-2-Clause, BSD-3-Clause | P2 Elsa Studio transitive dependencies |
+| Microsoft.AspNetCore.SignalR.Common / WebUtilities | 10.0.15 | MIT | Pinned past GHSA-334f-vvp4-7g6p and GHSA-x33c-w48q-qrgc (transitive, direct pin) |
 | React / react-dom | 19.x | MIT | Web UI |
 | decimal.js | 10.6.x | MIT | Exact decimal arithmetic in the TypeScript Rule evaluator (ADR-0007); no JS floating point for money |
 | Vite | 8.x | MIT | Web build |

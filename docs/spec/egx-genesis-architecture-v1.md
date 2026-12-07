@@ -375,6 +375,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 ### Phase 0 results
 
 - **P1 — PASS with outbox fallback** (issue #43). The worker resumes the Workflow after the Human Task completion commits. [ADR-0013](../adr/0013-platform-owns-human-tasks.md#phase-0-p1-result)
+- **P2 — PASS** (issue #44). Elsa Studio is draft-only behind Keycloak; a Draft exports and imports into a Release through the service identity. [ADR-0026](../adr/0026-developers-build-workflows-in-elsa-studio.md#phase-0-p2-result)
 - **P5 — PASS** (issue #47). [Rule evaluator parity results](../research/rule-evaluator-parity.md)
 - **P6 — PASS** (issue #42). [RLS isolation results](../research/rls-isolation.md)
 
