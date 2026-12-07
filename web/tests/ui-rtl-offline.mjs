@@ -5,94 +5,22 @@
 // Usage: node web/tests/ui-rtl-offline.mjs            (assumes `vite build` ran)
 //        echo '{"port":4181}' | node web/tests/ui-rtl-offline.mjs
 //
-// Prints one JSON summary object on stdout (consumed by the .NET spike
-// fixture); diagnostics go to stderr. Exit code 0 iff every check passes.
-import { readFileSync } from "node:fs";
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+// Prints browser observations as JSON. UiRtlOfflineTests asserts the P9
+// acceptance criteria. An execution error exits nonzero.
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright/test";
+import { offlineReport, previewUrl, withOfflinePreview } from "./offline-browser.mjs";
 
-const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
-
-let stdinConfig = {};
-try {
-  stdinConfig = JSON.parse(readFileSync(0, "utf8"));
-} catch {
-  // no config piped; defaults below
-}
-const port = stdinConfig.port ?? 4181;
-const baseUrl = `http://localhost:${port}/ui-rtl.html`;
-
-const allowedOrigin = new URL(baseUrl).origin;
-const log = (...args) => console.error("[ui-rtl-offline]", ...args);
-
-async function startPreviewServer() {
-  const vite = spawn(join(webRoot, "node_modules", ".bin", "vite"), ["preview", "--strictPort", "--port", String(port)], {
-    cwd: webRoot,
-    stdio: ["ignore", "ignore", "pipe"],
-  });
-  let spawnError;
-  vite.on("error", (error) => { spawnError = error; });
-  vite.stderr.on("data", (data) => log("vite:", String(data).trim()));
-  for (let attempt = 0; attempt < 50; attempt++) {
-    if (spawnError) throw spawnError;
-    if (vite.exitCode !== null) throw new Error("Vite preview exited before it was ready");
-    try {
-      const response = await fetch(baseUrl, { signal: AbortSignal.timeout(500) });
-      if (response.ok) return vite;
-    } catch {
-      // server not up yet
-    }
-    await delay(100);
-  }
-  vite.kill();
-  throw new Error(`vite preview did not come up on ${baseUrl}`);
-}
+const baseUrl = previewUrl(4181, "/ui-rtl.html");
 
 const summary = {
-  offline: { externalRequests: [], sameOriginFailures: [], consoleErrors: [], pageErrors: [] },
+  offline: offlineReport(),
   grid: {},
   chart: {},
   puck: {},
-  pass: false,
 };
 
-async function main() {
-  const vite = await startPreviewServer();
-  let browser;
-  try {
-    browser = await chromium.launch();
-    const context = await browser.newContext({ serviceWorkers: "block" });
-    const { externalRequests, sameOriginFailures } = summary.offline;
-    context.on("response", (response) => {
-      if (new URL(response.url()).origin === allowedOrigin && response.status() >= 400) {
-        sameOriginFailures.push({ url: response.url(), status: response.status() });
-      }
-    });
-    context.on("requestfailed", (request) => {
-      if (new URL(request.url()).origin === allowedOrigin) {
-        sameOriginFailures.push({ url: request.url(), error: request.failure()?.errorText });
-      }
-    });
-    await context.route("**/*", (route) => {
-      const url = new URL(route.request().url());
-      if (url.origin !== allowedOrigin) {
-        externalRequests.push({ url: url.toString(), type: route.request().resourceType() });
-        return route.abort();
-      }
-      return route.continue();
-    });
-
-    const page = await context.newPage();
-    page.setDefaultTimeout(20_000);
-    page.on("pageerror", (error) => summary.offline.pageErrors.push(error.message));
-    page.on("console", (message) => {
-      if (message.type() === "error") summary.offline.consoleErrors.push(message.text());
-    });
-
-    await page.goto(baseUrl);
+try {
+  await withOfflinePreview(baseUrl, summary.offline, async (page) => {
     await page.waitForSelector("[data-testid='p9-grid']");
     await page.waitForFunction(() => typeof window.__uiRtlSpike?.readChart === "function");
     // Let late asset loads surface before judging offline.
@@ -122,7 +50,7 @@ async function main() {
     const ascSort = await sortHeader.getAttribute("aria-sort");
     summary.grid = {
       direction: await page.locator("[data-testid='p9-grid']").evaluate((el) => getComputedStyle(el).direction),
-      headers,
+      firstHeader: headers[0],
       headerCount: headers.length,
       rowCount: await page.locator("[data-testid='p9-grid-row']").count(),
       firstColumnIsRightmost: thRects.length > 1 && thRects[0].right > thRects[thRects.length - 1].right,
@@ -193,56 +121,10 @@ async function main() {
       editedTitle: await card.getByText(editedTitle, { exact: true }).textContent(),
       contentCount: await page.evaluate(() => window.__uiRtlSpike.puckData?.content?.length ?? -1),
     };
-
-    const offlineOk =
-      summary.offline.externalRequests.length === 0 &&
-      summary.offline.sameOriginFailures.length === 0 &&
-      summary.offline.consoleErrors.length === 0 &&
-      summary.offline.pageErrors.length === 0;
-    summary.pass =
-      offlineOk &&
-      // Grid: RTL container, Arabic headers, visual RTL column order, sorting
-      // interaction changes the first row (desc = highest value, asc = lowest).
-      summary.grid.direction === "rtl" &&
-      summary.grid.headerCount === 3 &&
-      summary.grid.headers[0] === "الشركة" &&
-      summary.grid.rowCount === 4 &&
-      summary.grid.firstColumnIsRightmost &&
-      summary.grid.firstRowAfterDesc === "الوادي لصناعة السكر" &&
-      summary.grid.firstRowAfterAsc === "النيل للاتصالات" &&
-      summary.grid.keyboardFocusVisible &&
-      summary.grid.descSort === "descending" &&
-      summary.grid.ascSort === "ascending" &&
-      // Chart: generated Arabic description, right-side axis, RTL category
-      // coordinates, real canvas pixels and Arabic tooltip.
-      (summary.chart.description ?? "").startsWith("هذا رسم بياني") &&
-      summary.chart.description.includes("4.2") &&
-      summary.chart.firstCategory === "يناير" &&
-      summary.chart.yAxisPosition === "right" &&
-      summary.chart.firstCategoryIsRightmost &&
-      summary.chart.canvasPixels > 0 &&
-      (summary.chart.tooltipText ?? "").includes("حجم التداول") &&
-      // Puck: insert and edit an Arabic card in the RTL preview.
-      summary.puck.drawerDirection === "rtl" &&
-      summary.puck.canvasDirection === "rtl" &&
-      summary.puck.canvasLanguage === "ar" &&
-      (summary.puck.cardText ?? "").includes("صافي الأرباح") &&
-      summary.puck.contentCount === 1 &&
-      summary.puck.editedTitle === "إجمالي الأرباح";
-  } finally {
-    try {
-      await browser?.close();
-    } finally {
-      vite.kill();
-    }
-  }
-}
-
-try {
-  await main();
+  });
 } catch (error) {
   summary.error = String(error?.stack ?? error);
 }
 
 console.log(JSON.stringify(summary, null, 2));
-process.exit(summary.pass ? 0 : 1);
+process.exitCode = summary.error ? 1 : 0;

@@ -8,5 +8,6 @@ docker compose up -d --wait postgres keycloak
 
 npm exec --prefix web --no -- playwright install --only-shell chromium
 
+node --test web/tests/offline-browser-check.mjs
 dotnet test src/EgxGenesis.slnx
 npm test --prefix web
