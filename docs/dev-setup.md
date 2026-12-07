@@ -43,9 +43,13 @@ From the repository root (in WSL, or in any terminal whose `docker` points at th
 ```bash
 docker compose up -d        # PostgreSQL on 5432, Keycloak admin console on http://localhost:8080
 scripts/build.sh            # build the .NET solution and the web app
-scripts/test.sh             # run all tests
+scripts/test.sh             # run all tests (starts PostgreSQL for the RLS isolation tests)
 docker compose down         # stop (add -v to also drop the data)
 ```
+
+The RLS isolation tests (ADR-0005, spec §7 gate P6) run against the real PostgreSQL and use the
+throwaway credentials from `compose.yml` as-is, so overriding the database name or credentials
+via `.env` will break them.
 
 The credentials in `compose.yml` are throwaway local-development defaults. Override them with a
 local `.env` file (git-ignored) if you need different ones. Never put real EGX hostnames or
