@@ -17,7 +17,7 @@ status: accepted
 
 ## Consequences
 
-Puck editor RTL behaviour, ECharts RTL and the licence of a .NET Excel writer for server-side export are verified in Phase 0.
+Server-side Excel export uses ClosedXML (MIT, ADR-0050). Puck editor RTL behaviour and ECharts RTL are verified in Phase 0.
 
 ## Research
 

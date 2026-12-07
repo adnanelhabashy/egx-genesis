@@ -14,7 +14,7 @@ status: accepted
 | Registry and supply chain | Harbor; cosign signing; Syft SBOMs; Grype/Trivy scanning. Every tool and image is mirrored internally and pinned by digest (Trivy itself was compromised in March 2026). |
 | Observability | OpenTelemetry Collector, Prometheus, Grafana, Loki, Tempo. |
 
-**Exception 1: AGPLv3 observability.** Grafana, Loki and Tempo are AGPLv3. Running them unmodified, internally and for staff only creates no source-publication duty, but it departs from the permissive-licence default. Needs legal sign-off.
+**Exception 1: AGPLv3 observability.** Grafana, Loki and Tempo are AGPLv3. Running them unmodified, internally and for staff only creates no source-publication duty, but it departs from the permissive-licence default. Needs legal sign-off; if refused, the free fallback is VictoriaMetrics, VictoriaLogs and Jaeger (ADR-0050).
 
 **Exception 2: antivirus signature feed.** ClamAV signatures (ADR-0028) are downloaded by a mirror outside production (e.g. EGX's IT management zone); production pulls only from that internal mirror. Not needed if EGX's existing antivirus is used through ICAP. Production itself keeps no outbound internet access (ADR-0010).
 

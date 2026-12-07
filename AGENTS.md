@@ -34,6 +34,7 @@ Every change must hold these. They come from the spec and ADRs; breaking one nee
 - **Secrets by reference only.** Never in definitions, browser bundles, logs, audit or exported packages.
 - **Privileged actions are audited** in the tamper-evident audit (ADR-0023).
 - **Self-hosted and offline-capable.** No mandatory internet or SaaS dependency at runtime; bundle assets locally.
+- **Free and open source only** (ADR-0050). No licence keys, revenue caps or per-developer fees. Check ADR-0050's list of paid traps before adding any dependency.
 - **Bilingual and accessible.** Arabic/English with RTL/LTR; target WCAG 2.2 AA.
 
 ## Working conventions

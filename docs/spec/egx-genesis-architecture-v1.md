@@ -2,7 +2,7 @@
 
 **Status:** Accepted architecture, from the wayfinder map (GitHub issue #1) and the architecture grilling. Several items still need stakeholder sign-off (§11).
 **Replaces:** `enterprise-low-code-platform-specification-v0.3.md` as the source of truth. The v0.3 spec stays as background; where they differ, this document and the ADRs win.
-**Decisions:** 49 accepted ADRs in `docs/adr/`. This document summarises them and never overrides them.
+**Decisions:** 50 accepted ADRs in `docs/adr/`. This document summarises them and never overrides them.
 **Vocabulary:** `GLOSSARY.md`.
 
 ---
@@ -18,7 +18,7 @@ EGX builds rather than buys (ADR-0011). Creators are developers, not business an
 - Two developers. The owner keeps the full agreed scope and manages timing.
 - On-prem Linux containers; plain Docker for now (ADR-0044).
 - PostgreSQL is the platform database.
-- Open source by default; commercial licences only with budget approval (ADR-0046 lists the exceptions).
+- Free and open source only: no licence fees, keys or revenue caps (ADR-0050). AGPL tools only unmodified, with legal sign-off (ADR-0046).
 - Production has no outbound internet dependency (ADR-0010). Two inbound paths exist:
   - Partner Endpoints over EGX leased lines and VPNs (ADR-0019).
   - External Applications' Runtime over the internet, through a hardened gateway (ADR-0027).
@@ -136,7 +136,7 @@ Every capability is **MVP** unless marked **Future**.
 - Visual drag-and-drop building per step; validations set in the builder are translated to server-side validators; Forms may only be stricter than the Data Model (ADR-0017).
 - Custom JS is blocked in three layers: `noeval`, builder overrides and a Publish allowlist.
 - All assets are bundled locally, no CDN (ADR-0010); Bootstrap RTL; theme tokens map to Bootstrap variables (ADR-0003, ADR-0021).
-- Localised Text component (ADR-0038); Attachments through the scan pipeline (ADR-0028).
+- Localised Text component (ADR-0038); our own Attachment component (Form.io's premium File component is not used) through the scan pipeline (ADR-0028, ADR-0050).
 - Submission points create immutable Form Submissions with Submission Receipts (ADR-0029).
 - **Future:** a shadcn-based Form.io template pack.
 
@@ -360,7 +360,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 | P1 | Elsa shared transaction (TransactionScope with sequential connections); does DispatchResume run following steps synchronously? | ADR-0013 | Use the outbox fallback in ADR-0013 |
 | P2 | Elsa Studio is draft-only behind Keycloak OIDC with permission mapping; Draft export and import into our Release | ADR-0026, 0035 | Reopen ADR-0026 |
 | P3 | Elsa on 2 hosts: distributed lock, clustered Quartz, refresh hook, pause and resume across a restart | ADR-0033, 0044, 0045 | Reconsider a broker or Swarm |
-| P4 | Form.io with internet blocked, Arabic RTL, Bootstrap theme variables, `noeval` + builder overrides, File component licence, .NET validator parity | ADR-0003, 0017, 0021 | Reopen ADR-0003 if offline or RTL fails |
+| P4 | Form.io with internet blocked, Arabic RTL, Bootstrap theme variables, `noeval` + builder overrides, custom component pattern, .NET validator parity | ADR-0003, 0017, 0021 | Reopen ADR-0003 if offline or RTL fails |
 | P5 | TS and .NET Rule evaluator parity on decimals, dates and nulls | ADR-0007 | Fix the evaluators |
 | P6 | RLS isolation: transactional wrapper, FORCE RLS, cross-Application negative tests including Managed Tables | ADR-0005 | **Blocker** |
 | P7 | Migration planner on a 1-million-row Managed Table; online Record Store → Managed Table switch; lock timeouts | ADR-0009, 0018 | Narrow the allowlist |
@@ -423,7 +423,6 @@ These are prioritised from pilot feedback (§9) and become new phases.
 - Does the pilot need SOAP or message queues?
 - Is there a regulatory deadline rule for Disclosures?
 - Does EGX have an ICAP antivirus gateway?
-- Is Form.io's File component free to use?
 
 ---
 
@@ -480,3 +479,4 @@ These are prioritised from pilot feedback (§9) and become new phases.
 | 0047 | Authorization in `Access`, enforced by `Records` |
 | 0048 | Limited out-of-office Delegation |
 | 0049 | Distinct-Actor Rule per step |
+| 0050 | Free and open source only; paid traps replaced |

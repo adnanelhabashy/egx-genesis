@@ -10,7 +10,7 @@ Endpoint calls made with Personal API Tokens are authenticated by EGX Genesis, w
 
 ## Patching
 
-Keycloak patches only its newest minor version, released roughly quarterly. EGX Genesis follows every minor release as a routine: upgrade test first, run an automated login suite (internal users, Partner Users with MFA, Personal API Tokens, Service Identities), then production. Patch releases roll without downtime; minor upgrades take a short planned outage scheduled away from disclosure deadlines (ADR-0033). Red Hat build of Keycloak (commercial long-term support) remains a fallback if routine upgrades prove too costly.
+Keycloak patches only its newest minor version, released roughly quarterly. EGX Genesis follows every minor release as a routine: upgrade test first, run an automated login suite (internal users, Partner Users with MFA, Personal API Tokens, Service Identities), then production. Patch releases roll without downtime; minor upgrades take a short planned outage scheduled away from disclosure deadlines (ADR-0033). The paid Red Hat build of Keycloak is not used (ADR-0050).
 
 ## Research
 

@@ -6,6 +6,7 @@ status: accepted
 
 Business Records and Human Tasks may carry Attachments (needed for Disclosures: financial statements, board decisions, scanned letters). Because External Applications accept uploads from the internet (ADR-0027) that EGX staff then open inside the network:
 
+- Forms upload through our own Attachment Form.io component; Form.io's File component is premium and not used (ADR-0050).
 - Only allowlisted types (PDF, DOCX, XLSX, common images) within a size limit are accepted.
 - The real type is checked from the file content (signature), not the name or declared type.
 - Every upload lands in quarantine and is scanned; nobody can open it until the scan passes. Failed files are kept isolated and the uploader is told.
