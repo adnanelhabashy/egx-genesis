@@ -91,6 +91,28 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 
 **Both:** #112 move to GitLab, #114 pen test and runbooks, #115 pilot go-live.
 
+## Spike references (reuse, don't re-invent)
+
+Each Phase 0 spike answered a design question. The later tickets below build the real feature:
+read the result first, reuse the proven pattern, and carry the open items. **Bold** = the ticket
+whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Tests/Spikes/` unless noted.
+
+| Spike | Result | Code | Reused by |
+|---|---|---|---|
+| P1 #43 Elsa completion | [ADR-0013 P1 result](../adr/0013-platform-owns-human-tasks.md#phase-0-p1-result) | `ElsaCompletion*.cs`, `ResumeOutboxWorker.cs` | **#66**, #67 |
+| P2 #44 Studio drafts only | [ADR-0026 P2 result](../adr/0026-developers-build-workflows-in-elsa-studio.md#phase-0-p2-result) | `StudioDraft/`, `src/EgxGenesis.StudioHost/` | **#65** |
+| P3 #45 Elsa on two hosts | [ADR-0033 P3 result](../adr/0033-single-site-high-availability.md#phase-0-p3-result) | `TwoHosts/` | **#64**, #62 |
+| P4 #46 Form.io | [formio-phase0](../research/formio-phase0.md) | `web/src/forms/`, `web/tests/formio-offline.mjs` | **#69**, #70, #79 |
+| P5 #47 Rule parity | [rule-evaluator-parity](../research/rule-evaluator-parity.md) | real code: `src/EgxGenesis.Rules/`, `web/src/rules/`, `RuleConformanceTests.cs` | #71, #72 (build on it, nothing to delete) |
+| P6 #42 RLS isolation | [rls-isolation](../research/rls-isolation.md) | `src/EgxGenesis.Api.Tests/RlsIsolationTests.cs` | **#56**, #60 |
+| P7 #48 Migration planner | [migration-planner](../research/migration-planner.md) | `MigrationPlanner*.cs` | #98, **#99**, #100 |
+| P8 #49 Dynamic API | [dynamic-api-dispatcher](../research/dynamic-api-dispatcher.md) | `DynamicApi*.cs` | **#86**, #87, #88, #96 |
+| P9 #50 UI libraries | pending | pending | #101–#104, #118 |
+| P10 #51 Attachments | pending | pending | #79 |
+| #52 Licences | [dependency-licence-audit](../research/dependency-licence-audit.md), [register](../dependency-register.md) | — | every issue that adds a dependency |
+
+When P9 or P10 closes, fill in its row and the reference section of its tickets.
+
 ## People tasks (chase, not code)
 
 - Lane A owner: sign-offs #32–#37, Telerik licence #116.

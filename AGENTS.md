@@ -41,6 +41,7 @@ Every change must hold these. They come from the spec and ADRs; breaking one nee
 
 - Work is tracked as GitHub issues; one branch and one PR per issue, and the PR references its issue.
 - Build in the phase order of the architecture spec §6, starting with the Phase 0 tests (§7).
+- Before starting an issue, read its **Phase 0 reference** (in the issue, and the table in `docs/plan/parallel-lanes.md`): the result doc and the spike code. Reuse the proven pattern and the recorded findings; don't re-invent them and don't copy spike code as-is (its `shortcut:` comments mark known limits). The PR that replaces a spike deletes that spike's code and keeps the result doc. Findings that affect other open issues go into those issues.
 - New non-trivial logic ships with tests. Security-sensitive paths (authorization, isolation, idempotency) get explicit negative tests.
 - Record hard-to-reverse, surprising, trade-off decisions as ADRs (`docs/adr/NNNN-slug.md`). Add resolved terms to `GLOSSARY.md` as they're agreed.
 - Dates and times are UTC internally, localized for display. Money is EGP unless stated otherwise.
