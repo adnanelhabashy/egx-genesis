@@ -4,6 +4,8 @@ Research for issue #2. Researched 2026-12-06 against Elsa **3.10.3** (latest sta
 
 **Verdict: Elsa fits.** P1 verified Human Task resume through the platform outbox. Multi-node operation without a new message broker remains a separate Phase 0 check (ADR-0033). [P1 result in ADR-0013](../adr/0013-platform-owns-human-tasks.md#phase-0-p1-result)
 
+P1 pins Elsa 3.7.1 for its tests. The published Elsa Workflow Core 3.10.3 package requires `JsonSchema.Net` 9.4.0, which ADR-0050 excludes because its publisher binaries carry a maintenance-fee EULA. Any newer Elsa version needs a dependency review before it is pinned. The API details below describe the 3.10.3 source. [Elsa 3.10.3 package manifest](https://api.nuget.org/v3-flatcontainer/elsa.workflows.core/3.10.3/elsa.workflows.core.nuspec)
+
 How much to trust each source: source code is the strongest evidence. The gitbook docs are official but some pages are marked "simplified illustration", and their code snippets do not always match the source (for example, the lock key in the clustering guide). Where the docs and the source disagree, this note follows the source.
 
 ## Fact sheet

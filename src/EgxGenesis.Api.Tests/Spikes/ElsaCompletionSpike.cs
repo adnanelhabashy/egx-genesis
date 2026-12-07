@@ -59,7 +59,7 @@ internal sealed class ElsaCompletionSpike
                 primary key (application_id, human_task_id),
                 foreign key (application_id, human_task_id) references human_tasks (application_id, id)
             );
-            """, Guid.Empty);
+            """);
 
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton(this);
@@ -186,7 +186,7 @@ internal sealed class ElsaCompletionSpike
               on task.application_id = outbox.application_id and task.id = outbox.human_task_id
             where outbox.application_id = @application and outbox.state = 'Pending'
             order by outbox.human_task_id
-            """, Guid.Empty);
+            """);
         await using var rows = await command.ExecuteReaderAsync();
         var requests = new List<ResumeRequest>();
         while (await rows.ReadAsync())
@@ -222,7 +222,7 @@ internal sealed class ElsaCompletionSpike
         await AllowActivityToFinish;
     }
 
-    private async Task ExecuteAsync(string sql, Guid taskId, params (string Name, object Value)[] parameters)
+    private async Task ExecuteAsync(string sql, Guid? taskId = null, params (string Name, object Value)[] parameters)
     {
         await using var database = await OpenAsync(connection);
         await using var command = Command(database, sql, taskId);
@@ -231,11 +231,12 @@ internal sealed class ElsaCompletionSpike
         await command.ExecuteNonQueryAsync();
     }
 
-    private NpgsqlCommand Command(NpgsqlConnection database, string sql, Guid taskId)
+    private NpgsqlCommand Command(NpgsqlConnection database, string sql, Guid? taskId = null)
     {
         var command = new NpgsqlCommand(sql, database);
         command.Parameters.AddWithValue("application", applicationId);
-        command.Parameters.AddWithValue("task", taskId);
+        if (taskId is { } id)
+            command.Parameters.AddWithValue("task", id);
         return command;
     }
 

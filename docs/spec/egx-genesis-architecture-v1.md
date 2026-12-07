@@ -372,7 +372,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 | P9 | Puck, TanStack Table, ECharts and the Telerik report viewer in Arabic RTL and offline; server-side Excel export | ADR-0043 | Swap the failing library |
 | P10 | Attachments: real-type check, quarantine, scan (ClamAV or EGX ICAP) | ADR-0028 | **Blocker** for External Applications |
 
-Phase 0 results:
+### Phase 0 results
 
 - **P1 — PASS with outbox fallback** (issue #43). The worker resumes the Workflow after the Human Task completion commits. [ADR-0013](../adr/0013-platform-owns-human-tasks.md#phase-0-p1-result)
 - **P6 — PASS** (issue #42). [RLS isolation results](../research/rls-isolation.md)

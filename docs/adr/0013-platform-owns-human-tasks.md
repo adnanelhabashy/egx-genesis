@@ -25,7 +25,7 @@ Elsa's own User Tasks module is not used and stays disabled; Human Tasks are pla
 
 ## Phase 0 P1 result
 
-The spike used Elsa 3.10.3, its EF Core PostgreSQL provider, Npgsql 10.0.3 and PostgreSQL 18.1. CI runs the same tests against the harness's PostgreSQL 19 image. [Issue #43](https://github.com/adnanelhabashy/egx-genesis/issues/43)
+The spike uses Elsa 3.7.1, its EF Core PostgreSQL provider, and Npgsql 10.0.3. The results were verified on PostgreSQL 18.1, and CI runs the same tests against the harness's PostgreSQL 19 image. Elsa 3.7.1 avoids the `JsonSchema.Net` dependency excluded by ADR-0050. This is the P1 test pin. [Issue #43](https://github.com/adnanelhabashy/egx-genesis/issues/43)
 
 | Elsa API | Observed behavior |
 | --- | --- |
@@ -35,7 +35,7 @@ The spike used Elsa 3.10.3, its EF Core PostgreSQL provider, Npgsql 10.0.3 and P
 
 The fallback commits the Human Task and a pending resume request in the same platform transaction. The outbox key is `(application_id, human_task_id)` and a duplicate completion preserves the original outcome. The worker reads committed outbox rows and resumes the matching Elsa bookmark. Reconciliation resumed an undispatched request, acknowledged a resume whose acknowledgement was lost without repeating the Activity, and flagged an Incident after three unresolved attempts when a bookmark was missing or Elsa repeatedly timed out trying to acquire its resume lock.
 
-The spike used one Application, a single worker and a Workflow that finishes immediately after one Human Task. For longer Workflows, reconciliation needs durable evidence of the specific Human Task's resume. Following Activities with external effects still need their own idempotency under ADR-0040.
+The spike used one Application, a single worker and a Workflow that finishes immediately after one Human Task. The lost-acknowledgement test redelivers after Elsa has persisted the resume. A worker failure before that commit can replay the following Activity, so its external effects need their own idempotency under ADR-0040. For longer Workflows, reconciliation needs durable evidence of the specific Human Task's resume.
 
 ## Research
 
