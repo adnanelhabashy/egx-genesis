@@ -1,7 +1,14 @@
 using Npgsql;
 
+// P6 and P7 both reset PostgreSQL roles and grants, which touch shared catalog rows; a named
+// collection serializes them so their fixtures never race. Other test classes run in parallel
+// as usual.
+[CollectionDefinition("Postgres", DisableParallelization = true)]
+public sealed class PostgresCollection;
+
 // P6 (spec §7, ADR-0005): prove that one Application can never read or write another's
 // rows, even with a forgotten filter. Runs against the real PostgreSQL from compose.yml.
+[Collection("Postgres")]
 public sealed class RlsIsolationTests : IClassFixture<RlsFixture>
 {
     private readonly RlsFixture _db;
