@@ -161,13 +161,14 @@ async function main() {
     }
     await delay(400);
     await page.mouse.up();
+    const arabicTitleField = page.getByText("العنوان", { exact: true }).last();
     const dragWorked = await card
       .waitFor({ state: "visible", timeout: 8_000 })
       .then(() => true)
       .catch(() => false);
     if (dragWorked) {
       await card.click();
-      await page.getByText("العنوان", { exact: true }).last().waitFor({ state: "visible", timeout: 8_000 }).catch(() => undefined);
+      await arabicTitleField.waitFor({ state: "visible", timeout: 8_000 }).catch(() => undefined);
     }
     summary.puck = {
       drawerDirection: await drawerItem.evaluate((el) => getComputedStyle(el).direction),
@@ -176,9 +177,7 @@ async function main() {
       cardText: dragWorked ? await card.innerText() : null,
       contentCount: await page.evaluate(() => window.__uiRtlSpike.puckData?.content?.length ?? -1),
       editPanelHasArabicField: dragWorked
-        ? await page
-            .getByText("العنوان", { exact: true })
-            .last()
+        ? await arabicTitleField
             .isVisible()
             .catch(() => false)
         : false,

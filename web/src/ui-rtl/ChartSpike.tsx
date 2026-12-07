@@ -1,7 +1,7 @@
 import * as echarts from 'echarts'
 import arLocale from 'echarts/i18n/langAR-obj.js'
 import { useEffect, useRef } from 'react'
-import { setChartHandle } from './handle.ts'
+import { spikeHandle } from './handle.ts'
 
 echarts.registerLocale('AR', arLocale)
 
@@ -35,12 +35,12 @@ export function ChartSpike() {
     if (!container.current) return
     const chart = echarts.init(container.current, 'AR', { renderer: 'canvas' })
     chart.setOption(chartOption)
-    setChartHandle({
+    spikeHandle.chart = {
       locale: 'AR',
       categories: monthCategories,
       yAxisPosition,
       xAxisInverse: true,
-    })
+    }
     return () => chart.dispose()
   }, [])
 

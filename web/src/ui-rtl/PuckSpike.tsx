@@ -1,6 +1,5 @@
 import { Puck, type Config, type Data } from '@puckeditor/core'
-import { useState } from 'react'
-import { setPuckData } from './handle.ts'
+import { useEffect, useState } from 'react'
 
 type KpiCardProps = {
   'العنوان': string
@@ -35,13 +34,16 @@ const initialData: Data = {
 
 /**
  * Puck page editor inside the RTL area (issue #50, ADR-0043). Puck itself has
- * no RTL mode in 0.20.2 — this spike records how it behaves inside a
+ * no RTL mode in 0.24.2 — this spike records how it behaves inside a
  * dir="rtl" container. Field keys are Arabic so the edit panel proves Arabic
  * labels; saved pages will live in our own Page schema regardless.
  */
 export function PuckSpike() {
   const [data, setData] = useState<Data>(initialData)
-  setPuckData(data)
+
+  useEffect(() => {
+    window.__uiRtlSpike.puckData = data
+  }, [data])
   return (
     <section aria-labelledby="p9-puck-heading">
       <h2 id="p9-puck-heading">Puck — محرر الصفحات</h2>

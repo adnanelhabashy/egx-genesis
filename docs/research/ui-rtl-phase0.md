@@ -32,7 +32,7 @@ non-localhost request aborted) driven by
 ## Findings and surprises
 
 1. **Puck's default stylesheet imports the Inter font from the internet**
-   (`https://rsms.me/inter/inter.css`). Puck ships `no-external.css` for
+   (`https://cdn.puck.run/editor/inter.css`). Puck ships `no-external.css` for
    exactly this; importing that variant keeps the editor fully offline.
 2. **Puck renders the page canvas inside a `srcdoc` iframe**
    (`#preview-frame`). Drop targets and dragged components live in the

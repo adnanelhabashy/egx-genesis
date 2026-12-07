@@ -1,4 +1,5 @@
 using System.Data;
+using ClosedXML.Excel;
 
 namespace EgxGenesis.Api.Tests.Spikes.Excel;
 
@@ -6,12 +7,14 @@ namespace EgxGenesis.Api.Tests.Spikes.Excel;
 /// Phase 0 gate P9 (issue #50): server-side Excel export with ClosedXML
 /// (MIT; EPPlus and Aspose are excluded by ADR-0050). The exported shape
 /// mirrors what a Grid export will receive from Records (ADR-0036, ADR-0043):
-/// a flat table of Arabic-headed Business Record fields. The test reopens the
-/// produced workbook — it asserts on the file ClosedXML wrote, not on
+/// a flat table of Arabic-headed Business Record fields. The tests reopen the
+/// produced workbook — they assert on the file ClosedXML wrote, not on
 /// in-memory objects.
 /// </summary>
-public sealed class ExcelExportSpikeTests
+public sealed class ExcelExportSpikeTests : IDisposable
 {
+    private readonly MemoryStream stream = new();
+
     private static DataTable SampleDisclosures()
     {
         var table = new DataTable();
@@ -23,13 +26,23 @@ public sealed class ExcelExportSpikeTests
         return table;
     }
 
+    /// <summary>Exports the sample and reopens the written package.</summary>
+    private XLWorkbook ExportAndReopen()
+    {
+        var bytes = EgxGenesis.Export.ExcelExport.ToXlsx(SampleDisclosures(), "الإفصاحات");
+        stream.Write(bytes);
+        stream.Position = 0;
+        return new XLWorkbook(stream);
+    }
+
+    public void Dispose() => stream.Dispose();
+
     [Fact]
     public void Produces_a_valid_xlsx_package()
     {
-        var bytes = EgxGenesis.Export.ExcelExport.ToXlsx(SampleDisclosures(), "الإفصاحات");
-
         // An .xlsx is a zip package; the local-file-header magic proves a
         // real package came out, not just serialized XML.
+        var bytes = EgxGenesis.Export.ExcelExport.ToXlsx(SampleDisclosures(), "الإفصاحات");
         Assert.True(bytes.Length > 0);
         Assert.Equal(0x50, bytes[0]);
         Assert.Equal(0x4B, bytes[1]);
@@ -38,10 +51,7 @@ public sealed class ExcelExportSpikeTests
     [Fact]
     public void Round_trips_Arabic_headers_and_values()
     {
-        var bytes = EgxGenesis.Export.ExcelExport.ToXlsx(SampleDisclosures(), "الإفصاحات");
-
-        using var stream = new MemoryStream(bytes);
-        using var workbook = new ClosedXML.Excel.XLWorkbook(stream);
+        using var workbook = ExportAndReopen();
         var sheet = workbook.Worksheet("الإفصاحات");
 
         Assert.Equal("الشركة", sheet.Cell(1, 1).GetString());
@@ -54,20 +64,14 @@ public sealed class ExcelExportSpikeTests
     [Fact]
     public void Sheet_reads_right_to_left()
     {
-        var bytes = EgxGenesis.Export.ExcelExport.ToXlsx(SampleDisclosures(), "الإفصاحات");
-
-        using var stream = new MemoryStream(bytes);
-        using var workbook = new ClosedXML.Excel.XLWorkbook(stream);
+        using var workbook = ExportAndReopen();
         Assert.True(workbook.Worksheet("الإفصاحات").RightToLeft);
     }
 
     [Fact]
     public void Numbers_stay_numeric_cells()
     {
-        var bytes = EgxGenesis.Export.ExcelExport.ToXlsx(SampleDisclosures(), "الإفصاحات");
-
-        using var stream = new MemoryStream(bytes);
-        using var workbook = new ClosedXML.Excel.XLWorkbook(stream);
+        using var workbook = ExportAndReopen();
         var sheet = workbook.Worksheet("الإفصاحات");
 
         Assert.Equal(152, sheet.Cell(2, 2).GetValue<double>());
