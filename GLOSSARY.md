@@ -27,7 +27,7 @@ A business role defined inside one Application (e.g. Procurement Approver), gran
 _Avoid_: Group (that's the directory's), permission
 
 **Definition**:
-A designed, app-owned artifact with a stable key: a Workflow, Form, Page, Grid, Dashboard, Rule, Data Model or Endpoint.
+A designed, app-owned artifact with a stable key: a Workflow, Form, Page, Grid, Dashboard, Report, Reporting View, Rule, Data Model or Endpoint.
 _Avoid_: Config, metadata object
 
 **Draft**:
@@ -172,6 +172,13 @@ _Avoid_: Master page, shell (unqualified)
 **Grid**:
 A Definition presenting an Entity's Business Records, queried through `Records`, as a paged, filterable table.
 _Avoid_: Table (in prose), list view
+
+**Reporting View**:
+A read-only, flat view of an Application's Business Records for one Application Role, containing only fields that role may read; the only source reports may query.
+_Avoid_: Report table, raw view
+
+**Report**:
+A Definition of a formatted, printable report (Telerik Reporting) built on Reporting Views.
 
 **Dashboard**:
 A Definition composed of KPI, chart and Grid Components with user-aware filtering.

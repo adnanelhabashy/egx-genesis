@@ -9,7 +9,7 @@ Enterprise-grade, self-hosted, full-stack low-code platform for the Egyptian Exc
 - [Architecture and delivery plan v1.0](./docs/spec/egx-genesis-architecture-v1.md): accepted architecture, MVP acceptance criteria, Phases 0–6
 - [Product specification v0.3](./enterprise-low-code-platform-specification-v0.3.md): original vision (background)
 - [Glossary](./GLOSSARY.md): canonical domain vocabulary
-- [Architecture decision records](./docs/adr/): 50 accepted architecture decisions
+- [Architecture decision records](./docs/adr/): 51 accepted architecture decisions
 - [Research reports](./docs/research/): evidence behind the ADRs
 - [AGENTS.md](./AGENTS.md): platform invariants and working conventions (for humans and coding agents)
 

@@ -6,6 +6,8 @@ status: accepted
 
 EGX Genesis uses only software that costs nothing to use in production at EGX's size, with no licence key, no revenue cap, no per-developer fee and no field-of-use restriction. A "community edition" that is free only below a revenue or company-size limit counts as **paid**, because EGX is above such limits. When a library goes commercial, we pin the last open-source version only as a stop-gap and move to a free alternative.
 
+**Exception:** a commercial product EGX already owns and pays for, at no extra cost, may be used where an ADR records it: Telerik Reporting (ADR-0051).
+
 AGPL software (Grafana, Loki, Tempo) is free and allowed only as unmodified, separate services, subject to legal sign-off (ADR-0046).
 
 Before adding any dependency, check this ADR and record the dependency, version and licence in the dependency register (Phase 0, architecture spec §7).

@@ -17,7 +17,7 @@ Open stakeholder sign-offs and facts are listed in the architecture spec §11. D
 
 ## Proposed stack
 
-.NET 10 modular backend + worker · Elsa Workflows 3 (Elsa Studio as the workflow designer) · React / TypeScript (Vite SPA, .NET BFF) · Tailwind + shadcn/ui · Form.io frontend packages · TanStack Table · Puck · ECharts · PostgreSQL · Keycloak (OIDC) · OpenTelemetry · plain Docker Compose on-prem (ADR-0044). Exact versions and licences are verified and pinned in Phase 0 (architecture spec §7).
+.NET 10 modular backend + worker · Elsa Workflows 3 (Elsa Studio as the workflow designer) · React / TypeScript (Vite SPA, .NET BFF) · Tailwind + shadcn/ui · Form.io frontend packages · TanStack Table · Puck · ECharts · Telerik Reporting (EGX-owned licence) · PostgreSQL · Keycloak (OIDC) · OpenTelemetry · plain Docker Compose on-prem (ADR-0044). Exact versions and licences are verified and pinned in Phase 0 (architecture spec §7).
 
 ## Platform invariants
 
@@ -34,7 +34,7 @@ Every change must hold these. They come from the spec and ADRs; breaking one nee
 - **Secrets by reference only.** Never in definitions, browser bundles, logs, audit or exported packages.
 - **Privileged actions are audited** in the tamper-evident audit (ADR-0023).
 - **Self-hosted and offline-capable.** No mandatory internet or SaaS dependency at runtime; bundle assets locally.
-- **Free and open source only** (ADR-0050). No licence keys, revenue caps or per-developer fees. Check ADR-0050's list of paid traps before adding any dependency.
+- **Free and open source only** (ADR-0050). No licence keys, revenue caps or per-developer fees. Check ADR-0050's list of paid traps before adding any dependency. The one exception is Telerik Reporting, which EGX already owns (ADR-0051).
 - **Bilingual and accessible.** Arabic/English with RTL/LTR; target WCAG 2.2 AA.
 
 ## Working conventions

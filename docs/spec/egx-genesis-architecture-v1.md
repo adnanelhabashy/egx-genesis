@@ -2,7 +2,7 @@
 
 **Status:** Accepted architecture, from the wayfinder map (GitHub issue #1) and the architecture grilling. Several items still need stakeholder sign-off (§11).
 **Replaces:** `enterprise-low-code-platform-specification-v0.3.md` as the source of truth. The v0.3 spec stays as background; where they differ, this document and the ADRs win.
-**Decisions:** 50 accepted ADRs in `docs/adr/`. This document summarises them and never overrides them.
+**Decisions:** 51 accepted ADRs in `docs/adr/`. This document summarises them and never overrides them.
 **Vocabulary:** `GLOSSARY.md`.
 
 ---
@@ -18,7 +18,7 @@ EGX builds rather than buys (ADR-0011). Creators are developers, not business an
 - Two developers. The owner keeps the full agreed scope and manages timing.
 - On-prem Linux containers; plain Docker for now (ADR-0044).
 - PostgreSQL is the platform database.
-- Free and open source only: no licence fees, keys or revenue caps (ADR-0050). AGPL tools only unmodified, with legal sign-off (ADR-0046).
+- Free and open source only: no licence fees, keys or revenue caps (ADR-0050). Exception: Telerik Reporting, which EGX already owns (ADR-0051). AGPL tools only unmodified, with legal sign-off (ADR-0046).
 - Production has no outbound internet dependency (ADR-0010). Two inbound paths exist:
   - Partner Endpoints over EGX leased lines and VPNs (ADR-0019).
   - External Applications' Runtime over the internet, through a hardened gateway (ADR-0027).
@@ -50,7 +50,7 @@ One modular .NET 10 backend plus a worker process. Each module owns its PostgreS
 |---|---|
 | **Applications** | Drafts, Versions, Release manifests, Publish, Rollback, Application Packages, domains, Themes, Outage Notices |
 | **Access** | Keycloak claims, Membership, Application Roles, Creator/Reviewer/Admin, Partners and Partner Administrators, Partner scoping, field permissions, Personal API Tokens |
-| **Records** | Data Models, both Storage Modes, validation, migrations, Retired Fields, Grid queries and exports, Attachments and scanning |
+| **Records** | Data Models, both Storage Modes, validation, migrations, Retired Fields, Grid queries and exports, Reporting Views, Attachments and scanning |
 | **Workflows** | Elsa integration, Human Tasks, Task Queues, Assignment, Delegation, Task Inbox, Due Times and Escalation, Distinct-Actor Rule, Submission Points and Receipts |
 | **Rules** | The .NET Rule evaluator and the conformance suite |
 | **Integrations** | Data Sources, Data Operations, Connectors, Secret References, egress allowlist, retries and Incidents |
@@ -101,6 +101,7 @@ flowchart LR
 | Frontend | React + TypeScript, Vite SPA, .NET BFF; Runtime and Studio bundles | 0025 |
 | Forms | Form.io OSS builder and renderer, Bootstrap 5 variables themed from tokens | 0003, 0017, 0021 |
 | UI | shadcn/ui, TanStack Table, Puck (behind our own Page schema), ECharts | 0043 |
+| Reports | Telerik Reporting (EGX-owned licence) on Reporting Views | 0051 |
 | Rules | Custom typed JSON Rules, TS + .NET evaluators | 0007 |
 | Database | PostgreSQL, RLS, per-Application schemas, Patroni + pgBackRest | 0004, 0005, 0044 |
 | Identity | Keycloak + AD federation, MFA for Partner Users | 0014, 0016, 0027 |
@@ -166,6 +167,7 @@ Every capability is **MVP** unless marked **Future**.
 - Grids are Definitions on TanStack Table. Grouping, aggregates and export run on the server through `Records` (ADR-0036, ADR-0043).
 - The Page and Dashboard builder (Puck, behind our own Page schema), with KPI cards, ECharts charts, breakpoint previews and accessibility checks.
 - Themes (tokens) and Layout Templates; custom CSS is never allowed (ADR-0021).
+- Reports: Telerik Reporting on permission-filtered, read-only Reporting Views, never on raw tables; designed in the Studio, viewed in the Runtime (ADR-0051).
 
 ### 3.7 Authentication, authorization and auditing
 
@@ -246,6 +248,7 @@ flowchart LR
 | AC-17 | The audit hash chain verifies; deleting an audit row is detected. | 0023 |
 | AC-18 | All runtime and Studio assets load with the internet blocked. | 0010 |
 | AC-19 | The External Runtime passes a penetration test; Partner Users must use MFA. | 0027 |
+| AC-20 | A Telerik report built on Reporting Views shows only fields the viewer's role may read and, for Partner Users, only their own Partner's rows; it works in Arabic RTL. | 0051 |
 
 ---
 
@@ -330,8 +333,9 @@ Each phase builds on the previous one. The Disclosure pilot goes live at the end
   3. Grids on TanStack Table with server-side grouping, aggregates and export (ADR-0036, 0043).
   4. Page and Dashboard builder: Puck behind our own Page schema, ECharts, KPI cards, breakpoints, accessibility checks (ADR-0036, 0043).
   5. Themes, Layout Templates, Form theming through Bootstrap variables; custom domains (ADR-0020, 0021).
+  6. Reporting Views and Telerik Reporting: report designer in the Studio, report viewer Component in the Runtime (ADR-0051).
 - **Depends on:** Phase 4; Phase 0 gates P7 and P9.
-- **Exit:** a new Application with a Grid and a Dashboard is built and published with no software release (AC-01 Managed Tables, AC-14, AC-08 Data Model rollback).
+- **Exit:** a new Application with a Grid and a Dashboard is built and published with no software release (AC-01 Managed Tables, AC-14, AC-08 Data Model rollback, AC-20).
 
 ### Phase 6: Production readiness and pilot go-live
 
@@ -365,7 +369,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 | P6 | RLS isolation: transactional wrapper, FORCE RLS, cross-Application negative tests including Managed Tables | ADR-0005 | **Blocker** |
 | P7 | Migration planner on a 1-million-row Managed Table; online Record Store → Managed Table switch; lock timeouts | ADR-0009, 0018 | Narrow the allowlist |
 | P8 | Dynamic API: publish without restart on 2 hosts, OpenAPI, 422 idempotency, token revocation within 5 minutes, per-node rate limits | ADR-0008, 0031, 0042, 0045 | Fix the design; revocation is a blocker |
-| P9 | Puck, TanStack Table and ECharts in Arabic RTL; server-side Excel export | ADR-0043 | Swap the failing library |
+| P9 | Puck, TanStack Table, ECharts and the Telerik report viewer in Arabic RTL and offline; server-side Excel export | ADR-0043 | Swap the failing library |
 | P10 | Attachments: real-type check, quarantine, scan (ClamAV or EGX ICAP) | ADR-0028 | **Blocker** for External Applications |
 
 ---
@@ -392,7 +396,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 - Cross-Application grants and shared templates; isolation for separate organisations
 - Endpoint callbacks, inbound webhooks, queue triggers, OAuth authorization-code callers
 - Connectors: SOAP, Kafka and message queues, Oracle stored procedures; SMS
-- Reverse Storage Mode switch; reporting projections and analytics
+- Reverse Storage Mode switch; BI analytics beyond Telerik reports
 - A shadcn-based Form.io template pack
 - Docker Swarm or k3s; a second data centre; Valkey cache
 
@@ -423,6 +427,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 - Does the pilot need SOAP or message queues?
 - Is there a regulatory deadline rule for Disclosures?
 - Does EGX have an ICAP antivirus gateway?
+- Does EGX's Telerik licence cover both developers and embedding the web report designer (ADR-0051)?
 
 ---
 
@@ -480,3 +485,4 @@ These are prioritised from pilot feedback (§9) and become new phases.
 | 0048 | Limited out-of-office Delegation |
 | 0049 | Distinct-Actor Rule per step |
 | 0050 | Free and open source only; paid traps replaced |
+| 0051 | Reporting Views + Telerik Reporting |

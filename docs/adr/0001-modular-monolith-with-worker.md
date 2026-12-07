@@ -10,7 +10,7 @@ The platform is one modular .NET backend plus a separate background worker proce
 |---|---|---|
 | Applications | Drafts, Versions, Release manifests, Publish, Rollback, Application Packages, domains, Themes, Outage Notices | `SaveDraft`, `Publish`, `Rollback`, `ResolveActiveRelease` |
 | Access | Keycloak claims, Membership, Application Roles, Creator/Reviewer/Admin, Partners and Partner Administrators, Partner scoping, field permissions (ADR-0047), Personal API Tokens | `Can(actor, action, resource)`, `ScopeFilter(actor, entity)` |
-| Records | Data Models, both Storage Modes, validation, migrations, Retired Fields, Grid queries and exports, Attachments and scanning | `Execute(operation, actor, input)`, `Query(entity, actor, query)` |
+| Records | Data Models, both Storage Modes, validation, migrations, Retired Fields, Grid queries and exports, Reporting Views, Attachments and scanning | `Execute(operation, actor, input)`, `Query(entity, actor, query)` |
 | Workflows | Elsa, bookmarks, Human Tasks, Task Queues, Assignment, Delegation, Due Times, Distinct-Actor Rule, Submission Points, Form Submissions and Receipts, Task Inbox, the narrow completion transaction | `Start`, `CompleteTask`, `Inbox(actor)` |
 | Rules | .NET Rule evaluator and the conformance suite | `Evaluate(rule, context)` |
 | Integrations | Data Sources, Data Operations, Connectors, Secret References, egress allowlist, retries and Incidents | `Invoke(dataOperation, input)` |
