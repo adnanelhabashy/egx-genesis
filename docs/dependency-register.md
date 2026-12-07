@@ -1,52 +1,161 @@
 # Dependency register
 
-Every dependency, its version and its licence, as required by ADR-0050. Add a row before adding
-any dependency. The harness records versions in `compose.yml`, `web/package-lock.json`
-and the .NET project files. The .NET tests lock the resolved NuGet graph in `packages.lock.json`.
+Every dependency, its pinned version (or digest) and its licence, as required by
+ADR-0050. **Add a row before adding any dependency.** Spec §6 Phase 0 applies:
+re-check the licence against the exact version at add time.
 
-| Dependency | Version | Licence | Used for |
-|---|---|---|---|
-| .NET SDK / ASP.NET Core | 10.0.x | MIT | Backend API |
-| xunit | 2.9.x | Apache-2.0 | .NET tests |
-| xunit.runner.visualstudio | 3.1.x | Apache-2.0 | xunit VSTest adapter |
-| Microsoft.NET.Test.Sdk | 17.14.x | MIT | .NET test runner |
-| coverlet.collector | 6.0.x | MIT | .NET coverage |
-| Npgsql | 10.0.3 | PostgreSQL Licence | PostgreSQL driver for the P1 and P6 spikes |
-| Microsoft.AspNetCore.Mvc.Testing | 10.0.x | MIT | API smoke tests |
-| Microsoft.OpenApi | 2.13.1 | MIT | OpenAPI 3.1 document generation for runtime Endpoints (ADR-0008) |
-| Swashbuckle.AspNetCore.SwaggerUI | 10.3.1 | MIT | Bundled (offline) Swagger UI for the per-Release OpenAPI documents (ADR-0008, ADR-0010) |
-| Elsa / Elsa.Persistence.EFCore.PostgreSql | 3.7.1 | MIT | P1 Workflow execution and PostgreSQL persistence |
-| DistributedLock.Core | 1.0.8 | MIT | P1 Elsa resume lock contention test (transitive) |
-| Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.0 | PostgreSQL Licence | P1 Elsa EF Core provider (transitive) |
-| Elsa.Workflows.Api, Elsa.Api.Client, Elsa.Expressions.JavaScript, Elsa.SasTokens | 3.7.1 | MIT | P2 workflow definitions API and Studio client |
-| Elsa.Studio and Elsa.Studio.* packages | 3.7.1 | MIT | P2 Studio shell, designer, server host and OIDC integration. Exact package names in the Studio host lockfile |
-| MudBlazor / CodeBeam.MudBlazor.Extensions / Radzen.Blazor / BlazorMonaco | 9.0.0 / 9.0.0-rc.1 / 9.0.5 / 3.4.0 | MIT | P2 Studio UI. BlazorMonaco bundles MIT Monaco editor assets |
-| FastEndpoints (+ Core, Attributes, JobQueues, Messaging, Messaging.Core, Security, Swagger) | 7.2.0 | MIT | P2 API routing, binding and authorization. Some already resolve through P1 |
-| CShells.AspNetCore / CShells.FastEndpoints (+ Abstractions) | 0.0.14 | MIT | P2 Elsa API integration |
-| Polly / Polly.Core / Polly.Extensions.Http | 8.6.5 / 8.6.5 / 3.0.0 | BSD-3-Clause | P2 OIDC token refresh retries |
-| Refit, Refit.HttpClientFactory | 9.0.2 | MIT | P2 Elsa Studio HTTP clients |
-| Blazored.LocalStorage / Blazored.FluentValidation | 4.5.0 / 2.2.0 | MIT | P2 Studio state and validation |
-| Jint / Acornima | 4.4.2 / 1.2.0 | BSD-2-Clause / BSD-3-Clause | P2 Elsa expression support |
-| Microsoft.AspNetCore.Authentication.OpenIdConnect, Authorization, Components (base, Analyzers, Authorization, CustomElements, Forms, Web), Http.Connections (Client, Common), Metadata, SignalR (Client, Client.Core, Protocols.Json) | 10.0.3 | MIT | P2 Studio authentication, Blazor and SignalR client |
-| Microsoft.Extensions.Http, Http.Polly, Validation, Microsoft.JSInterop | 10.0.3 | MIT | P2 Studio HTTP clients, validation and interop |
-| Microsoft.Extensions.Localization, Localization.Abstractions | 10.0.1 | MIT | P2 Studio localization |
-| Microsoft.AspNetCore.SignalR.Common, WebUtilities, Connections.Abstractions, Microsoft.Extensions.Features, Microsoft.Net.Http.Headers | 10.0.15 | MIT | P2 Studio host. SignalR.Common and WebUtilities pinned past GHSA-334f-vvp4-7g6p and GHSA-x33c-w48q-qrgc |
-| Microsoft.AspNetCore.App.Internal.Assets | 10.0.10 | MIT | P2 Blazor bootstrap script, served locally by the Studio host |
-| Playwright / Playwright Core | 1.65.1 | Apache-2.0 | P2 browser integration tests |
-| Chromium headless shell | 159.0.8154.6 (Playwright revision 1255) | BSD-3-Clause and bundled third-party notices | P2 test browser |
-| React / react-dom | 19.x | MIT | Web UI |
-| decimal.js | 10.6.x | MIT | Exact decimal arithmetic in the TypeScript Rule evaluator (ADR-0007); no JS floating point for money |
-| Vite | 8.x | MIT | Web build |
-| TypeScript | 7.x | Apache-2.0 | Web type checking |
-| oxlint | 1.x | MIT | Web linting |
-| vitest | 5.x | MIT | Web tests |
-| jsdom | 31.x | MIT | Web test DOM |
-| @testing-library/react | 16.x | MIT | Web component tests |
-| @types/node, @types/react, @types/react-dom | 26.x / 19.x | MIT | TypeScript type definitions |
-| @vitejs/plugin-react | 6.x | MIT | Vite React plugin |
-| PostgreSQL | 19 (alpine) | PostgreSQL Licence | Platform database |
-| Keycloak | 26.8 | Apache-2.0 | Identity provider (ADR-0014) |
-| Docker Engine + Compose plugin | 29.x / v5 | Apache-2.0 | Local containers (ADR-0044) |
+The harness records resolved versions in `compose.yml`, `web/package-lock.json` and
+the .NET `packages.lock.json` files. "Source (mirror)" is the canonical upstream;
+per ADR-0010 and ADR-0046 everything is imported once into an internal mirror
+(Harbor for images, the GitLab package registry for NuGet/npm) and consumed from
+there by digest; a tool that has not been imported yet carries a version pin now,
+and its digest is recorded at first import into the mirror.
 
-Pending Phase 0 decisions: Shouldly vs AwesomeAssertions (ADR-0050), and re-verification of the
-licences marked unverified in ADR-0046.
+Audit of every ADR-named dependency (including the ones ADR-0046 left unverified):
+2026-12-07, see [dependency-licence-audit](../research/dependency-licence-audit.md).
+
+## In the repository today
+
+### Backend (NuGet)
+
+| Dependency | Version | Licence | Source (mirror) | Used for |
+|---|---|---|---|---|
+| .NET SDK / ASP.NET Core | 10.0.x | MIT | Microsoft build feeds | Backend API and test hosts |
+| Elsa + Elsa.Persistence.EFCore.PostgreSql | 3.7.1 | MIT | nuget.org | P1 Workflow execution and PostgreSQL persistence (3.10.3 is latest; re-pin deliberately) |
+| Npgsql | 10.0.3 | PostgreSQL | nuget.org | PostgreSQL driver (P1, P6, P8 spikes) |
+| Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.0 | PostgreSQL | nuget.org | Elsa EF Core provider (transitive) |
+| DistributedLock.Core | 1.0.8 | MIT | nuget.org | P1 Elsa resume-lock contention test (transitive) |
+| Microsoft.OpenApi | 2.13.1 | MIT | nuget.org | OpenAPI 3.1 documents for runtime Endpoints (P8) |
+| Swashbuckle.AspNetCore.SwaggerUI | 10.3.1 | MIT | nuget.org | Bundled (offline) Swagger UI (ADR-0010) |
+| Microsoft.AspNetCore.Mvc.Testing | 10.0.15 | MIT | nuget.org | API smoke tests |
+| xunit | 2.9.3 | Apache-2.0 | nuget.org | .NET tests |
+| xunit.runner.visualstudio | 3.1.x | Apache-2.0 | nuget.org | xunit VSTest adapter |
+| Microsoft.NET.Test.Sdk | 17.14.x | MIT | nuget.org | .NET test runner |
+| coverlet.collector | 6.0.4 | MIT | nuget.org | .NET coverage |
+| Elsa.Workflows.Api, Elsa.Api.Client, Elsa.Expressions.JavaScript, Elsa.SasTokens | 3.7.1 | MIT | nuget.org | P2 workflow definitions API and Studio client |
+| Elsa.Studio and Elsa.Studio.* packages | 3.7.1 | MIT | nuget.org | P2 Studio shell, designer, server host and OIDC integration. Exact package names in the Studio host lockfile |
+| MudBlazor / CodeBeam.MudBlazor.Extensions / Radzen.Blazor / BlazorMonaco | 9.0.0 / 9.0.0-rc.1 / 9.0.5 / 3.4.0 | MIT | nuget.org | P2 Studio UI. BlazorMonaco bundles MIT Monaco editor assets |
+| FastEndpoints (+ Core, Attributes, JobQueues, Messaging, Messaging.Core, Security, Swagger) | 7.2.0 | MIT | nuget.org | P2 API routing, binding and authorization. Some already resolve through P1 |
+| CShells.AspNetCore / CShells.FastEndpoints (+ Abstractions) | 0.0.14 | MIT | nuget.org | P2 Elsa API integration |
+| Polly / Polly.Core / Polly.Extensions.Http | 8.6.5 / 8.6.5 / 3.0.0 | BSD-3-Clause | nuget.org | P2 OIDC token refresh retries |
+| Refit, Refit.HttpClientFactory | 9.0.2 | MIT | nuget.org | P2 Elsa Studio HTTP clients |
+| Blazored.LocalStorage / Blazored.FluentValidation | 4.5.0 / 2.2.0 | MIT | nuget.org | P2 Studio state and validation |
+| Jint / Acornima | 4.4.2 / 1.2.0 | BSD-2-Clause / BSD-3-Clause | nuget.org | P2 Elsa expression support |
+| Microsoft.AspNetCore.Authentication.OpenIdConnect, Authorization, Components (base, Analyzers, Authorization, CustomElements, Forms, Web), Http.Connections (Client, Common), Metadata, SignalR (Client, Client.Core, Protocols.Json) | 10.0.3 | MIT | nuget.org | P2 Studio authentication, Blazor and SignalR client |
+| Microsoft.Extensions.Http, Http.Polly, Validation, Microsoft.JSInterop | 10.0.3 | MIT | nuget.org | P2 Studio HTTP clients, validation and interop |
+| Microsoft.Extensions.Localization, Localization.Abstractions | 10.0.1 | MIT | nuget.org | P2 Studio localization |
+| Microsoft.AspNetCore.SignalR.Common, WebUtilities, Connections.Abstractions, Microsoft.Extensions.Features, Microsoft.Net.Http.Headers | 10.0.15 | MIT | nuget.org | P2 Studio host. SignalR.Common and WebUtilities pinned past GHSA-334f-vvp4-7g6p and GHSA-x33c-w48q-qrgc |
+| Microsoft.AspNetCore.App.Internal.Assets | 10.0.10 | MIT | nuget.org | P2 Blazor bootstrap script, served locally by the Studio host |
+| Playwright / Playwright Core | 1.65.1 | Apache-2.0 | nuget.org / npmjs | P2 browser integration tests |
+| Chromium headless shell | 159.0.8154.6 (Playwright revision 1255) | BSD-3-Clause and bundled third-party notices | npmjs + Playwright CDN → internal mirror | P2 test browser |
+| Shouldly | 4.3.0 | BSD-3-Clause | nuget.org | Test assertions (chosen over AwesomeAssertions, issue #52); package added at first use |
+
+Third-party transitive packages, all verified on nuget.org 2026-12-07:
+FastEndpoints (MIT), FluentValidation (Apache-2.0), NJsonSchema + NSwag (MIT),
+Humanizer.Core (MIT), YamlDotNet (MIT), Newtonsoft.Json (MIT), Scrutor (MIT),
+Cronos (MIT), System.Linq.Dynamic.Core (Apache-2.0), ZstdSharp.Port (MIT),
+Snappier (BSD-3-Clause), ThrottleDebounce (Apache-2.0),
+Open.Linq.AsyncExtensions (MIT), LinqKit.Core (MIT), JetBrains.Annotations (MIT),
+Namotion.Reflection (MIT), IronCompress (Apache-2.0, aloneguid — not Iron Software), ShortGuid (MIT per repo LICENSE; the nuspec omits the
+licence element). Full graph: `src/EgxGenesis.Api.Tests/packages.lock.json` (94 pkgs).
+
+Assertion library decision (ADR-0050, issue #52 update): **Shouldly** (row above);
+AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback.
+
+### Frontend (npm)
+
+| Dependency | Version | Licence | Source (mirror) | Used for |
+|---|---|---|---|---|
+| React / react-dom | 19.3.1 | MIT | npmjs | Web UI |
+| decimal.js | 10.6.0 | MIT | npmjs | Exact decimal arithmetic in the TS Rule evaluator (ADR-0007) |
+| Vite | 8.4.x | MIT | npmjs | Web build |
+| TypeScript | 7.0.x | Apache-2.0 | npmjs | Web type checking |
+| oxlint | 1.94.x | MIT | npmjs | Web linting |
+| vitest | 5.1.x | MIT | npmjs | Web tests |
+| jsdom | 31.x | MIT | npmjs | Web test DOM |
+| @testing-library/react | 16.3.3 | MIT | npmjs | Web component tests |
+| @vitejs/plugin-react | 6.3.x | MIT | npmjs | Vite React plugin |
+| @types/node, @types/react, @types/react-dom | 26.x / 19.x | MIT | npmjs | TypeScript type definitions |
+
+Full graph (155 packages, all permissive: MIT / Apache-2.0 / MPL-2.0 / ISC / BSD /
+BlueOak-1.0.0; MPL-2.0 is the `lightningcss` platform binaries): `web/package-lock.json`.
+
+### Images and local tooling
+
+| Dependency | Version / digest | Licence | Source (mirror) | Used for |
+|---|---|---|---|---|
+| PostgreSQL | 19-alpine @ `sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f` | PostgreSQL | Docker Hub → Harbor | Platform database (dev compose) |
+| Keycloak | 26.8 @ `sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43` | Apache-2.0 | quay.io → Harbor | Identity provider (ADR-0014); tag is rolling, hence digest pin |
+| Docker Engine + Compose plugin | 29.x / v5 | Apache-2.0 | docker.com | Local containers (ADR-0044); Docker Desktop stays banned (ADR-0050) |
+
+## Pinned for build phases (verified 2026-12-07)
+
+### UI (ADR-0043, ADR-0003)
+
+| Dependency | Version | Licence | Source (mirror) | Used for |
+|---|---|---|---|---|
+| @puckeditor/core (Puck) | 0.24.2 | MIT | npmjs | Page and Dashboard builder |
+| @tanstack/react-table | 9.3.1 | MIT | npmjs | Headless grid |
+| @tanstack/react-virtual | 3.14.32 | MIT | npmjs | Grid virtualisation |
+| echarts | 6.1.0 | Apache-2.0 | npmjs | Charts, Arabic locale + ARIA |
+| shadcn/ui (+ radix-ui 1.8.2) | pinned at add | MIT | code copied into repo | Design system, RTL (ADR-0021) |
+| @formio/js | 5.7.3 | MIT | npmjs | Form renderer only; premium components excluded (ADR-0050) |
+| ClosedXML | 0.105.1 | MIT | nuget.org | Server-side Excel export |
+
+### Infrastructure (ADR-0046)
+
+| Dependency | Version | Licence | Source (mirror) | Used for |
+|---|---|---|---|---|
+| SeaweedFS | ≥ 4.55.0 | Apache-2.0 | GitHub releases → Harbor | Object storage, Object Lock (ADR-0023) |
+| OpenBao | 2.7.3 | MPL-2.0 | openbao.org → Harbor | Secrets by reference |
+| Valkey | only if a cache is measured necessary | BSD-3-Clause | — | Optional cache |
+| Patroni | 4.1.5 | MIT | PyPI | PostgreSQL HA (ADR-0033) |
+| pgBackRest | 2.60.1 | MIT | pgbackrest.org | PITR backups; maintenance-funding watch (see audit §7) |
+| NGINX (open source) | 1.30.7 | BSD-2-Clause | nginx.org | External gateway (ADR-0027) |
+| ModSecurity v3 + nginx connector | 3.0.17 + 1.0.4 | Apache-2.0 | GitHub → Harbor | WAF engine |
+| OWASP CRS | v4.30.0 (LTS branch 4.25.x) | Apache-2.0 | coreruleset.org | WAF rule set |
+| ClamAV | 1.5.5 | GPL-2.0 (separate daemon, no linking) | clamav.net → internal signature mirror | Attachment scanning (ADR-0028) |
+| HAProxy (community) | verified 2026-12-07, not selected | GPL-2.0 (repository LICENSE) | haproxy.org | WAF/gateway alternative; NGINX chosen (ADR-0046) |
+| Garage | verified 2026-12-07, not selected | AGPLv3 per project documentation (LICENSE fetch blocked twice) | garagehq.deuxfleurs.fr | Object-storage alternative; SeaweedFS chosen (ADR-0046) |
+
+### Supply chain and observability (ADR-0046)
+
+| Dependency | Version | Licence | Source (mirror) | Used for |
+|---|---|---|---|---|
+| Harbor | 2.15.5 | Apache-2.0 | goharbor.io | Internal registry; ≥ 2.15.3 for CVE-2026-92770 |
+| cosign | 3.1.6 | Apache-2.0 | GitHub releases → Harbor | Image signing, offline keys; ≥ 3.0.6 for CVE-2026-39395 |
+| Syft | 1.57.2 | Apache-2.0 | GitHub releases → Harbor | SBOMs |
+| Grype | 0.122.1 | Apache-2.0 | GitHub releases → Harbor | Vulnerability scanning, mirrored DB |
+| Trivy | 0.77.0 | Apache-2.0 | GitHub releases → Harbor | Scanner; internal mirror only (Mar 2026 compromise) |
+| OpenTelemetry Collector | 0.166.0 | Apache-2.0 | GitHub releases → Harbor | Telemetry ingest |
+| Prometheus | 3.16.0 | Apache-2.0 | prometheus.io → Harbor | Metrics |
+| Grafana / Loki / Tempo | 13.3.2 / 3.7.8 / 3.1.0 | AGPLv3 — exception 1 in ADR-0046, unmodified, staff-only; legal sign-off = issue #36 | grafana.com → Harbor | Dashboards, logs, traces |
+| VictoriaMetrics / VictoriaLogs / Jaeger | pinned at fallback | Apache-2.0 | — | AGPL-refusal fallback stack (ADR-0050) |
+
+### Identity, reporting, documents, fonts
+
+| Dependency | Version | Licence | Source (mirror) | Used for |
+|---|---|---|---|---|
+| Keycloak (production) | 26.8.x (pin exact patch at deploy) | Apache-2.0 | quay.io → Harbor | Identity provider; community build, not Red Hat subscription (ADR-0050) |
+| Telerik Reporting | pinned from EGX licence at mirror | Commercial — ADR-0051 exception (EGX-owned); key never in repo (ADR-0039) | Telerik NuGet feed → internal mirror | Reports on Reporting Views; FastReport OSS (MIT) is the recorded fallback |
+| SkiaSharp | pinned at add | MIT | nuget.org | Image processing if needed (ADR-0050) |
+| PDFsharp + MigraDoc | pinned at add | MIT | nuget.org | PDF receipts if needed; Arabic text check first |
+| Mapperly / Corvus.JsonSchema / YARP | pinned at add | Apache-2.0 / Apache-2.0 / MIT | nuget.org / npmjs | Mapping / JSON Schema / BFF proxy, only if needed (ADR-0050) |
+| IBM Plex Sans Arabic / Noto Sans Arabic | pinned at add | OFL-1.1 | google/fonts → bundled | Bilingual fonts, bundled locally (ADR-0010) |
+
+## Excluded paid traps
+
+Per ADR-0050 (kept there, not repeated): Form.io File component and premium
+libraries, Duende.BFF, EPPlus, Aspose, MassTransit v9+, MediatR 13+, AutoMapper 15+,
+FluentAssertions 8+, QuestPDF, iText, ImageSharp, AG Grid Enterprise, MUI X
+Pro/Premium, Highcharts, HashiCorp Vault (BSL), MinIO, JsonSchema.Net, Red Hat
+Keycloak subscription, Docker Desktop, commercial Arabic fonts.
+
+## Open follow-ups
+
+- AGPL observability stack legal sign-off: issue #36.
+- pgBackRest maintenance funding: watch item (ADR-0046), revisit before Phase 3.
+- Adopt Shouldly in the .NET test project when the first assertion-library use
+  lands (decision recorded above; no package added yet).
+- EGX Telerik licence scope (developers + embedded web designer): spec §11, its own
+  ticket before report design work.

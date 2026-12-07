@@ -22,6 +22,11 @@ status: accepted
 
 Several licences in the research are marked unverified (OTel, cosign, Syft, Grype, HAProxy, Garage) and are re-checked in Phase 0.
 
+**2026-12-07 (issue #52):** all six verified — OTel Collector, cosign, Syft and
+Grype are Apache-2.0; HAProxy is GPL-2.0 (repository LICENSE); Garage is AGPLv3
+per project documentation (HAProxy and Garage are not selected either way). No
+choice changes. Details: [dependency-licence-audit](../research/dependency-licence-audit.md).
+
 ## Research
 
 - [infra-licensing](../research/infra-licensing.md)
