@@ -218,14 +218,19 @@ public sealed class ElsaCompletionTests : IAsyncLifetime
     [Fact]
     public async Task Reconciliation_counts_resume_exceptions_and_continues_processing_other_requests()
     {
-        var blockedTask = await spike.StartHumanTaskAsync();
-        var otherTask = await spike.StartHumanTaskAsync();
+        var firstTask = await spike.StartHumanTaskAsync();
+        var secondTask = await spike.StartHumanTaskAsync();
         using (var transaction = BeginCompletion())
         {
-            await spike.CompleteHumanTaskAsync(blockedTask);
-            await spike.CompleteHumanTaskAsync(otherTask);
+            await spike.CompleteHumanTaskAsync(firstTask);
+            await spike.CompleteHumanTaskAsync(secondTask);
             transaction.Complete();
         }
+
+        var pending = await spike.ReadPendingResumesAsync();
+        Assert.Equal(2, pending.Count);
+        var blockedTask = pending[0].Task;
+        var otherTask = pending[1].Task;
 
         // Hold the same lease that Elsa's resumer acquires for a bookmark lookup.
         var filter = new BookmarkFilter { BookmarkId = blockedTask.BookmarkId };

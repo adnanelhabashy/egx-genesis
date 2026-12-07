@@ -185,6 +185,7 @@ internal sealed class ElsaCompletionSpike
             join human_tasks task
               on task.application_id = outbox.application_id and task.id = outbox.human_task_id
             where outbox.application_id = @application and outbox.state = 'Pending'
+            order by outbox.human_task_id
             """, Guid.Empty);
         await using var rows = await command.ExecuteReaderAsync();
         var requests = new List<ResumeRequest>();
