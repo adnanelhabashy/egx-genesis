@@ -1,6 +1,6 @@
 # Attachment scanning — Phase 0 gate P10 results
 
-Issue #51 · ADR-0028 · Spike: `src/EgxGenesis.Api.Tests/Spikes/Attachments/` · Verdict: **PASS** (2026-12-07)
+Issue #51 · Follow-up #136 · ADR-0028 · Spike: `src/EgxGenesis.Api.Tests/Spikes/Attachments/` · Verdict: **PASS**
 
 ## What was proved
 
@@ -8,23 +8,25 @@ Against the real ClamAV container (official `clamav/clamav` 1.5.5, digest-pinned
 
 | Acceptance criterion | Test | Observation |
 |---|---|---|
-| Renamed executable rejected by content signature | `A_renamed_executable_is_rejected_by_content_signature` | `MZ` (PE) payload named `board-resolution.pdf` → 415, nothing stored. A 5-byte truncated ZIP named `truncated.docx` → 415 (gate answers, never crashes) |
+| Renamed executable rejected by content signature | `A_renamed_executable_is_rejected_by_content_signature` | The harness’s managed API executable (PE format) named `board-resolution.pdf` returns 415. A truncated ZIP named `truncated.docx` also returns 415. Neither reaches quarantine. |
 | Not downloadable before a clean scan | `A_file_cannot_be_downloaded_before_a_clean_scan` | 403 `PendingScan` while the scan is in flight (deterministic scan hold — warm clamd answers in ~8 ms); after the verdict, 200 with byte-identical content |
 | EICAR caught and isolated | `An_EICAR_file_is_caught_and_isolated` | EICAR in a PDF content stream → `Eicar-Signature FOUND`, status `Infected`, file retained in quarantine, download 403 forever |
-| Failure is a blocker (fail closed) | `A_scan_outage_leaves_the_attachment_unopenable` | clamd unreachable → status stays `PendingScan` with the scan error surfaced, download 403. No verdict, no opening |
+| Scanner outage fails closed | `A_scan_outage_leaves_the_attachment_unopenable` | After a completed connection failure, the Attachment remains quarantined with `PendingScan` and `scanFailed: true`. Download returns 403. |
 
-Also proved: the 10 MB size limit rejects with 413 before storage regardless of sniffed type (`An_oversized_file_is_rejected_before_it_is_stored`).
+The Office package test checks the package relationship, declared main content type, and main XML root. It accepts DOCX and XLSX and rejects PowerPoint, missing package metadata, and a mismatched main part. The 10 MiB size limit returns 413 for an oversized PDF.
+
+Failure of the P10 gate blocks External Applications (architecture §7). The outage test supplies evidence for the gate by proving that a failed scan leaves the individual Attachment unopenable.
 
 ## clamd protocol facts (why there is no client dependency)
 
-The TCP interface is command-based. INSTREAM sessions are:
+A standalone INSTREAM exchange uses the following framing.
 
-1. Send the null-terminated command `zINSTREAM\0` — omitting it gets `UNKNOWN COMMAND` for every chunk.
+1. Send the NUL-terminated command `zINSTREAM\0`.
 2. Send the payload as 4-byte **big-endian** length-prefixed chunks (64 KiB each works).
 3. Terminate with a zero length.
-4. Read **one line** — the verdict is null-terminated (`stream: OK\0` / `stream: Eicar-Signature FOUND\0`) and the connection **stays open** (session protocol): reading to EOF hangs forever.
+4. Read the NUL-terminated verdict. Standalone INSTREAM closes the connection after replying. The client requires the NUL terminator, limits the reply size, and uses a 15-second deadline for the whole exchange. A close before the terminator is a scan failure. [ClamAV protocol](https://docs.clamav.net/manual/Usage/ClamdProtocol.html#reading-replies)
 
-That is ~40 lines of code; adding a client NuGet package would buy nothing (ADR-0050 was satisfied either way — ClamAV is GPL-2.0 as a separate daemon, never linked).
+The client uses the .NET standard library. ClamAV is GPL-2.0 and runs as a separate daemon. Its unauthenticated TCP port is published on loopback for the development harness.
 
 ## Findings and surprises
 
