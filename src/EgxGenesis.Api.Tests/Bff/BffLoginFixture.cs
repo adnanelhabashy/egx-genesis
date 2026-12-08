@@ -1,0 +1,138 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using System.Net;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+namespace EgxGenesis.Api.Tests.Bff;
+
+/// <summary>
+/// The single xunit fixture for the BFF login tests (issue #57): applies the per-module schema
+/// grants (ADR-0001, issue #55), re-creates the throwaway Keycloak realm, and hosts the Api —
+/// which is the BFF (ADR-0025) — with OIDC pointing at that realm and the platform domain set to
+/// <c>egx.test</c>. Tests share it, so they run sequentially against one realm.
+/// </summary>
+public sealed class BffLoginFixture : IAsyncLifetime
+{
+    public const string PlatformDomain = "egx.test";
+    public static readonly Uri HrOrigin = new("https://hr.egx.test");
+    public static readonly Uri ProcurementOrigin = new("https://procurement.egx.test");
+
+    public KeycloakRealm Realm { get; } = new();
+    public WebApplicationFactory<Program> Factory { get; }
+
+    public BffLoginFixture() => Factory = new BffApiFactory(Realm.Authority);
+
+    public async Task InitializeAsync()
+    {
+        // The Access module connects as egx_access, which exists only after the per-module
+        // schema grants are applied (module-schemas.sql, issue #55). Idempotent, lock-guarded.
+        await ModuleSchemas.ApplyAsync("bff-sessions.sql");
+
+        await Realm.InitializeAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        await Factory.DisposeAsync();
+        await Realm.DeleteAsync();
+    }
+
+    /// <summary>
+    /// A "browser": one cookie jar across the Application subdomains and Keycloak itself
+    /// (that jar is what makes SSO across subdomains observable). Requests to the throwaway
+    /// realm go to the real Keycloak; every other host lands on the in-memory BFF.
+    /// </summary>
+    public HttpClient CreateBrowser() => new(
+        new BrowserSession(new Uri(Realm.Authority), Factory.Server.CreateHandler()));
+
+    private sealed class BrowserSession(Uri realm, HttpMessageHandler app) : DelegatingHandler(app)
+    {
+        private readonly CookieContainer cookies = new();
+
+        private bool IsRealm(Uri uri) => uri.Host == realm.Host && uri.Port == realm.Port;
+
+        // Local HTTPS is required for the BFF. For HTTP Keycloak on loopback, model
+        // the browser exception that treats localhost as a trustworthy origin.
+        private Uri CookieOrigin(Uri uri) => IsRealm(uri) && uri.IsLoopback
+            ? new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps }.Uri
+            : uri;
+        private readonly HttpClient realmClient = new(new HttpClientHandler
+        {
+            UseCookies = false, // Set-Cookie must stay visible for the browser session's jar
+            AllowAutoRedirect = false, // redirects are followed by hand, through the jar
+        });
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var header = cookies.GetCookieHeader(CookieOrigin(request.RequestUri!));
+            if (header.Length > 0)
+                request.Headers.TryAddWithoutValidation("Cookie", header);
+            var response = IsRealm(request.RequestUri!)
+                ? await SendThroughRealmAsync(request, cancellationToken)
+                : await base.SendAsync(request, cancellationToken);
+
+            if (response.Headers.TryGetValues("Set-Cookie", out var setCookies))
+            {
+                foreach (var cookie in setCookies)
+                    cookies.SetCookies(CookieOrigin(request.RequestUri!), cookie);
+            }
+            return response;
+        }
+
+        private async Task<HttpResponseMessage> SendThroughRealmAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            // The outer HttpClient marks a request "already sent" the moment the handler chain
+            // starts, so the realm leg needs a clone (headers plus buffered content).
+            using var clone = new HttpRequestMessage(request.Method, request.RequestUri)
+            {
+                Version = request.Version,
+                Content = await BufferContentAsync(request),
+            };
+            foreach (var header in request.Headers)
+                clone.Headers.TryAddWithoutValidation(header.Key, header.Value);
+
+            // The browser session owns the only cookie jar; the realm client stays cookie-free.
+            return await realmClient.SendAsync(clone, cancellationToken);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                realmClient.Dispose();
+            base.Dispose(disposing);
+        }
+
+        private static async Task<HttpContent?> BufferContentAsync(HttpRequestMessage request)
+        {
+            if (request.Content is null)
+                return null;
+            var buffer = new MemoryStream();
+            await request.Content.CopyToAsync(buffer);
+            buffer.Position = 0;
+            var content = new StreamContent(buffer);
+            foreach (var header in request.Content.Headers)
+                content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            return content;
+        }
+    }
+
+    private sealed class BffApiFactory(string authority) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            // In-memory config added last, so it overrides appsettings.json (UseSetting would not).
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["Auth:Authority"] = authority,
+                    ["Auth:ClientId"] = KeycloakRealm.ClientId,
+                    ["Auth:ClientSecret"] = KeycloakRealm.ClientSecret,
+                    ["Auth:RequireHttpsMetadata"] = "false", // throwaway dev realm over http
+                    ["Platform:Domain"] = PlatformDomain,
+                    ["Access:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("access"),
+                }));
+        }
+    }
+}

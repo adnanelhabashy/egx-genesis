@@ -1,3 +1,4 @@
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Persistence;
 using Npgsql;
 
@@ -114,7 +115,38 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         }
 
         var covered = Tables.Select(t => (string)t[0]).ToHashSet();
+        covered.Add("access.bff_sessions");
         Assert.Equal(covered.Order(), rows.Select(r => r.Table).Order());
+    }
+
+    [Fact]
+    public async Task BffSessions_RequireAnOpaqueKeyScope()
+    {
+        var first = Guid.NewGuid().ToString("N");
+        var second = Guid.NewGuid().ToString("N");
+        await using var source = NpgsqlDataSource.Create(SharedTablesFixture.ConnectionStringFor("access"));
+        var sessions = new PostgresBffSessionStore(source);
+        try
+        {
+            await sessions.StoreAsync(first, [1], DateTimeOffset.UtcNow.AddMinutes(1));
+            await sessions.StoreAsync(second, [2], DateTimeOffset.UtcNow.AddMinutes(1));
+            Assert.Equal(new byte[] { 1 }, await sessions.RetrieveAsync(first));
+
+            await using var connection = await source.OpenConnectionAsync();
+            Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM access.bff_sessions"));
+            Assert.Equal(0, await ExecuteAsync(connection, "DELETE FROM access.bff_sessions"));
+
+            await using var transaction = await connection.BeginTransactionAsync();
+            await ExecuteAsync(connection, "SELECT set_config('app.bff_session_key', $1, true)", second);
+            Assert.Equal(new byte[] { 2 }, await ScalarAsync<byte[]>(connection, "SELECT ticket FROM access.bff_sessions"));
+            await transaction.CommitAsync();
+            Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM access.bff_sessions"));
+        }
+        finally
+        {
+            await sessions.RemoveAsync(first);
+            await sessions.RemoveAsync(second);
+        }
     }
 
     [Fact]

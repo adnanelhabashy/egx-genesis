@@ -1,3 +1,4 @@
+using EgxGenesis.Api.Tests;
 using Npgsql;
 
 // Applies the per-module schemas (#55) and the shared tables with their RLS policies
@@ -10,16 +11,7 @@ public sealed class SharedTablesFixture : IAsyncLifetime
 
     public static string ConnectionStringFor(string module) => ModuleSchemaFixture.ConnectionStringFor(module);
 
-    public async Task InitializeAsync()
-    {
-        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
-        await conn.OpenAsync();
-        foreach (var script in new[] { "module-schemas.sql", "shared-tables.sql" })
-        {
-            await using var cmd = new NpgsqlCommand(await File.ReadAllTextAsync(script), conn);
-            await cmd.ExecuteNonQueryAsync();
-        }
-    }
+    public Task InitializeAsync() => ModuleSchemas.ApplyAsync("shared-tables.sql", "bff-sessions.sql");
 
     public Task DisposeAsync() => Task.CompletedTask;
 

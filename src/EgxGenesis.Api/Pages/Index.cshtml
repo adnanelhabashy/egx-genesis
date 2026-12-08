@@ -1,0 +1,30 @@
+@page "/"
+@using System.Globalization
+@using EgxGenesis.Modules.Access
+@{
+    Response.Headers.CacheControl = "no-store";
+    var person = DirectoryProfile.From(User);
+    var language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+    var arabic = language == "ar";
+}
+<!doctype html>
+<html lang="@language" dir="@(arabic ? "rtl" : "ltr")">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>@(arabic ? "الملف الشخصي" : "Your profile")</title>
+</head>
+<body>
+    <main>
+        <h1>@(arabic ? "الملف الشخصي" : "Your profile")</h1>
+        <dl>
+            <dt>@(arabic ? "الاسم" : "Name")</dt>
+            <dd dir="auto">@(person.Name ?? person.Username ?? "—")</dd>
+            <dt>@(arabic ? "القسم" : "Department")</dt>
+            <dd dir="auto">@(person.Department ?? "—")</dd>
+            <dt>@(arabic ? "المدير" : "Manager")</dt>
+            <dd dir="auto">@(person.Manager ?? "—")</dd>
+        </dl>
+    </main>
+</body>
+</html>

@@ -16,5 +16,9 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Endpoints\EgxGenesis.Modules.Endpoints.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Built-in OIDC handler for the BFF (ADR-0025, ADR-0050; replaces Duende.BFF). -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.3" />
+  </ItemGroup>
 
 </Project>

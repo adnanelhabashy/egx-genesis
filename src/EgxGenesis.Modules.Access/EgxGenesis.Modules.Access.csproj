@@ -10,4 +10,10 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- BFF session store in the module's own schema (issue #57); the only module besides
+         Records allowed to hold the database driver (ADR-0001, enforced by ModuleRules). -->
+    <PackageReference Include="Npgsql" Version="10.0.3" />
+  </ItemGroup>
+
 </Project>

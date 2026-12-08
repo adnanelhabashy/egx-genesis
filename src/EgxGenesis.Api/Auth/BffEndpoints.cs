@@ -1,0 +1,70 @@
+using EgxGenesis.Modules.Access;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+
+namespace EgxGenesis.Api.Auth;
+
+/// <summary>
+/// The BFF surface the Runtime SPA talks to (ADR-0025). Directory facts (department, manager) come
+/// from the session's Keycloak claims (ADR-0016); the Application slug comes from the host
+/// (ADR-0020).
+/// </summary>
+public static class BffEndpoints
+{
+    public static IEndpointRouteBuilder MapBffEndpoints(this IEndpointRouteBuilder app)
+    {
+        var sessionRequired = new AuthorizationPolicyBuilder(CookieAuthenticationDefaults.AuthenticationScheme)
+            .RequireAuthenticatedUser().Build();
+
+        app.MapGet("/bff/user", (HttpContext context) =>
+        {
+            if (context.User.Identity?.IsAuthenticated != true)
+                return Results.Json(new { error = "unauthorized" }, statusCode: StatusCodes.Status401Unauthorized);
+
+            context.Response.Headers.CacheControl = "no-store";
+            var person = DirectoryProfile.From(context.User);
+            return Results.Ok(new
+            {
+                person.Name,
+                person.Username,
+                person.Department,
+                person.Manager,
+                applicationSlug = ApplicationHost.SlugOf(context),
+            });
+        });
+
+        app.MapGet("/bff/login", (string? returnUrl) =>
+        {
+            // Only same-site return URLs: an open redirect through the login is a classic hole.
+            if (!IsLocalReturnUrl(returnUrl))
+                returnUrl = "/";
+
+            return Results.Challenge(new AuthenticationProperties { RedirectUri = returnUrl },
+                [BffAuthentication.OidcScheme]);
+        });
+
+        // The SPA reads the request token from JSON and echoes it in the header.
+        app.MapGet("/bff/csrf", (HttpContext context) =>
+        {
+            var tokens = context.RequestServices.GetRequiredService<IAntiforgery>()
+                .GetAndStoreTokens(context);
+            return Results.Ok(new { token = tokens.RequestToken });
+        }).RequireAuthorization(sessionRequired);
+
+        // Logout is a write, so antiforgery gates it like every other cookie-authenticated API
+        // call (CsrfMiddleware); it ends the server-side session and Keycloak's SSO session.
+        app.MapPost("/bff/logout", () => Results.SignOut(
+            new AuthenticationProperties { RedirectUri = "/" },
+            [CookieAuthenticationDefaults.AuthenticationScheme, BffAuthentication.OidcScheme]))
+            .RequireAuthorization(sessionRequired);
+        return app;
+    }
+
+    private static bool IsLocalReturnUrl(string? returnUrl) =>
+        returnUrl is ['/', ..]
+        && !returnUrl.StartsWith("//", StringComparison.Ordinal)
+        && !returnUrl.Contains('\\')
+        && !returnUrl.Any(char.IsControl);
+}
