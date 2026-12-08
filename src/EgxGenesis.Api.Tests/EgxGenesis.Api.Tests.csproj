@@ -43,6 +43,7 @@
   <ItemGroup>
     <ProjectReference Include="..\EgxGenesis.Api\EgxGenesis.Api.csproj" />
     <ProjectReference Include="..\EgxGenesis.StudioHost\EgxGenesis.StudioHost.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Export\EgxGenesis.Export.csproj" />
     <ProjectReference Include="..\EgxGenesis.Forms\EgxGenesis.Forms.csproj" />
     <ProjectReference Include="..\EgxGenesis.Rules\EgxGenesis.Rules.csproj" />
   </ItemGroup>

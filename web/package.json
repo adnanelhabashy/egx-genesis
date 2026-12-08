@@ -13,8 +13,11 @@
   "dependencies": {
     "@fontsource/noto-sans-arabic": "5.3.1",
     "@formio/js": "5.7.3",
+    "@puckeditor/core": "0.24.2",
+    "@tanstack/react-table": "9.3.1",
     "bootstrap": "5.3.3",
     "decimal.js": "10.6.0",
+    "echarts": "6.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

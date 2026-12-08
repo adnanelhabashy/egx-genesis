@@ -79,6 +79,17 @@ docker compose up -d --wait postgres keycloak
 dotnet test src/EgxGenesis.slnx --filter FullyQualifiedName~StudioDraftOnlyTests
 ```
 
+### Running the attachment scan spike
+
+P10 uploads to a minimal API that type-checks content, quarantines, scans with the ClamAV
+container and gates downloads on the verdict. The first ClamAV start downloads signatures
+(a minute or two). Run it with:
+
+```bash
+docker compose up -d --wait clamav
+dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName~AttachmentScan|FullyQualifiedName~ScanOutage"
+```
+
 ### Running the two-host cluster spike
 
 Each P3 test starts two independent Elsa worker processes against a fresh PostgreSQL

@@ -38,6 +38,14 @@ internal static class TwoHostElsaWorker
 
     public static async Task Main(string[] args)
     {
+        // The same assembly hosts every isolated Phase 0 worker process; the issue #53
+        // Disclosure slice selects its own runtime here without touching the P3 protocol.
+        if (Environment.GetEnvironmentVariable(EgxGenesis.Api.Tests.Spikes.Disclosure.DisclosureWorker.SwitchVariable) is not null)
+        {
+            await EgxGenesis.Api.Tests.Spikes.Disclosure.DisclosureWorker.Main(args);
+            return;
+        }
+
         if (args.Length != 1)
             throw new ArgumentException("Expected one P3 worker name.");
 

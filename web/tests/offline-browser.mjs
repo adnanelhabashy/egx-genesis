@@ -1,0 +1,106 @@
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright/test";
+
+const webRoot = fileURLToPath(new URL("../", import.meta.url));
+
+export function previewUrl(defaultPort, path = "/") {
+  const input = readFileSync(0, "utf8").trim();
+  const config = input ? JSON.parse(input) : {};
+  return new URL(path, `http://localhost:${config.port ?? defaultPort}`);
+}
+
+export function offlinePassed({ externalRequests, sameOriginFailures, consoleErrors, pageErrors }) {
+  return [externalRequests, sameOriginFailures, consoleErrors, pageErrors].every((errors) => errors.length === 0);
+}
+
+export function offlineReport() {
+  return { externalRequests: [], sameOriginFailures: [], consoleErrors: [], pageErrors: [] };
+}
+
+export async function withOfflineBrowser(allowedOrigin, offline, run) {
+  // Chromium follows redirects below Playwright's request routing layer.
+  // Bypass the proxy only for the preview origin, and reject every other
+  // connection here, including tunnels and WebSocket upgrades.
+  const denyConnection = (type, request, socket) => {
+    offline.externalRequests.push({ type, url: request.url });
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+  };
+  const proxy = createServer((request, response) => {
+    offline.externalRequests.push({ type: "http", url: request.url });
+    response.writeHead(403, { Connection: "close" }).end();
+  });
+  proxy.on("connect", (request, socket) => denyConnection("connect", request, socket));
+  proxy.on("upgrade", (request, socket) => denyConnection("websocket", request, socket));
+  await new Promise((resolve, reject) => {
+    proxy.once("error", reject);
+    proxy.listen(0, "127.0.0.1", resolve);
+  });
+
+  let browser;
+  try {
+    browser = await chromium.launch({
+      proxy: { server: `http://127.0.0.1:${proxy.address().port}` },
+      args: [`--proxy-bypass-list=<-loopback>;${allowedOrigin}`],
+    });
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    context.on("response", (response) => {
+      if (new URL(response.url()).origin === allowedOrigin && response.status() >= 400) {
+        offline.sameOriginFailures.push({ url: response.url(), status: response.status() });
+      }
+    });
+    context.on("requestfailed", (request) => {
+      if (new URL(request.url()).origin === allowedOrigin) {
+        offline.sameOriginFailures.push({ url: request.url(), error: request.failure()?.errorText });
+      }
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(20_000);
+    page.on("pageerror", (error) => offline.pageErrors.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error") offline.consoleErrors.push(message.text());
+    });
+    return await run(page);
+  } finally {
+    try {
+      await browser?.close();
+    } finally {
+      await new Promise((resolve) => proxy.close(resolve));
+    }
+  }
+}
+
+export async function withOfflinePreview(url, offline, run) {
+  const vite = spawn(
+    join(webRoot, "node_modules", ".bin", "vite"),
+    ["preview", "--strictPort", "--port", url.port],
+    { cwd: webRoot, stdio: ["ignore", "ignore", "inherit"] },
+  );
+  let spawnError;
+  vite.on("error", (error) => { spawnError = error; });
+  try {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if (spawnError) throw spawnError;
+      if (vite.exitCode !== null) throw new Error("Vite preview exited before it was ready");
+      const response = await fetch(url, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(500),
+      }).catch(() => undefined);
+      await response?.body?.cancel();
+      if (response?.ok) {
+        return await withOfflineBrowser(url.origin, offline, async (page) => {
+          await page.goto(url.href);
+          return run(page);
+        });
+      }
+      await delay(100);
+    }
+    throw new Error(`Vite preview did not come up on ${url}`);
+  } finally {
+    vite.kill();
+  }
+}

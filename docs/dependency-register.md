@@ -27,6 +27,13 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | DistributedLock.Core | 1.0.8 | MIT | nuget.org | P1 Elsa resume-lock contention test (transitive) |
 | Microsoft.OpenApi | 2.13.1 | MIT | nuget.org | OpenAPI 3.1 documents for runtime Endpoints (P8) |
 | Swashbuckle.AspNetCore.SwaggerUI | 10.3.1 | MIT | nuget.org | Bundled (offline) Swagger UI (ADR-0010) |
+| ClosedXML | 0.105.1 | MIT | nuget.org | P9 server-side Excel export (ADR-0043, ADR-0050; EPPlus/Aspose excluded) |
+| ClosedXML.Parser | 2.0.0 | MIT | nuget.org | P9 ClosedXML formula parser (transitive) |
+| DocumentFormat.OpenXml / DocumentFormat.OpenXml.Framework | 3.1.1 | MIT | nuget.org | P9 Excel workbook package writing (transitive) |
+| ExcelNumberFormat | 1.1.0 | MIT | nuget.org | P9 Excel cell formatting (transitive) |
+| RBush.Signed | 4.0.0 | MIT | nuget.org | P9 ClosedXML range indexing (transitive) |
+| SixLabors.Fonts | 1.0.0 | Apache-2.0 | nuget.org | P9 ClosedXML font metrics (transitive) |
+| System.IO.Packaging | 8.0.1 | MIT | nuget.org | P9 Open XML package handling (transitive) |
 | Microsoft.AspNetCore.Mvc.Testing | 10.0.15 | MIT | nuget.org | API smoke tests |
 | xunit | 2.9.3 | Apache-2.0 | nuget.org | .NET tests |
 | xunit.runner.visualstudio | 3.1.x | Apache-2.0 | nuget.org | xunit VSTest adapter |
@@ -78,7 +85,10 @@ AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback
 | React / react-dom | 19.3.1 | MIT | npmjs | Web UI |
 | @formio/js | 5.7.3 | MIT | npmjs | P4 Form.io OSS builder + renderer (ADR-0003), offline-bundled |
 | bootstrap | 5.3.3 | MIT | npmjs | P4 Form area styling, official RTL build (ADR-0021); matches @formio/js's own CDN pin |
-| @fontsource/noto-sans-arabic | 5.3.1 | OFL-1.1 | npmjs | P4 bundled Arabic Theme font (ADR-0021) |
+| @fontsource/noto-sans-arabic | 5.3.1 | OFL-1.1 | npmjs | P4/P9 bundled Arabic Theme font (ADR-0021) |
+| @tanstack/react-table | 9.3.1 | MIT | npmjs | P9 grid headless core (ADR-0043); v9 `useTable` API |
+| echarts | 6.1.0 | Apache-2.0 | npmjs | P9 charts (ADR-0043); ships an Arabic locale, bundled offline |
+| @puckeditor/core (Puck) | 0.24.2 | MIT | npmjs | P9 page editor (ADR-0043), the audited rename of @measured/puck; `no-external.css` build avoids its Inter-font CDN import |
 | decimal.js | 10.6.0 | MIT | npmjs | Exact decimal arithmetic in the TS Rule evaluator (ADR-0007) |
 | Vite | 8.4.x | MIT | npmjs | Web build |
 | TypeScript | 7.0.x | Apache-2.0 | npmjs | Web type checking |
@@ -89,9 +99,9 @@ AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback
 | @vitejs/plugin-react | 6.3.x | MIT | npmjs | Vite React plugin |
 | @types/node, @types/react, @types/react-dom | 26.x / 19.x | MIT | npmjs | TypeScript type definitions |
 
-The [npm lockfile](../web/package-lock.json) records 225 resolved package entries
+The [npm lockfile](../web/package-lock.json) records 357 resolved package entries
 with exact versions and licence metadata. It includes MIT, Apache-2.0, ISC,
-BSD-2-Clause, BSD-3-Clause, MPL-2.0, BlueOak-1.0.0, OFL-1.1, Unlicense, WTFPL
+0BSD, BSD-2-Clause, BSD-3-Clause, MPL-2.0, BlueOak-1.0.0, OFL-1.1, Unlicense, WTFPL
 and CC0-1.0. Some upstream declarations need clarification from package text:
 
 | Dependency | Version | Verified licence |
@@ -111,6 +121,7 @@ and CC0-1.0. Some upstream declarations need clarification from package text:
 |---|---|---|---|---|
 | PostgreSQL | 19-alpine @ `sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f` | PostgreSQL | Docker Hub → Harbor | Platform database (dev compose) |
 | Keycloak | 26.8 @ `sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43` | Apache-2.0 | quay.io → Harbor | Identity provider (ADR-0014); tag is rolling, hence digest pin |
+| ClamAV | 1.5.5 @ `sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56` | GPL-2.0 (separate daemon, not linked) | Docker Hub → Harbor; signatures from internal mirror (ADR-0010) | Attachment scanning (ADR-0028, gate P10); official image is amd64-only, Rosetta on dev Macs |
 | Docker Engine + Compose plugin | 29.x / v5 | Apache-2.0 | docker.com | Local containers (ADR-0044); Docker Desktop stays banned (ADR-0050) |
 
 ## Pinned for build phases (verified 2026-12-07)
