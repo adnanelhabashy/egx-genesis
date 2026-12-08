@@ -1,8 +1,9 @@
-// Issue #69 (AC1, AC2, AC4): the real Studio and Runtime bundles. The Studio mounts the
-// Form.io builder, the Runtime the renderer and never the builder; both work in Arabic RTL
-// with every non-local request blocked; the Runtime's noeval kill switch holds and a
-// publishable Form's validation still runs. Served from `web/dist` by a local server, so
-// this runs after `npm run build --prefix web`.
+// Issue #69: the real Studio and Runtime bundles. The Studio mounts the Form.io builder,
+// the Runtime the renderer and never the builder (AC1); both work in Arabic RTL with every
+// non-local request blocked (AC4); the Runtime's noeval kill switch holds and a publishable
+// Form's validation still runs (AC2); a bound Form submits through Records and shows
+// RFC 9457 errors on its fields (AC3). Served from `web/dist` by a local server, so this
+// runs after `npm run build --prefix web`.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -78,6 +79,7 @@ test("the Runtime bundle renders the active Form offline and holds noeval", asyn
   // renderer must be safe on its own too. The probe components must never execute.
   const schema = {
     display: "form",
+    entity: "Disclosure",
     components: [
       { type: "textfield", key: "name", label: "الاسم", input: true, validate: { required: true } },
       {
@@ -90,12 +92,26 @@ test("the Runtime bundle renders the active Form offline and holds noeval", asyn
     ],
   };
   const offline = offlineReport();
+  let posted;
   await withBundles(offline, async (page, origin) => {
     await page.route("**/api/forms/active", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ content: JSON.stringify(schema) }),
     }));
+    await page.route("**/bff/csrf", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ token: "test-token" }),
+    }));
+    await page.route("**/api/records/Disclosure", (route) => {
+      posted = JSON.parse(route.request().postData() ?? "{}");
+      return route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({ id: "11111111-1111-1111-1111-111111111111" }),
+      });
+    });
     await page.goto(`${origin}/runtime.html`);
     await page.locator(".egx-renderer input").first().waitFor();
 
@@ -112,14 +128,59 @@ test("the Runtime bundle renders the active Form offline and holds noeval", asyn
     await page.locator(".egx-renderer .is-invalid").first().waitFor();
     assert.equal(await page.evaluate(() => window.__egxCanary ?? null), null, "noeval ran a canary");
 
-    // ...and a successful submit never claims to have saved anything (submission is AC3).
+    // ...and a valid submit posts the data through Records and reports the record id.
     await page.locator(".egx-renderer input").first().fill("Status");
     await page.locator(".egx-renderer button[type='submit']").click();
-    await page.locator(".egx-renderer .alert-warning").waitFor();
-    assert.match(await page.locator(".egx-renderer .alert-warning").innerText(), /not available/i);
-    assert.equal(await page.locator(".egx-renderer .alert-success").count(), 0);
+    await page.locator(".egx-renderer .alert-success").waitFor();
+    assert.match(await page.locator(".egx-renderer .alert-success").innerText(),
+      /11111111-1111-1111-1111-111111111111/);
+    assert.deepEqual(posted, { name: "Status" });
   });
   assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+});
+
+test("the Runtime shows RFC 9457 field errors from Records", async () => {
+  const schema = {
+    display: "form",
+    entity: "Disclosure",
+    components: [
+      { type: "textfield", key: "name", label: "الاسم", input: true },
+      { type: "button", key: "submit", label: "إرسال", action: "submit" },
+    ],
+  };
+  const offline = offlineReport();
+  await withBundles(offline, async (page, origin) => {
+    await page.route("**/api/forms/active", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ content: JSON.stringify(schema) }),
+    }));
+    await page.route("**/bff/csrf", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ token: "test-token" }),
+    }));
+    await page.route("**/api/records/Disclosure", (route) => route.fulfill({
+      status: 400,
+      contentType: "application/problem+json",
+      body: JSON.stringify({
+        type: "https://tools.ietf.org/html/rfc9457",
+        title: "One or more validation errors occurred.",
+        status: 400,
+        errors: { name: ["Must be at most 3 characters."] },
+      }),
+    }));
+    await page.goto(`${origin}/runtime.html`);
+    await page.locator(".egx-renderer input").first().waitFor();
+    await page.locator(".egx-renderer input").first().fill("Too long");
+    await page.locator(".egx-renderer button[type='submit']").click();
+    await page.locator(".egx-renderer .alert-danger").waitFor();
+    await page.locator(".egx-renderer [data-component-key='name']").waitFor();
+    assert.match(await page.locator(".egx-renderer").innerText(), /Must be at most 3 characters\./);
+  });
+  // The deliberate 400 is the point of this test: assert no external traffic or page errors.
+  assert.deepEqual(offline.externalRequests, []);
+  assert.deepEqual(offline.pageErrors, []);
 });
 
 test("the Studio bundle offers the supported palette, locked down, offline", async () => {
@@ -171,11 +232,13 @@ test("the Studio bundle offers the supported palette, locked down, offline", asy
       .dragTo(page.locator(".egx-builder .formio-component-name").first(), { targetPosition: { x: 20, y: 8 } });
     await page.locator(".component-edit-container [ref='saveButton']").click();
     await page.locator(".egx-builder .formio-component-textarea").waitFor();
+    await page.getByLabel("Entity").fill("Disclosure");
     await page.getByRole("button", { name: "Save Draft" }).click();
     await savedBody;
 
     assert.ok(saved?.content, "the Studio PUT a Draft");
     const form = JSON.parse(saved.content);
+    assert.equal(form.entity, "Disclosure");
     assert.ok(form.components.some((component) => component.type === "textarea"), "the new component was saved");
     // Form.io writes empty defaults back; only a non-empty feature is a failure.
     const featureKeys = ["calculateValue", "customDefaultValue", "customConditional", "logic", "conditional", "custom", "json"];

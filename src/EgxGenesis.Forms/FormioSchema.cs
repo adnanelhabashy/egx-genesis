@@ -53,9 +53,62 @@ public static class FormioSchema
         }
         else
         {
+            if (root["entity"] is { } entity
+                && (entity is not JsonValue value || !value.TryGetValue<string>(out var name)
+                    || string.IsNullOrWhiteSpace(name)))
+                errors.Add("entity must be a non-empty string");
             Walk(root, "form", errors);
         }
         return errors;
+    }
+
+    /// <summary>The Form's Entity binding: the root-level <c>entity</c> name and every
+    /// component key that carries data. Layout components (columns, panel, fieldset) and
+    /// buttons have no data key to validate against the Data Model.</summary>
+    public static FormBinding Binding(string content)
+    {
+        JsonNode? form;
+        try
+        {
+            form = JsonNode.Parse(content, documentOptions: new JsonDocumentOptions { MaxDepth = 64 });
+        }
+        catch (JsonException)
+        {
+            return new FormBinding(null, []);
+        }
+        if (form is not JsonObject root)
+            return new FormBinding(null, []);
+
+        var entity = root["entity"] is JsonValue value && value.TryGetValue<string>(out var name)
+            && name.Trim().Length > 0 ? name.Trim() : null;
+        var keys = new List<string>();
+        CollectKeys(root["components"], keys);
+        return new FormBinding(entity, keys);
+    }
+
+    private static readonly HashSet<string> LayoutTypes =
+        new(StringComparer.Ordinal) { "columns", "panel", "fieldset", "button" };
+
+    private static void CollectKeys(JsonNode? node, List<string> keys)
+    {
+        switch (node)
+        {
+            case JsonObject component:
+                if (component["type"] is JsonValue typeValue
+                    && typeValue.TryGetValue<string>(out var type)
+                    && !LayoutTypes.Contains(type)
+                    && component["key"] is JsonValue keyValue
+                    && keyValue.TryGetValue<string>(out var key)
+                    && key.Trim().Length > 0)
+                    keys.Add(key);
+                foreach (var (_, value) in component)
+                    CollectKeys(value, keys);
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                    CollectKeys(item, keys);
+                break;
+        }
     }
 
     private static void Walk(JsonNode? node, string path, List<string> errors)
@@ -109,9 +162,13 @@ public static class FormioSchema
     };
 }
 
-/// <summary>Publish found a Form outside the supported subset (ADR-0017); nothing was released.</summary>
+/// <summary>Publish found the Form outside the supported subset or with an Entity binding that
+/// does not match a published Data Model Version (ADR-0017); nothing was released.</summary>
 public sealed class InvalidFormSchemaException(IReadOnlyList<string> errors)
-    : Exception($"The Form uses features outside the supported subset: {string.Join("; ", errors)}")
+    : Exception($"The Form cannot be published: {string.Join("; ", errors)}")
 {
     public IReadOnlyList<string> Errors { get; } = errors;
 }
+
+/// <summary>A Form's Entity binding: the Entity name and the component keys carrying data.</summary>
+public sealed record FormBinding(string? Entity, IReadOnlyList<string> Keys);

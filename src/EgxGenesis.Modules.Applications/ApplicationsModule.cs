@@ -1,4 +1,5 @@
 using EgxGenesis.Forms;
+using EgxGenesis.Modules.Records;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -63,7 +64,7 @@ public interface IApplications
 // registry is grant-isolated, drafts and releases RLS-isolated under the Application scope.
 // The connection string is read lazily so composing the host never requires database
 // configuration.
-internal sealed class ApplicationsModule(Func<string> connectionString) : IApplications
+internal sealed class ApplicationsModule(Func<string> connectionString, IRecords records) : IApplications
 {
     private string? resolved;
 
@@ -119,6 +120,22 @@ internal sealed class ApplicationsModule(Func<string> connectionString) : IAppli
             var errors = FormioSchema.UnsupportedFeatures(content);
             if (errors.Count > 0)
                 throw new InvalidFormSchemaException(errors);
+
+            // A bound Form (issue #69) must name a published Entity and only its fields; the
+            // check goes through Records, never the records schema (ADR-0001).
+            var binding = FormioSchema.Binding(content);
+            if (binding.Entity is not null)
+            {
+                var fields = await records.GetFieldNamesAsync(applicationId, binding.Entity, cancellationToken);
+                if (fields is null)
+                    throw new InvalidFormSchemaException(
+                        [$"""entity: no published Data Model Version for "{binding.Entity}" """]);
+                var known = new HashSet<string>(fields, StringComparer.Ordinal);
+                var unknown = binding.Keys.Where(key => !known.Contains(key)).Distinct().ToArray();
+                if (unknown.Length > 0)
+                    throw new InvalidFormSchemaException(unknown.Select(key =>
+                        $"""component key "{key}" is not a field of Entity "{binding.Entity}" """).ToList());
+            }
 
             // The Release manifest pins the exact Version published (skeleton: the one
             // Application definition; per-Definition Versions arrive with their tickets).
@@ -267,5 +284,6 @@ public static class ApplicationsModuleRegistration
 {
     public static IServiceCollection AddApplicationsModule(
         this IServiceCollection services, Func<IServiceProvider, string> connectionString)
-        => services.AddSingleton<IApplications>(sp => new ApplicationsModule(() => connectionString(sp)));
+        => services.AddSingleton<IApplications>(sp => new ApplicationsModule(
+            () => connectionString(sp), sp.GetRequiredService<IRecords>()));
 }

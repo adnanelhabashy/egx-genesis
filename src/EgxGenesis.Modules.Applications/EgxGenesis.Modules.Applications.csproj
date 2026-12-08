@@ -20,8 +20,11 @@
     <!-- ApplicationScope: the only path to PostgreSQL (ADR-0005), for drafts and releases
          (issue #61). -->
     <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
-    <!-- Publish validates the Draft's Form.io schema against the ADR-0017 subset (issue #69). -->
+    <!-- Publish validates the Draft's Form.io schema against the ADR-0017 subset and its
+         Entity binding against the published Data Model Version (issue #69). -->
     <ProjectReference Include="..\EgxGenesis.Forms\EgxGenesis.Forms.csproj" />
+    <!-- The Form binding check reads the Entity's field names through Records (ADR-0001). -->
+    <ProjectReference Include="..\EgxGenesis.Modules.Records\EgxGenesis.Modules.Records.csproj" />
   </ItemGroup>
 
 </Project>

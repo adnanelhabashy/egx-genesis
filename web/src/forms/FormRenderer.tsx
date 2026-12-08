@@ -1,11 +1,13 @@
 // The Runtime's Form surface (ADR-0003, ADR-0017): the Form.io renderer under the global
 // noeval kill switch. Runtime-only — @formio/js/form is the renderer build, without the
-// builder (the Studio imports the full package).
+// builder (the Studio imports the full package). A Form bound to an Entity submits its
+// validated `submission.data` through Records (#69, ADR-0047); Records re-validates it.
 import { useEffect, useRef } from 'react'
 import { Formio } from '@formio/js/form'
+import { csrfToken } from '../csrf'
 import { registerAttachmentComponent } from './attachment'
 import { enableNoEval, formioOptions } from './options'
-import type { FormSchema } from './schema'
+import { inputKeys, type FormSchema } from './schema'
 import { defaultTheme, themeVariables, type ThemeTokens } from './themeTokens'
 import '@fontsource/noto-sans-arabic/arabic-400.css'
 import '@fontsource/noto-sans-arabic/latin-400.css'
@@ -21,6 +23,65 @@ interface WebformInstance {
   setAlert?: (type: string, message: string) => void
 }
 
+interface SubmissionError {
+  message: string
+  path?: string
+  fromServer: true
+}
+
+type SaveResult = { id: string } | { errors: SubmissionError[] }
+
+function readId(body: unknown): string | undefined {
+  return typeof body === 'object' && body !== null && 'id' in body && typeof body.id === 'string'
+    ? body.id
+    : undefined
+}
+
+// RFC 9457 ValidationProblem: { errors: { field: [messages] } }.
+function readProblem(body: unknown): SubmissionError[] {
+  if (typeof body !== 'object' || body === null || !('errors' in body)
+    || typeof body.errors !== 'object' || body.errors === null)
+    return []
+  const errors: SubmissionError[] = []
+  for (const [field, messages] of Object.entries(body.errors)) {
+    if (!Array.isArray(messages)) continue
+    for (const message of messages)
+      if (typeof message === 'string') errors.push({ path: field, message, fromServer: true })
+  }
+  return errors
+}
+
+async function postRecord(entity: string, data: unknown): Promise<SaveResult> {
+  try {
+    const response = await fetch(`/api/records/${encodeURIComponent(entity)}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await csrfToken() },
+      body: JSON.stringify(data ?? {}),
+    })
+    if (response.status === 403)
+      return { errors: [{ message: 'You may not save this Form.', fromServer: true }] }
+
+    const body: unknown = await response.json().catch(() => undefined)
+    if (response.ok) {
+      const id = readId(body)
+      return id === undefined
+        ? { errors: [{ message: 'The saved Record has no id.', fromServer: true }] }
+        : { id }
+    }
+
+    const problem = readProblem(body)
+    if (problem.length > 0) return { errors: problem }
+    return {
+      errors: [{
+        message: response.status === 401 ? 'Sign in to save this Form.' : 'Could not save this Form.',
+        fromServer: true,
+      }],
+    }
+  } catch {
+    return { errors: [{ message: 'Could not save this Form.', fromServer: true }] }
+  }
+}
 
 export interface FormRendererProps {
   schema: FormSchema
@@ -33,19 +94,51 @@ export default function FormRenderer({ schema, theme = defaultTheme }: FormRende
   useEffect(() => {
     enableNoEval()
     registerAttachmentComponent()
+    const entity = typeof schema.entity === 'string' ? schema.entity.trim() : ''
+    const dataKeys = inputKeys(schema.components)
+    let savedId: string | undefined
     let form: WebformInstance | undefined
     let cancelled = false
-    void Formio.createForm(host.current!, schema, formioOptions()).then((created: unknown) => {
+
+    // Form.io validates first; this hook owns the server write and returns RFC 9457 field
+    // errors to Form.io's error display. No Form.io server is involved (ADR-0003).
+    const options = formioOptions({
+      hooks: {
+        customValidation: (submission: unknown, done: (errors?: unknown) => void) => {
+          savedId = undefined
+          const submissionData = typeof submission === 'object' && submission !== null && 'data' in submission
+            ? submission.data
+            : undefined
+          // Form.io adds button keys to the data; send only component keys that are fields.
+          const data = typeof submissionData === 'object' && submissionData !== null
+            ? Object.fromEntries(Object.entries(submissionData).filter(([key]) => dataKeys.has(key)))
+            : {}
+          void (async () => {
+            if (!entity) {
+              done([{ message: 'This Form is not bound to an Entity.', fromServer: true }])
+              return
+            }
+            const result = await postRecord(entity, data)
+            if ('errors' in result) {
+              done(result.errors)
+              return
+            }
+            savedId = result.id
+            done()
+          })()
+        },
+      },
+    })
+
+    void Formio.createForm(host.current!, schema, options).then((created: unknown) => {
       if (cancelled) {
         const late = created as WebformInstance // library-typed `any`
         late.destroy?.()
         return
       }
       form = created as WebformInstance // library-typed `any`
-      // shortcut: submissions are not wired until Records binding (AC3, after #63); keep
-      // Form.io's "complete" alert from claiming a save that did not happen.
       form.on?.('submit', () => {
-        form?.setAlert?.('warning', 'Saving this Form is not available yet.')
+        if (savedId) form?.setAlert?.('success', `Record ${savedId} saved.`)
       })
     })
     return () => {

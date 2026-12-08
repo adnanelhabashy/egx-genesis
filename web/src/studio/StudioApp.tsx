@@ -3,6 +3,7 @@
 // ADR-0017 allowlist are shown). Studio is served on the platform domain in dev and test
 // only (ADR-0035), so the Application is named in the URL.
 import { useEffect, useRef, useState } from 'react'
+import { csrfToken } from '../csrf'
 import FormBuilder from '../forms/FormBuilder'
 import { isFormSchema, type FormSchema } from '../forms/schema'
 
@@ -19,14 +20,6 @@ function readContent(body: unknown): string | undefined {
     && typeof body.content === 'string' ? body.content : undefined
 }
 
-async function csrfToken(): Promise<string> {
-  const response = await fetch('/bff/csrf', { credentials: 'same-origin' })
-  const body: unknown = await response.json()
-  if (typeof body === 'object' && body !== null && 'token' in body && typeof body.token === 'string')
-    return body.token
-  throw new Error('No CSRF token in the response.')
-}
-
 function parseForm(content: string): FormSchema {
   const parsed: unknown = JSON.parse(content)
   if (!isFormSchema(parsed)) throw new Error('The Draft is not a Form.io schema.')
@@ -39,6 +32,7 @@ export default function StudioApp() {
     ? { kind: 'loading' }
     : { kind: 'error', message: 'Add ?application=<slug> to the Studio URL.' })
   const [notice, setNotice] = useState('')
+  const [entity, setEntity] = useState('')
   const latest = useRef<FormSchema>(emptyForm)
 
   useEffect(() => {
@@ -66,6 +60,7 @@ export default function StudioApp() {
       }
       const schema = parseForm(content)
       latest.current = schema
+      setEntity(typeof schema.entity === 'string' ? schema.entity : '')
       setStatus({ kind: 'ready', schema })
     })().catch((error: unknown) => {
       if (active) setStatus({ kind: 'error', message: String(error) })
@@ -78,8 +73,17 @@ export default function StudioApp() {
       method,
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await csrfToken() },
-      ...(method === 'PUT' ? { body: JSON.stringify({ content: JSON.stringify(latest.current) }) } : {}),
+      ...(method === 'PUT' ? { body: JSON.stringify({ content: JSON.stringify(bound()) }) } : {}),
     })
+  }
+
+  // The Entity binding lives at the schema root; it is kept out of the builder's schema so
+  // editing components never drops it.
+  function bound(): FormSchema {
+    const next = { ...latest.current }
+    if (entity.trim()) next.entity = entity.trim()
+    else delete next.entity
+    return next
   }
 
   async function save() {
@@ -108,6 +112,13 @@ export default function StudioApp() {
     <main className="egx-page">
       <h1>Studio · Form builder</h1>
       <p>{application ? `Application: ${application}` : 'No Application selected.'}</p>
+      <p>
+        <label>
+          {'Entity '}
+          <input value={entity} onChange={(event) => setEntity(event.target.value)}
+            placeholder="Disclosure" disabled={status.kind !== 'ready'} />
+        </label>
+      </p>
       <div className="egx-toolbar">
         <button type="button" onClick={save} disabled={status.kind !== 'ready'}>Save Draft</button>
         <button type="button" onClick={publish} disabled={status.kind !== 'ready'}>Publish</button>
