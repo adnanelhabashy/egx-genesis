@@ -42,6 +42,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EgxGenesis.Api\EgxGenesis.Api.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
     <ProjectReference Include="..\EgxGenesis.StudioHost\EgxGenesis.StudioHost.csproj" />
     <ProjectReference Include="..\EgxGenesis.Export\EgxGenesis.Export.csproj" />
     <ProjectReference Include="..\EgxGenesis.Forms\EgxGenesis.Forms.csproj" />
@@ -57,6 +58,8 @@
     <Content Include="..\..\docker\postgres\module-schemas.sql" Link="module-schemas.sql" CopyToOutputDirectory="PreserveNewest" />
     <!-- The throwaway dev realm shared with compose (issue #57); the login tests re-create it via Admin REST. -->
     <Content Include="..\..\docker\keycloak\egx-genesis-realm.json" Link="egx-genesis-realm.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Shared tables with RLS (ADR-0005, issue #56); applied by SharedTablesFixture. -->
+    <Content Include="..\..\docker\postgres\shared-tables.sql" Link="shared-tables.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

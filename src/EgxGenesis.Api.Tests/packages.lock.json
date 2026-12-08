@@ -1291,6 +1291,12 @@
       "egxgenesis.modules.workflows": {
         "type": "Project"
       },
+      "egxgenesis.persistence": {
+        "type": "Project",
+        "dependencies": {
+          "Npgsql": "[10.0.3, )"
+        }
+      },
       "egxgenesis.rules": {
         "type": "Project"
       },
