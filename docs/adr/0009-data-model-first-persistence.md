@@ -19,6 +19,10 @@ The Creator picks the Storage Mode when creating an Entity. Switching an existin
 
 The schema migration pipeline (diff, approval, migration identity, expand-and-contract, compatibility with pinned Releases) is MVP work. Neither Form.io nor Elsa provides any of this; the data service must apply the same validation and permissions in both modes.
 
+## Phase 0 P7 result
+
+**PASS** ([issue #48](https://github.com/adnanelhabashy/egx-genesis/issues/48)). The one-way Record Store → Managed Table switch ran online on a 1-million-row table with pinned readers intact. Gaps (dual-write window, quarantine, identifier validation) are in #99. No change to this decision. [Results](../research/migration-planner.md)
+
 ## Research
 
 - [schema-migrations](../research/schema-migrations.md)

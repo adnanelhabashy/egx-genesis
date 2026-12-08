@@ -2,7 +2,7 @@
 
 Enterprise-grade, self-hosted, full-stack low-code platform for the Egyptian Exchange (EGX). Authorized staff build and publish many independent business **Applications** (workflows, forms, pages, grids, dashboards, runtime REST endpoints) without a custom deployment per app.
 
-**Status: Phase 0 (technical validation).** Only the spike harness exists (issue #41). Do not write further implementation code unless an issue explicitly asks for it.
+**Status: Phase 1 (foundation).** The Phase 0 gate passed (issue #54); spike code under `Spikes/` is reference only (see `docs/plan/parallel-lanes.md`). Build what the current issue asks for, in the phase order of spec §6.
 
 ## Sources of truth
 

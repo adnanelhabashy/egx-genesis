@@ -18,6 +18,10 @@ Application Endpoints (including Step Endpoints, ADR-0030) are served under one 
 - Custom ASP.NET Core `EndpointDataSource` with change tokens: rebuilds every Application's routes on each publish and still gets no automatic OpenAPI.
 - Elsa's own HTTP routing as the public boundary: security, versioning and documentation must stay platform-owned.
 
+## Phase 0 P8 result
+
+**PASS** ([issue #49](https://github.com/adnanelhabashy/egx-genesis/issues/49)). The catch-all dispatcher serves a newly published route on two hosts without restart (ADR-0045 refresh); OpenAPI 3.1 (`3.1.1`) is generated at Publish; 422 on key reuse with a different payload. Phase 4 follow-ups (JCS canonical fingerprint, `text` response storage, TemplateMatcher) are in #86 and #87. No change to this decision. [Results](../research/dynamic-api-dispatcher.md)
+
 ## Research
 
 - [runtime-endpoints](../research/runtime-endpoints.md)
