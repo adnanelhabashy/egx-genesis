@@ -1,0 +1,29 @@
+# The internal load balancer (ADR-0044, ADR-0052): one HAProxy in front of every application
+# host. deploy/lb/render.sh turns EGX_HOSTS into the configuration at container start.
+#
+# TLS is terminated by the gateway in front of this load balancer (ADR-0046, issue #110), which
+# passes X-Forwarded-Proto through; the API trusts it only from EDGE_KNOWN_PROXIES/NETWORKS.
+name: egx-lb
+
+services:
+  lb:
+    image: haproxy:3.2-alpine@sha256:7c37838c41c055e5105217cd118c26274a698c00d4a68c0b26271277f25c6b61
+    container_name: egx-lb
+    restart: always
+    entrypoint: ["/bin/sh", "/opt/egx/render.sh"]
+    environment:
+      EGX_HOSTS: ${EGX_HOSTS:?EGX_HOSTS is required}
+      EGX_STUDIO_ENABLED: ${EGX_STUDIO_ENABLED:-false}
+      EGX_SOCKET: ${EGX_SOCKET:-/tmp/egx-haproxy-admin.sock}
+    volumes:
+      - ./render.sh:/opt/egx/render.sh:ro
+    ports:
+      - "${LB_PORT:-8080}:8080"
+    extra_hosts:
+      # Lets the load balancer reach host-published ports on Linux engines and on Docker Desktop.
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'show info' | socat -T1 stdio UNIX-CONNECT:${EGX_SOCKET:-/tmp/egx-haproxy-admin.sock} | grep -q '^Pid:'"]
+      interval: 5s
+      timeout: 3s
+      retries: 12

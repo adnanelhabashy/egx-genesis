@@ -1,3 +1,4 @@
+using System.Net;
 using EgxGenesis.Api;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
@@ -8,8 +9,32 @@ using EgxGenesis.Modules.Integrations;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Rules;
 using EgxGenesis.Modules.Workflows;
+using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Behind the load balancer (ADR-0044) the browser's scheme and client address arrive in
+// X-Forwarded-* headers. They are honoured only from the proxies named in configuration: with
+// none configured no header is read at all, so a caller cannot forge its own scheme.
+builder.Services.AddOptions<ForwardedHeadersOptions>()
+    .Configure<IConfiguration>((options, configuration) =>
+    {
+        string[] List(string key) => configuration[key]?
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+
+        var proxies = List("Edge:KnownProxies");
+        var networks = List("Edge:KnownNetworks");
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+        foreach (var proxy in proxies)
+            options.KnownProxies.Add(IPAddress.Parse(proxy));
+        foreach (var network in networks)
+            options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+        options.ForwardedHeaders = proxies.Length + networks.Length == 0
+            ? ForwardedHeaders.None
+            : ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    })
+    .ValidateOnStart(); // a malformed proxy address fails the host, not one request
 
 builder.Services
     .AddApplicationsModule()
@@ -29,6 +54,9 @@ builder.Services.AddAuthorization();
 builder.Services.AddRazorPages(options => options.Conventions.AuthorizePage("/Index"));
 
 var app = builder.Build();
+
+// Before anything reads the scheme or the client address (the CSRF origin check, the audit).
+app.UseForwardedHeaders();
 
 app.UseApplicationHost(builder.Configuration["Platform:Domain"]
     ?? throw new InvalidOperationException("Platform:Domain is required (ADR-0020)."));

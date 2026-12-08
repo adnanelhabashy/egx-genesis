@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# Proves the two-host topology on one Docker engine (ADR-0044, issue #62):
+#
+#   1. two identical Compose stacks serve traffic through the health-checked load balancer
+#   2. killing one host is routed around without a failed request
+#   3. scripts/deploy.sh drains, deploys, health-checks and continues host by host, and no
+#      request fails while it runs
+#   4. running the deploy again changes nothing
+#
+# The two "hosts" are two Compose projects on one engine, and the deploy scripts run in their
+# local transport. Everything else — the stack, the load balancer configuration, the deploy
+# scripts — is the deployed artefact. CI runs this script; developers can run it locally.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+repo=$PWD
+
+lb_port=${LB_PORT:-18080}
+socket=/tmp/egx-haproxy-admin.sock
+work=$(mktemp -d)
+load_pid=""
+sample_pid=""
+
+log() { printf '\n== %s\n' "$*"; }
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+
+cleanup() {
+    local status=$?
+    load_stop
+    sample_stop
+    for name in h1 h2; do
+        [[ -f $work/$name.env ]] || continue
+        docker compose --project-name "egx-$name" --env-file "$work/$name.env" -f deploy/compose.yml \
+            down -v --remove-orphans >/dev/null 2>&1 || true
+    done
+    EGX_HOSTS=h1=127.0.0.1:1,127.0.0.1:2 docker compose --project-name egx-lb -f deploy/lb/compose.yml \
+        down --remove-orphans >/dev/null 2>&1 || true
+    rm -rf "$work"
+    exit "$status"
+}
+trap cleanup EXIT
+
+# --- load balancer ---------------------------------------------------------------------------
+
+lb_admin() { printf '%s\n' "$1" | docker exec -i egx-lb socat -T1 stdio "UNIX-CONNECT:$socket"; }
+
+# "<backend>/<server> <status>" for every server; the deploy script reads the same file.
+lb_status() {
+    lb_admin "show stat" | awk -F, -f "$repo/deploy/lb/stat.awk"
+}
+
+wait_for_status() {  # wait_for_status <expected> <seconds> [server]
+    local expected=$1 seconds=$2 server=${3:-}
+    local deadline=$(( SECONDS + seconds )) rows
+    while true; do
+        rows=$(lb_status)
+        if [[ -n $server ]]; then rows=$(grep "^$server " <<< "$rows" || true); fi
+        if [[ -n $rows ]] && awk -v expected="$expected" '$2 != expected { exit 1 }' <<< "$rows"; then
+            return 0
+        fi
+        (( SECONDS < deadline )) || fail "the load balancer never reported ${server:-every server} as $expected: $rows"
+        sleep 1
+    done
+}
+
+# --- traffic ---------------------------------------------------------------------------------
+
+# request <path> prints "<status> <host that answered>".
+request() {
+    local headers status served
+    headers=$(curl -s -D - -o /dev/null --max-time 5 "http://127.0.0.1:$lb_port$1") || {
+        printf '000 -\n'
+        return
+    }
+    status=$(awk 'NR == 1 { print $2 }' <<< "$headers")
+    served=$(awk 'tolower($1) == "x-egx-served-by:" { print $2 }' <<< "$headers" | tr -d '\r')
+    printf '%s %s\n' "${status:-000}" "${served:--}"
+}
+
+# A loop that keeps hitting both backends and records every answer, so a failed request during
+# a kill or a deploy cannot go unnoticed.
+load_start() {
+    : > "$1"
+    rm -f "$work/load.stop"
+    (
+        while [[ ! -e $work/load.stop ]]; do
+            request /healthz >> "$1"
+            request /runtime/ >> "$1"
+            sleep 0.05
+        done
+    ) &
+    load_pid=$!
+}
+
+load_stop() {
+    [[ -n $load_pid ]] || return 0
+    touch "$work/load.stop"
+    wait "$load_pid" 2>/dev/null || true
+    load_pid=""
+}
+
+sample_start() {
+    : > "$1"
+    rm -f "$work/sample.stop"
+    (
+        while [[ ! -e $work/sample.stop ]]; do
+            lb_status >> "$1"
+            sleep 0.5
+        done
+    ) &
+    sample_pid=$!
+}
+
+sample_stop() {
+    [[ -n $sample_pid ]] || return 0
+    touch "$work/sample.stop"
+    wait "$sample_pid" 2>/dev/null || true
+    sample_pid=""
+}
+
+assert_no_failures() {  # assert_no_failures <logfile> <what>
+    local bad
+    bad=$(grep -v '^200 ' "$1" || true)
+    [[ -z $bad ]] || fail "$2: $(wc -l <<< "$bad") request(s) failed, first: $(head -1 <<< "$bad")"
+}
+
+assert_served_by_both_hosts() {  # assert_served_by_both_hosts <path>
+    local answers
+    answers=$(for _ in $(seq 20); do request "$1"; done)
+    for host in h1 h2; do
+        grep -q " $host\$" <<< "$answers" || fail "$1 was never served by $host: $answers"
+    done
+    grep -qv '^200 ' <<< "$answers" && fail "$1 answered something other than 200: $answers"
+    return 0
+}
+
+# --- hosts -----------------------------------------------------------------------------------
+
+# The two simulated hosts publish different ports, because they share one engine.
+api_port() { case $1 in h1) echo 18081 ;; h2) echo 18082 ;; esac; }
+runtime_port() { case $1 in h1) echo 18091 ;; h2) echo 18092 ;; esac; }
+
+# Where the load balancer reaches each host, in the inventory format the deploy scripts use.
+lb_hosts() {
+    printf 'h1=host.docker.internal:%s,host.docker.internal:%s h2=host.docker.internal:%s,host.docker.internal:%s' \
+        "$(api_port h1)" "$(runtime_port h1)" "$(api_port h2)" "$(runtime_port h2)"
+}
+
+write_host_env() {  # write_host_env <host>
+    cat > "$work/$1.env" <<EOF
+ASPNETCORE_ENVIRONMENT=Production
+PLATFORM_DOMAIN=egx.test
+ACCESS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_access;Password=throwaway;Database=egx_genesis
+AUTH_AUTHORITY=https://keycloak.egx.test/realms/egx-genesis
+AUTH_CLIENT_ID=bff
+AUTH_CLIENT_SECRET=throwaway-proof-only
+AUTH_KEYRING_DIR=$work/keyring
+AUTH_KEYRING_CERTIFICATE_PASSWORD=throwaway
+API_PORT=$(api_port "$1")
+RUNTIME_PORT=$(runtime_port "$1")
+EOF
+}
+
+host() {  # host <name> <compose command...>
+    local name=$1
+    shift
+    docker compose --project-name "egx-$name" --env-file "$work/$name.env" -f deploy/compose.yml "$@"
+}
+
+deploy() {
+    EGX_TRANSPORT=local EGX_LB_TRANSPORT=local EGX_ENV_DIR="$work" EGX_HOSTS="$(lb_hosts)" \
+        scripts/deploy.sh
+}
+
+# --- proof -----------------------------------------------------------------------------------
+
+for tool in docker curl openssl; do
+    command -v "$tool" >/dev/null || fail "$tool is required"
+done
+
+log "building the images"
+write_host_env h1
+write_host_env h2
+docker compose --project-name egx-build --env-file "$work/h1.env" -f deploy/compose.yml build
+
+log "starting the two hosts and the load balancer"
+# The BFF session tickets are protected with a key ring both hosts share, so this is the same
+# shape as a deployment: without the shared ring a session cannot move between hosts.
+mkdir -p "$work/keyring"
+chmod 0777 "$work/keyring"
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/key.pem" -out "$work/cert.pem" \
+    -days 1 -subj /CN=egx-genesis-proof >/dev/null 2>&1
+openssl pkcs12 -export -out "$work/keyring/egx-keyring.pfx" -inkey "$work/key.pem" \
+    -in "$work/cert.pem" -passout pass:throwaway >/dev/null 2>&1
+
+for name in h1 h2; do
+    host "$name" up -d --wait --wait-timeout 180
+done
+EGX_HOSTS="$(lb_hosts)" LB_PORT=$lb_port docker compose --project-name egx-lb -f deploy/lb/compose.yml up -d
+wait_for_status UP 90
+
+log "both hosts serve traffic"
+images=$(for name in h1 h2; do host "$name" ps --format '{{.Service}} {{.Image}}'; done | sort -u)
+[[ $(wc -l <<< "$images") -eq 3 ]] || fail "the hosts are not identical: $images"
+assert_served_by_both_hosts /healthz
+assert_served_by_both_hosts /runtime/
+printf '%s\n' "$images"
+
+log "killing h1 is routed around"
+load_start "$work/kill.log"
+host h1 stop
+wait_for_status DOWN 15 api/h1
+wait_for_status DOWN 15 runtime/h1
+load_stop
+
+# A request already in flight to h1 when it died cannot be rescued, and it is not retried: its
+# outcome is uncertain and a write must not be replayed (ADR-0040). Everything else must have
+# been answered by h2.
+lost=$(grep -cv '^200 ' "$work/kill.log" || true)
+(( lost <= 5 )) || fail "killing h1 lost $lost requests: $(grep -v '^200 ' "$work/kill.log" | head -3)"
+if grep -v '^200 ' "$work/kill.log" | grep -q ' h[12]$'; then
+    fail "a failed request was answered by a host: $(grep -v '^200 ' "$work/kill.log" | head -3)"
+fi
+
+load_start "$work/after.log"
+until [[ $(wc -l < "$work/after.log") -ge 40 ]]; do sleep 0.2; done
+load_stop
+assert_no_failures "$work/after.log" "serving with h1 down"
+if grep -qv ' h2$' "$work/after.log"; then
+    fail "h2 should be the only host answering while h1 is down: $(grep -v ' h2$' "$work/after.log" | head -3)"
+fi
+printf 'h1 is DOWN: %s request(s) in flight were lost, %s served by h2 without a failure\n' \
+    "$lost" "$(wc -l < "$work/after.log")"
+
+log "h1 comes back"
+host h1 up -d --wait --wait-timeout 180
+wait_for_status UP 60
+assert_served_by_both_hosts /healthz
+
+log "deploying host by host"
+load_start "$work/deploy.log"
+sample_start "$work/deploy.status"
+deploy
+load_stop
+sample_stop
+assert_no_failures "$work/deploy.log" "the deploy"
+for name in h1 h2; do
+    grep -q "^api/$name DRAIN" "$work/deploy.status" || fail "$name was never drained from the API backend"
+    grep -q "^runtime/$name DRAIN" "$work/deploy.status" || fail "$name was never drained from the Runtime backend"
+done
+wait_for_status UP 30
+printf '%s requests were served while both hosts were deployed one at a time\n' "$(wc -l < "$work/deploy.log")"
+
+log "deploying again changes nothing"
+host_containers() { docker ps --format '{{.ID}} {{.Names}}' | grep -E ' egx-h[12]-' | sort; }
+before=$(host_containers)
+load_start "$work/redeploy.log"
+deploy
+load_stop
+assert_no_failures "$work/redeploy.log" "the second deploy"
+after=$(host_containers)
+[[ $before == "$after" ]] || fail "the second deploy replaced containers: $before -> $after"
+
+log "two-host proof passed: failover, host-by-host deploy and idempotency"
