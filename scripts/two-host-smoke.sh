@@ -174,6 +174,7 @@ PLATFORM_DOMAIN=egx.test
 ACCESS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_access;Password=throwaway;Database=egx_genesis
 APPLICATIONS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_applications;Password=throwaway;Database=egx_genesis
 AUDIT_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_audit;Password=throwaway;Database=egx_genesis
+RECORDS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_records;Password=throwaway;Database=egx_genesis
 AUTH_AUTHORITY=https://keycloak.egx.test/realms/egx-genesis
 AUTH_CLIENT_ID=bff
 AUTH_CLIENT_SECRET=throwaway-proof-only

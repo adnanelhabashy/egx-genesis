@@ -134,8 +134,9 @@ public static class ReleaseEndpoints
     }
 
     // ADR-0015: the Admin can do everything; everyone else needs the Membership's
-    // design-time role for this Application. Deny by default.
-    private static async Task<bool> MayAsync(HttpContext context, IAccess access, Guid applicationId,
+    // design-time role for this Application. Deny by default. Internal: the design-time
+    // Records endpoints (issue #63) apply the same rule.
+    internal static async Task<bool> MayAsync(HttpContext context, IAccess access, Guid applicationId,
         Guid actorId, Func<Membership, bool> role)
     {
         if (context.User.Claims.Any(c =>
@@ -145,6 +146,6 @@ public static class ReleaseEndpoints
         return membership is not null && role(membership);
     }
 
-    private static Guid? ActorId(HttpContext context) =>
+    internal static Guid? ActorId(HttpContext context) =>
         Guid.TryParse(context.User.FindFirst("sub")?.Value, out var actorId) ? actorId : null;
 }

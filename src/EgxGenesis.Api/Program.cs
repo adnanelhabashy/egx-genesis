@@ -41,7 +41,8 @@ builder.Services
         ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application registry, ADR-0020)."))
     .AddAccessModule(sp => sp.GetRequiredService<IConfiguration>()["Access:ConnectionString"]
         ?? throw new InvalidOperationException("Access:ConnectionString is required (Membership, ADR-0015)."))
-    .AddRecordsModule()
+    .AddRecordsModule(sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
+        ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."))
     .AddWorkflowsModule()
     .AddRulesModule()
     .AddIntegrationsModule()
@@ -94,6 +95,7 @@ app.UseMiddleware<CsrfMiddleware>();
 app.MapBffEndpoints();
 app.MapAdminEndpoints();
 app.MapReleaseEndpoints();
+app.MapRecordsEndpoints();
 app.MapRazorPages();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 

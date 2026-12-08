@@ -11,10 +11,27 @@ GRANT egx_records, egx_workflows, egx_access, egx_applications TO egx_migrator;
 
 SET ROLE egx_migrator;
 
+-- Business Records carry their Entity and the Data Model Version they were validated
+-- against (ADR-0009, issue #63). The defaults only serve rows that predate the columns.
 CREATE TABLE IF NOT EXISTS records.business_records (
     id uuid PRIMARY KEY,
     application_id uuid NOT NULL,
     data jsonb NOT NULL
+);
+ALTER TABLE records.business_records ADD COLUMN IF NOT EXISTS entity text NOT NULL DEFAULT '';
+ALTER TABLE records.business_records ADD COLUMN IF NOT EXISTS data_model_version integer NOT NULL DEFAULT 0;
+
+-- Data Model Versions (ADR-0009, issue #63): Publishing an Entity appends the next
+-- immutable Version of its definition; existing Versions are never rewritten, so Records
+-- pinned to them stay valid. Immutability is grant-level, like Releases (ADR-0006).
+CREATE TABLE IF NOT EXISTS records.data_model_versions (
+    application_id uuid NOT NULL,
+    entity text NOT NULL,
+    version integer NOT NULL,
+    definition jsonb NOT NULL,
+    published_by uuid NOT NULL,
+    published_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (application_id, entity, version)
 );
 
 CREATE TABLE IF NOT EXISTS workflows.human_tasks (
@@ -108,6 +125,8 @@ RESET ROLE;
 
 ALTER TABLE records.business_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE records.business_records FORCE ROW LEVEL SECURITY;
+ALTER TABLE records.data_model_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE records.data_model_versions FORCE ROW LEVEL SECURITY;
 ALTER TABLE workflows.human_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workflows.human_tasks FORCE ROW LEVEL SECURITY;
 ALTER TABLE access.application_memberships ENABLE ROW LEVEL SECURITY;
@@ -127,6 +146,11 @@ ALTER TABLE applications.releases FORCE ROW LEVEL SECURITY;
 -- SET LOCAL leaves on pooled sessions (docs/research/rls-isolation.md §3).
 DROP POLICY IF EXISTS isolation ON records.business_records;
 CREATE POLICY isolation ON records.business_records
+    USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
+    WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
+
+DROP POLICY IF EXISTS isolation ON records.data_model_versions;
+CREATE POLICY isolation ON records.data_model_versions
     USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
     WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
 
@@ -188,6 +212,8 @@ CREATE POLICY own_memberships ON access.application_memberships FOR SELECT
 -- Each module reaches only its own tables. The one cross-schema grant (workflows
 -- reading memberships) is confined to the current user's rows by own_memberships.
 GRANT SELECT, INSERT, UPDATE, DELETE ON records.business_records TO egx_records;
+-- Immutable Data Model Versions (ADR-0009): SELECT and INSERT only, never UPDATE or DELETE.
+GRANT SELECT, INSERT ON records.data_model_versions TO egx_records;
 GRANT SELECT, INSERT, UPDATE, DELETE ON workflows.human_tasks TO egx_workflows;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.application_memberships TO egx_access;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.application_roles TO egx_access;

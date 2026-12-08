@@ -21,7 +21,8 @@ public static class WorkerHost
                 ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application registry, ADR-0020)."))
             .AddAccessModule(sp => sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Access:ConnectionString"]
                 ?? throw new InvalidOperationException("Access:ConnectionString is required (Membership, ADR-0015)."))
-            .AddRecordsModule()
+            .AddRecordsModule(sp => sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Records:ConnectionString"]
+                ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."))
             .AddWorkflowsModule()
             .AddRulesModule()
             .AddIntegrationsModule()

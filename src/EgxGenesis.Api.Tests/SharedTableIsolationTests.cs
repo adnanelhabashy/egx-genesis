@@ -17,11 +17,15 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
     private const string ReleaseSeed =
         "INSERT INTO applications.releases (application_id, release_no, manifest, published_by) VALUES ($1, 1, '{}'::jsonb, gen_random_uuid())";
 
+    private const string DataModelVersionSeed =
+        "INSERT INTO records.data_model_versions (application_id, entity, version, definition, published_by) VALUES ($1, 'Disclosure', 1, '{}'::jsonb, gen_random_uuid())";
+
     // Every shared table: name, owning module role, a one-row seed for $1 = application_id.
     // The catalog guard below fails when a shared table is missing from this registry.
     public static IEnumerable<object[]> Tables =>
     [
         ["records.business_records", "records", BusinessRecordSeed],
+        ["records.data_model_versions", "records", DataModelVersionSeed],
         ["workflows.human_tasks", "workflows",
             "INSERT INTO workflows.human_tasks (id, application_id, assignee_id) VALUES (gen_random_uuid(), $1, NULL)"],
         ["access.application_memberships", "access",
@@ -45,11 +49,12 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         ["applications.releases", "applications", ReleaseSeed],
     ];
 
-    // applications.releases is immutable by grant (SELECT, INSERT only — ADR-0006), so the
-    // write theories would hit a 42501 grant error instead of "0 rows changed". They run over
-    // the mutable tables; Releases_AreImmutable proves the release denial explicitly.
+    // applications.releases and records.data_model_versions are immutable by grant
+    // (SELECT, INSERT only — ADR-0006, ADR-0009), so the write theories would hit a 42501
+    // grant error instead of "0 rows changed". They run over the mutable tables; the
+    // *_AreImmutable tests prove the grant denial explicitly.
     public static IEnumerable<object[]> MutableTables =>
-        Tables.Where(t => (string)t[0] != "applications.releases");
+        Tables.Where(t => (string)t[0] is not ("applications.releases" or "records.data_model_versions"));
 
     [Theory]
     [MemberData(nameof(Tables))]
@@ -135,6 +140,31 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         // Without an Application scope even the read is denied (RLS fails closed).
         var visible = await ApplicationScope.RunAsync(connStr, null, null,
             conn => ScalarAsync<long>(conn, "SELECT count(*) FROM applications.releases"));
+        Assert.Equal(0L, visible);
+    }
+
+    [Fact]
+    public async Task DataModelVersions_AreImmutable_EvenToTheirOwningModule()
+    {
+        // ADR-0009, issue #63: a published Data Model Version is never changed — Records
+        // pinned to it must keep validating the same way. egx_records holds SELECT and
+        // INSERT only, so even a module bug cannot rewrite or remove a Version.
+        await db.ResetDataAsync();
+        await SeedAsync("records", DataModelVersionSeed, AppA);
+
+        var connStr = SharedTablesFixture.ConnectionStringFor("records");
+        var update = await Assert.ThrowsAsync<PostgresException>(() =>
+            ApplicationScope.RunAsync(connStr, AppA, null,
+                conn => ExecuteAsync(conn, "UPDATE records.data_model_versions SET definition = '{\"tampered\": true}'::jsonb")));
+        Assert.Equal("42501", update.SqlState);
+        var delete = await Assert.ThrowsAsync<PostgresException>(() =>
+            ApplicationScope.RunAsync(connStr, AppA, null,
+                conn => ExecuteAsync(conn, "DELETE FROM records.data_model_versions")));
+        Assert.Equal("42501", delete.SqlState);
+
+        // Without an Application scope even the read is denied (RLS fails closed).
+        var visible = await ApplicationScope.RunAsync(connStr, null, null,
+            conn => ScalarAsync<long>(conn, "SELECT count(*) FROM records.data_model_versions"));
         Assert.Equal(0L, visible);
     }
 

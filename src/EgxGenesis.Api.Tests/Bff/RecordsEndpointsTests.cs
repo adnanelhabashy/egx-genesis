@@ -1,0 +1,238 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using EgxGenesis.Modules.Access;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+
+namespace EgxGenesis.Api.Tests.Bff;
+
+/// <summary>
+/// Issue #63 over HTTP (ADR-0009, ADR-0047): a Reviewer publishes an Entity as a Data Model
+/// Version; on the Application's subdomain, Business Records are created and queried through
+/// Records. Constraint violations are RFC 9457 validation problems, unwritable fields are
+/// rejected, unreadable fields are stripped, and everything is denied by default.
+/// Runs against the seeded hr Application: the realm registers redirect URIs only for the
+/// fixed dev subdomains, so a fresh Application's subdomain cannot complete a login.
+/// </summary>
+[Collection("Postgres")]
+public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
+{
+    private static readonly Uri PlatformOrigin = new($"https://{BffLoginFixture.PlatformDomain}");
+    private const string AdminUsername = "sara.adel";
+    private const string AdminPassword = "sara-dev-only";
+
+    private const string DisclosureModel =
+        """
+        {
+          "fields": [
+            {"name": "amount", "type": "number", "required": true, "min": 0},
+            {"name": "reason", "type": "string", "required": true, "maxLength": 10},
+            {"name": "examinerNotes", "type": "string"}
+          ]
+        }
+        """;
+
+    // Admin publishes the Entity on hr, and a clerk (create + write amount/reason) and a
+    // partner (read amount only) are admitted with their Application Roles.
+    private async Task<(HttpClient Clerk, HttpClient Partner, string Entity)> SeedAsync()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+
+        // Unique per test: the hr Application is shared, and nothing here may collide.
+        var entity = "Disc" + Guid.NewGuid().ToString("N")[..8];
+        using var published = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/design/applications/hr/entities/{entity}"),
+            JsonDocument.Parse(DisclosureModel).RootElement);
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+        Assert.Equal(1, JsonDocument.Parse(await published.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("version").GetInt32());
+
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
+
+        var clerk = fixture.CreateBrowser();
+        await LoginAsync(clerk, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        var clerkSub = await SubOfAsync(KeycloakRealm.Username);
+        await access.GrantMembershipAsync(hr, clerkSub, creator: false, reviewer: false);
+        await access.DefineRoleAsync(hr, "clerk");
+        await access.GrantPermissionAsync(hr, "clerk", "create", entity);
+        // Create on an Entity that is never published: the 404 proof below needs the
+        // permission gate open, or deny-by-default answers 403 before existence is checked.
+        await access.GrantPermissionAsync(hr, "clerk", "create", "NoSuchEntity");
+        await access.GrantPermissionAsync(hr, "clerk", "write", entity, "amount");
+        await access.GrantPermissionAsync(hr, "clerk", "write", entity, "reason");
+        await access.GrantRoleToUserAsync(hr, "clerk", clerkSub);
+
+        var partner = fixture.CreateBrowser();
+        // Runtime permissions apply to everyone — the Admin sees Business Records only
+        // through an Application Role (ADR-0015), so sara works as the second user here.
+        await LoginAsync(partner, BffLoginFixture.HrOrigin, AdminUsername, AdminPassword);
+        var partnerSub = await SubOfAsync(AdminUsername);
+        await access.GrantMembershipAsync(hr, partnerSub, creator: false, reviewer: false);
+        await access.DefineRoleAsync(hr, "partner-user");
+        await access.GrantPermissionAsync(hr, "partner-user", "read", entity);
+        await access.GrantPermissionAsync(hr, "partner-user", "read", entity, "amount");
+        await access.GrantRoleToUserAsync(hr, "partner-user", partnerSub);
+
+        return (clerk, partner, entity);
+    }
+
+    [Fact]
+    public async Task Published_entity_roundtrips_records_with_fields_stripped()
+    {
+        var (clerk, partner, entity) = await SeedAsync();
+        using var _clerk = clerk;
+        using var _partner = partner;
+
+        using var created = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"),
+            new { amount = 500, reason = "fees" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = JsonDocument.Parse(await created.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("id").GetGuid();
+
+        // The stored record names its Entity and the Data Model Version (ADR-0009).
+        var stored = await AdminScalarAsync<string>(
+            $"SELECT entity || ':' || data_model_version FROM records.business_records WHERE id = '{id}'");
+        Assert.Equal($"{entity}:1", stored);
+
+        // The partner reads the record with only the fields they may read (ADR-0047).
+        using var queried = await partner.GetAsync(new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"));
+        Assert.Equal(HttpStatusCode.OK, queried.StatusCode);
+        var record = JsonDocument.Parse(await queried.Content.ReadAsStringAsync())
+            .RootElement.EnumerateArray().Single();
+        Assert.Equal(id, record.GetProperty("id").GetGuid());
+        Assert.Equal(500m, record.GetProperty("data").GetProperty("amount").GetDecimal());
+        Assert.False(record.GetProperty("data").TryGetProperty("reason", out _));
+        Assert.False(record.GetProperty("data").TryGetProperty("examinerNotes", out _));
+    }
+
+    [Fact]
+    public async Task Constraint_violations_return_rfc9457_validation_problems()
+    {
+        var (clerk, partner, entity) = await SeedAsync();
+        using var _clerk = clerk;
+        using var _partner = partner;
+
+        using var response = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"),
+            new { amount = -5, reason = "far too long a reason" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(400, problem.GetProperty("status").GetInt32());
+        var errors = problem.GetProperty("errors");
+        Assert.True(errors.TryGetProperty("amount", out _));
+        Assert.True(errors.TryGetProperty("reason", out _));
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            $"SELECT count(*) FROM records.business_records WHERE entity = '{entity}'"));
+    }
+
+    [Fact]
+    public async Task Unwritable_fields_and_missing_permissions_are_rejected()
+    {
+        var (clerk, partner, entity) = await SeedAsync();
+        using var _clerk = clerk;
+        using var _partner = partner;
+
+        // The clerk writes a field their role does not open: the whole record is rejected.
+        using var unwritable = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"),
+            new { amount = 5, reason = "ok", examinerNotes = "sneaky" });
+        Assert.Equal(HttpStatusCode.Forbidden, unwritable.StatusCode);
+        Assert.Contains("examinerNotes", await unwritable.Content.ReadAsStringAsync());
+
+        // The partner holds no create permission at all.
+        using var denied = await SendAsync(partner, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 5, reason = "ok" });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        // The clerk holds no read permission.
+        using var noRead = await clerk.GetAsync(new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"));
+        Assert.Equal(HttpStatusCode.Forbidden, noRead.StatusCode);
+
+        // Anonymous callers get 401 before anything is validated or written.
+        using var anonymous = fixture.CreateBrowser();
+        using var unauthenticated = await anonymous.PostAsJsonAsync(
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 5 });
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+
+        // An Entity with no published Data Model Version is unknown.
+        using var unknown = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, "/api/records/NoSuchEntity"), new { amount = 5 });
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task Publishing_an_entity_requires_a_reviewer_and_a_valid_model()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+
+        // A Creator-only member cannot publish a Data Model Version (ADR-0015).
+        using var creator = fixture.CreateBrowser();
+        await LoginAsync(creator, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        var creatorSub = await SubOfAsync(KeycloakRealm.Username);
+        var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantMembershipAsync(hr, creatorSub, creator: true, reviewer: false);
+        using var denied = await SendAsync(creator, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/design/applications/hr/entities/Disc{Guid.NewGuid():N}"),
+            JsonDocument.Parse(DisclosureModel).RootElement);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        // An invalid Data Model is rejected and nothing is stored.
+        var entity = "Disc" + Guid.NewGuid().ToString("N")[..8];
+        using var invalid = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/design/applications/hr/entities/{entity}"),
+            JsonDocument.Parse("""{"fields": [{"name": "x"}]}""").RootElement);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            $"SELECT count(*) FROM records.data_model_versions WHERE entity = '{entity}'"));
+    }
+
+    private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)
+    {
+        var attempt = await KeycloakBrowser.TryLoginAsync(
+            browser, new Uri(origin, "/bff/login"), username, password);
+        Assert.True(attempt.LoggedIn, $"Login as {username} did not complete.");
+    }
+
+    // Cookie-authenticated writes carry the antiforgery pair, like every SPA call.
+    private static async Task<HttpResponseMessage> SendAsync(
+        HttpClient browser, HttpMethod method, Uri url, object? body = null)
+    {
+        using var csrf = await browser.GetAsync(new Uri(url, "/bff/csrf"));
+        csrf.EnsureSuccessStatusCode();
+        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("token").GetString()!;
+
+        using var request = new HttpRequestMessage(method, url);
+        if (body is not null)
+            request.Content = JsonContent.Create(body);
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        return await browser.SendAsync(request);
+    }
+
+    // The user's stable subject id, as the audit trail recorded it at login.
+    private static async Task<Guid> SubOfAsync(string username) =>
+        Guid.Parse(await AdminScalarAsync<string>(
+            """
+            SELECT actor FROM audit.audit_records
+            WHERE event_type = 'login' AND details->>'username' = $1
+            ORDER BY seq DESC LIMIT 1
+            """,
+            username));
+
+    private static async Task<T> AdminScalarAsync<T>(string sql, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+}

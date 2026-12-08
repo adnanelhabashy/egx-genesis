@@ -1,23 +1,353 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using EgxGenesis.Modules.Access;
+using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace EgxGenesis.Modules.Records;
 
-// Indicative interface (ADR-0001); signatures are refined on the module's own ticket.
 // Records is the only module allowed to touch Business Records (ADR-0001, ADR-0047).
+// Issue #63: every write is validated server-side against the Entity's latest published
+// Data Model Version (ADR-0009, ADR-0017) and every path applies the actor's field
+// permissions — unreadable fields are stripped, unwritable fields are rejected.
 public interface IRecords
 {
-    Task<string> Execute(string operation, Guid actorId, string input);
-    Task<string> Query(string entity, Guid actorId, string query);
+    /// <summary>Publishes the next immutable Data Model Version of the Entity and returns
+    /// its number. An invalid definition is rejected before anything is stored.</summary>
+    Task<int> PublishDataModelAsync(Guid applicationId, Guid actorId, string entity, string definition,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Creates a Business Record validated against the Entity's latest Data Model
+    /// Version; the stored record names the Version it was validated against (ADR-0009).</summary>
+    Task<RecordWriteResult> CreateAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+        string entity, string data, CancellationToken cancellationToken = default);
+
+    /// <summary>The Entity's Business Records with unreadable fields stripped (ADR-0047).</summary>
+    Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+        string entity, CancellationToken cancellationToken = default);
 }
 
-internal sealed class RecordsModule : IRecords
+public enum RecordOutcome
 {
-    public Task<string> Execute(string operation, Guid actorId, string input) => throw new NotImplementedException();
-    public Task<string> Query(string entity, Guid actorId, string query) => throw new NotImplementedException();
+    Ok,
+    /// <summary>No published Data Model Version exists for the Entity.</summary>
+    UnknownEntity,
+    /// <summary>The actor holds no permission for the operation, or wrote unwritable fields.</summary>
+    Denied,
+    /// <summary>The payload violates the Data Model Version's constraints.</summary>
+    Invalid,
+}
+
+public sealed record RecordError(string Field, string Message);
+
+public sealed record RecordWriteResult(
+    RecordOutcome Outcome,
+    Guid? Id = null,
+    int? DataModelVersion = null,
+    IReadOnlyList<RecordError>? Errors = null,
+    IReadOnlyList<string>? UnwritableFields = null);
+
+public sealed record BusinessRecord(Guid Id, int DataModelVersion, JsonObject Data);
+
+public sealed record RecordQueryResult(RecordOutcome Outcome, IReadOnlyList<BusinessRecord>? Records = null);
+
+// Runs as egx_records under the target Application's scope (shared-tables.sql). Access
+// evaluates permissions (ADR-0047); the connection string is read lazily so composing the
+// host never requires database configuration.
+internal sealed class RecordsModule(Func<string> connectionString, IAccess access) : IRecords
+{
+    private static readonly string[] FieldTypes = ["string", "number", "integer", "boolean"];
+    // Any other key (e.g. "format", "pattern") would be stored but never enforced.
+    private static readonly string[] FieldKeys = ["name", "type", "required", "min", "max", "minLength", "maxLength"];
+
+    private string? resolved;
+
+    private string ConnectionString() => resolved ??= connectionString();
+
+    public async Task<int> PublishDataModelAsync(Guid applicationId, Guid actorId, string entity,
+        string definition, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(entity))
+            throw new ArgumentException("An Entity needs a name.", nameof(entity));
+        ParseDefinition(definition); // an invalid Data Model never reaches the store
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            // shortcut: two concurrent publishes race on the primary key and one fails
+            // loudly, never corrupt — lock the Entity's latest row if that ever matters.
+            await using var cmd = new NpgsqlCommand(
+                """
+                INSERT INTO records.data_model_versions (application_id, entity, version, definition, published_by)
+                SELECT $1, $2, coalesce(max(version), 0) + 1, $3::jsonb, $4
+                FROM records.data_model_versions WHERE application_id = $1 AND entity = $2
+                RETURNING version
+                """,
+                conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(entity);
+            cmd.Parameters.AddWithValue(definition);
+            cmd.Parameters.AddWithValue(actorId);
+            return (int)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+        });
+    }
+
+    public async Task<RecordWriteResult> CreateAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, string data,
+        CancellationToken cancellationToken = default)
+    {
+        JsonElement payload;
+        try
+        {
+            using var document = JsonDocument.Parse(data);
+            payload = document.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return Invalid(new RecordError("$", "The record is not valid JSON."));
+        }
+        if (payload.ValueKind != JsonValueKind.Object)
+            return Invalid(new RecordError("$", "A Business Record is a JSON object."));
+
+        // Deny by default (ADR-0047), before any validation detail could leak.
+        if (!await access.CanAsync(applicationId, actorId, groups, "create", entity, cancellationToken))
+            return new RecordWriteResult(RecordOutcome.Denied);
+
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            var model = await LatestVersionAsync(conn, applicationId, entity, cancellationToken);
+            if (model is null)
+                return new RecordWriteResult(RecordOutcome.UnknownEntity);
+
+            // Entity-level create never opens a field: every written field needs its own
+            // write grant, and one unwritable field rejects the whole record.
+            var unwritable = new List<string>();
+            foreach (var property in payload.EnumerateObject())
+                if (model.Value.Fields.Any(field => field.Name == property.Name)
+                    && !await access.CanAsync(applicationId, actorId, groups, "write",
+                        $"{entity}.{property.Name}", cancellationToken))
+                    unwritable.Add(property.Name);
+            if (unwritable.Count > 0)
+                return new RecordWriteResult(RecordOutcome.Denied, UnwritableFields: unwritable);
+
+            var errors = Validate(model.Value.Fields, payload);
+            if (errors.Count > 0)
+                return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
+
+            var id = Guid.NewGuid();
+            await using var cmd = new NpgsqlCommand(
+                """
+                INSERT INTO records.business_records (id, application_id, entity, data_model_version, data)
+                VALUES ($1, $2, $3, $4, $5::jsonb)
+                """,
+                conn);
+            cmd.Parameters.AddWithValue(id);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(entity);
+            cmd.Parameters.AddWithValue(model.Value.Version);
+            cmd.Parameters.AddWithValue(payload.GetRawText());
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+            return new RecordWriteResult(RecordOutcome.Ok, id, model.Value.Version);
+        });
+    }
+
+    public async Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, CancellationToken cancellationToken = default)
+    {
+        if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
+            return new RecordQueryResult(RecordOutcome.Denied);
+
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            var model = await LatestVersionAsync(conn, applicationId, entity, cancellationToken);
+            if (model is null)
+                return new RecordQueryResult(RecordOutcome.UnknownEntity);
+
+            // ADR-0047: a field the actor holds no read grant for never leaves Records —
+            // including fields only older Versions defined.
+            // shortcut: one permission round trip per model field; batch CanAsync when a
+            // wide Entity makes it measurable.
+            var visible = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var field in model.Value.Fields)
+                if (await access.CanAsync(applicationId, actorId, groups, "read",
+                        $"{entity}.{field.Name}", cancellationToken))
+                    visible.Add(field.Name);
+
+            var records = new List<BusinessRecord>();
+            // shortcut: unpaged; the Grid ticket adds paging and filter pushdown.
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT id, data_model_version, data FROM records.business_records
+                WHERE application_id = $1 AND entity = $2
+                """,
+                conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(entity);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var data = JsonNode.Parse(reader.GetString(2))!.AsObject();
+                var stripped = new JsonObject();
+                foreach (var (key, value) in data.ToList())
+                    if (visible.Contains(key))
+                        stripped[key] = value?.DeepClone();
+                records.Add(new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped));
+            }
+            return new RecordQueryResult(RecordOutcome.Ok, records);
+        });
+    }
+
+    private static RecordWriteResult Invalid(params RecordError[] errors) =>
+        new(RecordOutcome.Invalid, Errors: errors);
+
+    // The latest published Data Model Version of the Entity (issue #63 assumption: "the
+    // Version" is the newest; Release-pinned Data Models arrive with Definition keys).
+    private static async Task<(int Version, IReadOnlyList<FieldDefinition> Fields)?> LatestVersionAsync(
+        NpgsqlConnection conn, Guid applicationId, string entity, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT version, definition FROM records.data_model_versions
+            WHERE application_id = $1 AND entity = $2
+            ORDER BY version DESC LIMIT 1
+            """,
+            conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(entity);
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+            return null;
+        return (reader.GetInt32(0), ParseDefinition(reader.GetString(1)));
+    }
+
+    // Data Model constraints (ADR-0017): type, required, range and length on the field.
+    // "format" is rejected at Publish until the Form.io subset brings its enforcement.
+    private sealed record FieldDefinition(
+        string Name, string Type, bool Required,
+        decimal? Min, decimal? Max, int? MinLength, int? MaxLength);
+
+    private static IReadOnlyList<FieldDefinition> ParseDefinition(string definition)
+    {
+        JsonElement root;
+        try
+        {
+            using var document = JsonDocument.Parse(definition);
+            root = document.RootElement.Clone();
+        }
+        catch (JsonException ex)
+        {
+            throw new ArgumentException($"The Data Model is not valid JSON: {ex.Message}", nameof(definition));
+        }
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("fields", out var fields)
+            || fields.ValueKind != JsonValueKind.Array)
+            throw new ArgumentException("""A Data Model is an object with a "fields" array.""", nameof(definition));
+
+        var parsed = new List<FieldDefinition>();
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in fields.EnumerateArray())
+        {
+            if (field.ValueKind != JsonValueKind.Object
+                || !field.TryGetProperty("name", out var name)
+                || name.ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(name.GetString())
+                || !field.TryGetProperty("type", out var type)
+                || type.ValueKind != JsonValueKind.String
+                || type.GetString() is not { } fieldType
+                || !FieldTypes.Contains(fieldType))
+                throw new ArgumentException(
+                    $"""Every field needs a "name" and a "type" of {string.Join(", ", FieldTypes)}.""",
+                    nameof(definition));
+            var fieldName = name.GetString()!;
+            if (!names.Add(fieldName))
+                throw new ArgumentException($"""Field "{fieldName}" is defined twice.""", nameof(definition));
+            // A stored-but-unenforced constraint would lie to the Creator; reject it until
+            // the Form.io subset (ADR-0017) brings enforcement (e.g. "format").
+            if (field.EnumerateObject().Select(p => p.Name).FirstOrDefault(key => !FieldKeys.Contains(key)) is { } unknown)
+                throw new ArgumentException(
+                    $"""Field "{fieldName}": "{unknown}" constraints are not enforced yet.""", nameof(definition));
+            parsed.Add(new FieldDefinition(fieldName, fieldType,
+                field.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.True,
+                OptionalDecimal(field, "min", fieldName), OptionalDecimal(field, "max", fieldName),
+                OptionalInt(field, "minLength", fieldName), OptionalInt(field, "maxLength", fieldName)));
+        }
+        return parsed;
+    }
+
+    // A constraint that is present must be usable; "10" or 2.5 as a length is rejected, not ignored.
+    private static decimal? OptionalDecimal(JsonElement field, string property, string fieldName) =>
+        !field.TryGetProperty(property, out var value) ? null
+        : value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) ? number
+        : throw new ArgumentException($"""Field "{fieldName}": "{property}" must be a number.""", "definition");
+
+    private static int? OptionalInt(JsonElement field, string property, string fieldName) =>
+        !field.TryGetProperty(property, out var value) ? null
+        : value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number >= 0 ? number
+        : throw new ArgumentException($"""Field "{fieldName}": "{property}" must be a whole number.""", "definition");
+
+    private static List<RecordError> Validate(IReadOnlyList<FieldDefinition> model, JsonElement payload)
+    {
+        var errors = new List<RecordError>();
+        foreach (var property in payload.EnumerateObject())
+            if (!model.Any(field => field.Name == property.Name))
+                errors.Add(new RecordError(property.Name, "Unknown field."));
+
+        foreach (var field in model)
+        {
+            if (!payload.TryGetProperty(field.Name, out var value) || value.ValueKind == JsonValueKind.Null)
+            {
+                if (field.Required)
+                    errors.Add(new RecordError(field.Name, "Required."));
+                continue;
+            }
+            switch (field.Type)
+            {
+                case "string":
+                    if (value.ValueKind != JsonValueKind.String)
+                    {
+                        errors.Add(new RecordError(field.Name, "Must be a string."));
+                        break;
+                    }
+                    var text = value.GetString()!;
+                    if (field.MinLength is { } minLength && text.Length < minLength)
+                        errors.Add(new RecordError(field.Name, $"Must be at least {minLength} characters."));
+                    if (field.MaxLength is { } maxLength && text.Length > maxLength)
+                        errors.Add(new RecordError(field.Name, $"Must be at most {maxLength} characters."));
+                    break;
+                case "number":
+                    // TryGetDecimal: 1e400 is valid JSON but no decimal; it must be a 400, not a 500.
+                    if (value.ValueKind != JsonValueKind.Number || !value.TryGetDecimal(out var number))
+                        errors.Add(new RecordError(field.Name, "Must be a number."));
+                    else
+                        CheckRange(errors, field, number);
+                    break;
+                case "integer":
+                    if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out var whole))
+                        errors.Add(new RecordError(field.Name, "Must be an integer."));
+                    else
+                        CheckRange(errors, field, whole);
+                    break;
+                case "boolean":
+                    if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        errors.Add(new RecordError(field.Name, "Must be a boolean."));
+                    break;
+            }
+        }
+        return errors;
+    }
+
+    private static void CheckRange(List<RecordError> errors, FieldDefinition field, decimal value)
+    {
+        if (field.Min is { } min && value < min)
+            errors.Add(new RecordError(field.Name, $"Must be at least {min}."));
+        if (field.Max is { } max && value > max)
+            errors.Add(new RecordError(field.Name, $"Must be at most {max}."));
+    }
 }
 
 public static class RecordsModuleRegistration
 {
-    public static IServiceCollection AddRecordsModule(this IServiceCollection services)
-        => services.AddSingleton<IRecords, RecordsModule>();
+    public static IServiceCollection AddRecordsModule(
+        this IServiceCollection services, Func<IServiceProvider, string> connectionString)
+        => services.AddSingleton<IRecords>(sp =>
+            new RecordsModule(() => connectionString(sp), sp.GetRequiredService<IAccess>()));
 }
