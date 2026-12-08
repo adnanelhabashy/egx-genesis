@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Api;
+using EgxGenesis.Api.Tests.Workflows;
+using Microsoft.AspNetCore.TestHost;
 using EgxGenesis.Modules.Applications;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -149,6 +151,125 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(1, CacheOf(downHost).Get(applicationId)); // not yet
         await downHost.Services.GetRequiredService<ActiveReleaseSync>().SyncOnceAsync(default);
         Assert.Equal(2, CacheOf(downHost).Get(applicationId));
+    }
+
+    [Fact]
+    public async Task Publish_refreshes_Elsa_on_both_hosts_before_confirming()
+    {
+        await using var cluster = new TwoHostElsaCluster();
+        await cluster.StartAsync();
+
+        const string definition = nameof(P3WaitingWorkflow);
+        var workers = new[] { cluster.HostA, cluster.HostB };
+        var original = (await workers[0].RunAsync("start", definition))!;
+        var originalVersion = await cluster.InstanceVersionAsync(original);
+        foreach (var worker in workers)
+        {
+            Assert.Equal("P3 waiting", await worker.RunAsync("store-name", definition));
+            await AssertVersionAsync(worker, originalVersion);
+        }
+
+        await using var peer = fixture.CreateHost(new Dictionary<string, string?>
+        {
+            ["Platform:InternalToken"] = cluster.InternalToken,
+            ["Platform:WorkerUrl"] = workers[1].Address.ToString(),
+        });
+        var peerUrl = new Uri("http://peer.test");
+        await using var host = fixture.CreateHost(new Dictionary<string, string?>
+        {
+            ["Platform:InternalToken"] = cluster.InternalToken,
+            ["Platform:WorkerUrl"] = workers[0].Address.ToString(),
+            ["Platform:Hosts"] = peerUrl.ToString(),
+        }).WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddHttpClient(nameof(ReleaseRefreshClient)).ConfigurePrimaryHttpMessageHandler(
+                () => new PeerTransport(peerUrl, peer.Server.CreateHandler()))));
+
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+            new { content = "Updated Workflow" });
+        Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
+
+        var releasedVersion = await cluster.PublishNewVersionAsync(definition);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+        foreach (var worker in workers)
+        {
+            Assert.Equal("P3 released v2", await worker.RunAsync("store-name", definition));
+            await AssertVersionAsync(worker, releasedVersion);
+        }
+
+        var bookmark = (await workers[1].RunAsync("bookmark", original))!;
+        await workers[1].RunAsync("resume", original, bookmark);
+        Assert.Equal(originalVersion, await cluster.InstanceVersionAsync(original));
+        Assert.Equal(TwoHostElsaWorker.WaitActivity, Assert.Single(await cluster.ActivitiesAsync(original)).Activity);
+
+        var newInstance = (await workers[1].RunAsync("start", definition))!;
+        var newBookmark = (await workers[1].RunAsync("bookmark", newInstance))!;
+        await workers[1].RunAsync("resume", newInstance, newBookmark);
+        Assert.Equal(TwoHostElsaWorker.UpdatedWaitActivity, Assert.Single(await cluster.ActivitiesAsync(newInstance)).Activity);
+
+        // The peer API is still reachable after its worker stops. It must not acknowledge Publish.
+        await cluster.StopHostBAsync();
+        using var unconfirmed = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.BadGateway, unconfirmed.StatusCode);
+        var failure = JsonDocument.Parse(await unconfirmed.Content.ReadAsStringAsync()).RootElement;
+        Assert.Contains("peer.test", Assert.Single(failure.GetProperty("hosts").EnumerateArray()).GetString());
+        Assert.Equal(2, await ActiveReleaseAsync(await ApplicationIdAsync(slug)));
+
+        async Task AssertVersionAsync(ClusterHost worker, string version)
+        {
+            var instance = (await worker.RunAsync("start", definition))!;
+            Assert.Equal(version, await cluster.InstanceVersionAsync(instance));
+        }
+    }
+
+    [Fact]
+    public async Task Workers_that_miss_the_push_reload_after_the_active_Release_changes()
+    {
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var application = (await applications.CreateAsync(NewSlug(), "Workflow Release"))!;
+        var actor = Guid.NewGuid();
+        await applications.SaveDraftAsync(application.Id, actor, "v1");
+        Assert.Equal(1, await applications.PublishAsync(application.Id, actor));
+
+        await using var cluster = new TwoHostElsaCluster(ModuleSchemaFixture.ConnectionStringFor("applications"));
+        await cluster.StartAsync();
+        const string definition = nameof(P3WaitingWorkflow);
+
+        var hosts = new[] { cluster.HostA, cluster.HostB };
+        foreach (var host in hosts)
+            Assert.Equal("P3 waiting", await host.RunAsync("store-name", definition));
+
+        var version = await cluster.PublishNewVersionAsync(definition);
+        await applications.SaveDraftAsync(application.Id, actor, "v2");
+        Assert.Equal(2, await applications.PublishAsync(application.Id, actor));
+
+        foreach (var host in hosts)
+        {
+            await Eventually.WaitAsync(async () => await host.RunAsync("store-name", definition) == "P3 released v2",
+                "the worker's Release safety net to reload Elsa");
+            var instance = (await host.RunAsync("start", definition))!;
+            Assert.Equal(version, await cluster.InstanceVersionAsync(instance));
+        }
+    }
+
+    private sealed class PeerTransport(Uri peer, HttpMessageHandler server) : DelegatingHandler(new SocketsHttpHandler())
+    {
+        private readonly HttpMessageInvoker inMemoryApi = new(server);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => request.RequestUri!.Host == peer.Host
+                ? inMemoryApi.SendAsync(request, cancellationToken)
+                : base.SendAsync(request, cancellationToken);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                inMemoryApi.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     [Fact]

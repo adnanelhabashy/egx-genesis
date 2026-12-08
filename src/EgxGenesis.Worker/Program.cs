@@ -1,4 +1,8 @@
-using EgxGenesis.Worker;
-using Microsoft.Extensions.Hosting;
+namespace EgxGenesis.Worker;
 
-await WorkerHost.Build(args).RunAsync();
+internal static class Program
+{
+    public static Task Main(string[] args) => args is ["migrate-workflows", .. var options]
+        ? WorkerHost.MigrateWorkflowsAsync(options)
+        : WorkerHost.Build(args).RunAsync();
+}

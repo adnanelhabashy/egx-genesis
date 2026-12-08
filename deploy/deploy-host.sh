@@ -121,9 +121,7 @@ no_sessions() {
 healthy() {
     local rows
     rows=$(compose ps --status running --format '{{.Service}}:{{.Health}}') || return 1
-    grep -q '^worker:' <<< "$rows" || return 1
     for service in $required_services; do
-        [[ $service == worker ]] && continue
         grep -q "^$service:healthy$" <<< "$rows" || return 1
     done
 }

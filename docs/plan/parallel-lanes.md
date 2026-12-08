@@ -101,7 +101,7 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 |---|---|---|---|
 | P1 #43 Elsa completion | [ADR-0013 P1 result](../adr/0013-platform-owns-human-tasks.md#phase-0-p1-result) | `ElsaCompletion*.cs`, `ResumeOutboxWorker.cs` | **#66**, #67 |
 | P2 #44 Studio drafts only | [ADR-0026 P2 result](../adr/0026-developers-build-workflows-in-elsa-studio.md#phase-0-p2-result) | `StudioDraft/`, `src/EgxGenesis.StudioHost/` | **#65** |
-| P3 #45 Elsa on two hosts | [ADR-0033 P3 result](../adr/0033-single-site-high-availability.md#phase-0-p3-result) | `TwoHosts/` | **#64**, #62 |
+| P3 #45 Elsa on two hosts | [ADR-0033 P3 result](../adr/0033-single-site-high-availability.md#phase-0-p3-result) | Replaced by the [worker integration tests](../../src/EgxGenesis.Api.Tests/Workflows/TwoHostElsaClusterTests.cs) | **#64**, #62 |
 | P4 #46 Form.io | [formio-phase0](../research/formio-phase0.md) | real code: `web/src/studio/`, `web/src/runtime/`, `web/tests/formio-bundles.mjs`; `web/src/forms/validationHarness.ts` for #70 | #70, #79 (spike deleted by #69) |
 | P5 #47 Rule parity | [rule-evaluator-parity](../research/rule-evaluator-parity.md) | real code: `src/EgxGenesis.Rules/`, `web/src/rules/`, `RuleConformanceTests.cs` | #71, #72 (build on it, nothing to delete) |
 | P6 #42 RLS isolation | [rls-isolation](../research/rls-isolation.md) | `src/EgxGenesis.Api.Tests/RlsIsolationTests.cs` | **#56**, #60 |

@@ -1,31 +1,25 @@
 using System.Text.Json;
+using EgxGenesis.Worker;
 using Elsa.Common.Models;
-using Elsa.Extensions;
-using Elsa.Persistence.EFCore.Extensions;
-using Elsa.Persistence.EFCore.Modules.Management;
-using Elsa.Persistence.EFCore.Modules.Runtime;
-using Elsa.Scheduling;
 using Elsa.Scheduling.Activities;
-using Elsa.Scheduling.Quartz.Features;
 using Elsa.Workflows;
 using Elsa.Workflows.Activities;
 using Elsa.Workflows.Management;
+using Elsa.Workflows.Management.Extensions;
 using Elsa.Workflows.Management.Filters;
 using Elsa.Workflows.Management.Stores;
 using Elsa.Workflows.Models;
 using Elsa.Workflows.Runtime;
-using Elsa.Workflows.Runtime.Distributed.Extensions;
 using Elsa.Workflows.Runtime.Filters;
 using Elsa.Workflows.Runtime.Messages;
-using Medallion.Threading.Postgres;
+using Elsa.Workflows.Runtime.Options;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Npgsql;
 using Quartz;
 using Quartz.Listener;
 
-namespace EgxGenesis.Api.Tests.Spikes.TwoHosts;
+namespace EgxGenesis.Api.Tests.Workflows;
 
 // Launched from the test assembly with private stdin/stdout pipes. Each worker owns
 // its Elsa services, Quartz scheduler and process-local caches.
@@ -33,13 +27,13 @@ internal static class TwoHostElsaWorker
 {
     internal const string ConnectionVariable = "EGX_P3_TEST_DATABASE";
     internal const string WaitActivity = "after-wait";
+    internal const string UpdatedWaitActivity = "after-wait-v2";
     internal const string DelayActivity = "after-delay";
     internal const string EventName = "P3Event";
 
     public static async Task Main(string[] args)
     {
-        // The same assembly hosts every isolated Phase 0 worker process; the issue #53
-        // Disclosure slice selects its own runtime here without touching the P3 protocol.
+        // The Disclosure proof still runs its own runtime in an independent process.
         if (Environment.GetEnvironmentVariable(EgxGenesis.Api.Tests.Spikes.Disclosure.DisclosureWorker.SwitchVariable) is not null)
         {
             await EgxGenesis.Api.Tests.Spikes.Disclosure.DisclosureWorker.Main(args);
@@ -54,11 +48,25 @@ internal static class TwoHostElsaWorker
         var protocol = Console.Out;
         Console.SetOut(Console.Error);
 
-        using var host = BuildHost(args[0], connection);
+        await using var host = WorkerHost.Build(
+            [$"--Workflows:ConnectionString={connection}", "--Logging:LogLevel:Default=Warning"],
+            services =>
+            {
+                services.AddActivity<WaitForP3Event>()
+                    .AddActivity<RecordActivity>()
+                    .AddSingleton(new ActivityRecorder(args[0], connection));
+                services.Configure<RuntimeOptions>(options =>
+                {
+                    options.Workflows[nameof(P3WaitingWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P3WaitingWorkflow());
+                    options.Workflows[nameof(P3DelayWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P3DelayWorkflow());
+                    options.Workflows[nameof(P3CrashDelayWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P3CrashDelayWorkflow());
+                });
+            });
         await host.StartAsync();
         var scheduler = await host.Services.GetRequiredService<ISchedulerFactory>().GetScheduler();
         scheduler.ListenerManager.AddTriggerListener(new FireRecorder(args[0], connection));
         await protocol.WriteLineAsync(scheduler.SchedulerInstanceId);
+        await protocol.WriteLineAsync(host.Urls.Single());
         await protocol.FlushAsync();
 
         while (await Console.In.ReadLineAsync() is { } line)
@@ -77,38 +85,6 @@ internal static class TwoHostElsaWorker
         }
 
         await host.StopAsync();
-    }
-
-    private static IHost BuildHost(string name, string connection)
-    {
-        var builder = Host.CreateApplicationBuilder();
-        builder.Logging.ClearProviders();
-        builder.Logging.AddSimpleConsole();
-        builder.Logging.AddFilter(level => level >= Microsoft.Extensions.Logging.LogLevel.Warning);
-        builder.Services.AddSingleton(new ActivityRecorder(name, connection));
-        builder.Services.AddElsa(elsa =>
-        {
-            elsa
-                .UseWorkflowManagement(management =>
-                {
-                    management.UseEntityFrameworkCore(ef => ef.UsePostgreSql(connection));
-                    management.UseCache();
-                })
-                .UseWorkflowRuntime(runtime =>
-                {
-                    runtime.UseEntityFrameworkCore(ef => ef.UsePostgreSql(connection));
-                    runtime.UseDistributedRuntime();
-                    runtime.DistributedLockProvider = _ => new PostgresDistributedSynchronizationProvider(connection);
-                    runtime.DistributedLockingOptions = options => options.LockAcquisitionTimeout = TimeSpan.FromSeconds(2);
-                })
-                .UseScheduling(scheduling => scheduling.UseQuartzScheduler())
-                .AddWorkflow<P3WaitingWorkflow>()
-                .AddWorkflow<P3DelayWorkflow>()
-                .AddActivity<WaitForP3Event>()
-                .AddActivity<RecordActivity>();
-            elsa.UseQuartz(quartz => quartz.UsePostgreSql(connection, useClustering: true));
-        });
-        return builder.Build();
     }
 
     private static async Task<string?> ExecuteAsync(IServiceProvider services, string[] command)
@@ -147,18 +123,14 @@ internal static class TwoHostElsaWorker
                     new StimulusMetadata { WorkflowInstanceId = command[1] });
                 return null;
 
+            case "activities":
+                var activities = services.GetRequiredService<IActivityRegistry>().ListAll();
+                return JsonSerializer.Serialize(activities.Select(activity => activity.TypeName));
+
             case "store-name":
                 var definition = await services.GetRequiredService<IWorkflowDefinitionStore>().FindAsync(
                     new WorkflowDefinitionFilter { DefinitionId = command[1], VersionOptions = VersionOptions.Published });
                 return definition?.Name;
-
-            case "refresh":
-                var cache = services.GetRequiredService<IWorkflowDefinitionCacheManager>();
-                if (command[2] is "service" or "both")
-                    await cache.EvictWorkflowDefinitionAsync(command[1]);
-                if (command[2] is "store" or "both")
-                    await cache.Cache.TriggerTokenAsync(typeof(CachingWorkflowDefinitionStore).FullName!);
-                return null;
 
             default:
                 throw new ArgumentException($"Unknown P3 command: {command[0]}");
@@ -224,16 +196,23 @@ public sealed class RecordActivity : CodeActivity
     }
 }
 
-public sealed class P3WaitingWorkflow : WorkflowBase
+public class P3WaitingWorkflow : WorkflowBase
 {
+    protected virtual string CompletedActivity => TwoHostElsaWorker.WaitActivity;
+
     protected override void Build(IWorkflowBuilder builder)
     {
         builder.Name = "P3 waiting";
         builder.Root = new Sequence
         {
-            Activities = { new WaitForP3Event(), new RecordActivity(TwoHostElsaWorker.WaitActivity) },
+            Activities = { new WaitForP3Event(), new RecordActivity(CompletedActivity) },
         };
     }
+}
+
+public sealed class P3UpdatedWaitingWorkflow : P3WaitingWorkflow
+{
+    protected override string CompletedActivity => TwoHostElsaWorker.UpdatedWaitActivity;
 }
 
 public sealed class P3DelayWorkflow : WorkflowBase
@@ -244,6 +223,18 @@ public sealed class P3DelayWorkflow : WorkflowBase
         builder.Root = new Sequence
         {
             Activities = { Delay.FromSeconds(8), new RecordActivity(TwoHostElsaWorker.DelayActivity) },
+        };
+    }
+}
+
+public sealed class P3CrashDelayWorkflow : WorkflowBase
+{
+    protected override void Build(IWorkflowBuilder builder)
+    {
+        builder.Name = "Timer with scheduling worker failure";
+        builder.Root = new Sequence
+        {
+            Activities = { Delay.FromSeconds(25), new RecordActivity(TwoHostElsaWorker.DelayActivity) },
         };
     }
 }

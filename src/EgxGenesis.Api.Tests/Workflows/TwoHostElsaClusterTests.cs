@@ -1,7 +1,7 @@
-using EgxGenesis.Api.Tests.Spikes.TwoHosts;
-using static EgxGenesis.Api.Tests.Spikes.TwoHosts.TwoHostElsaCluster;
+using System.Net;
+using System.Text.Json;
 
-namespace EgxGenesis.Api.Tests.Spikes;
+namespace EgxGenesis.Api.Tests.Workflows;
 
 public sealed class TwoHostElsaClusterTests : IAsyncLifetime
 {
@@ -40,8 +40,9 @@ public sealed class TwoHostElsaClusterTests : IAsyncLifetime
     [InlineData(true)]
     public async Task Quartz_fires_the_trigger_once_with_both_workers_live_or_after_a_crash(bool crashSchedulingWorker)
     {
-        var instance = (await cluster.HostA.RunAsync("start", nameof(P3DelayWorkflow)))!;
-        await WaitUntilAsync(async () => (await cluster.PendingTriggersAsync()).Count == 1, "the persisted Quartz trigger");
+        var definition = crashSchedulingWorker ? nameof(P3CrashDelayWorkflow) : nameof(P3DelayWorkflow);
+        var instance = (await cluster.HostA.RunAsync("start", definition))!;
+        await Eventually.WaitAsync(async () => (await cluster.PendingTriggersAsync()).Count == 1, "the persisted Quartz trigger");
         var trigger = Assert.Single(await cluster.PendingTriggersAsync());
 
         if (crashSchedulingWorker)
@@ -51,9 +52,9 @@ public sealed class TwoHostElsaClusterTests : IAsyncLifetime
             Assert.Empty(await cluster.FiringsAsync(trigger));
         }
 
-        await WaitUntilAsync(async () => await cluster.HostB.RunAsync("status", instance) == "Finished",
+        await Eventually.WaitAsync(async () => await cluster.HostB.RunAsync("status", instance) == "Finished",
             "the timer's Workflow Instance to finish");
-        await WaitUntilAsync(() => cluster.IsTriggerDrainedAsync(trigger), "Quartz to finish processing the trigger");
+        await Eventually.WaitAsync(() => cluster.IsTriggerDrainedAsync(trigger), "Quartz to finish processing the trigger");
 
         var firedOn = Assert.Single(await cluster.FiringsAsync(trigger));
         var activity = Assert.Single(await cluster.ActivitiesAsync(instance));
@@ -62,6 +63,17 @@ public sealed class TwoHostElsaClusterTests : IAsyncLifetime
         {
             Assert.Equal("host-b", firedOn);
             Assert.Equal("host-b", activity.Host);
+        }
+    }
+
+    [Fact]
+    public async Task Both_workers_offer_timers_with_Elsa_User_Tasks_disabled()
+    {
+        foreach (var worker in new[] { cluster.HostA, cluster.HostB })
+        {
+            var activities = JsonSerializer.Deserialize<string[]>((await worker.RunAsync("activities"))!)!;
+            Assert.Contains("Elsa.Delay", activities);
+            Assert.DoesNotContain(activities, name => name.Contains("UserTask", StringComparison.OrdinalIgnoreCase));
         }
     }
 
@@ -79,52 +91,29 @@ public sealed class TwoHostElsaClusterTests : IAsyncLifetime
 
         Assert.Equal(bookmark, await cluster.HostB.RunAsync("bookmark", instance));
         await cluster.HostB.RunAsync("stimulus", instance);
-        await WaitUntilAsync(async () => await cluster.HostB.RunAsync("status", instance) == "Finished",
+        await Eventually.WaitAsync(async () => await cluster.HostB.RunAsync("status", instance) == "Finished",
             "the resumed Workflow Instance to finish");
         Assert.Equal(TwoHostElsaWorker.WaitActivity, Assert.Single(await cluster.ActivitiesAsync(instance)).Activity);
     }
+}
 
+public sealed class WorkerRefreshAuthorizationTests
+{
     [Fact]
-    public async Task The_refresh_hook_reloads_both_caches_on_each_worker_for_new_Workflow_Instances()
+    public async Task Invalid_credentials_and_an_empty_configured_token_cannot_refresh_a_worker()
     {
+        await using var cluster = new TwoHostElsaCluster(emptyPeerToken: true);
+        await cluster.StartAsync();
         const string definition = nameof(P3WaitingWorkflow);
-        var hosts = new[] { cluster.HostA, cluster.HostB };
-        var warmA = (await cluster.HostA.RunAsync("start", definition))!;
-        var originalVersion = await cluster.InstanceVersionAsync(warmA);
+        foreach (var worker in new[] { cluster.HostA, cluster.HostB })
+            Assert.Equal("P3 waiting", await worker.RunAsync("store-name", definition));
+        await cluster.PublishNewVersionAsync(definition);
 
-        foreach (var host in hosts)
-        {
-            Assert.Equal("P3 waiting", await host.RunAsync("store-name", definition));
-            await AssertNewInstanceVersionAsync(host, originalVersion);
-        }
-
-        var releasedVersion = await cluster.PublishNewVersionAsync(definition);
-        foreach (var host in hosts)
-            await AssertNewInstanceVersionAsync(host, originalVersion);
-
-        // Check each eviction in isolation before applying the actual combined hook.
-        await cluster.HostA.RunAsync("refresh", definition, "store");
-        await cluster.HostB.RunAsync("refresh", definition, "service");
-        await AssertNewInstanceVersionAsync(cluster.HostA, originalVersion);
-        await AssertNewInstanceVersionAsync(cluster.HostB, originalVersion);
-
-        foreach (var host in hosts)
-        {
-            await host.RunAsync("refresh", definition, "both");
-            await AssertNewInstanceVersionAsync(host, releasedVersion);
-            Assert.Equal("P3 released v2", await host.RunAsync("store-name", definition));
-        }
-
-        // A Version that was already running remains pinned after refresh.
-        var bookmark = (await cluster.HostB.RunAsync("bookmark", warmA))!;
-        await cluster.HostB.RunAsync("resume", warmA, bookmark);
-        Assert.Equal(TwoHostElsaWorker.WaitActivity, Assert.Single(await cluster.ActivitiesAsync(warmA)).Activity);
-        Assert.Equal(originalVersion, await cluster.InstanceVersionAsync(warmA));
-
-        async Task AssertNewInstanceVersionAsync(ClusterHost host, string expected)
-        {
-            var instance = (await host.RunAsync("start", definition))!;
-            Assert.Equal(expected, await cluster.InstanceVersionAsync(instance));
-        }
+        Assert.Equal(HttpStatusCode.Unauthorized, await cluster.HostA.RefreshAsync(null));
+        Assert.Equal(HttpStatusCode.Unauthorized, await cluster.HostA.RefreshAsync("wrong-token"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await cluster.HostB.RefreshAsync(null));
+        Assert.Equal(HttpStatusCode.Unauthorized, await cluster.HostB.RefreshAsync(cluster.InternalToken));
+        foreach (var worker in new[] { cluster.HostA, cluster.HostB })
+            Assert.Equal("P3 waiting", await worker.RunAsync("store-name", definition));
     }
 }

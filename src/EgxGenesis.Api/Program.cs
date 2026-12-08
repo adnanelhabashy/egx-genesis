@@ -53,10 +53,19 @@ builder.Services
 // Host refresh (ADR-0045, issue #61): Publish calls every peer host's internal refresh
 // Endpoint and each host tracks the active Releases it has confirmed, reloading them from
 // the database on start-up and every Platform:ReleaseSyncInterval as the safety net.
+if (builder.Environment.IsProduction()
+    && !string.IsNullOrWhiteSpace(builder.Configuration["Platform:WorkerUrl"])
+    && (builder.Configuration["Platform:Hosts"] ?? "").Split(',',
+        StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length == 0)
+{
+    throw new InvalidOperationException("Platform:Hosts must list the peer APIs in a production Elsa deployment (ADR-0045).");
+}
 builder.Services.AddSingleton<ActiveReleaseCache>();
 // Registered as itself too: the safety-net pass (SyncOnceAsync) is invoked directly by tests.
 builder.Services.AddSingleton<ActiveReleaseSync>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ActiveReleaseSync>());
+builder.Services.AddHttpClient(nameof(ReleaseRefreshClient), http => http.Timeout = TimeSpan.FromSeconds(5))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton(sp =>
 {
     var configuration = sp.GetRequiredService<IConfiguration>();
@@ -64,10 +73,12 @@ builder.Services.AddSingleton(sp =>
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Select(host => new Uri(host))
         .ToArray();
-    // A peer that hangs counts as not confirmed after 5 s (HttpClient's default is 100 s).
-    return new ReleaseRefreshClient(new HttpClient { Timeout = TimeSpan.FromSeconds(5) }, hosts,
+    var workerUrl = configuration["Platform:WorkerUrl"];
+    return new ReleaseRefreshClient(
+        sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(ReleaseRefreshClient)), hosts,
         configuration["Platform:InternalToken"]
-        ?? throw new InvalidOperationException("Platform:InternalToken is required (host refresh, ADR-0045)."));
+        ?? throw new InvalidOperationException("Platform:InternalToken is required (host refresh, ADR-0045)."),
+        string.IsNullOrWhiteSpace(workerUrl) ? null : new Uri(workerUrl));
 });
 
 // The Api is the BFF (ADR-0025): OIDC to Keycloak (ADR-0014), cookie session backed by the

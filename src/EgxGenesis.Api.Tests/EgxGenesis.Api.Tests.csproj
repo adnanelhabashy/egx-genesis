@@ -2,10 +2,10 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <!-- The P3 tests launch this assembly directly as an isolated Elsa worker. -->
+    <!-- The worker integration tests and Disclosure proof launch this assembly as a child process. -->
     <OutputType>Exe</OutputType>
     <GenerateProgramFile>false</GenerateProgramFile>
-    <StartupObject>EgxGenesis.Api.Tests.Spikes.TwoHosts.TwoHostElsaWorker</StartupObject>
+    <StartupObject>EgxGenesis.Api.Tests.Workflows.TwoHostElsaWorker</StartupObject>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -42,6 +42,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EgxGenesis.Api\EgxGenesis.Api.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Worker\EgxGenesis.Worker.csproj" />
     <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
     <ProjectReference Include="..\EgxGenesis.StudioHost\EgxGenesis.StudioHost.csproj" />
     <ProjectReference Include="..\EgxGenesis.Export\EgxGenesis.Export.csproj" />

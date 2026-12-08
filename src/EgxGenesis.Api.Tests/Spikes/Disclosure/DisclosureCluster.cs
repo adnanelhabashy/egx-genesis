@@ -4,7 +4,6 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using EgxGenesis.Api.Tests.Spikes.TwoHosts;
 using Npgsql;
 
 namespace EgxGenesis.Api.Tests.Spikes.Disclosure;
@@ -217,7 +216,7 @@ public sealed class DisclosureCluster : IAsyncLifetime
     }
 
     public async Task WaitForPendingStepAsync(SliceWorkerProcess host, Guid disclosureId, string step) =>
-        await TwoHostElsaCluster.WaitUntilAsync(async () =>
+        await Eventually.WaitAsync(async () =>
         {
             var (_, disclosure) = await GetStatusAsync(host, disclosureId);
             return disclosure is { AdvanceInFlight: false } && disclosure.PendingStep == step;
@@ -226,7 +225,7 @@ public sealed class DisclosureCluster : IAsyncLifetime
     public async Task<DisclosureStatus> WaitForFinishedAsync(SliceWorkerProcess host, Guid disclosureId)
     {
         DisclosureStatus? disclosure = null;
-        await TwoHostElsaCluster.WaitUntilAsync(async () =>
+        await Eventually.WaitAsync(async () =>
         {
             var (_, current) = await GetStatusAsync(host, disclosureId);
             disclosure = current;

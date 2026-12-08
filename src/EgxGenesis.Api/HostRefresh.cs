@@ -64,7 +64,8 @@ public sealed class ActiveReleaseSync(
 /// this list is empty. The Release is active either way; a host that missed the refresh
 /// catches up on start-up or at the next safety-net pass.
 /// </summary>
-public sealed class ReleaseRefreshClient(HttpClient http, IReadOnlyList<Uri> hosts, string internalToken)
+public sealed class ReleaseRefreshClient(HttpClient http, IReadOnlyList<Uri> hosts, string internalToken,
+    Uri? workerUrl = null)
 {
     public async Task<IReadOnlyList<string>> RefreshAllAsync(
         Guid applicationId, int releaseNo, CancellationToken cancellationToken = default)
@@ -73,6 +74,11 @@ public sealed class ReleaseRefreshClient(HttpClient http, IReadOnlyList<Uri> hos
         var results = await Task.WhenAll(hosts.Select(host => RefreshAsync(host, applicationId, releaseNo, cancellationToken)));
         return results.OfType<string>().ToList();
     }
+
+    public Task<string?> RefreshWorkerAsync(Guid applicationId, int releaseNo, CancellationToken cancellationToken)
+        => workerUrl is null
+            ? Task.FromResult<string?>(null)
+            : RefreshAsync(workerUrl, applicationId, releaseNo, cancellationToken);
 
     private async Task<string?> RefreshAsync(Uri host, Guid applicationId, int releaseNo, CancellationToken cancellationToken)
     {
