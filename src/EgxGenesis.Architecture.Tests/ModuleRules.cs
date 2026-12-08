@@ -31,6 +31,9 @@ internal static class ModuleRules
     // Proxy for "touches Business Records" (ADR-0001): only Records may use the database
     // driver directly. The database-level half of the enforcement is the per-module schema
     // grants (docker/postgres/module-schemas.sql, ModuleSchemaGrantTests).
+    // shortcut: forbids Npgsql outside Records entirely, but every module owns a schema;
+    // when Audit (#58) or another module needs its own tables, narrow this to an allowlist
+    // and rely on the schema grants to keep them out of Business Records.
     public static IReadOnlyList<string> BusinessTableLeaks(
         Assembly assembly, string rootNamespace, IReadOnlyList<string> modules)
     {

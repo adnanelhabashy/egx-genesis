@@ -22,12 +22,9 @@ public sealed class ModuleSchemaFixture : IAsyncLifetime
     public Task DisposeAsync() => Task.CompletedTask;
 }
 
-public class ModuleSchemaGrantTests : IClassFixture<ModuleSchemaFixture>
+// The fixture is injected only so xUnit applies the grants first.
+public class ModuleSchemaGrantTests(ModuleSchemaFixture _) : IClassFixture<ModuleSchemaFixture>
 {
-    // The fixture exists for its InitializeAsync; the tests only need the applied grants.
-    public ModuleSchemaGrantTests(ModuleSchemaFixture fixture)
-    {
-    }
     [Fact]
     public async Task Every_module_role_can_use_its_own_schema()
     {
@@ -45,14 +42,17 @@ public class ModuleSchemaGrantTests : IClassFixture<ModuleSchemaFixture>
     [Fact]
     public async Task No_module_role_can_touch_another_modules_schema()
     {
-        await Task.WhenAll(ModuleSchemaFixture.Modules.SelectMany(module =>
-            ModuleSchemaFixture.Modules.Where(other => other != module).Select(async other =>
+        // One connection per role (8, not 56) so the suite never nears max_connections.
+        await Task.WhenAll(ModuleSchemaFixture.Modules.Select(async module =>
+        {
+            await using var conn = new NpgsqlConnection(ModuleSchemaFixture.ConnectionStringFor(module));
+            await conn.OpenAsync();
+            foreach (var other in ModuleSchemaFixture.Modules.Where(other => other != module))
             {
-                await using var conn = new NpgsqlConnection(ModuleSchemaFixture.ConnectionStringFor(module));
-                await conn.OpenAsync();
                 await using var cmd = new NpgsqlCommand($"CREATE TABLE {other}.grant_probe (id int)", conn);
                 var denied = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
                 Assert.Equal("42501", denied.SqlState);
-            })));
+            }
+        }));
     }
 }
