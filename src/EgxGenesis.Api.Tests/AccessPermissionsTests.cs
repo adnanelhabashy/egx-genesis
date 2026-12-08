@@ -1,0 +1,140 @@
+using EgxGenesis.Modules.Access;
+using Microsoft.Extensions.DependencyInjection;
+
+// Deny-by-default permissions in Access (ADR-0016, ADR-0047, issue #60): Application
+// Roles are defined per Application, granted to directory groups or users, and CanAsync
+// allows exactly what a held role explicitly permits — action, Entity and field level.
+[Collection("Postgres")]
+public sealed class AccessPermissionsTests(SharedTablesFixture db) : IClassFixture<SharedTablesFixture>
+{
+    private static readonly Guid AppA = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    private static readonly Guid AppB = Guid.Parse("22222222-2222-2222-2222-222222222222");
+    private static readonly Guid UserU = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+    private static readonly Guid UserV = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+    private static readonly string[] NoGroups = [];
+
+    private readonly IAccess access = new ServiceCollection()
+        .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
+        .BuildServiceProvider()
+        .GetRequiredService<IAccess>();
+
+    [Fact]
+    public async Task RoleGrantedToGroup_GroupMembersCan_OthersCannot()
+    {
+        await db.ResetDataAsync();
+        await access.DefineRoleAsync(AppA, "examiner");
+        await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure");
+        await access.GrantRoleToGroupAsync(AppA, "examiner", "egx-examiners");
+
+        Assert.True(await access.CanAsync(AppA, UserU, ["egx-examiners"], "read", "Disclosure"));
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure"));
+        Assert.False(await access.CanAsync(AppA, UserU, ["egx-auditors"], "read", "Disclosure"));
+    }
+
+    [Fact]
+    public async Task RoleGrantedToUser_OnlyThatUserCan()
+    {
+        await db.ResetDataAsync();
+        await access.DefineRoleAsync(AppA, "examiner");
+        await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure");
+        await access.GrantRoleToUserAsync(AppA, "examiner", UserU);
+
+        Assert.True(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure"));
+        Assert.False(await access.CanAsync(AppA, UserV, NoGroups, "read", "Disclosure"));
+    }
+
+    [Fact]
+    public async Task NothingGranted_DeniesEveryActionAndResource()
+    {
+        await db.ResetDataAsync();
+        // A permission no role holds, and a role nobody holds: neither opens anything.
+        await access.DefineRoleAsync(AppA, "examiner");
+        await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure");
+
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure"));
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "write", "Disclosure"));
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "create", "Disclosure"));
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure.examinerNotes"));
+        Assert.False(await access.CanAsync(AppA, UserU, ["egx-examiners"], "read", "Disclosure"));
+    }
+
+    [Fact]
+    public async Task GrantedPermission_DoesNotImplyOtherActionsEntitiesOrFields()
+    {
+        await db.ResetDataAsync();
+        await access.DefineRoleAsync(AppA, "examiner");
+        await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure", "examinerNotes");
+        await access.GrantRoleToUserAsync(AppA, "examiner", UserU);
+
+        Assert.True(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure.examinerNotes"));
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "write", "Disclosure.examinerNotes"));
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure.amount"));
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure"));
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "read", "PurchaseRequest.examinerNotes"));
+    }
+
+    // The ADR-0047 example: examinerNotes is readable and writable by Examiners and
+    // unreadable by Partner Users, whose entity-level read never opens it.
+    [Fact]
+    public async Task FieldPermissions_AreEvaluatedPerApplicationRole()
+    {
+        await db.ResetDataAsync();
+        await access.DefineRoleAsync(AppA, "examiner");
+        await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure", "examinerNotes");
+        await access.GrantPermissionAsync(AppA, "examiner", "write", "Disclosure", "examinerNotes");
+        await access.GrantRoleToUserAsync(AppA, "examiner", UserU);
+
+        await access.DefineRoleAsync(AppA, "partner-user");
+        await access.GrantPermissionAsync(AppA, "partner-user", "read", "Disclosure");
+        await access.GrantPermissionAsync(AppA, "partner-user", "read", "Disclosure", "amount");
+        await access.GrantRoleToUserAsync(AppA, "partner-user", UserV);
+
+        Assert.True(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure.examinerNotes"));
+        Assert.True(await access.CanAsync(AppA, UserU, NoGroups, "write", "Disclosure.examinerNotes"));
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure.amount"));
+
+        Assert.True(await access.CanAsync(AppA, UserV, NoGroups, "read", "Disclosure"));
+        Assert.True(await access.CanAsync(AppA, UserV, NoGroups, "read", "Disclosure.amount"));
+        Assert.False(await access.CanAsync(AppA, UserV, NoGroups, "read", "Disclosure.examinerNotes"));
+        Assert.False(await access.CanAsync(AppA, UserV, NoGroups, "write", "Disclosure.examinerNotes"));
+    }
+
+    [Fact]
+    public async Task GrantInAnotherApplication_DoesNotLeak()
+    {
+        await db.ResetDataAsync();
+        await access.DefineRoleAsync(AppA, "examiner");
+        await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure");
+        await access.GrantRoleToUserAsync(AppA, "examiner", UserU);
+
+        Assert.True(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure"));
+        Assert.False(await access.CanAsync(AppB, UserU, NoGroups, "read", "Disclosure"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(".")]
+    [InlineData(".examinerNotes")]
+    [InlineData("Disclosure.")]
+    [InlineData("Disclosure.examinerNotes.extra")]
+    public async Task MalformedResource_IsDenied_NotAnError(string resource)
+    {
+        await db.ResetDataAsync();
+        await access.DefineRoleAsync(AppA, "examiner");
+        await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure", "examinerNotes");
+        await access.GrantRoleToUserAsync(AppA, "examiner", UserU);
+
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "read", resource));
+    }
+
+    [Fact]
+    public async Task GrantingToAnUndefinedRole_IsRejected()
+    {
+        await db.ResetDataAsync();
+        // Roles are defined per Application before they can be granted or hold permissions.
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+            access.GrantRoleToUserAsync(AppA, "no-such-role", UserU));
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+            access.GrantPermissionAsync(AppA, "no-such-role", "read", "Disclosure"));
+    }
+}

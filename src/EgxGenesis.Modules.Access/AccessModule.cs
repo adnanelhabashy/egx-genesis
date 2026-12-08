@@ -7,8 +7,35 @@ namespace EgxGenesis.Modules.Access;
 // Indicative interface (ADR-0001); signatures are refined on the module's own ticket.
 public interface IAccess
 {
-    bool Can(Guid actorId, string action, string resource);
+    /// <summary>
+    /// Deny by default (ADR-0047, issue #60): true only when the actor — directly or
+    /// through one of their directory groups — holds an Application Role with an
+    /// explicit permission for <paramref name="action"/> on <paramref name="resource"/>
+    /// ("Entity" or "Entity.Field"). Entity-level and field-level permissions are
+    /// distinct grants: an entity-level grant never opens a field.
+    /// </summary>
+    Task<bool> CanAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+        string action, string resource, CancellationToken cancellationToken = default);
+
     string ScopeFilter(Guid actorId, string entity);
+
+    /// <summary>Defines an Application Role (GLOSSARY) inside one Application. Idempotent.</summary>
+    Task DefineRoleAsync(Guid applicationId, string roleName, CancellationToken cancellationToken = default);
+
+    /// <summary>Grants a defined Application Role to a directory user. Idempotent.</summary>
+    Task GrantRoleToUserAsync(Guid applicationId, string roleName, Guid userId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Grants a defined Application Role to a directory group. Idempotent.</summary>
+    Task GrantRoleToGroupAsync(Guid applicationId, string roleName, string group,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Grants a defined Application Role a permission: an action on an Entity, or on one
+    /// field of it when <paramref name="field"/> is given. Idempotent.
+    /// </summary>
+    Task GrantPermissionAsync(Guid applicationId, string roleName, string action, string entity,
+        string? field = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Admits a user to an Application and sets their design-time roles (ADR-0015, issue #59).
@@ -18,22 +45,104 @@ public interface IAccess
         CancellationToken cancellationToken = default);
 }
 
-// Runs as egx_access under the target Application's scope, so the membership table's RLS
-// isolation policy (shared-tables.sql) sees exactly the Application being granted into.
+// Runs as egx_access under the target Application's scope, so the RLS isolation policies
+// (shared-tables.sql) see exactly the Application being read or granted into.
 // The connection string is read lazily so composing the host never requires database
 // configuration.
 internal sealed class AccessModule(Func<string> connectionString) : IAccess
 {
     private string? resolved;
 
-    public bool Can(Guid actorId, string action, string resource) => throw new NotImplementedException();
     public string ScopeFilter(Guid actorId, string entity) => throw new NotImplementedException();
+
+    public async Task<bool> CanAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+        string action, string resource, CancellationToken cancellationToken = default)
+    {
+        if (!TryParseResource(resource, out var entity, out var field)) return false;
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM access.role_grants g
+                    JOIN access.role_permissions p
+                      ON p.application_id = g.application_id AND p.role_name = g.role_name
+                    WHERE p.action = $1 AND p.entity = $2 AND p.field = $3
+                      AND ((g.grantee_type = 'user' AND g.grantee = $4)
+                        OR (g.grantee_type = 'group' AND g.grantee = ANY($5))))
+                """,
+                conn);
+            cmd.Parameters.AddWithValue(action);
+            cmd.Parameters.AddWithValue(entity);
+            cmd.Parameters.AddWithValue(field);
+            cmd.Parameters.AddWithValue(actorId.ToString());
+            cmd.Parameters.AddWithValue(groups.ToArray());
+            return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+        });
+    }
+
+    // "Entity" or "Entity.Field"; anything else is denied, never an error.
+    private static bool TryParseResource(string resource, out string entity, out string field)
+    {
+        entity = resource;
+        field = "";
+        var dot = resource.IndexOf('.');
+        if (dot < 0) return resource.Length > 0;
+        entity = resource[..dot];
+        field = resource[(dot + 1)..];
+        return entity.Length > 0 && field.Length > 0 && !field.Contains('.');
+    }
+
+    public Task DefineRoleAsync(Guid applicationId, string roleName, CancellationToken cancellationToken = default)
+        => ExecuteAsync(applicationId, cancellationToken,
+            "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            applicationId, roleName);
+
+    public Task GrantRoleToUserAsync(Guid applicationId, string roleName, Guid userId,
+        CancellationToken cancellationToken = default)
+        => GrantRoleAsync(applicationId, roleName, "user", userId.ToString(), cancellationToken);
+
+    public Task GrantRoleToGroupAsync(Guid applicationId, string roleName, string group,
+        CancellationToken cancellationToken = default)
+        => GrantRoleAsync(applicationId, roleName, "group", group, cancellationToken);
+
+    private Task GrantRoleAsync(Guid applicationId, string roleName, string granteeType, string grantee,
+        CancellationToken cancellationToken)
+        => ExecuteAsync(applicationId, cancellationToken,
+            """
+            INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+            VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
+            """,
+            applicationId, roleName, granteeType, grantee);
+
+    public Task GrantPermissionAsync(Guid applicationId, string roleName, string action, string entity,
+        string? field = null, CancellationToken cancellationToken = default)
+        => ExecuteAsync(applicationId, cancellationToken,
+            """
+            INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+            VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING
+            """,
+            applicationId, roleName, action, entity, field ?? "");
+
+    private async Task ExecuteAsync(Guid applicationId, CancellationToken cancellationToken,
+        string sql, params object[] args)
+    {
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(sql, conn);
+            foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        });
+    }
+
+    private string ConnectionString() => resolved ??= connectionString();
 
     public async Task GrantMembershipAsync(Guid applicationId, Guid userId, bool creator, bool reviewer,
         CancellationToken cancellationToken = default)
     {
-        resolved ??= connectionString();
-        await ApplicationScope.RunAsync(resolved, applicationId, null, async conn =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
