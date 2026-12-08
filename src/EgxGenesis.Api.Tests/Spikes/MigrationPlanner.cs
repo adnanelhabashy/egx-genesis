@@ -1,5 +1,7 @@
 using Npgsql;
 
+namespace EgxGenesis.Api.Tests.Spikes;
+
 // P7 (spec §7, ADR-0009/0018): the hand-rolled migration planner skeleton recommended by
 // docs/research/schema-migrations.md §1. The change set is closed, so the planner is a set of
 // typed allowlisted operations, each mapping to one pre-reviewed DDL template with a known lock

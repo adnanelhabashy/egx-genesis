@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# Run all tests. Called by CI and developers alike (ADR-0039).
+# Run the tests. Called by CI and developers alike (ADR-0039).
+#   scripts/test.sh        fast suite: everything except the Phase 0 spikes
+#   scripts/test.sh --all  adds the Phase 0 spikes (CI runs this on main)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The Phase 0 spikes run against PostgreSQL; P2 also needs Keycloak (ADR-0014)
-# and P10 needs ClamAV (ADR-0028). The first ClamAV start downloads signatures.
-docker compose up -d --wait postgres keycloak clamav
-
-npm exec --prefix web --no -- playwright install --only-shell chromium
-
-node --test web/tests/offline-browser-check.mjs
-dotnet test src/EgxGenesis.slnx
+if [[ "${1:-}" == "--all" ]]; then
+  # The spikes need Keycloak (P2, ADR-0014), ClamAV (P10, ADR-0028) and a browser (P2, P4, P9).
+  docker compose up -d --wait postgres keycloak clamav
+  npm exec --prefix web --no -- playwright install --only-shell chromium
+  node --test web/tests/offline-browser-check.mjs
+  dotnet test src/EgxGenesis.slnx
+else
+  docker compose up -d --wait postgres
+  # Spikes are frozen Phase 0 proofs kept for reference (docs/plan/parallel-lanes.md).
+  dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName!~.Spikes."
+fi
 npm test --prefix web

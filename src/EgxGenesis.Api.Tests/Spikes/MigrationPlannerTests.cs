@@ -2,6 +2,8 @@ using System.Data;
 using System.Diagnostics;
 using Npgsql;
 
+namespace EgxGenesis.Api.Tests.Spikes;
+
 // P7 (spec §7, ADR-0009/0018): prove the safe-change allowlist on a 1-million-row Managed
 // Table under load, and the online one-way Record Store -> Managed Table switch. Runs against
 // the real PostgreSQL from compose.yml. Objects live in their own app_migrate schema with
