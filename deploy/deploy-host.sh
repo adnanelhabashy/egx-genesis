@@ -70,8 +70,9 @@ compose() {
 }
 
 lb_admin() {
+    # A failing command is reported by the wait that follows it, not by aborting mid-deploy.
     printf '%s\n' "$1" |
-        run_on "$lb_target" docker exec -i "$lb_container" socat -T1 stdio "UNIX-CONNECT:$lb_socket"
+        run_on "$lb_target" docker exec -i "$lb_container" socat -T1 stdio "UNIX-CONNECT:$lb_socket" || true
 }
 
 # "<backend>/<server> <status> <sessions>" for every server this host has in the load balancer.

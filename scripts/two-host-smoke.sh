@@ -51,7 +51,11 @@ trap cleanup EXIT
 
 # --- load balancer ---------------------------------------------------------------------------
 
-lb_admin() { printf '%s\n' "$1" | docker exec -i egx-lb socat -T1 stdio "UNIX-CONNECT:$socket"; }
+# The admin socket only exists once HAProxy has started, so a poll before that is not an error:
+# the callers treat an empty answer as "not ready yet".
+lb_admin() {
+    printf '%s\n' "$1" | docker exec -i egx-lb socat -T1 stdio "UNIX-CONNECT:$socket" || true
+}
 
 # "<backend>/<server> <status>" for every server; the deploy script reads the same file.
 lb_status() {
