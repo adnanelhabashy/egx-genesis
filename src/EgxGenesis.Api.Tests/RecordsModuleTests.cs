@@ -102,6 +102,16 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         await Assert.ThrowsAsync<ArgumentException>(() =>
             records.PublishDataModelAsync(AppA, UserU, "Disclosure",
                 """{"fields": [{"name": "x", "type": "string", "format": "email"}]}"""));
+        // Any constraint that would be stored but not enforced is rejected too.
+        foreach (var unenforced in new[]
+        {
+            """{"fields": [{"name": "x", "type": "string", "pattern": "^a"}]}""",
+            """{"fields": [{"name": "x", "type": "string", "maxLength": "10"}]}""",
+            """{"fields": [{"name": "x", "type": "string", "maxLength": 2.5}]}""",
+            """{"fields": [{"name": "x", "type": "number", "min": "0"}]}""",
+        })
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                records.PublishDataModelAsync(AppA, UserU, "Disclosure", unenforced));
     }
 
     [Fact]
@@ -130,6 +140,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     [InlineData("""{"amount": 5, "reason": "ok", "copies": 0}""", "copies")] // min
     [InlineData("""{"amount": 5, "reason": "ok", "urgent": "yes"}""", "urgent")] // boolean
     [InlineData("""{"amount": 5, "reason": "ok", "bogus": 1}""", "bogus")] // unknown field
+    [InlineData("""{"amount": 1e400, "reason": "ok"}""", "amount")] // out of decimal range: 400, not 500
     public async Task Create_violating_the_version_is_invalid_and_stores_nothing(string payload, string field)
     {
         await db.ResetDataAsync();

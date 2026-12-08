@@ -58,6 +58,8 @@ public sealed record RecordQueryResult(RecordOutcome Outcome, IReadOnlyList<Busi
 internal sealed class RecordsModule(Func<string> connectionString, IAccess access) : IRecords
 {
     private static readonly string[] FieldTypes = ["string", "number", "integer", "boolean"];
+    // Any other key (e.g. "format", "pattern") would be stored but never enforced.
+    private static readonly string[] FieldKeys = ["name", "type", "required", "min", "max", "minLength", "maxLength"];
 
     private string? resolved;
 
@@ -259,27 +261,28 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             if (!names.Add(fieldName))
                 throw new ArgumentException($"""Field "{fieldName}" is defined twice.""", nameof(definition));
             // A stored-but-unenforced constraint would lie to the Creator; reject it until
-            // the Form.io subset (ADR-0017) brings "format" enforcement.
-            if (field.TryGetProperty("format", out _))
+            // the Form.io subset (ADR-0017) brings enforcement (e.g. "format").
+            if (field.EnumerateObject().Select(p => p.Name).FirstOrDefault(key => !FieldKeys.Contains(key)) is { } unknown)
                 throw new ArgumentException(
-                    $"""Field "{fieldName}": "format" constraints are not enforced yet.""", nameof(definition));
+                    $"""Field "{fieldName}": "{unknown}" constraints are not enforced yet.""", nameof(definition));
             parsed.Add(new FieldDefinition(fieldName, fieldType,
                 field.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.True,
-                OptionalDecimal(field, "min"), OptionalDecimal(field, "max"),
-                OptionalInt(field, "minLength"), OptionalInt(field, "maxLength")));
+                OptionalDecimal(field, "min", fieldName), OptionalDecimal(field, "max", fieldName),
+                OptionalInt(field, "minLength", fieldName), OptionalInt(field, "maxLength", fieldName)));
         }
         return parsed;
     }
 
-    private static decimal? OptionalDecimal(JsonElement field, string property) =>
-        field.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Number
-            ? value.GetDecimal()
-            : null;
+    // A constraint that is present must be usable; "10" or 2.5 as a length is rejected, not ignored.
+    private static decimal? OptionalDecimal(JsonElement field, string property, string fieldName) =>
+        !field.TryGetProperty(property, out var value) ? null
+        : value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) ? number
+        : throw new ArgumentException($"""Field "{fieldName}": "{property}" must be a number.""", "definition");
 
-    private static int? OptionalInt(JsonElement field, string property) =>
-        field.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Number
-            ? value.GetInt32()
-            : null;
+    private static int? OptionalInt(JsonElement field, string property, string fieldName) =>
+        !field.TryGetProperty(property, out var value) ? null
+        : value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number >= 0 ? number
+        : throw new ArgumentException($"""Field "{fieldName}": "{property}" must be a whole number.""", "definition");
 
     private static List<RecordError> Validate(IReadOnlyList<FieldDefinition> model, JsonElement payload)
     {
@@ -311,10 +314,11 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                         errors.Add(new RecordError(field.Name, $"Must be at most {maxLength} characters."));
                     break;
                 case "number":
-                    if (value.ValueKind != JsonValueKind.Number)
+                    // TryGetDecimal: 1e400 is valid JSON but no decimal; it must be a 400, not a 500.
+                    if (value.ValueKind != JsonValueKind.Number || !value.TryGetDecimal(out var number))
                         errors.Add(new RecordError(field.Name, "Must be a number."));
                     else
-                        CheckRange(errors, field, value.GetDecimal());
+                        CheckRange(errors, field, number);
                     break;
                 case "integer":
                     if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out var whole))
