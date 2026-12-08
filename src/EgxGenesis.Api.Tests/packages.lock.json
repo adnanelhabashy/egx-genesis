@@ -1274,6 +1274,7 @@
       "egxgenesis.modules.applications": {
         "type": "Project",
         "dependencies": {
+          "EgxGenesis.Persistence": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"
         }
       },

@@ -16,4 +16,10 @@
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- ApplicationScope: the only path to PostgreSQL (ADR-0005), for drafts and releases
+         (issue #61). -->
+    <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
+  </ItemGroup>
+
 </Project>
