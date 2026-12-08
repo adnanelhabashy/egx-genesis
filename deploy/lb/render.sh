@@ -73,6 +73,7 @@ if [ "$studio_enabled" = true ]; then
     studio_backend="
 backend studio
     balance roundrobin
+    default-server init-state fully-down
     http-request replace-path ^/studio/?(.*) /\1
 $studio_servers"
 fi
@@ -113,10 +114,12 @@ $studio_frontend
 
 backend api
     balance roundrobin
+    default-server init-state fully-down
 $api_servers
 
 backend runtime
     balance roundrobin
+    default-server init-state fully-down
     http-request replace-path ^/runtime/?(.*) /\1
 $runtime_servers
 $studio_backend

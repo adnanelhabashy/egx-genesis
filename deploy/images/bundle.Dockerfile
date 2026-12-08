@@ -5,11 +5,11 @@
 #
 # The bundle is built here, so an image is built from the repository alone with no host toolchain.
 FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS web
-ARG EGX_BUNDLE_BASE=/runtime/
-ARG EGX_BUNDLE_ENTRY=runtime.html
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
+ARG EGX_BUNDLE_BASE=/runtime/
+ARG EGX_BUNDLE_ENTRY=runtime.html
 COPY web/ ./
 ENV EGX_BUNDLE_BASE=${EGX_BUNDLE_BASE} \
     EGX_BUNDLE_ENTRY=${EGX_BUNDLE_ENTRY}
