@@ -18,7 +18,7 @@ public sealed class MigrationPlannerFixture : IAsyncLifetime
     private const string RuntimeRole = "egx_p7_runtime";
 
     public static string RuntimeConnectionString =>
-        $"Host=localhost;Port=5432;Username={RuntimeRole};Password={RuntimePassword};Database=egx_genesis";
+        $"Host=127.0.0.1;Port=5432;Username={RuntimeRole};Password={RuntimePassword};Database=egx_genesis";
 
     public async Task InitializeAsync()
     {
