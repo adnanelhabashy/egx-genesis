@@ -129,18 +129,18 @@ public static class ReleaseEndpoints
         // authenticated with the platform's internal token (Service Identity skeleton). It
         // sits outside the Application host middleware — peers call it by private address,
         // not by an Application subdomain.
-        app.MapPost("/internal/releases/refresh", (
-            RefreshRequest body, HttpContext context, ActiveReleaseCache cache, IConfiguration configuration) =>
+        app.MapPost("/internal/releases/refresh", async (
+            RefreshRequest body, HttpContext context, ActiveReleaseCache cache, IConfiguration configuration,
+            ReleaseRefreshClient refresh) =>
         {
-            var expected = configuration["Platform:InternalToken"]
-                ?? throw new InvalidOperationException("Platform:InternalToken is required (host refresh, ADR-0045).");
+            var expected = configuration["Platform:InternalToken"];
             // Fail closed on an empty configured token: a missing header reads as "" too.
-            if (expected.Length == 0 || !CryptographicOperations.FixedTimeEquals(
+            if (string.IsNullOrEmpty(expected) || !CryptographicOperations.FixedTimeEquals(
                     Encoding.UTF8.GetBytes(context.Request.Headers["X-Internal-Token"].ToString()),
                     Encoding.UTF8.GetBytes(expected)))
                 return Results.Unauthorized();
-            cache.Set(body.ApplicationId, body.ReleaseNo);
-            return Results.NoContent();
+            var failure = await ConfirmLocalAsync(body.ApplicationId, body.ReleaseNo, cache, refresh, context.RequestAborted);
+            return failure is null ? Results.NoContent() : Results.StatusCode(StatusCodes.Status502BadGateway);
         });
 
         return app;
@@ -151,12 +151,25 @@ public static class ReleaseEndpoints
     private static async Task<IResult?> RefreshHostsAsync(Guid applicationId, int releaseNo,
         ActiveReleaseCache cache, ReleaseRefreshClient refresh, CancellationToken cancellationToken)
     {
-        cache.Set(applicationId, releaseNo);
-        var failures = await refresh.RefreshAllAsync(applicationId, releaseNo, cancellationToken);
+        var local = ConfirmLocalAsync(applicationId, releaseNo, cache, refresh, cancellationToken);
+        var peers = refresh.RefreshAllAsync(applicationId, releaseNo, cancellationToken);
+        await Task.WhenAll(local, peers);
+        var failures = (await peers).ToList();
+        if (await local is { } failure)
+            failures.Add(failure);
         return failures.Count == 0
             ? null
             : Results.Json(
                 new { error = "host_refresh_failed", hosts = failures, release = releaseNo },
                 statusCode: StatusCodes.Status502BadGateway);
+    }
+
+    private static Task<string?> ConfirmLocalAsync(Guid applicationId, int releaseNo,
+        ActiveReleaseCache cache, ReleaseRefreshClient refresh, CancellationToken cancellationToken)
+    {
+        // The Release has already been activated. Worker confirmation must not delay the
+        // local API cache update and let an older refresh overtake a newer one.
+        cache.Set(applicationId, releaseNo);
+        return refresh.RefreshWorkerAsync(applicationId, releaseNo, cancellationToken);
     }
 }

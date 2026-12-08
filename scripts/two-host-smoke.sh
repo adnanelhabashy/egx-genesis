@@ -18,6 +18,7 @@ lb_port=${LB_PORT:-18080}
 socket=/tmp/egx-haproxy-admin.sock
 work=$(mktemp -d)
 project="egx-proof-$$"
+database="$project-postgres"
 export EGX_LB_CONTAINER="$project-lb"
 load_pid=""
 sample_pid=""
@@ -38,6 +39,7 @@ cleanup() {
         done
         docker logs --tail 40 "$EGX_LB_CONTAINER" >&2 2>&1 || true
     fi
+    docker rm -fv "$database" >/dev/null 2>&1 || true
     for name in h1 h2; do
         [[ -f $work/$name.env ]] || continue
         host "$name" down -v --remove-orphans >/dev/null 2>&1 || true
@@ -171,10 +173,11 @@ write_host_env() {  # write_host_env <host> [image-tag]
 ASPNETCORE_ENVIRONMENT=Test
 COMPOSE_PROFILES=studio
 PLATFORM_DOMAIN=egx.test
-ACCESS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_access;Password=throwaway;Database=egx_genesis
-APPLICATIONS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_applications;Password=throwaway;Database=egx_genesis
-AUDIT_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_audit;Password=throwaway;Database=egx_genesis
-RECORDS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_records;Password=throwaway;Database=egx_genesis
+ACCESS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_access;Password=egx-access-dev-only;Database=egx_genesis
+APPLICATIONS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_applications;Password=egx-applications-dev-only;Database=egx_genesis
+AUDIT_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_audit;Password=egx-audit-dev-only;Database=egx_genesis
+RECORDS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_records;Password=egx-records-dev-only;Database=egx_genesis
+WORKFLOWS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_workflows;Password=egx-workflows-dev-only;Database=egx_genesis
 AUTH_AUTHORITY=https://keycloak.egx.test/realms/egx-genesis
 AUTH_CLIENT_ID=bff
 AUTH_CLIENT_SECRET=throwaway-proof-only
@@ -242,6 +245,32 @@ docker run --rm -v "$work/keyring:/var/lib/egx/keyring:ro" --entrypoint sh \
     "$project/egx-genesis-api:local" -c 'test -r /var/lib/egx/keyring/egx-keyring.pfx' ||
     fail "the API container cannot read the key ring certificate"
 
+# Both workers use the same PostgreSQL. Attach the throwaway database to the two
+# otherwise independent Compose networks without publishing PostgreSQL on the host.
+for name in h1 h2; do
+    host "$name" create
+done
+postgres_image=$(docker compose config --images postgres)
+docker run -d --name "$database" --network "${project}-h1_default" --network-alias postgres \
+    -e POSTGRES_USER=egx -e POSTGRES_PASSWORD=throwaway -e POSTGRES_DB=egx_genesis \
+    -v "$repo/docker/postgres/module-schemas.sql:/docker-entrypoint-initdb.d/10-module-schemas.sql:ro" \
+    -v "$repo/docker/postgres/shared-tables.sql:/docker-entrypoint-initdb.d/30-shared-tables.sql:ro" \
+    "$postgres_image" >/dev/null
+docker network connect --alias postgres "${project}-h2_default" "$database"
+deadline=$((SECONDS + 60))
+until docker exec "$database" pg_isready -h 127.0.0.1 -U egx -d egx_genesis >/dev/null 2>&1; do
+    (( SECONDS < deadline )) || fail "PostgreSQL did not initialize"
+    sleep 1
+done
+host h1 run --rm --no-deps \
+    -e 'Workflows__ConnectionString=Host=postgres;Port=5432;Username=egx;Password=throwaway;Database=egx_genesis' \
+    worker migrate-workflows
+docker exec -i "$database" psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 <<'SQL'
+GRANT USAGE ON SCHEMA "Elsa", quartz TO egx_workflows;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "Elsa", quartz TO egx_workflows;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA "Elsa", quartz TO egx_workflows;
+SQL
+
 for name in h1 h2; do
     host "$name" up -d --wait --wait-timeout 180
 done
@@ -254,6 +283,10 @@ images=$(for name in h1 h2; do host "$name" ps --format '{{.Service}} {{.Image}}
 assert_served_by_both_hosts /healthz
 assert_served_by_both_hosts /runtime/
 assert_served_by_both_hosts /studio/
+# Only private peer addresses can reach host refresh; the public gateway keeps it internal.
+refresh_status=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -X POST \
+    "http://127.0.0.1:$lb_port/internal/releases/refresh")
+[[ $refresh_status == 404 ]] || fail "the load balancer exposed internal Release refresh: $refresh_status"
 response=$(curl -sS --max-time 5 -X POST -H 'Host: egx.test' -H 'Origin: https://egx.test' \
     -H 'X-Forwarded-Proto: https' "http://127.0.0.1:$lb_port/api/runtime/probe")
 grep -q '"origin_mismatch"' <<< "$response" || fail "client-supplied forwarding reached the API: $response"

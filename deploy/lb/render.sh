@@ -103,6 +103,8 @@ defaults
 
 frontend egx
     bind *:8080
+    acl is_internal path,url_dec -m reg -i ^/internal(/|\$)
+    http-request deny deny_status 404 if is_internal
 $forwarding
     # Which host answered, for operators and for the two-host proof.
     http-response set-header X-Egx-Served-By %s

@@ -6,31 +6,57 @@ using EgxGenesis.Modules.Integrations;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Rules;
 using EgxGenesis.Modules.Workflows;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 
 namespace EgxGenesis.Worker;
 
 public static class WorkerHost
 {
-    public static IHost Build(string[] args)
+    public static async Task MigrateWorkflowsAsync(string[] args)
     {
-        var builder = Host.CreateApplicationBuilder(args);
+        await using var app = Build(args);
+        if (string.IsNullOrWhiteSpace(app.Configuration["Workflows:ConnectionString"]))
+            throw new InvalidOperationException("Workflows:ConnectionString is required for migrations.");
+        await using var scope = app.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IWorkflowEngine>().MigrateAsync();
+    }
+
+    public static WebApplication Build(string[] args, Action<IServiceCollection>? configureServices = null)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+        // This listener is private to the worker's Compose network. Local tests use an ephemeral port.
+        builder.WebHost.UseUrls(builder.Configuration["Workflows:ListenUrl"] ?? "http://127.0.0.1:0");
         builder.Services
-            .AddApplicationsModule(sp => sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Applications:ConnectionString"]
+            .AddApplicationsModule(sp => sp.GetRequiredService<IConfiguration>()["Applications:ConnectionString"]
                 ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application registry, ADR-0020)."))
-            .AddAccessModule(sp => sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Access:ConnectionString"]
+            .AddAccessModule(sp => sp.GetRequiredService<IConfiguration>()["Access:ConnectionString"]
                 ?? throw new InvalidOperationException("Access:ConnectionString is required (Membership, ADR-0015)."))
-            .AddRecordsModule(sp => sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Records:ConnectionString"]
+            .AddRecordsModule(sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
                 ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."))
             .AddWorkflowsModule()
             .AddRulesModule()
             .AddIntegrationsModule()
             .AddEndpointsModule()
-            .AddAuditModule(sp => sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Audit:ConnectionString"]
+            .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
                 ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
         builder.Services.AddHostedService<Worker>();
         builder.Services.AddHostedService<AuditJobs>();
-        return builder.Build();
+        var connection = builder.Configuration["Workflows:ConnectionString"];
+        if (!string.IsNullOrWhiteSpace(connection))
+        {
+            builder.Services.AddWorkflowEngine(connection);
+            builder.Services.AddHostedService<WorkflowReleaseSync>();
+        }
+        configureServices?.Invoke(builder.Services);
+
+        var app = builder.Build();
+        if (!string.IsNullOrWhiteSpace(connection))
+        {
+            app.MapWorkflowRefresh();
+            app.MapGet("/healthz", async (IWorkflowEngine engine, CancellationToken cancellationToken) =>
+                await engine.IsReadyAsync(cancellationToken)
+                    ? Results.Ok()
+                    : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
+        }
+        return app;
     }
 }

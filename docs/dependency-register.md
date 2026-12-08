@@ -21,7 +21,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | Dependency | Version | Licence | Source (mirror) | Used for |
 |---|---|---|---|---|
 | .NET SDK / ASP.NET Core | 10.0.x | MIT | Microsoft build feeds | Backend API and test hosts |
-| Elsa + Elsa.Persistence.EFCore.PostgreSql | 3.7.1 | MIT | nuget.org | P1 Workflow execution and PostgreSQL persistence (3.10.3 is latest; re-pin deliberately) |
+| Elsa + Elsa.Persistence.EFCore.PostgreSql | 3.7.1 | MIT | nuget.org | Production worker Workflow execution and PostgreSQL persistence (#64, proven in P1 and P3) |
 | Npgsql | 10.0.3 | PostgreSQL | nuget.org | PostgreSQL driver (EgxGenesis.Persistence, Access module BFF session store, Audit module, P1/P8 spikes) |
 | Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.0 | PostgreSQL | nuget.org | Elsa EF Core provider (transitive) |
 | DistributedLock.Core | 1.0.8 | MIT | nuget.org | P1 Elsa resume-lock contention test (transitive) |
@@ -53,9 +53,9 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | Refit, Refit.HttpClientFactory | 9.0.2 | MIT | nuget.org | P2 Elsa Studio HTTP clients |
 | Blazored.LocalStorage / Blazored.FluentValidation | 4.5.0 / 2.2.0 | MIT | nuget.org | P2 Studio state and validation |
 | Jint / Acornima | 4.4.2 / 1.2.0 | BSD-2-Clause / BSD-3-Clause | nuget.org | P2 Elsa expression support |
-| Elsa.Workflows.Runtime.Distributed | 3.7.1 | MIT | nuget.org | P3 distributed Workflow runtime |
-| DistributedLock.Postgres / DistributedLock.FileSystem | 1.3.0 / 1.0.3 | MIT | nuget.org | P3 advisory locks and Elsa's transitive default lock provider |
-| Elsa.Scheduling / Elsa.Scheduling.Quartz / Elsa.Scheduling.Quartz.EFCore.PostgreSql | 3.7.1 | MIT | nuget.org | P3 clustered Workflow timers |
+| Elsa.Workflows.Runtime.Distributed | 3.7.1 | MIT | nuget.org | Production worker distributed Workflow runtime (#64, proven in P3) |
+| DistributedLock.Postgres / DistributedLock.FileSystem | 1.3.0 / 1.0.3 | MIT | nuget.org | Production worker PostgreSQL advisory locks and Elsa's transitive default lock provider |
+| Elsa.Scheduling / Elsa.Scheduling.Quartz / Elsa.Scheduling.Quartz.EFCore.PostgreSql | 3.7.1 | MIT | nuget.org | Production worker clustered Workflow timers (#64, proven in P3) |
 | Quartz (+ Serialization.Json, Extensions.Hosting, Extensions.DependencyInjection) | 3.15.1 | Apache-2.0 | nuget.org | P3 clustered Quartz job store on PostgreSQL |
 | AppAny.Quartz.EntityFrameworkCore.Migrations / AppAny.Quartz.EntityFrameworkCore.Migrations.PostgreSQL | 0.5.1 | MIT | nuget.org | P3 Quartz schema migrations (transitive) |
 | Elsa.Resilience / Elsa.Resilience.Core | 3.7.1 | MIT | nuget.org | P3 scheduling resilience (transitive) |

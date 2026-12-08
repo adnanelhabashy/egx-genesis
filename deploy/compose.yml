@@ -30,6 +30,7 @@ services:
     environment:
       <<: *module-databases
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      Platform__WorkerUrl: http://worker:8080
       Platform__Domain: ${PLATFORM_DOMAIN:?PLATFORM_DOMAIN is required}
       Auth__Authority: ${AUTH_AUTHORITY:?AUTH_AUTHORITY is required}
       Auth__ClientId: ${AUTH_CLIENT_ID:?AUTH_CLIENT_ID is required}
@@ -79,6 +80,22 @@ services:
     environment:
       <<: *module-databases
       DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      Workflows__ConnectionString: ${WORKFLOWS_CONNECTION_STRING:?WORKFLOWS_CONNECTION_STRING is required}
+      Workflows__ListenUrl: http://0.0.0.0:8080
+      Platform__InternalToken: ${PLATFORM_INTERNAL_TOKEN:?PLATFORM_INTERNAL_TOKEN is required}
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '200 OK' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
 
   # The Runtime bundle: the screens Business Users and Partners see on an Application's subdomain.
   runtime:

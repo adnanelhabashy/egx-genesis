@@ -1,20 +1,28 @@
 using System.Data.Common;
 using System.Diagnostics;
+using System.Net;
 using System.Text.Json;
+using EgxGenesis.Worker;
 using Medallion.Threading;
 
 using Medallion.Threading.Postgres;
 using Npgsql;
 
-namespace EgxGenesis.Api.Tests.Spikes.TwoHosts;
+namespace EgxGenesis.Api.Tests.Workflows;
 
-internal sealed class TwoHostElsaCluster : IAsyncDisposable
+internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, bool emptyPeerToken = false)
+    : IAsyncDisposable
 {
     private readonly string databaseName = $"egx_p3_{Guid.NewGuid():N}";
+    private readonly string runtimeRole = $"egx_workflow_{Guid.NewGuid():N}";
     private string connection = null!;
+    private string runtimeConnection = null!;
+    private bool runtimeRoleCreated;
     private bool databaseCreated;
     private ClusterHost? hostA;
     private ClusterHost? hostB;
+
+    public string InternalToken { get; } = Guid.NewGuid().ToString("N");
 
     public ClusterHost HostA => hostA ?? throw new InvalidOperationException("Host A is stopped.");
     public ClusterHost HostB => hostB ?? throw new InvalidOperationException("Host B is stopped.");
@@ -35,9 +43,25 @@ internal sealed class TwoHostElsaCluster : IAsyncDisposable
             databaseCreated = true;
         }
 
+        var password = Guid.NewGuid().ToString("N");
+        await ExecuteAsync($"create role {runtimeRole} login password '{password}' nobypassrls");
+        runtimeRoleCreated = true;
+        runtimeConnection = new NpgsqlConnectionStringBuilder(connection)
+        {
+            Username = runtimeRole,
+            Password = password,
+        }.ConnectionString;
+
         await ExecuteAsync("""
             create table p3_activity_log (instance_id text not null, activity text not null, host text not null);
             create table p3_trigger_log (trigger_name text not null, trigger_group text not null, host text not null);
+            """);
+        await WorkerHost.MigrateWorkflowsAsync([$"--Workflows:ConnectionString={connection}"]);
+        await ExecuteAsync($"""
+            grant usage on schema "Elsa", quartz to {runtimeRole};
+            grant select, insert, update, delete on all tables in schema "Elsa", quartz to {runtimeRole};
+            grant usage on all sequences in schema "Elsa", quartz to {runtimeRole};
+            grant insert on p3_activity_log, p3_trigger_log to {runtimeRole};
             """);
         await StartHostsAsync();
     }
@@ -48,10 +72,10 @@ internal sealed class TwoHostElsaCluster : IAsyncDisposable
             throw new InvalidOperationException("Stop both hosts before starting the cluster.");
 
         // Start one at a time, as in a rolling deployment.
-        hostA = await ClusterHost.StartAsync("host-a", connection);
-        hostB = await ClusterHost.StartAsync("host-b", connection);
+        hostA = await ClusterHost.StartAsync("host-a", runtimeConnection, InternalToken, applicationsConnection);
+        hostB = await ClusterHost.StartAsync("host-b", runtimeConnection, emptyPeerToken ? "" : InternalToken, applicationsConnection);
         Assert.NotEqual(HostA.SchedulerId, HostB.SchedulerId);
-        await WaitUntilAsync(async () =>
+        await Eventually.WaitAsync(async () =>
         {
             var ids = await QueryAsync("select instance_name from quartz.qrtz_scheduler_state", row => row.GetString(0));
             return ids.Contains(HostA.SchedulerId) && ids.Contains(HostB.SchedulerId);
@@ -71,6 +95,13 @@ internal sealed class TwoHostElsaCluster : IAsyncDisposable
             if (worker != null)
                 await worker.DisposeAsync();
         }
+    }
+
+    public async Task StopHostBAsync()
+    {
+        var worker = HostB;
+        hostB = null;
+        await worker.DisposeAsync();
     }
 
     public async Task KillHostAAsync()
@@ -94,6 +125,11 @@ internal sealed class TwoHostElsaCluster : IAsyncDisposable
                 await admin.OpenAsync();
                 await using var drop = new NpgsqlCommand($"drop database {databaseName} with (force)", admin);
                 await drop.ExecuteNonQueryAsync();
+                if (runtimeRoleCreated)
+                {
+                    await using var dropRole = new NpgsqlCommand($"drop role {runtimeRole}", admin);
+                    await dropRole.ExecuteNonQueryAsync();
+                }
             }
         }
     }
@@ -158,24 +194,14 @@ internal sealed class TwoHostElsaCluster : IAsyncDisposable
             insert into "Elsa"."WorkflowDefinitions"
             select (jsonb_populate_record(null::"Elsa"."WorkflowDefinitions", to_jsonb(previous) ||
                 jsonb_build_object('Id', @version, 'Name', 'P3 released v2', 'Version', previous."Version" + 1,
-                    'IsLatest', true, 'IsPublished', true, 'CreatedAt', now()))).*
+                    'IsLatest', true, 'IsPublished', true, 'CreatedAt', now(),
+                    'MaterializerContext', replace(previous."MaterializerContext"::text, @originalBuilder, @updatedBuilder)::jsonb))).*
             from previous
-            """, ("definition", definitionId), ("version", versionId));
+            """, ("definition", definitionId), ("version", versionId),
+            ("originalBuilder", nameof(P3WaitingWorkflow)), ("updatedBuilder", nameof(P3UpdatedWaitingWorkflow)));
 
         Assert.Equal(1, inserted);
         return versionId;
-    }
-
-    public static async Task WaitUntilAsync(Func<Task<bool>> condition, string description)
-    {
-        var timer = Stopwatch.StartNew();
-        while (timer.Elapsed < TimeSpan.FromSeconds(60))
-        {
-            if (await condition())
-                return;
-            await Task.Delay(100);
-        }
-        Assert.Fail($"Timed out waiting for {description}.");
     }
 
     private async Task<int> ExecuteAsync(string sql, params (string Name, object Value)[] parameters)
@@ -213,6 +239,7 @@ internal sealed class ClusterHost : IAsyncDisposable
     private readonly Process process;
     private readonly Task<string> diagnostics;
     public string SchedulerId { get; private set; } = null!;
+    public Uri Address { get; private set; } = null!;
     public int ProcessId => process.Id;
 
     private ClusterHost(Process process)
@@ -221,7 +248,8 @@ internal sealed class ClusterHost : IAsyncDisposable
         diagnostics = process.StandardError.ReadToEndAsync();
     }
 
-    public static async Task<ClusterHost> StartAsync(string name, string connection)
+    public static async Task<ClusterHost> StartAsync(string name, string connection, string internalToken,
+        string? applicationsConnection)
     {
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
@@ -234,10 +262,18 @@ internal sealed class ClusterHost : IAsyncDisposable
         start.ArgumentList.Add(name);
         start.Environment[TwoHostElsaWorker.ConnectionVariable] = connection;
 
+        start.Environment["Platform__InternalToken"] = internalToken;
+        if (applicationsConnection is not null)
+        {
+            start.Environment["Applications__ConnectionString"] = applicationsConnection;
+            start.Environment["Platform__ReleaseSyncInterval"] = "00:00:01";
+        }
+
         var worker = new ClusterHost(Process.Start(start) ?? throw new InvalidOperationException("Cannot start the P3 worker."));
         try
         {
             worker.SchedulerId = await worker.ReadAsync();
+            worker.Address = new Uri(await worker.ReadAsync());
             return worker;
         }
         catch
@@ -245,6 +281,16 @@ internal sealed class ClusterHost : IAsyncDisposable
             await worker.KillAsync();
             throw;
         }
+    }
+
+    public async Task<HttpStatusCode> RefreshAsync(string? token)
+    {
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Address, "/internal/releases/refresh"));
+        if (token is not null)
+            request.Headers.Add("X-Internal-Token", token);
+        using var response = await client.SendAsync(request);
+        return response.StatusCode;
     }
 
     public async Task<WorkerReply> SendAsync(params string[] command)
