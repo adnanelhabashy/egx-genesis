@@ -12,16 +12,33 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 
 : "${EGX_HOSTS:?set EGX_HOSTS to \"name=api-address,runtime-address ...\"}"
 
+available=()
+unavailable=()
 for entry in $EGX_HOSTS; do
     name=${entry%%=*}
     addresses=${entry#*=}
     api_address=${addresses%%,*}
-    if [[ $name == "$addresses" || -z $api_address || $api_address == "$addresses" ]]; then
+    runtime_and_studio=${addresses#*,}
+    if [[ ! $name =~ ^[a-zA-Z0-9_-]+$ || -z $api_address || $api_address == "$addresses" || -z ${runtime_and_studio%%,*} ]]; then
         echo "EGX_HOSTS entry '$entry' is not name=api-address,runtime-address" >&2
         exit 1
     fi
+    if "$here/deploy/deploy-host.sh" "$name" "$api_address" --status; then
+        available+=("$entry")
+    else
+        status=$?
+        (( status == 1 )) || exit "$status"
+        unavailable+=("$entry")
+    fi
+done
+
+# Repair a failed host while its peer is still serving. The per-host script rechecks the
+# available peer immediately before draining, including on a direct per-host invocation.
+for entry in ${unavailable[@]+"${unavailable[@]}"} ${available[@]+"${available[@]}"}; do
+    name=${entry%%=*}
+    addresses=${entry#*=}
     echo "==> $name"
-    "$here/deploy/deploy-host.sh" "$name" "$api_address"
+    "$here/deploy/deploy-host.sh" "$name" "${addresses%%,*}"
 done
 
 echo "every host is deployed and in service"

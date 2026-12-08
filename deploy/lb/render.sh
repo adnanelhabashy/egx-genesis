@@ -9,10 +9,12 @@
 # The addresses are where this load balancer reaches each host's published ports, so the file
 # carries no hostnames or addresses of its own (ADR-0039).
 set -eu
+set -f
 
 : "${EGX_HOSTS:?EGX_HOSTS is required, e.g. \"h1=10.0.0.11:8080,10.0.0.11:8081 h2=10.0.0.12:8080,10.0.0.12:8081\"}"
 socket=${EGX_SOCKET:-/tmp/egx-haproxy-admin.sock}
 studio_enabled=${EGX_STUDIO_ENABLED:-false}
+gateway_sources=${EGX_GATEWAY_SOURCES:-}
 config=/tmp/haproxy.cfg
 
 api_servers=""
@@ -24,7 +26,10 @@ studio_backend=""
 for entry in $EGX_HOSTS; do
     name=${entry%%=*}
     addresses=${entry#*=}
-    if [ "$name" = "$addresses" ]; then
+    case "$name" in
+        ""|*[!a-zA-Z0-9_-]*) echo "Invalid server name '$name'" >&2; exit 1 ;;
+    esac
+    if [ "$name" = "$addresses" ] || [ "${addresses%%,*}" = "$addresses" ]; then
         echo "EGX_HOSTS entry '$entry' is not name=addresses" >&2
         exit 1
     fi
@@ -53,6 +58,14 @@ for entry in $EGX_HOSTS; do
     fi
 done
 
+forwarding='    http-request del-header X-Forwarded-Proto
+    http-request set-header X-Forwarded-For %[src]'
+if [ -n "$gateway_sources" ]; then
+    forwarding="    acl trusted_gateway src $gateway_sources
+    http-request del-header X-Forwarded-Proto unless trusted_gateway
+    http-request set-header X-Forwarded-For %[src] unless trusted_gateway"
+fi
+
 if [ "$studio_enabled" = true ]; then
     studio_frontend="    acl is_studio path /studio
     acl is_studio path_beg /studio/
@@ -77,8 +90,6 @@ defaults
     timeout client 60s
     timeout server 60s
     timeout http-request 30s
-    # Keep the client address the gateway recorded and add the peer this load balancer saw.
-    option forwardfor
     # Active health checks: a host that stops answering /healthz twice in a row is out of
     # rotation within about two seconds, and comes back after two good checks (ADR-0044).
     option httpchk GET /healthz
@@ -91,6 +102,7 @@ defaults
 
 frontend egx
     bind *:8080
+$forwarding
     # Which host answered, for operators and for the two-host proof.
     http-response set-header X-Egx-Served-By %s
     acl is_runtime path /runtime

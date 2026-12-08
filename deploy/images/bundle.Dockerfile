@@ -20,5 +20,6 @@ ARG EGX_BUNDLE_ENTRY=index.html
 # The image's entrypoint substitutes ${EGX_BUNDLE_ENTRY} into the template at container start.
 ENV EGX_BUNDLE_ENTRY=${EGX_BUNDLE_ENTRY}
 COPY deploy/nginx/bundle.conf.template /etc/nginx/templates/default.conf.template
+COPY --chmod=755 deploy/nginx/publish-assets.sh /docker-entrypoint.d/40-publish-assets.sh
 COPY --from=web /web/dist/ /usr/share/nginx/html/
 EXPOSE 8080

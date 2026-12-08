@@ -7,18 +7,19 @@ name: egx-lb
 
 services:
   lb:
-    image: haproxy:3.2-alpine@sha256:7c37838c41c055e5105217cd118c26274a698c00d4a68c0b26271277f25c6b61
-    container_name: egx-lb
+    image: ${EGX_LB_IMAGE:-haproxy:3.2-alpine@sha256:7c37838c41c055e5105217cd118c26274a698c00d4a68c0b26271277f25c6b61}
+    container_name: ${EGX_LB_CONTAINER:-egx-lb}
     restart: always
     entrypoint: ["/bin/sh", "/opt/egx/render.sh"]
     environment:
       EGX_HOSTS: ${EGX_HOSTS:?EGX_HOSTS is required}
       EGX_STUDIO_ENABLED: ${EGX_STUDIO_ENABLED:-false}
       EGX_SOCKET: ${EGX_SOCKET:-/tmp/egx-haproxy-admin.sock}
+      EGX_GATEWAY_SOURCES: ${EGX_GATEWAY_SOURCES:-}
     volumes:
       - ./render.sh:/opt/egx/render.sh:ro
     ports:
-      - "${LB_PORT:-8080}:8080"
+      - "${EGX_LB_BIND_ADDRESS:-127.0.0.1}:${LB_PORT:-8080}:8080"
     extra_hosts:
       # Lets the load balancer reach host-published ports on Linux engines and on Docker Desktop.
       - "host.docker.internal:host-gateway"

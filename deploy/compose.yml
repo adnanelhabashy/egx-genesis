@@ -18,21 +18,23 @@ services:
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       Platform__Domain: ${PLATFORM_DOMAIN:?PLATFORM_DOMAIN is required}
       Access__ConnectionString: ${ACCESS_CONNECTION_STRING:?ACCESS_CONNECTION_STRING is required}
+      Applications__ConnectionString: ${APPLICATIONS_CONNECTION_STRING:?APPLICATIONS_CONNECTION_STRING is required}
+      Audit__ConnectionString: ${AUDIT_CONNECTION_STRING:?AUDIT_CONNECTION_STRING is required}
       Auth__Authority: ${AUTH_AUTHORITY:?AUTH_AUTHORITY is required}
       Auth__ClientId: ${AUTH_CLIENT_ID:?AUTH_CLIENT_ID is required}
       Auth__ClientSecret: ${AUTH_CLIENT_SECRET:?AUTH_CLIENT_SECRET is required}
       # A Data Protection key ring shared by every host: without it a session started on one
       # host cannot be read on the other (docs/deployment.md).
-      Auth__KeyRingDirectory: ${AUTH_KEYRING_DIR:+/var/lib/egx/keyring}
-      Auth__KeyRingCertificatePath: ${AUTH_KEYRING_DIR:+/var/lib/egx/keyring/egx-keyring.pfx}
+      Auth__KeyRingDirectory: /var/lib/egx/keyring
+      Auth__KeyRingCertificatePath: /var/lib/egx/keyring/egx-keyring.pfx
       Auth__KeyRingCertificatePassword: ${AUTH_KEYRING_CERTIFICATE_PASSWORD:-}
       # X-Forwarded-* headers are honoured only from these proxies, i.e. the load balancer.
       Edge__KnownProxies: ${EDGE_KNOWN_PROXIES:-}
       Edge__KnownNetworks: ${EDGE_KNOWN_NETWORKS:-}
     volumes:
-      - ${AUTH_KEYRING_DIR:-egx-keyring}:/var/lib/egx/keyring
+      - "${AUTH_KEYRING_DIR:?AUTH_KEYRING_DIR must point to the shared key ring}:/var/lib/egx/keyring"
     ports:
-      - "${API_PORT:-8080}:8080"
+      - "${EGX_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8080}:8080"
     healthcheck:
       test:
         - CMD
@@ -54,6 +56,11 @@ services:
       dockerfile: deploy/images/worker.Dockerfile
     restart: always
     stop_grace_period: 30s
+    environment:
+      DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      Access__ConnectionString: ${ACCESS_CONNECTION_STRING:?ACCESS_CONNECTION_STRING is required}
+      Applications__ConnectionString: ${APPLICATIONS_CONNECTION_STRING:?APPLICATIONS_CONNECTION_STRING is required}
+      Audit__ConnectionString: ${AUDIT_CONNECTION_STRING:?AUDIT_CONNECTION_STRING is required}
 
   # The Runtime bundle: the screens Business Users and Partners see on an Application's subdomain.
   runtime:
@@ -63,10 +70,12 @@ services:
       dockerfile: deploy/images/bundle.Dockerfile
       args:
         EGX_BUNDLE_BASE: /runtime/
-        EGX_BUNDLE_ENTRY: index.html
+        EGX_BUNDLE_ENTRY: runtime.html
     restart: always
+    volumes:
+      - "${EGX_ASSETS_DIR:?EGX_ASSETS_DIR must point to shared bundle storage}:/var/lib/egx"
     ports:
-      - "${RUNTIME_PORT:-8081}:8080"
+      - "${EGX_BIND_ADDRESS:-127.0.0.1}:${RUNTIME_PORT:-8081}:8080"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
       interval: 5s
@@ -74,8 +83,7 @@ services:
       retries: 12
 
   # The Studio bundle is served in dev and test only (ADR-0035); production runs the Runtime
-  # alone. Its entry document lands with the Studio builders (#69, #101-#105): until then the
-  # profile stays off and the image build fails loudly instead of serving a stand-in.
+  # alone. Studio and Runtime publish to separate asset directories.
   studio:
     profiles: ["studio"]
     image: ${EGX_REGISTRY:-egx}/egx-genesis-studio:${EGX_IMAGE_TAG:-local}
@@ -86,14 +94,14 @@ services:
         EGX_BUNDLE_BASE: /studio/
         EGX_BUNDLE_ENTRY: studio.html
     restart: always
+    environment:
+      EGX_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+    volumes:
+      - "${EGX_ASSETS_DIR:?EGX_ASSETS_DIR must point to shared bundle storage}:/var/lib/egx"
     ports:
-      - "${STUDIO_PORT:-8082}:8080"
+      - "${EGX_BIND_ADDRESS:-127.0.0.1}:${STUDIO_PORT:-8082}:8080"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 12
-
-volumes:
-  # Used when AUTH_KEYRING_DIR is unset; a single-host deployment keeps its keys here.
-  egx-keyring:

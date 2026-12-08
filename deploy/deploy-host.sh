@@ -2,7 +2,7 @@
 # Deploy one application host (ADR-0044): take it out of the load balancer, bring the Compose
 # stack up, health-check it, then return it to service.
 #
-#   deploy-host.sh <host-name> <api-address>
+#   deploy-host.sh <host-name> <api-address> [--status]
 #
 # Idempotent: on an unchanged host the stack is left exactly as it is, and the host is drained
 # and returned without a container being replaced. A failure leaves the host out of service.
@@ -15,7 +15,7 @@
 #   EGX_ENV_FILE       stack environment on the host (default $EGX_DIR/deploy/.env)
 #   EGX_ENV_DIR        directory of <host>.env files, for the local proof
 #   EGX_PROJECT_NAME   Compose project (default egx-genesis, or egx-<host> when local)
-#   EGX_PULL           pull images first (default: yes when EGX_REGISTRY is set)
+#   EGX_PULL           pull images first (default: yes over SSH)
 #   EGX_LB_TRANSPORT   ssh or local (default: EGX_TRANSPORT)
 #   EGX_LB_ADDRESS     ssh target of the load balancer, when EGX_LB_TRANSPORT=ssh
 #   EGX_LB_CONTAINER   load balancer container (default egx-lb)
@@ -24,9 +24,11 @@ set -euo pipefail
 
 host=${1:?usage: deploy-host.sh <host-name> <api-address>}
 address=${2:?usage: deploy-host.sh <host-name> <api-address>}
+mode=${3:-deploy}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
 transport=${EGX_TRANSPORT:-ssh}
+EGX_SSH_USER=${EGX_SSH_USER:-deploy}
 if [[ $transport == local ]]; then
     target=local
     dir=${EGX_DIR:-$repo}
@@ -35,13 +37,12 @@ else
     target=${address%%:*}
     dir=${EGX_DIR:-/opt/egx-genesis}
     project=${EGX_PROJECT_NAME:-egx-genesis}
-    EGX_SSH_USER=${EGX_SSH_USER:-deploy}
 fi
 env_file=${EGX_ENV_DIR:+$EGX_ENV_DIR/$host.env}
 env_file=${env_file:-${EGX_ENV_FILE:-$dir/deploy/.env}}
 
 if [[ -n ${EGX_PULL:-} ]]; then pull=$EGX_PULL
-elif [[ -n ${EGX_REGISTRY:-} ]]; then pull=1
+elif [[ $transport == ssh || -n ${EGX_REGISTRY:-} ]]; then pull=1
 else pull=0; fi
 
 if [[ ${EGX_LB_TRANSPORT:-$transport} == local ]]; then
@@ -57,11 +58,19 @@ ready_timeout=${EGX_READY_TIMEOUT:-60}
 
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
 
-# Run a command on the target host. ssh joins the arguments, so callers keep them quote-free.
 run_on() {
     local on=$1
     shift
-    if [[ $on == local ]]; then "$@"; else ssh -o BatchMode=yes "$EGX_SSH_USER@$on" "$@"; fi
+    if [[ $on == local ]]; then
+        "$@"
+    else
+        # SSH runs the command through the remote shell. Quote each argument for that shell.
+        local command="" arg
+        for arg in "$@"; do
+            command+=" '${arg//\'/\'\\\'\'}'"
+        done
+        ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$EGX_SSH_USER@$on" "$command"
+    fi
 }
 
 compose() {
@@ -72,12 +81,12 @@ compose() {
 lb_admin() {
     # A failing command is reported by the wait that follows it, not by aborting mid-deploy.
     printf '%s\n' "$1" |
-        run_on "$lb_target" docker exec -i "$lb_container" socat -T1 stdio "UNIX-CONNECT:$lb_socket" || true
+        run_on "$lb_target" docker exec -i "$lb_container" socat -T1 stdio "UNIX-CONNECT:$lb_socket"
 }
 
 # "<backend>/<server> <status> <sessions>" for every server this host has in the load balancer.
 lb_servers() {
-    lb_admin "show stat" | awk -F, -v host="$host" -f "$repo/deploy/lb/stat.awk"
+    lb_admin "show stat" | awk -F, -v host="${1:-}" -f "$repo/deploy/lb/stat.awk"
 }
 
 wait_for() {  # wait_for <what> <seconds> <command...>
@@ -93,17 +102,17 @@ wait_for() {  # wait_for <what> <seconds> <command...>
     done
 }
 
-# Drained: the load balancer sends no new request to this host.
-status_is_drain() {
+# Maintenance excludes the host even when it was already DOWN. Existing requests can finish.
+status_is_maintenance() {
     local rows
-    rows=$(lb_servers)
-    [[ -n $rows ]] && awk '$2 != "DRAIN" { exit 1 }' <<< "$rows"
+    rows=$(lb_servers "$host") || return 1
+    [[ -n $rows ]] && awk '$2 != "MAINT" { exit 1 }' <<< "$rows"
 }
 
 # No session left, so nothing is in flight when the containers are replaced.
 no_sessions() {
     local rows
-    rows=$(lb_servers)
+    rows=$(lb_servers "$host") || return 1
     [[ -n $rows ]] && awk '$3 != "0" { exit 1 }' <<< "$rows"
 }
 
@@ -111,9 +120,10 @@ no_sessions() {
 # failure here means a container went unhealthy again after it first came up.
 healthy() {
     local rows
-    rows=$(compose ps --format '{{.Service}}:{{.Health}}')
-    for service in api runtime studio; do
-        grep -q "^$service:" <<< "$rows" || continue # not part of this deployment
+    rows=$(compose ps --status running --format '{{.Service}}:{{.Health}}') || return 1
+    grep -q '^worker:' <<< "$rows" || return 1
+    for service in $required_services; do
+        [[ $service == worker ]] && continue
         grep -q "^$service:healthy$" <<< "$rows" || return 1
     done
 }
@@ -121,31 +131,62 @@ healthy() {
 # The load balancer's own checks pass, so the host is taking traffic again.
 in_service() {
     local rows
-    rows=$(lb_servers)
+    rows=$(lb_servers "$host") || return 1
     [[ -n $rows ]] || return 1
     awk '$2 != "UP" { exit 1 }' <<< "$rows"
 }
 
-drained_host=0
-trap 'if (( drained_host )); then log "$host stays out of service until a deploy succeeds"; fi' EXIT
+set_server_state() {
+    local state=$1 server reply failed=0
+    for server in $servers; do
+        if ! reply=$(lb_admin "set server $server state $state") || [[ -n $reply ]]; then
+            log "load balancer rejected $state for $server: $reply" >&2
+            failed=1
+        fi
+    done
+    return "$failed"
+}
 
-servers=$(lb_servers | awk '{ print $1 }')
+rows=$(lb_servers) || exit 2
+servers=$(awk -F '[ /]+' -v host="$host" '$2 == host { print $1 "/" $2 }' <<< "$rows")
 if [[ -z $servers ]]; then
     log "the load balancer has no server named $host"
+    exit 2
+fi
+if [[ $mode == --status ]]; then
+    in_service && exit 0
     exit 1
 fi
 
-log "draining $host from the load balancer: $servers"
-for server in $servers; do
-    lb_admin "set server $server state drain" > /dev/null
-done
-drained_host=1
-# Stopping new traffic is not negotiable; waiting for the last session is bounded, because an
-# idle keep-alive connection can outlive the wait and the stop grace period covers it anyway.
-wait_for "$host to be drained" "$drain_timeout" status_is_drain
-if ! wait_for "$host to finish in-flight requests" "$drain_timeout" no_sessions; then
-    log "continuing with sessions still open on $host"
+# Fail before changing routing if the host configuration is invalid or a backend has no peer.
+required_services=$(compose config --services)
+rows=$(lb_servers)
+if ! awk -v host="$host" -F '[ /]+' '
+    $2 == host { required[$1] = 1; found = 1 }
+    $2 != host && $3 == "UP" { available[$1] = 1 }
+    END {
+        if (!found) exit 1
+        for (backend in required) if (!available[backend]) exit 1
+    }
+' <<< "$rows"; then
+    log "cannot drain $host: a backend has no other healthy server" >&2
+    exit 1
 fi
+cleanup() {
+    if set_server_state maint && status_is_maintenance; then
+        log "$host stays out of service until a deploy succeeds"
+    else
+        log "could not confirm that $host is out of service" >&2
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+log "draining $host from the load balancer: $servers"
+set_server_state maint
+wait_for "$host to be drained" "$drain_timeout" status_is_maintenance
+wait_for "$host to finish in-flight requests" "$drain_timeout" no_sessions
 
 log "deploying $host"
 if (( pull )); then compose pull; fi
@@ -155,10 +196,8 @@ log "health-checking $host"
 wait_for "$host to report healthy" "$health_timeout" healthy
 
 log "returning $host to service"
-for server in $servers; do
-    lb_admin "set server $server state ready" > /dev/null
-done
+set_server_state ready
 wait_for "$host to pass the load balancer health checks" "$ready_timeout" in_service
 
-drained_host=0
+trap - EXIT INT TERM
 log "$host is deployed and in service"

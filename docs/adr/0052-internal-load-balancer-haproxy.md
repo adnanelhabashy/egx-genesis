@@ -24,9 +24,12 @@ before the containers are replaced.
 ## Consequences
 
 - The WAF gateway for the internet-facing Runtime stays NGINX + ModSecurity (ADR-0046). This is
-  the internal hop behind it and terminates no TLS, so it passes `X-Forwarded-Proto` through and
-  the API trusts forwarded headers only from the addresses configured in
+  the internal hop behind it. The load balancer accepts forwarded scheme and client address
+  only from configured gateway sources. The API trusts forwarded headers only from addresses configured in
   `Edge__KnownProxies` / `Edge__KnownNetworks`.
+- The rollout excludes a target from rotation only while another healthy server is available per
+  backend. Runtime and Studio publish their content-hashed assets to separate directories on shared
+  storage before serving HTML, so requests for assets work across hosts running different versions.
 - A request is retried on another host only when the connection never opened
   (`retry-on conn-failure`), so nothing has been sent and no write can be replayed.
 - The admin socket is reachable only inside the load balancer container; the deploy scripts
