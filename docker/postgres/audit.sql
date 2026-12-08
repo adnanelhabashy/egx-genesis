@@ -45,17 +45,19 @@ RETURNS bytea
 LANGUAGE sql IMMUTABLE
 SET search_path = pg_catalog
 AS $$
+    -- A JSON array keeps field boundaries unambiguous: text cannot move between fields.
     SELECT public.digest(
-        coalesce(encode(p_prev, 'hex'), '') || '|' ||
-        p_seq || '|' ||
-        (extract(epoch from p_occurred_at) * 1000000)::bigint || '|' ||
-        p_event_type || '|' || p_actor || '|' || p_details::text,
+        jsonb_build_array(encode(p_prev, 'hex'), p_seq,
+                          (extract(epoch from p_occurred_at) * 1000000)::bigint,
+                          p_event_type, p_actor, p_details)::text,
         'sha256')
 $$;
 
 -- Chains every inserted row to its predecessor. SECURITY DEFINER (owner: egx_migrator)
 -- because the writer role may not SELECT the table it appends to. The advisory lock
--- serializes concurrent inserters so the chain stays linear.
+-- serializes concurrent inserters so the chain stays linear. seq is drawn under the lock:
+-- the identity default runs before the trigger, so a seq taken earlier could commit after
+-- a higher one, misordering the chain and letting the forwarder's seq cursor skip it.
 CREATE OR REPLACE FUNCTION audit.chain_insert()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -66,6 +68,7 @@ DECLARE
     last_hash bytea;
 BEGIN
     PERFORM pg_advisory_xact_lock(580001);
+    NEW.seq := nextval(pg_get_serial_sequence('audit.audit_records', 'seq'));
     SELECT hash INTO last_hash FROM audit.audit_records ORDER BY seq DESC LIMIT 1;
     NEW.prev_hash := last_hash;
     NEW.hash := audit.record_hash(last_hash, NEW.seq, NEW.occurred_at,

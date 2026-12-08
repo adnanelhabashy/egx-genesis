@@ -89,6 +89,36 @@ public sealed class TamperEvidentAuditTests(AuditFixture db) : IClassFixture<Aud
     }
 
     [Fact]
+    public async Task Concurrent_logins_keep_the_chain_intact()
+    {
+        await ResetAsync();
+        var audit = Audit();
+        await Task.WhenAll(Enumerable.Range(0, 40).Select(i =>
+            audit.Record(new AuditEvent("login", $"user-{i}", Details(("application", "hr"))))));
+
+        Assert.Empty(await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString));
+    }
+
+    [Fact]
+    public async Task Hash_input_is_unambiguous_across_field_boundaries()
+    {
+        await ResetAsync();
+        await Audit().Record(new AuditEvent("login", "user|1", Details(("application", "hr"))));
+
+        // Moving text across the event_type/actor boundary must break the hash.
+        await AdminExecuteAsync("ALTER TABLE audit.audit_records DISABLE TRIGGER USER");
+        try
+        {
+            await AdminExecuteAsync("UPDATE audit.audit_records SET event_type = 'login|user', actor = '1'");
+        }
+        finally
+        {
+            await AdminExecuteAsync("ALTER TABLE audit.audit_records ENABLE TRIGGER USER");
+        }
+        Assert.NotEmpty(await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString));
+    }
+
+    [Fact]
     public async Task Verification_detects_an_edited_row()
     {
         await ResetAsync();
