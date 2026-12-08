@@ -96,6 +96,7 @@ app.MapBffEndpoints();
 app.MapAdminEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
+app.MapFormEndpoints();
 app.MapRazorPages();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 

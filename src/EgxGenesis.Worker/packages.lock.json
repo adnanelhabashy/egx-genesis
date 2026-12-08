@@ -295,6 +295,9 @@
         "resolved": "10.0.15",
         "contentHash": "d1ynyO/BvCyi8SI1m6/xASazxrZm20V/mTDJay4qmL947RsA5MEiMk1JWvafw6JX005VVBAHvjWQP1dRRBvYKw=="
       },
+      "egxgenesis.forms": {
+        "type": "Project"
+      },
       "egxgenesis.modules.access": {
         "type": "Project",
         "dependencies": {
@@ -306,6 +309,7 @@
       "egxgenesis.modules.applications": {
         "type": "Project",
         "dependencies": {
+          "EgxGenesis.Forms": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Npgsql": "[10.0.3, )"

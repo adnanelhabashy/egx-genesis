@@ -109,6 +109,42 @@ public sealed class KeycloakRealm
             content: JsonContent.Create(payload));
     }
 
+    /// <summary>
+    /// Registers an Application subdomain's OIDC callback on the test realm's BFF client. The
+    /// dev realm lists only the seeded Applications (hr, procurement); a test that logs in on
+    /// a freshly created Application adds its own, as per-Application clients will (#76).
+    /// </summary>
+    public async Task AllowOriginAsync(Uri origin)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+
+        using var search = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/clients?clientId={ClientId}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        search.EnsureSuccessStatusCode();
+        var clientId = JsonDocument.Parse(await search.Content.ReadAsStringAsync())
+            .RootElement.EnumerateArray().First().GetProperty("id").GetString()
+            ?? throw new InvalidOperationException($"Client {ClientId} has no id.");
+
+        using var found = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/clients/{clientId}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        found.EnsureSuccessStatusCode();
+        var client = JsonNode.Parse(await found.Content.ReadAsStringAsync())!.AsObject();
+        var redirects = client["redirectUris"]?.AsArray().Select(uri => uri!.GetValue<string>()).ToList() ?? [];
+        redirects.Add(new Uri(origin, "/signin-oidc").ToString());
+        client["redirectUris"] = new JsonArray([.. redirects.Select(uri => JsonValue.Create(uri))]);
+
+        await SendAsync(http, HttpMethod.Put,
+            $"{BaseUrl}/admin/realms/{RealmName}/clients/{clientId}", adminToken,
+            content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
+    }
+
     public async Task DeleteAsync()
     {
         if (!created)

@@ -5,8 +5,8 @@
 // catalog (@formio/core process/validation/i18n/en.js). The corpus runs in the
 // default English locale; the platform's Arabic strings are a translation
 // layer away and irrelevant to parity.
-import { Formio } from '@formio/js'
-import { formioOptions } from './lockdown'
+import { Formio } from '@formio/js/form'
+import { formioOptions } from './options'
 
 export interface CorpusComponent {
   type: string

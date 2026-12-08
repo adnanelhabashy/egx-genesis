@@ -37,10 +37,11 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         await GrantMembershipAsync(admin, slug, creatorSub, creator: true, reviewer: false);
 
         // The Creator saves a Draft (ADR-0015).
+        var v1 = FormSchema("v1");
         using var saved = await SendAsync(creator, HttpMethod.Put, DesignUrl(BffLoginFixture.HrOrigin, slug, "draft"),
-            new { content = "Disclosure routing v1" });
+            new { content = v1 });
         Assert.Equal(HttpStatusCode.NoContent, saved.StatusCode);
-        Assert.Equal("Disclosure routing v1", await AdminScalarAsync<string>(
+        Assert.Equal(v1, await AdminScalarAsync<string>(
             "SELECT content FROM applications.drafts WHERE application_id = $1", applicationId));
 
         // ...but cannot Publish: 403, and no Release exists.
@@ -81,8 +82,9 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
             DesignUrl(BffLoginFixture.HrOrigin, slug, "publish"));
         Assert.Equal(HttpStatusCode.Conflict, noDraft.StatusCode);
 
+        var v1 = FormSchema("v1");
         using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
-            new { content = "Disclosure routing v1" });
+            new { content = v1 });
         Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
 
         var marker = await AuditSeqMarkerAsync();
@@ -94,7 +96,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
         // The Release pins the Draft's content and is active; the publish is audited (ADR-0023).
         var release = await ReleaseAsync(applicationId, 1);
-        Assert.Equal("Disclosure routing v1", release.Content);
+        Assert.Equal(v1, release.Content);
         Assert.Equal(reviewerSub, release.PublishedBy);
         Assert.Equal(1, await ActiveReleaseAsync(applicationId));
         var publishedEvent = Assert.Single(await AuditEventsAfterAsync(marker, "release.published"));
@@ -105,16 +107,17 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
         // A newer Release never rewrites an older one (ADR-0006); the grant-level proof that
         // no UPDATE/DELETE can touch a Release lives in SharedTableIsolationTests.
+        var v2 = FormSchema("v2");
         using var draft2 = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
-            new { content = "Disclosure routing v2" });
+            new { content = v2 });
         Assert.Equal(HttpStatusCode.NoContent, draft2.StatusCode);
         using var published2 = await SendAsync(reviewer, HttpMethod.Post,
             DesignUrl(BffLoginFixture.HrOrigin, slug, "publish"));
         Assert.Equal(HttpStatusCode.OK, published2.StatusCode);
 
         Assert.Equal(2, await ActiveReleaseAsync(applicationId));
-        Assert.Equal("Disclosure routing v1", (await ReleaseAsync(applicationId, 1)).Content);
-        Assert.Equal("Disclosure routing v2", (await ReleaseAsync(applicationId, 2)).Content);
+        Assert.Equal(v1, (await ReleaseAsync(applicationId, 1)).Content);
+        Assert.Equal(v2, (await ReleaseAsync(applicationId, 2)).Content);
     }
 
     [Fact]
@@ -126,7 +129,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var applicationId = await ApplicationIdAsync(slug);
 
         using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
-            new { content = "v1" });
+            new { content = FormSchema("v1") });
         Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
         using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
         Assert.Equal(HttpStatusCode.OK, published.StatusCode); // no peers configured: all zero confirm
@@ -141,7 +144,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         // The 30-second safety net: a Release activated elsewhere is picked up by the next
         // pass (here triggered directly; the timer wiring is the framework's).
         var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
-        await applications.SaveDraftAsync(applicationId, Guid.NewGuid(), "v2");
+        await applications.SaveDraftAsync(applicationId, Guid.NewGuid(), FormSchema("v2"));
         Assert.Equal(2, await applications.PublishAsync(applicationId, Guid.NewGuid()));
         Assert.Equal(1, CacheOf(downHost).Get(applicationId)); // not yet
         await downHost.Services.GetRequiredService<ActiveReleaseSync>().SyncOnceAsync(default);
@@ -164,7 +167,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var applicationId = await ApplicationIdAsync(slug);
 
         using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
-            new { content = "v1" });
+            new { content = FormSchema("v1") });
         Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
         using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
         Assert.Equal(HttpStatusCode.BadGateway, published.StatusCode);
@@ -224,7 +227,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var slug = await CreateApplicationAsync(admin);
         var applicationId = await ApplicationIdAsync(slug);
 
-        foreach (var content in new[] { "v1", "v2" })
+        foreach (var content in new[] { FormSchema("v1"), FormSchema("v2") })
         {
             using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
                 new { content });
@@ -268,11 +271,123 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(1, await ActiveReleaseAsync(applicationId));
     }
 
+    [Fact]
+    public async Task Publish_rejects_a_form_outside_the_supported_subset()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+
+        // ADR-0017 layer 3: JavaScript validation, calculated values, logic and a component
+        // outside the subset are rejected at Publish, whatever the builder hid.
+        var unsupported = """
+            {"display":"form","components":[
+              {"type":"textfield","key":"name","label":"Name",
+               "validate":{"required":true,"custom":"valid = true;"},
+               "calculateValue":"window.canary = 1",
+               "logic":[{"name":"hide","trigger":{"type":"event"},"actions":[{"type":"value"}]}]},
+              {"type":"html","key":"banner","html":"<b>raw</b>"}
+            ]}
+            """;
+        using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+            new { content = unsupported });
+        Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
+
+        var marker = await AuditSeqMarkerAsync();
+        using var rejected = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        var body = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("invalid_form", body.GetProperty("error").GetString());
+        var errors = body.GetProperty("errors").EnumerateArray().Select(e => e.GetString()!).ToList();
+        Assert.Contains(errors, e => e.Contains("validate.custom"));
+        Assert.Contains(errors, e => e.Contains("calculateValue"));
+        Assert.Contains(errors, e => e.Contains("logic"));
+        Assert.Contains(errors, e => e.Contains("component 'html'"));
+
+        // Nothing was released and the Draft survives for the Creator to fix.
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM applications.releases WHERE application_id = $1", applicationId));
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM applications.applications WHERE id = $1 AND active_release IS NOT NULL",
+            applicationId));
+        Assert.Equal(unsupported, await AdminScalarAsync<string>(
+            "SELECT content FROM applications.drafts WHERE application_id = $1", applicationId));
+        Assert.Empty(await AuditEventsAfterAsync(marker, "release.published"));
+    }
+
+    [Fact]
+    public async Task Draft_and_published_form_are_served_only_to_members()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var memberOrigin = new Uri($"https://{slug}.egx.test");
+        await fixture.Realm.AllowOriginAsync(memberOrigin);
+
+        using var member = fixture.CreateBrowser();
+        await LoginAsync(member, memberOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        var memberSub = await SubOfAsync(KeycloakRealm.Username);
+        await GrantMembershipAsync(admin, slug, memberSub, creator: true, reviewer: false);
+
+        // The Studio loads the Draft through the design API.
+        using var empty = await member.GetAsync(DesignUrl(memberOrigin, slug, "draft"));
+        Assert.Equal(HttpStatusCode.NotFound, empty.StatusCode);
+
+        var content = FormSchema("draft");
+        using var saved = await SendAsync(member, HttpMethod.Put, DesignUrl(memberOrigin, slug, "draft"),
+            new { content });
+        Assert.Equal(HttpStatusCode.NoContent, saved.StatusCode);
+        using var loaded = await member.GetAsync(DesignUrl(memberOrigin, slug, "draft"));
+        Assert.Equal(HttpStatusCode.OK, loaded.StatusCode);
+        Assert.Equal(content, JsonDocument.Parse(await loaded.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("content").GetString());
+
+        // The Runtime serves the active Release's Form on the Application subdomain.
+        var runtimeUrl = new Uri(memberOrigin, "/api/forms/active");
+        using var beforePublish = await member.GetAsync(runtimeUrl);
+        Assert.Equal(HttpStatusCode.NotFound, beforePublish.StatusCode);
+        Assert.Equal("no_form", JsonDocument.Parse(await beforePublish.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error").GetString());
+
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+        using var active = await member.GetAsync(runtimeUrl);
+        Assert.Equal(HttpStatusCode.OK, active.StatusCode);
+        Assert.Equal(content, JsonDocument.Parse(await active.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("content").GetString());
+
+        // Anonymous callers are challenged, not served.
+        using var anonymous = fixture.CreateBrowser();
+        using var unauthenticated = await anonymous.GetAsync(runtimeUrl);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+
+        // The platform domain has no Application to serve a Form for.
+        using var platformForm = await admin.GetAsync(new Uri(PlatformOrigin, "/api/forms/active"));
+        Assert.Equal(HttpStatusCode.BadRequest, platformForm.StatusCode);
+
+        // A member of nothing is denied on another Application (deny by default).
+        var otherSlug = await CreateApplicationAsync(admin);
+        var otherOrigin = new Uri($"https://{otherSlug}.egx.test");
+        await fixture.Realm.AllowOriginAsync(otherOrigin);
+        await LoginAsync(member, otherOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        using var otherDraft = await member.GetAsync(DesignUrl(otherOrigin, otherSlug, "draft"));
+        Assert.Equal(HttpStatusCode.Forbidden, otherDraft.StatusCode);
+        using var otherForm = await member.GetAsync(new Uri(otherOrigin, "/api/forms/active"));
+        Assert.Equal(HttpStatusCode.Forbidden, otherForm.StatusCode);
+    }
+
     private static ActiveReleaseCache CacheOf(WebApplicationFactory<Program> host) =>
         host.Services.GetRequiredService<ActiveReleaseCache>();
 
     private static Uri DesignUrl(Uri origin, string slug, string operation) =>
         new(origin, $"/api/design/applications/{slug}/{operation}");
+
+    // A minimal publishable Form.io schema; a label distinguishes successive Versions.
+    private static string FormSchema(string marker) => $$"""
+        {"display":"form","components":[{"type":"textfield","key":"name","label":"{{marker}}"}]}
+        """;
 
     private static string NewSlug() => "t" + Guid.NewGuid().ToString("N")[..12];
 

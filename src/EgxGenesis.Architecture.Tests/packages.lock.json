@@ -406,6 +406,9 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "egxgenesis.forms": {
+        "type": "Project"
+      },
       "egxgenesis.modules.access": {
         "type": "Project",
         "dependencies": {
@@ -417,6 +420,7 @@
       "egxgenesis.modules.applications": {
         "type": "Project",
         "dependencies": {
+          "EgxGenesis.Forms": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Npgsql": "[10.0.3, )"

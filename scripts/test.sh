@@ -9,7 +9,8 @@ if [[ "${1:-}" == "--all" ]]; then
   # The spikes need Keycloak (P2, ADR-0014), ClamAV (P10, ADR-0028) and a browser (P2, P4, P9).
   docker compose up -d --wait postgres keycloak clamav
   npm exec --prefix web --no -- playwright install --only-shell chromium
-  node --test web/tests/offline-browser-check.mjs
+  npm run build --prefix web
+  node --test web/tests/offline-browser-check.mjs web/tests/formio-bundles.mjs
   dotnet test src/EgxGenesis.slnx
 else
   # The fast suite includes the BFF login tests (issue #57), which need the throwaway Keycloak realm.

@@ -1,0 +1,213 @@
+// Issue #69 (AC1, AC2, AC4): the real Studio and Runtime bundles. The Studio mounts the
+// Form.io builder, the Runtime the renderer and never the builder; both work in Arabic RTL
+// with every non-local request blocked; the Runtime's noeval kill switch holds and a
+// publishable Form's validation still runs. Served from `web/dist` by a local server, so
+// this runs after `npm run build --prefix web`.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname, join, normalize } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { offlinePassed, offlineReport, withOfflineBrowser } from "./offline-browser.mjs";
+
+const dist = fileURLToPath(new URL("../dist/", import.meta.url));
+const contentTypes = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".svg": "image/svg+xml",
+};
+
+// The palette is the ADR-0017 subset; the Publish allowlist carries the same list.
+const supportedTypes = [
+  "attachment", "button", "checkbox", "columns", "day", "email", "fieldset", "number",
+  "panel", "radio", "select", "selectboxes", "textarea", "textfield",
+];
+
+async function withBundles(offline, run) {
+  const server = createServer(async (request, response) => {
+    const pathname = new URL(request.url, "http://local").pathname;
+    const file = join(dist, normalize(pathname).replace(/^[/\\]+/, ""));
+    try {
+      const body = await readFile(file);
+      response.writeHead(200, { "Content-Type": contentTypes[extname(file)] ?? "application/octet-stream" });
+      response.end(body);
+    } catch {
+      response.writeHead(404).end();
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    return await withOfflineBrowser(origin, offline, (page) => run(page, origin));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+// Every JS module the document loads, following static imports to the end of the graph.
+async function jsGraph(entry) {
+  const html = await readFile(join(dist, entry), "utf8");
+  const pending = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+\.js)"/g)].map((match) => match[1]);
+  const files = new Set();
+  while (pending.length > 0) {
+    const url = pending.pop();
+    if (files.has(url)) continue;
+    files.add(url);
+    const source = await readFile(join(dist, url), "utf8");
+    for (const match of source.matchAll(/["'](\.\/[^"']+\.js)["']/g)) {
+      pending.push(new URL(match[1], `http://local${url}`).pathname);
+    }
+  }
+  return files;
+}
+
+async function sources(entry) {
+  const files = await jsGraph(entry);
+  return Promise.all([...files].map((url) => readFile(join(dist, url), "utf8")));
+}
+
+test("the Runtime bundle renders the active Form offline and holds noeval", async () => {
+  // A malicious schema that a crafted Draft could contain: Publish rejects it (AC2), but the
+  // renderer must be safe on its own too. The probe components must never execute.
+  const schema = {
+    display: "form",
+    components: [
+      { type: "textfield", key: "name", label: "الاسم", input: true, validate: { required: true } },
+      {
+        type: "textfield", key: "probe", label: "probe", input: true,
+        calculateValue: "window.__egxCanary = (window.__egxCanary || 0) + 1",
+        customConditional: "window.__egxCanary = (window.__egxCanary || 0) + 10; show = true",
+        validate: { custom: "window.__egxCanary = (window.__egxCanary || 0) + 100; valid = true" },
+      },
+      { type: "button", key: "submit", label: "إرسال", action: "submit" },
+    ],
+  };
+  const offline = offlineReport();
+  await withBundles(offline, async (page, origin) => {
+    await page.route("**/api/forms/active", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ content: JSON.stringify(schema) }),
+    }));
+    await page.goto(`${origin}/runtime.html`);
+    await page.locator(".egx-renderer input").first().waitFor();
+
+    assert.equal(await page.locator("[ref='sidebar-component']").count(), 0, "Runtime has no builder palette");
+    assert.equal(await page.locator(".component-settings-button-edit").count(), 0, "Runtime has no builder controls");
+
+    const direction = await page.locator(".egx-renderer .form-control").first()
+      .evaluate((input) => getComputedStyle(input).direction);
+    assert.equal(direction, "rtl");
+    assert.match(await page.locator(".egx-renderer label").first().innerText(), /الاسم/);
+
+    // Required validation still fires (validation is not JavaScript evaluation)...
+    await page.locator(".egx-renderer button[type='submit']").click();
+    await page.locator(".egx-renderer .is-invalid").first().waitFor();
+    assert.equal(await page.evaluate(() => window.__egxCanary ?? null), null, "noeval ran a canary");
+
+    // ...and a successful submit never claims to have saved anything (submission is AC3).
+    await page.locator(".egx-renderer input").first().fill("Status");
+    await page.locator(".egx-renderer button[type='submit']").click();
+    await page.locator(".egx-renderer .alert-warning").waitFor();
+    assert.match(await page.locator(".egx-renderer .alert-warning").innerText(), /not available/i);
+    assert.equal(await page.locator(".egx-renderer .alert-success").count(), 0);
+  });
+  assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+});
+
+test("the Studio bundle offers the supported palette, locked down, offline", async () => {
+  const seed = {
+    display: "form",
+    components: [{ type: "textfield", key: "name", label: "الاسم", input: true }],
+  };
+  const offline = offlineReport();
+  let saved;
+  await withBundles(offline, async (page, origin) => {
+    const savedBody = new Promise((resolve) => {
+      void page.route("**/api/design/applications/demo/draft", async (route) => {
+        if (route.request().method() === "PUT") {
+          saved = JSON.parse(route.request().postData() ?? "{}");
+          await route.fulfill({ status: 204 });
+          resolve(saved);
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ content: JSON.stringify(seed) }),
+        });
+      });
+    });
+    await page.route("**/bff/csrf", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ token: "test-token" }),
+    }));
+    await page.goto(`${origin}/studio.html?application=demo`);
+    await page.locator(".component-settings-button-edit").first().waitFor({ state: "attached" });
+
+    const offered = await page.locator(".egx-builder [ref='sidebar-component'][data-type]")
+      .evaluateAll((elements) => elements.map((element) => element.dataset.type).sort());
+    assert.deepEqual(offered, supportedTypes);
+
+    // The edit modal offers no JavaScript, logic, conditional or calculated-value controls.
+    await page.locator(".component-settings-button-edit").first().dispatchEvent("click");
+    await page.locator(".component-edit-container").waitFor({ state: "visible" });
+    const settings = await page.locator(".component-edit-container").innerText();
+    for (const title of ["Logic", "Custom Validation", "JSONLogic Validation", "Calculated Value", "Conditional"])
+      assert.equal(settings.includes(title), false, `settings still offer ${title}`);
+    await page.locator(".component-edit-container [ref='cancelButton']").click();
+    await page.locator(".component-edit-container").waitFor({ state: "detached" });
+
+    // Drag a Text Area in, save the Draft, and check the payload.
+    await page.locator("[ref='sidebar-component'][data-type='textarea']")
+      .dragTo(page.locator(".egx-builder .formio-component-name").first(), { targetPosition: { x: 20, y: 8 } });
+    await page.locator(".component-edit-container [ref='saveButton']").click();
+    await page.locator(".egx-builder .formio-component-textarea").waitFor();
+    await page.getByRole("button", { name: "Save Draft" }).click();
+    await savedBody;
+
+    assert.ok(saved?.content, "the Studio PUT a Draft");
+    const form = JSON.parse(saved.content);
+    assert.ok(form.components.some((component) => component.type === "textarea"), "the new component was saved");
+    // Form.io writes empty defaults back; only a non-empty feature is a failure.
+    const featureKeys = ["calculateValue", "customDefaultValue", "customConditional", "logic", "conditional", "custom", "json"];
+    const empty = (value) => value === null || value === "" || value === false
+      || (Array.isArray(value) && value.every(empty))
+      || (typeof value === "object" && Object.values(value).every(empty));
+    const offenders = [];
+    const walk = (node, path) => {
+      if (Array.isArray(node)) return node.forEach((item, index) => walk(item, `${path}[${index}]`));
+      if (typeof node !== "object" || node === null) return;
+      for (const [key, value] of Object.entries(node)) {
+        if (featureKeys.includes(key) && !empty(value)) offenders.push(`${path}.${key}=${JSON.stringify(value)}`);
+        walk(value, `${path}.${key}`);
+      }
+    };
+    walk(form, "form");
+    assert.deepEqual(offenders, []);
+  });
+  assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+});
+
+test("the builder ships in the Studio bundle only (AC1)", async () => {
+  // `component-edit-container` is WebformBuilder's edit dialog: builder UI, in no renderer.
+  const runtime = await sources("runtime.html");
+  const studio = await sources("studio.html");
+  assert.equal(runtime.some((source) => source.includes("component-edit-container")), false,
+    "the Runtime bundle loads the builder");
+  assert.equal(studio.some((source) => source.includes("component-edit-container")), true,
+    "the Studio bundle is missing the builder");
+
+  const studioFiles = await jsGraph("studio.html");
+  const runtimeFiles = await jsGraph("runtime.html");
+  assert.equal([...runtimeFiles].some((file) => studioFiles.has(file) && file.includes("studio-")), false,
+    "the Runtime bundle loads a Studio chunk");
+});

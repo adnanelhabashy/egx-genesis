@@ -1,3 +1,4 @@
+using EgxGenesis.Forms;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -18,12 +19,20 @@ public interface IApplications
     Task SaveDraftAsync(Guid applicationId, Guid actorId, string content,
         CancellationToken cancellationToken = default);
 
+    /// <summary>The Draft's content, or null when there is none (the Studio loads it).</summary>
+    Task<string?> GetDraftAsync(Guid applicationId, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Publishes the Draft as a new immutable Release and activates it in the same
     /// transaction; null when the Application has no Draft. Refreshing the hosts
-    /// (ADR-0045) is the caller's final step after a successful Publish.
+    /// (ADR-0045) is the caller's final step after a successful Publish. Throws
+    /// <see cref="InvalidFormSchemaException"/> and releases nothing when the Draft's Form
+    /// uses features outside the ADR-0017 subset.
     /// </summary>
     Task<int?> PublishAsync(Guid applicationId, Guid actorId, CancellationToken cancellationToken = default);
+
+    /// <summary>The active Release's content (the Runtime's Form), or null before Publish.</summary>
+    Task<string?> GetActiveReleaseContentAsync(Guid applicationId, CancellationToken cancellationToken = default);
 
     /// <summary>Re-activates an earlier Release for new work; false when that Release
     /// does not exist. Running instances keep their pinned Versions (ADR-0006).</summary>
@@ -73,6 +82,16 @@ internal sealed class ApplicationsModule(Func<string> connectionString) : IAppli
         });
     }
 
+    public async Task<string?> GetDraftAsync(Guid applicationId,
+        CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                "SELECT content FROM applications.drafts WHERE application_id = $1", conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            return await cmd.ExecuteScalarAsync(cancellationToken) as string;
+        });
+
     public async Task<int?> PublishAsync(Guid applicationId, Guid actorId,
         CancellationToken cancellationToken = default)
         => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
@@ -86,6 +105,12 @@ internal sealed class ApplicationsModule(Func<string> connectionString) : IAppli
             }
             if (content is null)
                 return (int?)null;
+
+            // ADR-0017 layer 3: the server-side backstop for the builder's hidden features.
+            // Validated inside the transaction, so an unsupported Draft is never released.
+            var errors = FormioSchema.UnsupportedFeatures(content);
+            if (errors.Count > 0)
+                throw new InvalidFormSchemaException(errors);
 
             // The Release manifest pins the exact Version published (skeleton: the one
             // Application definition; per-Definition Versions arrive with their tickets).
@@ -131,6 +156,23 @@ internal sealed class ApplicationsModule(Func<string> connectionString) : IAppli
             cmd.Parameters.AddWithValue(applicationId);
             cmd.Parameters.AddWithValue(releaseNo);
             return await cmd.ExecuteNonQueryAsync(cancellationToken) == 1;
+        });
+
+    public async Task<string?> GetActiveReleaseContentAsync(Guid applicationId,
+        CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT r.manifest->>'content'
+                FROM applications.applications a
+                JOIN applications.releases r
+                  ON r.application_id = a.id AND r.release_no = a.active_release
+                WHERE a.id = $1
+                """,
+                conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            return await cmd.ExecuteScalarAsync(cancellationToken) as string;
         });
 
     public async Task<int?> GetActiveReleaseNoAsync(Guid applicationId,

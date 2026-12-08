@@ -32,30 +32,57 @@ public static class ReleaseEndpoints
         {
             if (string.IsNullOrWhiteSpace(body.Content))
                 return Results.BadRequest(new { error = "empty_draft", message = "A Draft needs content." });
-            if (ActorId(context) is not { } actorId)
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
             var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
             if (application is null)
                 return Results.NotFound(new { error = "unknown_application" });
-            if (!await MayAsync(context, access, application.Id, actorId, m => m.Creator))
+            if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, m => m.Creator))
                 return Results.Forbid();
 
             await applications.SaveDraftAsync(application.Id, actorId, body.Content, context.RequestAborted);
             return Results.NoContent();
         });
 
-        design.MapPost("/publish", async (string slug, HttpContext context,
-            IApplications applications, IAccess access, ActiveReleaseCache cache, ReleaseRefreshClient refresh) =>
+        design.MapGet("/draft", async (string slug, HttpContext context,
+            IApplications applications, IAccess access) =>
         {
-            if (ActorId(context) is not { } actorId)
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
             var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
             if (application is null)
                 return Results.NotFound(new { error = "unknown_application" });
-            if (!await MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
+            if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId,
+                    m => m.Creator || m.Reviewer))
                 return Results.Forbid();
 
-            var releaseNo = await applications.PublishAsync(application.Id, actorId, context.RequestAborted);
+            var content = await applications.GetDraftAsync(application.Id, context.RequestAborted);
+            return content is null
+                ? Results.NotFound(new { error = "no_draft" })
+                : Results.Ok(new { content });
+        });
+
+        design.MapPost("/publish", async (string slug, HttpContext context,
+            IApplications applications, IAccess access, ActiveReleaseCache cache, ReleaseRefreshClient refresh) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+            if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
+                return Results.Forbid();
+
+            int? releaseNo;
+            try
+            {
+                releaseNo = await applications.PublishAsync(application.Id, actorId, context.RequestAborted);
+            }
+            catch (EgxGenesis.Forms.InvalidFormSchemaException exception)
+            {
+                // ADR-0017: the unsupported Form stays a Draft; nothing was released.
+                return Results.BadRequest(new { error = "invalid_form", errors = exception.Errors });
+            }
             if (releaseNo is null)
                 return Results.Conflict(new { error = "no_draft", message = "Save a Draft before Publishing." });
 
@@ -74,12 +101,12 @@ public static class ReleaseEndpoints
         design.MapPost("/rollback", async (string slug, RollbackRequest body, HttpContext context,
             IApplications applications, IAccess access, ActiveReleaseCache cache, ReleaseRefreshClient refresh) =>
         {
-            if (ActorId(context) is not { } actorId)
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
             var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
             if (application is null)
                 return Results.NotFound(new { error = "unknown_application" });
-            if (!await MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
+            if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
                 return Results.Forbid();
 
             var previous = await applications.GetActiveReleaseNoAsync(application.Id, context.RequestAborted);
@@ -132,20 +159,4 @@ public static class ReleaseEndpoints
                 new { error = "host_refresh_failed", hosts = failures, release = releaseNo },
                 statusCode: StatusCodes.Status502BadGateway);
     }
-
-    // ADR-0015: the Admin can do everything; everyone else needs the Membership's
-    // design-time role for this Application. Deny by default. Internal: the design-time
-    // Records endpoints (issue #63) apply the same rule.
-    internal static async Task<bool> MayAsync(HttpContext context, IAccess access, Guid applicationId,
-        Guid actorId, Func<Membership, bool> role)
-    {
-        if (context.User.Claims.Any(c =>
-                c.Type == "groups" && c.Value == AdminEndpoints.PlatformAdminGroup))
-            return true;
-        var membership = await access.GetMembershipAsync(applicationId, actorId, context.RequestAborted);
-        return membership is not null && role(membership);
-    }
-
-    internal static Guid? ActorId(HttpContext context) =>
-        Guid.TryParse(context.User.FindFirst("sub")?.Value, out var actorId) ? actorId : null;
 }
