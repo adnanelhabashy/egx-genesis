@@ -22,7 +22,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 |---|---|---|---|---|
 | .NET SDK / ASP.NET Core | 10.0.x | MIT | Microsoft build feeds | Backend API and test hosts |
 | Elsa + Elsa.Persistence.EFCore.PostgreSql | 3.7.1 | MIT | nuget.org | P1 Workflow execution and PostgreSQL persistence (3.10.3 is latest; re-pin deliberately) |
-| Npgsql | 10.0.3 | PostgreSQL | nuget.org | PostgreSQL driver (EgxGenesis.Persistence, Access module BFF session store, P1/P8 spikes) |
+| Npgsql | 10.0.3 | PostgreSQL | nuget.org | PostgreSQL driver (EgxGenesis.Persistence, Access module BFF session store, Audit module, P1/P8 spikes) |
 | Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.0 | PostgreSQL | nuget.org | Elsa EF Core provider (transitive) |
 | DistributedLock.Core | 1.0.8 | MIT | nuget.org | P1 Elsa resume-lock contention test (transitive) |
 | Microsoft.OpenApi | 2.13.1 | MIT | nuget.org | OpenAPI 3.1 documents for runtime Endpoints (P8) |
@@ -124,6 +124,7 @@ and CC0-1.0. Some upstream declarations need clarification from package text:
 | Dependency | Version / digest | Licence | Source (mirror) | Used for |
 |---|---|---|---|---|
 | PostgreSQL | 19-alpine @ `sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f` | PostgreSQL | Docker Hub → Harbor | Platform database (dev compose) |
+| pgcrypto | bundled with the PostgreSQL image (contrib) | PostgreSQL | ships in the postgres image | `digest()` for the audit hash chain (ADR-0023, issue #58) |
 | Keycloak | 26.8 @ `sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43` | Apache-2.0 | quay.io → Harbor | Identity provider (ADR-0014); tag is rolling, hence digest pin |
 | ClamAV | 1.5.5 @ `sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56` | GPL-2.0 (separate daemon, not linked) | Docker Hub → Harbor; signatures from internal mirror (ADR-0010) | Attachment scanning (ADR-0028, gate P10); official image is amd64-only, Rosetta on dev Macs |
 | Docker Engine + Compose plugin | 29.x / v5 | Apache-2.0 | docker.com | Local containers (ADR-0044); Docker Desktop stays banned (ADR-0050) |

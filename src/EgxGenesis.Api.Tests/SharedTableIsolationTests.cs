@@ -91,7 +91,11 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
     [Fact]
     public async Task EverySharedTable_IsMigratorOwned_ForcedRls_AndCoveredByThisSuite()
     {
-        var schemas = string.Join(", ", SharedTablesFixture.Modules.Select(m => $"'{m}'"));
+        // The audit schema is excluded: audit records are platform-level (not
+        // application-scoped), isolated by insert-only/SELECT-only grants instead of
+        // RLS (ADR-0023). TamperEvidentAuditTests guards that table's ownership and grants.
+        var schemas = string.Join(", ",
+            SharedTablesFixture.Modules.Where(m => m != "audit").Select(m => $"'{m}'"));
         var rows = await db.AdminQueryAsync(
             $"""
             SELECT n.nspname || '.' || c.relname,

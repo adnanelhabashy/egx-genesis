@@ -1274,7 +1274,11 @@
         "type": "Project"
       },
       "egxgenesis.modules.audit": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "EgxGenesis.Persistence": "[1.0.0, )",
+          "Npgsql": "[10.0.3, )"
+        }
       },
       "egxgenesis.modules.endpoints": {
         "type": "Project"
