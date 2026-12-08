@@ -207,6 +207,13 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         using var confirmed = await browser.SendAsync(refresh);
         Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
         Assert.Equal(7, CacheOf(fixture.Factory).Get(applicationId));
+
+        // A host whose token is configured empty fails closed: a missing header is "" too.
+        await using var misconfigured = fixture.CreateHost(new Dictionary<string, string?> { ["Platform:InternalToken"] = "" });
+        using var anyone = fixture.CreateBrowser(misconfigured);
+        using var open = await anyone.PostAsJsonAsync(url, new { applicationId, releaseNo = 9 });
+        Assert.Equal(HttpStatusCode.Unauthorized, open.StatusCode);
+        Assert.Null(CacheOf(misconfigured).Get(applicationId));
     }
 
     [Fact]

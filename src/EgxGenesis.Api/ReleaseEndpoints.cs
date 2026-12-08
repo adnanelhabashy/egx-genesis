@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
@@ -105,7 +107,10 @@ public static class ReleaseEndpoints
         {
             var expected = configuration["Platform:InternalToken"]
                 ?? throw new InvalidOperationException("Platform:InternalToken is required (host refresh, ADR-0045).");
-            if (context.Request.Headers["X-Internal-Token"].ToString() != expected)
+            // Fail closed on an empty configured token: a missing header reads as "" too.
+            if (expected.Length == 0 || !CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(context.Request.Headers["X-Internal-Token"].ToString()),
+                    Encoding.UTF8.GetBytes(expected)))
                 return Results.Unauthorized();
             cache.Set(body.ApplicationId, body.ReleaseNo);
             return Results.NoContent();

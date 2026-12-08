@@ -69,26 +69,27 @@ public sealed class ReleaseRefreshClient(HttpClient http, IReadOnlyList<Uri> hos
     public async Task<IReadOnlyList<string>> RefreshAllAsync(
         Guid applicationId, int releaseNo, CancellationToken cancellationToken = default)
     {
-        var failures = new List<string>();
-        foreach (var host in hosts)
+        // In parallel: one slow peer must not hold Publish for the sum of every timeout.
+        var results = await Task.WhenAll(hosts.Select(host => RefreshAsync(host, applicationId, releaseNo, cancellationToken)));
+        return results.OfType<string>().ToList();
+    }
+
+    private async Task<string?> RefreshAsync(Uri host, Guid applicationId, int releaseNo, CancellationToken cancellationToken)
+    {
+        try
         {
-            try
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(host, "/internal/releases/refresh"))
             {
-                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(host, "/internal/releases/refresh"))
-                {
-                    Content = JsonContent.Create(new { applicationId, releaseNo }),
-                };
-                request.Headers.TryAddWithoutValidation("X-Internal-Token", internalToken);
-                using var response = await http.SendAsync(request, cancellationToken);
-                if (!response.IsSuccessStatusCode)
-                    failures.Add($"{host} ({(int)response.StatusCode})");
-            }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested
-                && ex is HttpRequestException or TaskCanceledException)
-            {
-                failures.Add($"{host} (unreachable)");
-            }
+                Content = JsonContent.Create(new { applicationId, releaseNo }),
+            };
+            request.Headers.TryAddWithoutValidation("X-Internal-Token", internalToken);
+            using var response = await http.SendAsync(request, cancellationToken);
+            return response.IsSuccessStatusCode ? null : $"{host} ({(int)response.StatusCode})";
         }
-        return failures;
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+            && ex is HttpRequestException or TaskCanceledException)
+        {
+            return $"{host} (unreachable)";
+        }
     }
 }

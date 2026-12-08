@@ -63,7 +63,8 @@ builder.Services.AddSingleton(sp =>
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Select(host => new Uri(host))
         .ToArray();
-    return new ReleaseRefreshClient(new HttpClient(), hosts,
+    // A peer that hangs counts as not confirmed after 5 s (HttpClient's default is 100 s).
+    return new ReleaseRefreshClient(new HttpClient { Timeout = TimeSpan.FromSeconds(5) }, hosts,
         configuration["Platform:InternalToken"]
         ?? throw new InvalidOperationException("Platform:InternalToken is required (host refresh, ADR-0045)."));
 });

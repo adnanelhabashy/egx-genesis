@@ -24,7 +24,7 @@ public sealed class ReleaseRefreshClientTests
         Assert.Empty(failures);
         Assert.Equal(
             ["http://h1:8080/internal/releases/refresh", "http://h2:8080/internal/releases/refresh"],
-            handler.Calls.Select(c => c.Url).ToArray());
+            handler.Calls.Select(c => c.Url).Order().ToArray());
         Assert.All(handler.Calls, call =>
         {
             Assert.Equal("internal-token", call.Token);
@@ -62,20 +62,40 @@ public sealed class ReleaseRefreshClientTests
         Assert.Contains("500", failure);
     }
 
+    [Fact]
+    public async Task A_host_that_hangs_is_named_once_the_timeout_passes_and_does_not_hold_the_others()
+    {
+        var handler = new StubHandler(request => request.RequestUri!.Host == "h1"
+            ? null // never answers
+            : new HttpResponseMessage(HttpStatusCode.NoContent));
+        var client = new ReleaseRefreshClient(
+            new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(200) }, Hosts, "internal-token");
+
+        var failures = await client.RefreshAllAsync(App, 3);
+
+        Assert.Contains("h1", Assert.Single(failures));
+        Assert.Contains("unreachable", failures[0]);
+    }
+
     private sealed record Call(string Url, string? Token, string Body);
 
-    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    // respond returns null for a host that never answers.
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage?> respond) : HttpMessageHandler
     {
-        public List<Call> Calls { get; } = [];
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Call> calls = new();
+        public IReadOnlyList<Call> Calls => calls.ToArray();
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Calls.Add(new Call(
+            calls.Enqueue(new Call(
                 request.RequestUri!.ToString(),
                 request.Headers.TryGetValues("X-Internal-Token", out var values) ? values.Single() : null,
                 request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken)));
-            return respond(request);
+            var response = respond(request);
+            if (response is null)
+                await Task.Delay(Timeout.Infinite, cancellationToken); // until HttpClient's timeout cancels it
+            return response!;
         }
     }
 }
