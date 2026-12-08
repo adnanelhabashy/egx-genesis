@@ -36,7 +36,7 @@ deployment's secret provider and never committed (ADR-0039).
 | `PLATFORM_DOMAIN`, `ASPNETCORE_ENVIRONMENT` | the platform domain Applications are subdomains of (ADR-0020) |
 | `ACCESS_CONNECTION_STRING` | the runtime database role, never the migration role (ADR-0005) |
 | `AUTH_AUTHORITY`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` | the Keycloak realm and the BFF's confidential client (ADR-0014) |
-| `AUTH_KEYRING_DIR`, `AUTH_KEYRING_CERTIFICATE_PASSWORD` | Data Protection key ring shared by every host, holding `egx-keyring.pfx`. Required for more than one host: without it a session started on one host cannot be read on the other |
+| `AUTH_KEYRING_DIR`, `AUTH_KEYRING_CERTIFICATE_PASSWORD` | Data Protection key ring shared by every host, holding `egx-keyring.pfx`. Required for more than one host: without it a session started on one host cannot be read on the other. The directory must be writable and the certificate readable by the API's uid 1654 — OpenSSL 3 writes a PKCS#12 as `0600`, which the container cannot read |
 | `EDGE_KNOWN_PROXIES`, `EDGE_KNOWN_NETWORKS` | the load balancer, the only source of trusted `X-Forwarded-*` headers. Empty means every forwarded header is ignored |
 | `EGX_REGISTRY`, `EGX_IMAGE_TAG` | where the images come from; unset uses local images |
 | `API_PORT`, `RUNTIME_PORT`, `STUDIO_PORT` | the host ports the load balancer reaches (8080, 8081, 8082) |

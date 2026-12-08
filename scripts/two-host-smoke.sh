@@ -27,6 +27,16 @@ cleanup() {
     local status=$?
     load_stop
     sample_stop
+    if (( status != 0 )); then
+        # A CI failure has to be readable from the log alone.
+        printf '\n--- container logs ---\n' >&2
+        for name in h1 h2; do
+            [[ -f $work/$name.env ]] || continue
+            docker compose --project-name "egx-$name" --env-file "$work/$name.env" -f deploy/compose.yml \
+                logs --no-color --tail 40 >&2 2>&1 || true
+        done
+        docker logs --tail 40 egx-lb >&2 2>&1 || true
+    fi
     for name in h1 h2; do
         [[ -f $work/$name.env ]] || continue
         docker compose --project-name "egx-$name" --env-file "$work/$name.env" -f deploy/compose.yml \
@@ -145,7 +155,7 @@ lb_hosts() {
         "$(api_port h1)" "$(runtime_port h1)" "$(api_port h2)" "$(runtime_port h2)"
 }
 
-write_host_env() {  # write_host_env <host>
+write_host_env() {  # write_host_env <host> [image-tag]
     cat > "$work/$1.env" <<EOF
 ASPNETCORE_ENVIRONMENT=Production
 PLATFORM_DOMAIN=egx.test
@@ -155,6 +165,7 @@ AUTH_CLIENT_ID=bff
 AUTH_CLIENT_SECRET=throwaway-proof-only
 AUTH_KEYRING_DIR=$work/keyring
 AUTH_KEYRING_CERTIFICATE_PASSWORD=throwaway
+EGX_IMAGE_TAG=${2:-local}
 API_PORT=$(api_port "$1")
 RUNTIME_PORT=$(runtime_port "$1")
 EOF
@@ -191,6 +202,12 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/key.pem" -out "$work/ce
     -days 1 -subj /CN=egx-genesis-proof >/dev/null 2>&1
 openssl pkcs12 -export -out "$work/keyring/egx-keyring.pfx" -inkey "$work/key.pem" \
     -in "$work/cert.pem" -passout pass:throwaway >/dev/null 2>&1
+# OpenSSL 3 writes the PKCS#12 0600, and the API runs as uid 1654: without this the container
+# cannot read its own key ring certificate and dies at start-up on a Linux engine.
+chmod 0644 "$work/keyring/egx-keyring.pfx"
+docker run --rm -v "$work/keyring:/var/lib/egx/keyring:ro" --entrypoint sh \
+    egx/egx-genesis-api:local -c 'test -r /var/lib/egx/keyring/egx-keyring.pfx' ||
+    fail "the API container cannot read the key ring certificate"
 
 for name in h1 h2; do
     host "$name" up -d --wait --wait-timeout 180
@@ -216,7 +233,9 @@ load_stop
 # outcome is uncertain and a write must not be replayed (ADR-0040). Everything else must have
 # been answered by h2.
 lost=$(grep -cv '^200 ' "$work/kill.log" || true)
-(( lost <= 5 )) || fail "killing h1 lost $lost requests: $(grep -v '^200 ' "$work/kill.log" | head -3)"
+# The bound scales with the traffic: only requests already in flight to h1 can be lost.
+allowed=$(( $(wc -l < "$work/kill.log") / 10 + 5 ))
+(( lost <= allowed )) || fail "killing h1 lost $lost requests (at most $allowed): $(grep -v '^200 ' "$work/kill.log" | head -3)"
 if grep -v '^200 ' "$work/kill.log" | grep -q ' h[12]$'; then
     fail "a failed request was answered by a host: $(grep -v '^200 ' "$work/kill.log" | head -3)"
 fi
@@ -237,6 +256,15 @@ wait_for_status UP 60
 assert_served_by_both_hosts /healthz
 
 log "deploying host by host"
+host_containers() { docker ps --format '{{.ID}} {{.Names}}' | grep -E ' egx-h[12]-' | sort; }
+# A deploy has to replace containers to prove anything, so both hosts move to a new image tag.
+# The second deploy keeps that tag, which is what makes it a no-op.
+for image in api worker runtime; do
+    docker tag "egx/egx-genesis-$image:local" "egx/egx-genesis-$image:proof2"
+done
+write_host_env h1 proof2
+write_host_env h2 proof2
+before=$(host_containers)
 load_start "$work/deploy.log"
 sample_start "$work/deploy.status"
 deploy
@@ -248,10 +276,10 @@ for name in h1 h2; do
     grep -q "^runtime/$name DRAIN" "$work/deploy.status" || fail "$name was never drained from the Runtime backend"
 done
 wait_for_status UP 30
-printf '%s requests were served while both hosts were deployed one at a time\n' "$(wc -l < "$work/deploy.log")"
+[[ $before != "$(host_containers)" ]] || fail "the deploy replaced no container, so it proved nothing"
+printf '%s requests were served while both hosts were replaced one at a time\n' "$(wc -l < "$work/deploy.log")"
 
 log "deploying again changes nothing"
-host_containers() { docker ps --format '{{.ID}} {{.Names}}' | grep -E ' egx-h[12]-' | sort; }
 before=$(host_containers)
 load_start "$work/redeploy.log"
 deploy
