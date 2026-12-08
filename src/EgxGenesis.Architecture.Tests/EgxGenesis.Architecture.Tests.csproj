@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="NetArchTest.Rules" Version="1.3.2" />
+    <PackageReference Include="Npgsql" Version="10.0.3" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Records\EgxGenesis.Modules.Records.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Workflows\EgxGenesis.Modules.Workflows.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Rules\EgxGenesis.Modules.Rules.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Integrations\EgxGenesis.Modules.Integrations.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Endpoints\EgxGenesis.Modules.Endpoints.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Worker\EgxGenesis.Worker.csproj" />
+  </ItemGroup>
+
+</Project>

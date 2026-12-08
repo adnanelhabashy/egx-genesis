@@ -1,8 +1,18 @@
 <Solution>
   <Project Path="EgxGenesis.Api.Tests/EgxGenesis.Api.Tests.csproj" />
   <Project Path="EgxGenesis.Api/EgxGenesis.Api.csproj" />
+  <Project Path="EgxGenesis.Architecture.Tests/EgxGenesis.Architecture.Tests.csproj" />
   <Project Path="EgxGenesis.Export/EgxGenesis.Export.csproj" />
   <Project Path="EgxGenesis.Forms/EgxGenesis.Forms.csproj" />
+  <Project Path="EgxGenesis.Modules.Access/EgxGenesis.Modules.Access.csproj" />
+  <Project Path="EgxGenesis.Modules.Applications/EgxGenesis.Modules.Applications.csproj" />
+  <Project Path="EgxGenesis.Modules.Audit/EgxGenesis.Modules.Audit.csproj" />
+  <Project Path="EgxGenesis.Modules.Endpoints/EgxGenesis.Modules.Endpoints.csproj" />
+  <Project Path="EgxGenesis.Modules.Integrations/EgxGenesis.Modules.Integrations.csproj" />
+  <Project Path="EgxGenesis.Modules.Records/EgxGenesis.Modules.Records.csproj" />
+  <Project Path="EgxGenesis.Modules.Rules/EgxGenesis.Modules.Rules.csproj" />
+  <Project Path="EgxGenesis.Modules.Workflows/EgxGenesis.Modules.Workflows.csproj" />
   <Project Path="EgxGenesis.Rules/EgxGenesis.Rules.csproj" />
   <Project Path="EgxGenesis.StudioHost/EgxGenesis.StudioHost.csproj" />
+  <Project Path="EgxGenesis.Worker/EgxGenesis.Worker.csproj" />
 </Solution>
