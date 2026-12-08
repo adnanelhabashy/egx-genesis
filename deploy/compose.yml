@@ -41,6 +41,11 @@ services:
       # X-Forwarded-* headers are honoured only from these proxies, i.e. the load balancer.
       Edge__KnownProxies: ${EDGE_KNOWN_PROXIES:-}
       Edge__KnownNetworks: ${EDGE_KNOWN_NETWORKS:-}
+      # ADR-0045: Publish refreshes every host directly and reports success only when all
+      # confirm. Hosts is every host's private API address; the internal token authenticates
+      # the host-to-host refresh calls (ADR-0032).
+      Platform__Hosts: ${PLATFORM_HOSTS:-}
+      Platform__InternalToken: ${PLATFORM_INTERNAL_TOKEN:?PLATFORM_INTERNAL_TOKEN is required}
     volumes:
       - type: bind
         source: ${AUTH_KEYRING_DIR:?AUTH_KEYRING_DIR must point to the shared key ring}
