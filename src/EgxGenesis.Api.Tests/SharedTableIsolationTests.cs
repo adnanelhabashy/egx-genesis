@@ -1,0 +1,192 @@
+using EgxGenesis.Persistence;
+using Npgsql;
+
+// The permanent isolation negative suite (ADR-0005, issue #56): every shared table is
+// proven unreachable across Applications, even with a forgotten filter, and the catalog
+// guard fails if a shared table is ever added without RLS or without an entry here.
+[Collection("Postgres")]
+public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFixture<SharedTablesFixture>
+{
+    private static readonly Guid AppA = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    private static readonly Guid AppB = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+    private const string BusinessRecordSeed =
+        "INSERT INTO records.business_records (id, application_id, data) VALUES (gen_random_uuid(), $1, '{}'::jsonb)";
+
+    // Every shared table: name, owning module role, a one-row seed for $1 = application_id.
+    // The catalog guard below fails when a shared table is missing from this registry.
+    public static IEnumerable<object[]> Tables =>
+    [
+        ["records.business_records", "records", BusinessRecordSeed],
+        ["workflows.human_tasks", "workflows",
+            "INSERT INTO workflows.human_tasks (id, application_id, assignee_id) VALUES (gen_random_uuid(), $1, NULL)"],
+        ["access.application_memberships", "access",
+            "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, gen_random_uuid())"],
+    ];
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task ForgottenFilter_CrossApplicationRead_ReturnsNothing(string table, string role, string seed)
+    {
+        await db.ResetDataAsync();
+        await SeedAsync(role, seed, AppA);
+        await SeedAsync(role, seed, AppB);
+
+        var visible = await ScopedAsync<long>(role, AppA, $"SELECT count(*) FROM {table}");
+        Assert.Equal(1L, visible);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task ForgottenFilter_CrossApplicationWrite_ChangesNothing(string table, string role, string seed)
+    {
+        await db.ResetDataAsync();
+        await SeedAsync(role, seed, AppB);
+
+        var updated = await ScopedExecuteAsync(role, AppA, $"UPDATE {table} SET application_id = application_id");
+        var deleted = await ScopedExecuteAsync(role, AppA, $"DELETE FROM {table}");
+
+        Assert.Equal(0, updated);
+        Assert.Equal(0, deleted);
+        var untouched = await ScopedAsync<long>(role, AppB, $"SELECT count(*) FROM {table}");
+        Assert.Equal(1L, untouched);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task CrossApplicationInsert_IsRejected(string table, string role, string seed)
+    {
+        await db.ResetDataAsync();
+        // A write carrying another Application's application_id violates WITH CHECK.
+        var ex = await Assert.ThrowsAsync<PostgresException>(() =>
+            ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), AppA, null,
+                conn => ExecuteAsync(conn, seed, AppB)));
+        // 42501 = row-level security policy violation
+        Assert.True(ex.SqlState == "42501", $"{table}: expected 42501, got {ex.SqlState}");
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task MissingApplicationSetting_DeniesEverything(string table, string role, string seed)
+    {
+        await db.ResetDataAsync();
+        await SeedAsync(role, seed, AppA);
+
+        var connStr = SharedTablesFixture.ConnectionStringFor(role);
+        var visible = await ApplicationScope.RunAsync(connStr, null, null,
+            conn => ScalarAsync<long>(conn, $"SELECT count(*) FROM {table}"));
+        var updated = await ApplicationScope.RunAsync(connStr, null, null,
+            conn => ExecuteAsync(conn, $"UPDATE {table} SET application_id = application_id"));
+        var deleted = await ApplicationScope.RunAsync(connStr, null, null,
+            conn => ExecuteAsync(conn, $"DELETE FROM {table}"));
+
+        Assert.Equal(0L, visible);
+        Assert.Equal(0, updated);
+        Assert.Equal(0, deleted);
+        await Assert.ThrowsAsync<PostgresException>(() =>
+            ApplicationScope.RunAsync(connStr, null, null, conn => ExecuteAsync(conn, seed, AppA)));
+    }
+
+    [Fact]
+    public async Task EverySharedTable_IsMigratorOwned_ForcedRls_AndCoveredByThisSuite()
+    {
+        var schemas = string.Join(", ", SharedTablesFixture.Modules.Select(m => $"'{m}'"));
+        var rows = await db.AdminQueryAsync(
+            $"""
+            SELECT n.nspname || '.' || c.relname,
+                   pg_get_userbyid(c.relowner),
+                   c.relrowsecurity,
+                   c.relforcerowsecurity,
+                   (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid)
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname IN ({schemas}) AND c.relkind = 'r'
+            """,
+            reader => (Table: reader.GetString(0), Owner: reader.GetString(1),
+                       Rls: reader.GetBoolean(2), Forced: reader.GetBoolean(3), Policies: reader.GetInt64(4)));
+
+        Assert.NotEmpty(rows);
+        foreach (var row in rows)
+        {
+            Assert.Equal("egx_migrator", row.Owner);
+            Assert.True(row.Rls, $"{row.Table} has RLS disabled");
+            Assert.True(row.Forced, $"{row.Table} does not force RLS on its owner");
+            Assert.True(row.Policies > 0, $"{row.Table} has no policy");
+        }
+
+        var covered = Tables.Select(t => (string)t[0]).ToHashSet();
+        Assert.Equal(covered.Order(), rows.Select(r => r.Table).Order());
+    }
+
+    [Fact]
+    public async Task RuntimeRoles_HaveNoBypassRls_AndOwnNothing()
+    {
+        var bypass = await db.AdminQuerySingleAsync<long>(
+            "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'egx\\_%' AND rolbypassrls");
+        Assert.Equal(0L, bypass);
+
+        var migratorCanLogin = await db.AdminQuerySingleAsync<bool>(
+            "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'egx_migrator'");
+        Assert.False(migratorCanLogin);
+
+        var moduleRoles = string.Join(", ", SharedTablesFixture.Modules.Select(m => $"'egx_{m}'"));
+        var runtimeOwnedTables = await db.AdminQuerySingleAsync<long>(
+            $"SELECT count(*) FROM pg_tables WHERE tableowner IN ({moduleRoles})");
+        Assert.Equal(0L, runtimeOwnedTables);
+    }
+
+    [Fact]
+    public async Task Wrapper_ScopedRead_OnlyWorksInsideItsTransaction()
+    {
+        await db.ResetDataAsync();
+        await SeedAsync("records", BusinessRecordSeed, AppA);
+        await SeedAsync("records", BusinessRecordSeed, AppB);
+
+        // A positive scoped read proves the SET LOCAL took effect: outside a transaction
+        // it is a silent no-op and the policy would deny every row.
+        var visible = await ScopedAsync<long>("records", AppA, "SELECT count(*) FROM records.business_records");
+        Assert.Equal(1L, visible);
+    }
+
+    [Fact]
+    public async Task PooledConnectionResidue_StillDenies_InsteadOfThrowing()
+    {
+        await db.ResetDataAsync();
+        await SeedAsync("records", BusinessRecordSeed, AppA);
+
+        // The first call leaves the '' residue on the pooled session after commit; the
+        // NULLIF in every policy must turn the next unscoped call into "no rows", not a
+        // 22P02 error (docs/research/rls-isolation.md §3).
+        var scoped = await ScopedAsync<long>("records", AppA, "SELECT count(*) FROM records.business_records");
+        Assert.Equal(1L, scoped);
+
+        var unscoped = await ApplicationScope.RunAsync(
+            SharedTablesFixture.ConnectionStringFor("records"), null, null,
+            conn => ScalarAsync<long>(conn, "SELECT count(*) FROM records.business_records"));
+        Assert.Equal(0L, unscoped);
+    }
+
+    private async Task SeedAsync(string role, string seed, Guid applicationId) =>
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), applicationId, null,
+            conn => ExecuteAsync(conn, seed, applicationId));
+
+    private async Task<T> ScopedAsync<T>(string role, Guid applicationId, string sql) =>
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), applicationId, null,
+            conn => ScalarAsync<T>(conn, sql));
+
+    private async Task<int> ScopedExecuteAsync(string role, Guid applicationId, string sql) =>
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), applicationId, null,
+            conn => ExecuteAsync(conn, sql));
+
+    private static async Task<int> ExecuteAsync(NpgsqlConnection conn, string sql, params object[] args)
+    {
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        return await cmd.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<T> ScalarAsync<T>(NpgsqlConnection conn, string sql)
+    {
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+}

@@ -4,9 +4,12 @@ Result of spec §7 gate **P6** (ADR-0005), implemented for issue #42. **Verdict:
 blocker.** The isolation model holds on PostgreSQL 19 exactly as ADR-0005 describes, provided the
 three corrections in §3 below are baked into the Phase 1 schema work.
 
-The proof lives in `src/EgxGenesis.Api.Tests/RlsIsolationTests.cs` +
-`RlsFixture.cs` and runs against the real PostgreSQL from `compose.yml` on every
-`scripts/test.sh` (CI included).
+The proof lived in `src/EgxGenesis.Api.Tests/RlsIsolationTests.cs` +
+`RlsFixture.cs`; issue #56 replaced them with the production suite
+(`SharedTableIsolationTests.cs`, `TaskInboxPolicyTests.cs`, `ApplicationScope` in
+`src/EgxGenesis.Persistence`), which runs against the real PostgreSQL from
+`compose.yml` on every `scripts/test.sh` (CI included). The test names below are the
+spike's historical record.
 
 ## 1. What was built
 

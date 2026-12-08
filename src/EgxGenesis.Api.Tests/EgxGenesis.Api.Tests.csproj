@@ -42,6 +42,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EgxGenesis.Api\EgxGenesis.Api.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
     <ProjectReference Include="..\EgxGenesis.StudioHost\EgxGenesis.StudioHost.csproj" />
     <ProjectReference Include="..\EgxGenesis.Export\EgxGenesis.Export.csproj" />
     <ProjectReference Include="..\EgxGenesis.Forms\EgxGenesis.Forms.csproj" />
@@ -55,6 +56,8 @@
     <Content Include="..\..\forms\validation-cases.json" Link="validation-cases.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Per-module schema grants (ADR-0001, issue #55); applied by ModuleSchemaGrantTests. -->
     <Content Include="..\..\docker\postgres\module-schemas.sql" Link="module-schemas.sql" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Shared tables with RLS (ADR-0005, issue #56); applied by SharedTablesFixture. -->
+    <Content Include="..\..\docker\postgres\shared-tables.sql" Link="shared-tables.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

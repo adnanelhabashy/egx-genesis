@@ -22,7 +22,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 |---|---|---|---|---|
 | .NET SDK / ASP.NET Core | 10.0.x | MIT | Microsoft build feeds | Backend API and test hosts |
 | Elsa + Elsa.Persistence.EFCore.PostgreSql | 3.7.1 | MIT | nuget.org | P1 Workflow execution and PostgreSQL persistence (3.10.3 is latest; re-pin deliberately) |
-| Npgsql | 10.0.3 | PostgreSQL | nuget.org | PostgreSQL driver (P1, P6, P8 spikes) |
+| Npgsql | 10.0.3 | PostgreSQL | nuget.org | PostgreSQL driver (EgxGenesis.Persistence, P1/P8 spikes) |
 | Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.0 | PostgreSQL | nuget.org | Elsa EF Core provider (transitive) |
 | DistributedLock.Core | 1.0.8 | MIT | nuget.org | P1 Elsa resume-lock contention test (transitive) |
 | Microsoft.OpenApi | 2.13.1 | MIT | nuget.org | OpenAPI 3.1 documents for runtime Endpoints (P8) |
