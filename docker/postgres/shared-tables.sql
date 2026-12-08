@@ -67,9 +67,12 @@ CREATE POLICY isolation ON access.application_memberships
 -- The cross-application Task Inbox (ADR-0012) runs under its own deliberate, named,
 -- SELECT-only policy: a task is visible without an Application scope only to its
 -- current assignee, and only while they are a member of the task's Application.
+-- Policies are permissive (OR'd), so both cross-application policies apply only when no
+-- Application is declared; otherwise an App A call would also see the user's App B rows.
 DROP POLICY IF EXISTS task_inbox ON workflows.human_tasks;
 CREATE POLICY task_inbox ON workflows.human_tasks FOR SELECT
-    USING (assignee_id = (SELECT NULLIF(current_setting('app.user_id', true), ''))::uuid
+    USING (NULLIF(current_setting('app.application_id', true), '') IS NULL
+           AND assignee_id = (SELECT NULLIF(current_setting('app.user_id', true), ''))::uuid
            AND EXISTS (SELECT 1 FROM access.application_memberships m
                        WHERE m.application_id = human_tasks.application_id
                          AND m.user_id = (SELECT NULLIF(current_setting('app.user_id', true), ''))::uuid));
@@ -78,7 +81,8 @@ CREATE POLICY task_inbox ON workflows.human_tasks FOR SELECT
 -- memberships and nothing else; the check runs as the querying module role.
 DROP POLICY IF EXISTS own_memberships ON access.application_memberships;
 CREATE POLICY own_memberships ON access.application_memberships FOR SELECT
-    USING (user_id = (SELECT NULLIF(current_setting('app.user_id', true), ''))::uuid);
+    USING (NULLIF(current_setting('app.application_id', true), '') IS NULL
+           AND user_id = (SELECT NULLIF(current_setting('app.user_id', true), ''))::uuid);
 
 -- Each module reaches only its own tables. The one cross-schema grant (workflows
 -- reading memberships) is confined to the current user's rows by own_memberships.

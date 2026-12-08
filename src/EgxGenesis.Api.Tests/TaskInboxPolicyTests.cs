@@ -63,6 +63,28 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
     }
 
     [Fact]
+    public async Task ApplicationScopedCall_WithUser_DoesNotSeeOtherApplicationsTasks()
+    {
+        await db.ResetDataAsync();
+        await AddMemberAsync(AppA, UserU);
+        await AddMemberAsync(AppB, UserU);
+        await AddTaskAsync(AppA, UserU);
+        await AddTaskAsync(AppB, UserU);
+
+        var visible = await ApplicationScope.RunAsync(
+            SharedTablesFixture.ConnectionStringFor("workflows"), AppA, UserU,
+            async conn =>
+            {
+                await using var cmd = new NpgsqlCommand("SELECT application_id FROM workflows.human_tasks", conn);
+                await using var reader = await cmd.ExecuteReaderAsync();
+                var rows = new List<Guid>();
+                while (await reader.ReadAsync()) rows.Add(reader.GetGuid(0));
+                return rows;
+            });
+        Assert.Equal([AppA], visible);
+    }
+
+    [Fact]
     public async Task InboxScope_CannotWrite()
     {
         await db.ResetDataAsync();
