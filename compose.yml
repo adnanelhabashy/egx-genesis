@@ -15,6 +15,9 @@ services:
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
       - ./docker/postgres/module-schemas.sql:/docker-entrypoint-initdb.d/10-module-schemas.sql:ro
       - ./docker/postgres/bff-sessions.sql:/docker-entrypoint-initdb.d/20-bff-sessions.sql:ro
+      - ./docker/postgres/shared-tables.sql:/docker-entrypoint-initdb.d/30-shared-tables.sql:ro
+      - ./docker/postgres/audit.sql:/docker-entrypoint-initdb.d/40-audit.sql:ro
+      - ./docker/postgres/dev-seeds.sql:/docker-entrypoint-initdb.d/50-dev-seeds.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
       interval: 5s

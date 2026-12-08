@@ -12,7 +12,7 @@ namespace EgxGenesis.Api.Tests.Bff;
 public sealed class KeycloakRealm
 {
     // Throwaway local-development values from compose.yml.
-    private const string BaseUrl = "http://localhost:8080";
+    private const string BaseUrl = "http://127.0.0.1:8080";
     private const string AdminUsername = "admin";
     private const string AdminPassword = "admin-dev-only";
 

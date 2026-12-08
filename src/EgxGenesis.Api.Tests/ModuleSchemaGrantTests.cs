@@ -9,7 +9,7 @@ public sealed class ModuleSchemaFixture : IAsyncLifetime
         ["applications", "access", "records", "workflows", "rules", "integrations", "endpoints", "audit"];
 
     public static string ConnectionStringFor(string module) =>
-        $"Host=localhost;Port=5432;Username=egx_{module};Password=egx-{module}-dev-only;Database=egx_genesis";
+        $"Host=127.0.0.1;Port=5432;Username=egx_{module};Password=egx-{module}-dev-only;Database=egx_genesis";
     public async Task InitializeAsync() => await ModuleSchemas.ApplyAsync();
 
     public Task DisposeAsync() => Task.CompletedTask;

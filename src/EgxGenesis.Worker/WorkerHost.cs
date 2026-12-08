@@ -17,8 +17,10 @@ public static class WorkerHost
     {
         var builder = Host.CreateApplicationBuilder(args);
         builder.Services
-            .AddApplicationsModule()
-            .AddAccessModule()
+            .AddApplicationsModule(sp => sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Applications:ConnectionString"]
+                ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application registry, ADR-0020)."))
+            .AddAccessModule(sp => sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Access:ConnectionString"]
+                ?? throw new InvalidOperationException("Access:ConnectionString is required (Membership, ADR-0015)."))
             .AddRecordsModule()
             .AddWorkflowsModule()
             .AddRulesModule()

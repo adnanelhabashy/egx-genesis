@@ -12,8 +12,10 @@ using EgxGenesis.Modules.Workflows;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services
-    .AddApplicationsModule()
-    .AddAccessModule()
+    .AddApplicationsModule(sp => sp.GetRequiredService<IConfiguration>()["Applications:ConnectionString"]
+        ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application registry, ADR-0020)."))
+    .AddAccessModule(sp => sp.GetRequiredService<IConfiguration>()["Access:ConnectionString"]
+        ?? throw new InvalidOperationException("Access:ConnectionString is required (Membership, ADR-0015)."))
     .AddRecordsModule()
     .AddWorkflowsModule()
     .AddRulesModule()
@@ -25,7 +27,10 @@ builder.Services
 // The Api is the BFF (ADR-0025): OIDC to Keycloak (ADR-0014), cookie session backed by the
 // Access module's server-side store, so the browser holds only a host-only session cookie.
 builder.Services.AddBffAuthentication(builder.Configuration);
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options => options.AddPolicy(AdminEndpoints.PlatformAdminPolicy, policy =>
+    policy.AddAuthenticationSchemes(Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationDefaults.AuthenticationScheme)
+        .RequireAuthenticatedUser()
+        .RequireClaim("groups", "egx-admins")));
 builder.Services.AddRazorPages(options => options.Conventions.AuthorizePage("/Index"));
 
 var app = builder.Build();
@@ -39,6 +44,7 @@ app.UseAuthorization();
 app.UseMiddleware<CsrfMiddleware>();
 
 app.MapBffEndpoints();
+app.MapAdminEndpoints();
 app.MapRazorPages();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 

@@ -409,6 +409,7 @@
       "egxgenesis.modules.access": {
         "type": "Project",
         "dependencies": {
+          "EgxGenesis.Persistence": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Npgsql": "[10.0.3, )"
         }
@@ -416,7 +417,8 @@
       "egxgenesis.modules.applications": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )"
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
+          "Npgsql": "[10.0.3, )"
         }
       },
       "egxgenesis.modules.audit": {

@@ -70,17 +70,24 @@ public static class BffEndpoints
     // ADR-0023: logins and logouts are the first audited events (issue #58). Fail-closed:
     // an audit outage fails the request rather than letting an unaudited session through.
     internal static async Task RecordAuditAsync(
-        HttpContext context, System.Security.Claims.ClaimsPrincipal principal, string eventType)
+        HttpContext context, System.Security.Claims.ClaimsPrincipal principal, string eventType,
+        IReadOnlyDictionary<string, string?>? details = null)
     {
         var audit = context.RequestServices.GetRequiredService<IAudit>();
+        var merged = new Dictionary<string, string?>
+        {
+            ["username"] = principal.FindFirst("preferred_username")?.Value,
+            ["application"] = ApplicationHost.SlugOf(context),
+        };
+        if (details is not null)
+        {
+            foreach (var (key, value) in details)
+                merged[key] = value;
+        }
         await audit.Record(new AuditEvent(
             eventType,
             principal.FindFirst("sub")?.Value ?? "unknown",
-            new Dictionary<string, string?>
-            {
-                ["username"] = principal.FindFirst("preferred_username")?.Value,
-                ["application"] = ApplicationHost.SlugOf(context),
-            }));
+            merged));
     }
 
     private static bool IsLocalReturnUrl(string? returnUrl) =>

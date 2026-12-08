@@ -26,8 +26,11 @@ public sealed class BffLoginFixture : IAsyncLifetime
     {
         // The Access module connects as egx_access, which exists only after the per-module
         // schema grants are applied (module-schemas.sql, issue #55). Idempotent, lock-guarded.
-        // audit.sql (issue #58) provides the trail every login and logout is written to.
-        await ModuleSchemas.ApplyAsync("bff-sessions.sql", "audit.sql");
+        // shared-tables.sql (issue #56) carries the Application registry and Membership the
+        // host middleware and admin endpoints use; dev-seeds.sql registers hr and procurement
+        // (issue #59: unregistered subdomains are rejected); audit.sql (issue #58) provides
+        // the trail every login, logout and grant is written to.
+        await ModuleSchemas.ApplyAsync("shared-tables.sql", "bff-sessions.sql", "audit.sql", "dev-seeds.sql");
 
         await Realm.InitializeAsync();
     }
@@ -133,6 +136,7 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Auth:RequireHttpsMetadata"] = "false", // throwaway dev realm over http
                     ["Platform:Domain"] = PlatformDomain,
                     ["Access:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("access"),
+                    ["Applications:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("applications"),
                     ["Audit:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("audit"),
                 }));
         }

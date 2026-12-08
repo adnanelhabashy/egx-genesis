@@ -5,8 +5,8 @@ namespace EgxGenesis.Api;
 /// <summary>
 /// The host the request arrived on: the platform domain (Task Inbox, Studio, platform APIs) or an
 /// Application's own subdomain <c>{slug}.&lt;platform domain&gt;</c> (ADR-0020). Unknown hosts are
-/// rejected — Applications are only ever served on their own subdomain. Slug validation against
-/// the Applications module lands on issue #59; the shape check here only keeps the namespace clean.
+/// rejected — Applications are only ever served on their own subdomain, and a well-formed slug
+/// must name a registered Application (issue #59).
 /// </summary>
 public sealed partial class ApplicationHost
 {
@@ -24,8 +24,11 @@ public sealed partial class ApplicationHost
         if (!host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
             return null; // not a platform host at all
         var slug = host[..^suffix.Length];
-        return SlugRegex().IsMatch(slug) ? new ApplicationHost { Slug = slug } : null;
+        return IsValidSlug(slug) ? new ApplicationHost { Slug = slug } : null;
     }
+
+    public static bool IsValidSlug(string slug) =>
+        SlugRegex().IsMatch(slug);
 
     public static string? SlugOf(HttpContext context) =>
         context.Items.TryGetValue(HttpContextItemKey, out var slug) ? slug as string : null;
@@ -35,12 +38,15 @@ public sealed partial class ApplicationHost
 }
 
 /// <summary>
-/// Resolves <see cref="ApplicationHost"/> for every request and rejects unknown hosts with 400.
-/// Health probes (/healthz) are exempt: orchestrators probe an address, not an Application.
+/// Resolves <see cref="ApplicationHost"/> for every request and rejects unknown hosts with 400;
+/// a well-formed slug that names no registered Application gets 404 (issue #59). Health probes
+/// (/healthz) are exempt: orchestrators probe an address, not an Application.
 /// </summary>
 public sealed class ApplicationHostMiddleware(RequestDelegate next, string platformDomain)
 {
-    public async Task InvokeAsync(HttpContext context)
+    // shortcut: one registry query per subdomain request; add a short-TTL cache when runtime
+    // traffic makes it measurable.
+    public async Task InvokeAsync(HttpContext context, Modules.Applications.IApplications applications)
     {
         if (!context.Request.Path.StartsWithSegments("/healthz"))
         {
@@ -52,6 +58,17 @@ public sealed class ApplicationHostMiddleware(RequestDelegate next, string platf
                 {
                     error = "unknown_host",
                     message = $"Requests are served on {platformDomain} and its Application subdomains (ADR-0020).",
+                });
+                return;
+            }
+            if (host.Slug is not null
+                && await applications.FindBySlugAsync(host.Slug, context.RequestAborted) is null)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    error = "unknown_application",
+                    message = $"No Application is registered as {host.Slug}.{platformDomain}.",
                 });
                 return;
             }

@@ -11,9 +11,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- BFF session store in the module's own schema (issue #57); the only module besides
-         Records allowed to hold the database driver (ADR-0001, enforced by ModuleRules). -->
+    <!-- BFF session store (issue #57) and Membership (issue #59) in the module's own schema;
+         Npgsql is allowlisted for this module in ModuleRules. -->
     <PackageReference Include="Npgsql" Version="10.0.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
   </ItemGroup>
 
 </Project>
