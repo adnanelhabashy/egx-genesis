@@ -6,6 +6,18 @@
 # never from the repository, ADR-0039) or --env-file. deploy/.env.example lists every key.
 name: egx-genesis
 
+x-module-databases: &module-databases
+  Access__ConnectionString: ${ACCESS_CONNECTION_STRING:?ACCESS_CONNECTION_STRING is required}
+  Applications__ConnectionString: ${APPLICATIONS_CONNECTION_STRING:?APPLICATIONS_CONNECTION_STRING is required}
+  Audit__ConnectionString: ${AUDIT_CONNECTION_STRING:?AUDIT_CONNECTION_STRING is required}
+
+x-bundle-assets: &bundle-assets
+  type: bind
+  source: ${EGX_ASSETS_DIR:?EGX_ASSETS_DIR must point to shared bundle storage}
+  target: /var/lib/egx
+  bind:
+    create_host_path: false
+
 services:
   api:
     image: ${EGX_REGISTRY:-egx}/egx-genesis-api:${EGX_IMAGE_TAG:-local}
@@ -15,11 +27,9 @@ services:
     restart: always
     stop_grace_period: 30s
     environment:
+      <<: *module-databases
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       Platform__Domain: ${PLATFORM_DOMAIN:?PLATFORM_DOMAIN is required}
-      Access__ConnectionString: ${ACCESS_CONNECTION_STRING:?ACCESS_CONNECTION_STRING is required}
-      Applications__ConnectionString: ${APPLICATIONS_CONNECTION_STRING:?APPLICATIONS_CONNECTION_STRING is required}
-      Audit__ConnectionString: ${AUDIT_CONNECTION_STRING:?AUDIT_CONNECTION_STRING is required}
       Auth__Authority: ${AUTH_AUTHORITY:?AUTH_AUTHORITY is required}
       Auth__ClientId: ${AUTH_CLIENT_ID:?AUTH_CLIENT_ID is required}
       Auth__ClientSecret: ${AUTH_CLIENT_SECRET:?AUTH_CLIENT_SECRET is required}
@@ -32,7 +42,11 @@ services:
       Edge__KnownProxies: ${EDGE_KNOWN_PROXIES:-}
       Edge__KnownNetworks: ${EDGE_KNOWN_NETWORKS:-}
     volumes:
-      - "${AUTH_KEYRING_DIR:?AUTH_KEYRING_DIR must point to the shared key ring}:/var/lib/egx/keyring"
+      - type: bind
+        source: ${AUTH_KEYRING_DIR:?AUTH_KEYRING_DIR must point to the shared key ring}
+        target: /var/lib/egx/keyring
+        bind:
+          create_host_path: false
     ports:
       - "${EGX_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8080}:8080"
     healthcheck:
@@ -57,10 +71,8 @@ services:
     restart: always
     stop_grace_period: 30s
     environment:
+      <<: *module-databases
       DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
-      Access__ConnectionString: ${ACCESS_CONNECTION_STRING:?ACCESS_CONNECTION_STRING is required}
-      Applications__ConnectionString: ${APPLICATIONS_CONNECTION_STRING:?APPLICATIONS_CONNECTION_STRING is required}
-      Audit__ConnectionString: ${AUDIT_CONNECTION_STRING:?AUDIT_CONNECTION_STRING is required}
 
   # The Runtime bundle: the screens Business Users and Partners see on an Application's subdomain.
   runtime:
@@ -73,7 +85,7 @@ services:
         EGX_BUNDLE_ENTRY: runtime.html
     restart: always
     volumes:
-      - "${EGX_ASSETS_DIR:?EGX_ASSETS_DIR must point to shared bundle storage}:/var/lib/egx"
+      - *bundle-assets
     ports:
       - "${EGX_BIND_ADDRESS:-127.0.0.1}:${RUNTIME_PORT:-8081}:8080"
     healthcheck:
@@ -97,7 +109,7 @@ services:
     environment:
       EGX_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
     volumes:
-      - "${EGX_ASSETS_DIR:?EGX_ASSETS_DIR must point to shared bundle storage}:/var/lib/egx"
+      - *bundle-assets
     ports:
       - "${EGX_BIND_ADDRESS:-127.0.0.1}:${STUDIO_PORT:-8082}:8080"
     healthcheck:

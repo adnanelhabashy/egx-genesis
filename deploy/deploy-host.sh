@@ -15,6 +15,7 @@
 #   EGX_ENV_FILE       stack environment on the host (default $EGX_DIR/deploy/.env)
 #   EGX_ENV_DIR        directory of <host>.env files, for the local proof
 #   EGX_PROJECT_NAME   Compose project (default egx-genesis, or egx-<host> when local)
+#   EGX_PROJECT_PREFIX local project prefix (default egx), used in the two-host proof
 #   EGX_PULL           pull images first (default: yes over SSH)
 #   EGX_LB_TRANSPORT   ssh or local (default: EGX_TRANSPORT)
 #   EGX_LB_ADDRESS     ssh target of the load balancer, when EGX_LB_TRANSPORT=ssh
@@ -32,7 +33,7 @@ EGX_SSH_USER=${EGX_SSH_USER:-deploy}
 if [[ $transport == local ]]; then
     target=local
     dir=${EGX_DIR:-$repo}
-    project=${EGX_PROJECT_NAME:-egx-$host}
+    project=${EGX_PROJECT_NAME:-${EGX_PROJECT_PREFIX:-egx}-$host}
 else
     target=${address%%:*}
     dir=${EGX_DIR:-/opt/egx-genesis}
@@ -79,7 +80,6 @@ compose() {
 }
 
 lb_admin() {
-    # A failing command is reported by the wait that follows it, not by aborting mid-deploy.
     printf '%s\n' "$1" |
         run_on "$lb_target" docker exec -i "$lb_container" socat -T1 stdio "UNIX-CONNECT:$lb_socket"
 }

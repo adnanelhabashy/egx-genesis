@@ -204,7 +204,7 @@ lb() {
 }
 
 deploy_local() {
-    EGX_TRANSPORT=local EGX_LB_TRANSPORT=local EGX_ENV_DIR="$work" EGX_PULL=0 "$@"
+    EGX_TRANSPORT=local EGX_LB_TRANSPORT=local EGX_ENV_DIR="$work" EGX_PROJECT_PREFIX="$project" EGX_PULL=0 "$@"
 }
 
 deploy() {
