@@ -10,22 +10,26 @@ namespace EgxGenesis.Api.Auth;
 /// </summary>
 public sealed class CsrfMiddleware(RequestDelegate next)
 {
-    private static readonly HashSet<string> UnsafeMethods =
-        [HttpMethods.Post, HttpMethods.Put, HttpMethods.Patch, HttpMethods.Delete];
-
     public async Task InvokeAsync(HttpContext context, IAntiforgery antiforgery)
     {
-        if (Protects(context.Request) && !await antiforgery.IsRequestValidAsync(context))
+        var request = context.Request;
+        if (!Protects(request))
         {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
-            await context.Response.WriteAsJsonAsync(new { error = "csrf_required" });
+            await next(context);
             return;
         }
 
-        if (Protects(context.Request) && !OriginMatches(context.Request))
+        if (!OriginMatches(request))
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             await context.Response.WriteAsJsonAsync(new { error = "origin_mismatch" });
+            return;
+        }
+
+        if (!await antiforgery.IsRequestValidAsync(context))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new { error = "csrf_required" });
             return;
         }
 
@@ -35,7 +39,8 @@ public sealed class CsrfMiddleware(RequestDelegate next)
     // Cookie-authenticated API surface: everything the SPA writes through. The OIDC handler's
     // own callback paths are excluded on purpose (they carry correlation protection of their own).
     private static bool Protects(HttpRequest request) =>
-        UnsafeMethods.Contains(request.Method)
+        !(HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)
+          || HttpMethods.IsOptions(request.Method) || HttpMethods.IsTrace(request.Method))
         && (request.Path.StartsWithSegments("/api") || request.Path.StartsWithSegments("/bff/logout"));
 
     private static bool OriginMatches(HttpRequest request)
@@ -43,6 +48,10 @@ public sealed class CsrfMiddleware(RequestDelegate next)
         if (!request.Headers.Origin.Any())
             return true; // non-browser callers; the antiforgery token still gates them
         return Uri.TryCreate(request.Headers.Origin.ToString(), UriKind.Absolute, out var origin)
-            && origin.Host.Equals(request.Host.Host, StringComparison.OrdinalIgnoreCase);
+            && Uri.TryCreate($"{request.Scheme}://{request.Host}", UriKind.Absolute, out var expected)
+            && origin.UserInfo.Length == 0 && origin.PathAndQuery == "/" && origin.Fragment.Length == 0
+            && origin.Scheme == expected.Scheme
+            && origin.IdnHost.Equals(expected.IdnHost, StringComparison.OrdinalIgnoreCase)
+            && origin.Port == expected.Port;
     }
 }

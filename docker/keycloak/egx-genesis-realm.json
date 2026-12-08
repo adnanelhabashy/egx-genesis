@@ -16,19 +16,15 @@
       "frontchannelLogout": false,
       "fullScopeAllowed": false,
       "attributes": {
-        "pkce.code.challenge.method": "S256"
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://hr.egx.test/signout-callback-oidc##https://procurement.egx.test/signout-callback-oidc##https://dev.localhost:5235/signout-callback-oidc##https://hr.dev.localhost:5235/signout-callback-oidc##https://procurement.dev.localhost:5235/signout-callback-oidc"
       },
       "redirectUris": [
         "https://hr.egx.test/signin-oidc",
         "https://procurement.egx.test/signin-oidc",
-        "https://hr.egx.test/signout-callback-oidc",
-        "https://procurement.egx.test/signout-callback-oidc",
-        "https://localhost:5235/signin-oidc",
-        "https://localhost:5235/signout-callback-oidc",
-        "https://hr.localhost:5235/signin-oidc",
-        "https://hr.localhost:5235/signout-callback-oidc",
-        "https://procurement.localhost:5235/signin-oidc",
-        "https://procurement.localhost:5235/signout-callback-oidc"
+        "https://dev.localhost:5235/signin-oidc",
+        "https://hr.dev.localhost:5235/signin-oidc",
+        "https://procurement.dev.localhost:5235/signin-oidc"
       ],
       "webOrigins": ["+"],
       "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "email", "basic"],

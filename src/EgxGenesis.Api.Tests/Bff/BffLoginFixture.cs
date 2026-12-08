@@ -2,7 +2,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using System.Net;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Npgsql;
 
 namespace EgxGenesis.Api.Tests.Bff;
 
@@ -18,26 +17,24 @@ public sealed class BffLoginFixture : IAsyncLifetime
     public static readonly Uri HrOrigin = new("https://hr.egx.test");
     public static readonly Uri ProcurementOrigin = new("https://procurement.egx.test");
 
-    private static readonly string AccessConnectionString =
-        "Host=localhost;Port=5432;Username=egx_access;Password=egx-access-dev-only;Database=egx_genesis";
-
     public KeycloakRealm Realm { get; } = new();
+    public WebApplicationFactory<Program> Factory { get; }
 
-    public WebApplicationFactory<Program> Factory { get; } = new BffApiFactory();
+    public BffLoginFixture() => Factory = new BffApiFactory(Realm.Authority);
 
     public async Task InitializeAsync()
     {
         // The Access module connects as egx_access, which exists only after the per-module
         // schema grants are applied (module-schemas.sql, issue #55). Idempotent, lock-guarded.
-        await ModuleSchemas.ApplyAsync();
+        await ModuleSchemas.ApplyAsync("bff-sessions.sql");
 
         await Realm.InitializeAsync();
     }
 
-    public Task DisposeAsync()
+    public async Task DisposeAsync()
     {
-        Factory.Dispose();
-        return Task.CompletedTask;
+        await Factory.DisposeAsync();
+        await Realm.DeleteAsync();
     }
 
     /// <summary>
@@ -46,11 +43,19 @@ public sealed class BffLoginFixture : IAsyncLifetime
     /// realm go to the real Keycloak; every other host lands on the in-memory BFF.
     /// </summary>
     public HttpClient CreateBrowser() => new(
-        new BrowserSession(new Uri(KeycloakRealm.Authority), Factory.Server.CreateHandler()));
+        new BrowserSession(new Uri(Realm.Authority), Factory.Server.CreateHandler()));
 
     private sealed class BrowserSession(Uri realm, HttpMessageHandler app) : DelegatingHandler(app)
     {
-        private readonly CookieJar cookies = new();
+        private readonly CookieContainer cookies = new();
+
+        private bool IsRealm(Uri uri) => uri.Host == realm.Host && uri.Port == realm.Port;
+
+        // Local HTTPS is required for the BFF. For HTTP Keycloak on loopback, model
+        // the browser exception that treats localhost as a trustworthy origin.
+        private Uri CookieOrigin(Uri uri) => IsRealm(uri) && uri.IsLoopback
+            ? new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps }.Uri
+            : uri;
         private readonly HttpClient realmClient = new(new HttpClientHandler
         {
             UseCookies = false, // Set-Cookie must stay visible for the browser session's jar
@@ -60,17 +65,17 @@ public sealed class BffLoginFixture : IAsyncLifetime
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            var header = cookies.HeaderFor(request.RequestUri!);
+            var header = cookies.GetCookieHeader(CookieOrigin(request.RequestUri!));
             if (header.Length > 0)
                 request.Headers.TryAddWithoutValidation("Cookie", header);
-            var response = request.RequestUri!.Host == realm.Host && request.RequestUri.Port == realm.Port
+            var response = IsRealm(request.RequestUri!)
                 ? await SendThroughRealmAsync(request, cancellationToken)
                 : await base.SendAsync(request, cancellationToken);
 
             if (response.Headers.TryGetValues("Set-Cookie", out var setCookies))
             {
                 foreach (var cookie in setCookies)
-                    cookies.Store(request.RequestUri, cookie);
+                    cookies.SetCookies(CookieOrigin(request.RequestUri!), cookie);
             }
             return response;
         }
@@ -92,6 +97,13 @@ public sealed class BffLoginFixture : IAsyncLifetime
             return await realmClient.SendAsync(clone, cancellationToken);
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                realmClient.Dispose();
+            base.Dispose(disposing);
+        }
+
         private static async Task<HttpContent?> BufferContentAsync(HttpRequestMessage request)
         {
             if (request.Content is null)
@@ -106,56 +118,7 @@ public sealed class BffLoginFixture : IAsyncLifetime
         }
     }
 
-    /// <summary>
-    /// A cookie jar that ignores the Secure flag, like the P2 spike's: the throwaway dev realm
-    /// runs on http, yet Keycloak 26 still marks its session cookies Secure, and the built-in
-    /// CookieContainer then refuses to replay them. Domain and path rules are still honoured.
-    /// Sessions live only for the length of a test.
-    /// </summary>
-    private sealed class CookieJar
-    {
-        private readonly List<JarCookie> cookies = [];
-
-        public void Store(Uri requestUri, string setCookie)
-        {
-            var parts = setCookie.Split(';');
-            var (name, value) = SplitNameValue(parts[0]);
-
-            string domain = requestUri.Host, path = "/";
-            var expired = false;
-            foreach (var part in parts[1..])
-            {
-                var (attribute, attributeValue) = SplitNameValue(part);
-                if (attribute.Equals("domain", StringComparison.OrdinalIgnoreCase) && attributeValue.Length > 0)
-                    domain = attributeValue.TrimStart('.');
-                else if (attribute.Equals("path", StringComparison.OrdinalIgnoreCase) && attributeValue.Length > 0)
-                    path = attributeValue;
-                else if (attribute.Equals("max-age", StringComparison.OrdinalIgnoreCase)
-                    && int.TryParse(attributeValue, out var maxAge))
-                    expired = maxAge == 0;
-            }
-
-            cookies.RemoveAll(cookie => cookie.Name == name && cookie.Domain == domain && cookie.Path == path);
-            if (!expired && value.Length > 0)
-                cookies.Add(new JarCookie(name, value, domain, path));
-        }
-
-        public string HeaderFor(Uri uri) => string.Join("; ", cookies
-            .Where(cookie => uri.Host.EndsWith(cookie.Domain, StringComparison.OrdinalIgnoreCase)
-                && uri.AbsolutePath.StartsWith(cookie.Path, StringComparison.Ordinal))
-            .Select(cookie => $"{cookie.Name}={cookie.Value}"));
-
-        private static (string Name, string Value) SplitNameValue(string part)
-        {
-            var separator = part.IndexOf('=');
-            return separator < 0
-                ? (part.Trim(), string.Empty)
-                : (part[..separator].Trim(), part[(separator + 1)..].Trim());
-        }
-
-        private sealed record JarCookie(string Name, string Value, string Domain, string Path);
-    }
-    private sealed class BffApiFactory : WebApplicationFactory<Program>
+    private sealed class BffApiFactory(string authority) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -163,12 +126,12 @@ public sealed class BffLoginFixture : IAsyncLifetime
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
-                    ["Auth:Authority"] = KeycloakRealm.Authority,
+                    ["Auth:Authority"] = authority,
                     ["Auth:ClientId"] = KeycloakRealm.ClientId,
                     ["Auth:ClientSecret"] = KeycloakRealm.ClientSecret,
                     ["Auth:RequireHttpsMetadata"] = "false", // throwaway dev realm over http
                     ["Platform:Domain"] = PlatformDomain,
-                    ["Access:ConnectionString"] = AccessConnectionString,
+                    ["Access:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("access"),
                 }));
         }
     }

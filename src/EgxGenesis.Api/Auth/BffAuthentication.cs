@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using EgxGenesis.Modules.Access;
 using Microsoft.AspNetCore.Authentication;
@@ -40,7 +41,7 @@ internal sealed class BffTicketStore(IBffSessionStore sessions, IDataProtectionP
             return null;
         try
         {
-            return format.Unprotect(Encoding.UTF8.GetString(session.Ticket));
+            return format.Unprotect(Encoding.UTF8.GetString(session));
         }
         catch (CryptographicException)
         {
@@ -66,22 +67,32 @@ public static class BffAuthentication
     public static IServiceCollection AddBffAuthentication(
         this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddBffSessionStore(configuration["Access:ConnectionString"]
+        services.AddBffSessionStore(sp => sp.GetRequiredService<IConfiguration>()["Access:ConnectionString"]
             ?? throw new InvalidOperationException("Access:ConnectionString is required (BFF session store)."));
 
         services.AddSingleton<BffTicketStore>();
 
-        // CSRF for cookie-authenticated APIs (RFC 10017): a JS-readable token cookie echoed
-        // back in a header, plus an Origin check — SameSite alone is not enough when sites
-        // share an eTLD+1 (ADR-0020 subdomains).
+        var protection = services.AddDataProtection().SetApplicationName("EgxGenesis.Bff");
+        if (configuration["Auth:KeyRingDirectory"] is { Length: > 0 } keyRing)
+        {
+            var certificatePath = configuration["Auth:KeyRingCertificatePath"]
+                ?? throw new InvalidOperationException("A shared key ring needs an encryption certificate.");
+            var certificate = X509CertificateLoader.LoadPkcs12FromFile(
+                certificatePath, configuration["Auth:KeyRingCertificatePassword"]);
+            protection.PersistKeysToFileSystem(new DirectoryInfo(keyRing)).ProtectKeysWithCertificate(certificate);
+        }
+
+        // The antiforgery cookie stays HTTP-only. The SPA sends the separate request token
+        // from /bff/csrf in a header.
         services.AddAntiforgery(options =>
         {
             options.Cookie.Name = "__Host-egxg.csrf";
             options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
             options.Cookie.SameSite = SameSiteMode.Lax;
-            options.Cookie.HttpOnly = false; // the SPA reads it and echoes it in the header
+            options.Cookie.HttpOnly = true;
             options.Cookie.IsEssential = true;
             options.HeaderName = "X-CSRF-Token";
+            options.SuppressReadingTokenFromFormBody = true;
         });
 
         services.AddAuthentication(options =>
@@ -93,17 +104,28 @@ public static class BffAuthentication
         .AddCookie(options =>
         {
             // RFC 10017 / ADR-0020: host-only (no Domain attribute, hence the __Host- prefix),
-            // HTTP-only, Secure, and SameSite=Lax — Lax, not Strict, so the first top-level
-            // navigation from the platform-domain Task Inbox to {slug}.<platform> still carries
-            // the cookie instead of triggering an extra login redirect. Cross-site writes are
-            // blocked by the CSRF checks.
+            // HTTP-only, Secure and SameSite=Lax. Each Application has its own cookie.
             options.Cookie.Name = "__Host-egxg.session";
             options.Cookie.HttpOnly = true;
             options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
             options.Cookie.SameSite = SameSiteMode.Lax;
             options.Cookie.IsEssential = true;
             options.ExpireTimeSpan = TimeSpan.FromHours(8);
-            options.SlidingExpiration = true;
+            options.SlidingExpiration = false;
+
+            const string sessionHost = "egx.session.host";
+            options.Events.OnSigningIn = context =>
+            {
+                context.Properties.Items[sessionHost] = context.Request.Host.Host;
+                return Task.CompletedTask;
+            };
+            options.Events.OnValidatePrincipal = context =>
+            {
+                if (!context.Properties.Items.TryGetValue(sessionHost, out var host)
+                    || !string.Equals(host, context.Request.Host.Host, StringComparison.OrdinalIgnoreCase))
+                    context.RejectPrincipal();
+                return Task.CompletedTask;
+            };
 
             // The BFF's protected APIs answer 401 themselves; no HTML redirects to a login page.
             options.Events.OnRedirectToLogin = context =>
@@ -117,19 +139,41 @@ public static class BffAuthentication
                 return Task.CompletedTask;
             };
         })
-        .AddOpenIdConnect(OidcScheme, options =>
-        {
-            options.Authority = configuration["Auth:Authority"];
-            options.ClientId = configuration["Auth:ClientId"];
-            options.ClientSecret = configuration["Auth:ClientSecret"];
-            options.RequireHttpsMetadata = bool.Parse(configuration["Auth:RequireHttpsMetadata"] ?? "true");
+        .AddOpenIdConnect(OidcScheme, _ => { });
 
-            options.ResponseType = "code";
-            options.UsePkce = true;
-            options.MapInboundClaims = false; // keep Keycloak's claim names (sub, name, department…)
-            options.SaveTokens = true; // tokens live in the server-side ticket, never the browser
-            options.TokenValidationParameters.NameClaimType = "name";
-        });
+        services.AddOptions<OpenIdConnectOptions>(OidcScheme)
+            .Configure<IConfiguration, IHostEnvironment>((options, configuration, environment) =>
+            {
+                var authority = configuration["Auth:Authority"];
+                var clientId = configuration["Auth:ClientId"];
+                var clientSecret = configuration["Auth:ClientSecret"];
+                var requireHttps = configuration.GetValue("Auth:RequireHttpsMetadata", true);
+                if (!requireHttps && !environment.IsDevelopment())
+                    throw new InvalidOperationException("Only Development can disable HTTPS for OIDC.");
+                if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret)
+                    || !Uri.TryCreate(authority, UriKind.Absolute, out var issuer)
+                    || (issuer.Scheme != "https" && (requireHttps || issuer.Scheme != "http")))
+                    throw new InvalidOperationException("Auth must specify a valid OIDC authority and confidential client.");
+
+                options.Authority = authority;
+                options.ClientId = clientId;
+                options.ClientSecret = clientSecret;
+                options.RequireHttpsMetadata = requireHttps;
+
+                options.ResponseType = "code";
+                options.UsePkce = true;
+                options.MapInboundClaims = false; // keep Keycloak's claim names (sub, name, department…)
+                options.SaveTokens = true; // tokens live in the server-side ticket, never the browser
+                options.TokenValidationParameters.NameClaimType = "name";
+                options.Events.OnRedirectToIdentityProviderForSignOut = context =>
+                {
+                    // Keycloak can confirm RP-initiated logout using the client ID.
+                    context.ProtocolMessage.IdTokenHint = null;
+                    context.ProtocolMessage.ClientId = clientId;
+                    return Task.CompletedTask;
+                };
+            })
+            .ValidateOnStart();
 
         // The cookie handler keeps only the opaque key in the browser; the ticket itself sits in
         // the Access module's store (ITicketStore), so sessions are revocable server-side.

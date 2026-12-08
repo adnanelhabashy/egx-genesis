@@ -13,6 +13,8 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./docker/postgres/module-schemas.sql:/docker-entrypoint-initdb.d/10-module-schemas.sql:ro
+      - ./docker/postgres/bff-sessions.sql:/docker-entrypoint-initdb.d/20-bff-sessions.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
       interval: 5s
@@ -40,6 +42,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        restart: true
     # The image ships no curl; probe the management port with bash's /dev/tcp.
     healthcheck:
       test:

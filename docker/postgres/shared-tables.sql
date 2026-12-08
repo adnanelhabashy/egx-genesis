@@ -4,14 +4,6 @@
 -- transaction; the policies fail closed when a setting is missing.
 -- Idempotent; applied by SharedTablesFixture and reused by provisioning later.
 
--- The migration role owns every table; runtime roles own nothing and keep NOBYPASSRLS.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'egx_migrator') THEN
-        CREATE ROLE egx_migrator NOLOGIN;
-    END IF;
-END $$;
-
 -- Module schemas are owned by their module roles (#55). The migrator joins those
 -- roles because PostgreSQL 19 accepts the schema CREATE ACL for CREATE TABLE but
 -- requires schema *ownership* (direct or inherited) for CREATE INDEX.

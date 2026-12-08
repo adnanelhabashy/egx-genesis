@@ -18,6 +18,13 @@ BEGIN
     END LOOP;
 END $$;
 
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'egx_migrator') THEN
+        CREATE ROLE egx_migrator NOLOGIN;
+    END IF;
+END $$;
+
 CREATE SCHEMA IF NOT EXISTS applications AUTHORIZATION egx_applications;
 CREATE SCHEMA IF NOT EXISTS access AUTHORIZATION egx_access;
 CREATE SCHEMA IF NOT EXISTS records AUTHORIZATION egx_records;

@@ -43,7 +43,6 @@ From the repository root (in WSL, or in any terminal whose `docker` points at th
 ```bash
 docker compose up -d        # PostgreSQL on 5432, Keycloak admin console on http://localhost:8080
 scripts/build.sh            # build the .NET solution and the web app
-scripts/test.sh             # fast suite (PostgreSQL only; skips the Phase 0 spikes)
 scripts/test.sh             # fast suite (PostgreSQL and Keycloak for the login tests; skips the Phase 0 spikes)
 ```
 
@@ -58,18 +57,40 @@ credentials in the repository (ADR-0039).
 
 ### Logging in on an Application subdomain (issue #57)
 
-Keycloak imports the throwaway realm `egx-genesis` (user `amira.hassan` / `amira-dev-only`) on
-first boot. Run the Api with the `https` profile and open
-`https://hr.localhost:5235/bff/login`: after Keycloak's login form you land back on the
-subdomain, and `https://hr.localhost:5235/bff/user` shows the directory facts (name, department,
-manager) with the Application slug from the host. `*.localhost` resolves to your machine, and
-the session cookie is `__Host-`-prefixed, hence the https profile. A second Application subdomain
-(e.g. `procurement.localhost:5235`) logs in silently: Keycloak's SSO session spans the subdomains
-while each keeps its own host-only cookie (ADR-0020, ADR-0025).
+Keycloak imports the throwaway realm `egx-genesis` on first boot (user `amira.hassan`,
+password `amira-dev-only`). PostgreSQL initializes the module schemas and the BFF session
+table on a fresh volume. For an existing local volume, apply the SQL files without resetting it:
 
-The dev realm, client secret and database credentials in `appsettings.json` and
-`docker/keycloak/egx-genesis-realm.json` are throwaway local-development values; production
-overrides them with environment variables (ADR-0039).
+```bash
+docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/module-schemas.sql
+docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/bff-sessions.sql
+```
+
+If the realm was already imported, update the `bff` client’s redirect and post-logout
+redirect URIs to match the current realm file. Keycloak skips startup import for existing
+realms.
+
+Run `dotnet dev-certs https --trust` and use the Api’s `https` launch profile. Open
+`https://hr.dev.localhost:5235/` or `https://hr.dev.localhost:5235/bff/login`. The HTTPS
+development certificate covers `*.dev.localhost`. After login the browser returns to the
+Application subdomain and displays the user’s name, department and manager. Visiting
+`https://procurement.dev.localhost:5235/` in the same browser uses the Keycloak session
+without asking for credentials again.
+
+The dev defaults live in `appsettings.Development.json` and the local realm JSON.
+For a deployment, configure the HTTPS Keycloak authority and confidential client via
+`Auth__Authority`, `Auth__ClientId` and `Auth__ClientSecret`. Supply the platform domain
+and Access runtime connection through `Platform__Domain` and `Access__ConnectionString`.
+Use the deployment’s secret provider for credentials. Apply the session migration with
+the migration role before starting the BFF.
+
+For multiple BFF hosts, configure the same protected key ring through
+`Auth__KeyRingDirectory`, `Auth__KeyRingCertificatePath` and, if required by the PFX,
+`Auth__KeyRingCertificatePassword`. Mount the shared directory and encryption certificate
+on each host. The edge must preserve the HTTPS scheme and Application host seen by the BFF.
+
+See [ADR-0016](adr/0016-people-facts-from-directory-roles-per-application.md#keycloak-federation-settings)
+for the EGX Active Directory configuration and freshness checks.
 
 ### Running the Elsa completion spike
 

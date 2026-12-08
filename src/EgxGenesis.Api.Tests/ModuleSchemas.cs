@@ -9,19 +9,21 @@ namespace EgxGenesis.Api.Tests;
 /// </summary>
 internal static class ModuleSchemas
 {
-    private const string ConnectionString =
-        "Host=localhost;Port=5432;Username=egx;Password=egx-dev-only;Database=egx_genesis";
-
-    public static async Task ApplyAsync()
+    public static async Task ApplyAsync(params string[] migrations)
     {
         var sql = await File.ReadAllTextAsync("module-schemas.sql");
-        await using var conn = new NpgsqlConnection(ConnectionString);
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
         await conn.OpenAsync();
         await using var transaction = await conn.BeginTransactionAsync();
         await using (var takeLock = new NpgsqlCommand("SELECT pg_advisory_xact_lock(570001)", conn, transaction))
             await takeLock.ExecuteNonQueryAsync();
         await using var cmd = new NpgsqlCommand(sql, conn, transaction);
         await cmd.ExecuteNonQueryAsync();
+        foreach (var migration in migrations)
+        {
+            await using var apply = new NpgsqlCommand(await File.ReadAllTextAsync(migration), conn, transaction);
+            await apply.ExecuteNonQueryAsync();
+        }
         await transaction.CommitAsync();
     }
 }

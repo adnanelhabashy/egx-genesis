@@ -25,17 +25,20 @@ builder.Services
 // Access module's server-side store, so the browser holds only a host-only session cookie.
 builder.Services.AddBffAuthentication(builder.Configuration);
 builder.Services.AddAuthorization();
+builder.Services.AddRazorPages(options => options.Conventions.AuthorizePage("/Index"));
 
 var app = builder.Build();
 
 app.UseApplicationHost(builder.Configuration["Platform:Domain"]
     ?? throw new InvalidOperationException("Platform:Domain is required (ADR-0020)."));
 
+app.UseRequestLocalization("en", "ar");
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseMiddleware<CsrfMiddleware>();
 
 app.MapBffEndpoints();
+app.MapRazorPages();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 
 app.Run();

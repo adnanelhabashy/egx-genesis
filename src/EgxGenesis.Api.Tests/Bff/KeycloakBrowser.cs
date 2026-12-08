@@ -15,7 +15,7 @@ public static partial class KeycloakBrowser
     /// Walks the login flow for one Application subdomain and returns the BFF's response at its
     /// OIDC callback (which establishes the session cookie), whether Keycloak delivers the code
     /// by redirect (response_mode=query) or as an auto-submitting form (form_post).
-    /// <see cref="LoginAttempt.WithCredentials"/> is false when no SSO session existed and the
+    /// <see cref="LoginAttempt.UsedCredentials"/> is false when no SSO session existed and the
     /// realm served neither a login form nor a code.
     /// </summary>
     public static async Task<LoginAttempt> TryLoginAsync(
@@ -23,10 +23,10 @@ public static partial class KeycloakBrowser
     {
         // 1. The BFF login entry point challenges; Keycloak either renders its login form or,
         //    with a live SSO session, redirects straight back with a code.
-        var challenge = await GetAsync(client, loginUrl);
+        using var challenge = await GetAsync(client, loginUrl);
         var url = Resolve(challenge.RequestMessage!.RequestUri!, RedirectOf(challenge));
 
-        for (var hop = 0; ; hop++)
+        for (var hop = 0; hop < 15; hop++)
         {
             var response = await GetAsync(client, url);
 
@@ -36,7 +36,11 @@ public static partial class KeycloakBrowser
             {
                 url = Resolve(url, RedirectOf(response));
                 if (url.Host == loginUrl.Host)
+                {
+                    response.Dispose();
                     return new(true, UsedCredentials: false, await GetAsync(client, url));
+                }
+                response.Dispose();
                 continue;
             }
 
@@ -50,6 +54,7 @@ public static partial class KeycloakBrowser
             var html = await response.Content.ReadAsStringAsync();
             if (html.Contains("<form", StringComparison.OrdinalIgnoreCase))
             {
+                response.Dispose();
                 var form = ParseForm(html);
                 if (!html.Contains("name=\"username\"", StringComparison.Ordinal))
                 {
@@ -57,7 +62,7 @@ public static partial class KeycloakBrowser
                     return new(true, UsedCredentials: false, delivered);
                 }
 
-                var submitted = await PostFormAsync(client, Resolve(url, form.Action),
+                using var submitted = await PostFormAsync(client, Resolve(url, form.Action),
                     new Dictionary<string, string>(form.Fields)
                     {
                         ["username"] = username,
@@ -81,6 +86,8 @@ public static partial class KeycloakBrowser
             // A non-redirect, non-form response from the realm: an error page or an unexpected status.
             return new(false, UsedCredentials: false, response);
         }
+
+        throw new HttpRequestException("Keycloak did not complete the login redirect chain.");
     }
 
     public readonly record struct LoginAttempt(bool LoggedIn, bool UsedCredentials, HttpResponseMessage? Callback);

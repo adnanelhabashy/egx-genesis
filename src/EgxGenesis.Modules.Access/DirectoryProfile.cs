@@ -1,4 +1,6 @@
-namespace EgxGenesis.Api.Auth;
+using System.Security.Claims;
+
+namespace EgxGenesis.Modules.Access;
 
 /// <summary>
 /// Directory display names (ADR-0016): AD's <c>manager</c> attribute is a distinguished name
@@ -6,9 +8,15 @@ namespace EgxGenesis.Api.Auth;
 /// to the manager's Keycloak user — needed when the requester is not the logged-in user — is the
 /// directory service's job on the Human Task tickets (research identity-authz §2).
 /// </summary>
-public static partial class DirectoryNames
+public sealed record DirectoryProfile(string? Name, string? Username, string? Department, string? Manager)
 {
-    public static string? ManagerCommonName(string? distinguishedName)
+    public static DirectoryProfile From(ClaimsPrincipal principal) => new(
+        principal.FindFirst("name")?.Value,
+        principal.FindFirst("preferred_username")?.Value,
+        principal.FindFirst("department")?.Value,
+        ManagerCommonName(principal.FindFirst("manager")?.Value));
+
+    private static string? ManagerCommonName(string? distinguishedName)
     {
         if (string.IsNullOrWhiteSpace(distinguishedName))
             return null;

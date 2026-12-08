@@ -11,7 +11,7 @@ namespace EgxGenesis.Api.Tests.Bff;
 /// </summary>
 public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
 {
-    private static readonly Uri HrLogin = new($"{BffLoginFixture.HrOrigin}bff/login?returnUrl=%2Fbff%2Fuser");
+    private static readonly Uri HrLogin = new(BffLoginFixture.HrOrigin, "/bff/login");
 
     [Fact]
     public async Task Login_shows_directory_facts_with_only_a_host_only_session_cookie()
@@ -24,7 +24,7 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         Assert.True(attempt.UsedCredentials, "Keycloak served no credential form.");
 
         // The callback response establishes the session and redirects to the return URL.
-        var callback = attempt.Callback!;
+        using var callback = attempt.Callback!;
         Assert.True(callback.StatusCode is HttpStatusCode.Redirect,
             $"Callback did not redirect to the return URL: {(int)callback.StatusCode}");
 
@@ -38,6 +38,16 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         AssertSessionCookieAttributes(setCookie);
         var cookieValue = setCookie["__Host-egxg.session=".Length..].Split(';')[0];
         Assert.True(cookieValue.Length < 1024, $"Session cookie carries data ({cookieValue.Length} chars); a ticket with tokens would be kilobytes.");
+
+        var landingUrl = new Uri(HrLogin, callback.Headers.Location!);
+        Assert.Equal(BffLoginFixture.HrOrigin, landingUrl);
+        using var landing = await browser.GetAsync(landingUrl);
+        Assert.Equal(HttpStatusCode.OK, landing.StatusCode);
+        Assert.True(landing.Headers.CacheControl?.NoStore);
+        var html = await landing.Content.ReadAsStringAsync();
+        Assert.Contains("Amira Hassan", html);
+        Assert.Contains("Disclosure Operations", html);
+        Assert.Contains("Ahmed Mahmoud", html);
 
         // The user is in, on their Application's subdomain, and sees the directory facts (ADR-0016).
         var user = await GetJsonAsync(browser, new Uri(BffLoginFixture.HrOrigin, "/bff/user"));
@@ -67,6 +77,9 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         var first = await KeycloakBrowser.TryLoginAsync(
             browser, HrLogin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         Assert.True(first.LoggedIn && first.UsedCredentials);
+
+        using var before = await browser.GetAsync(new Uri(BffLoginFixture.ProcurementOrigin, "/bff/user"));
+        Assert.Equal(HttpStatusCode.Unauthorized, before.StatusCode);
 
         // Second subdomain, same browser: its own host-only session cookie, but Keycloak's SSO
         // session (top-level redirects, first-party cookie on Keycloak's host) returns a code
@@ -101,18 +114,28 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         using (var wrong = await SendLogoutAsync(browser, logout, "not-the-token"))
             Assert.True((int)wrong.StatusCode == 400, $"wrong token: {(int)wrong.StatusCode}");
 
-        // Right token but a foreign Origin (RFC 10017: SameSite alone is not enough when sites
-        // share an eTLD+1): rejected.
-        using (var foreign = await SendLogoutAsync(browser, logout, token: await CsrfTokenAsync(browser),
-            origin: "https://evil.egx.test"))
-            Assert.True((int)foreign.StatusCode == 400, $"foreign origin: {(int)foreign.StatusCode}");
+        var token = await CsrfTokenAsync(browser);
+        using (var formToken = await browser.PostAsync(logout, new FormUrlEncodedContent(
+            new Dictionary<string, string> { ["__RequestVerificationToken"] = token })))
+            Assert.Equal(HttpStatusCode.BadRequest, formToken.StatusCode);
 
-        // Right token, same-origin: the logout proceeds (302 to Keycloak's end-session).
-        using (var ok = await SendLogoutAsync(browser, logout, token: await CsrfTokenAsync(browser)))
+        foreach (var foreignOrigin in new[] { "https://procurement.egx.test", "http://hr.egx.test", "https://hr.egx.test:5001" })
+        {
+            using var foreign = await SendLogoutAsync(browser, logout, token, foreignOrigin);
+            Assert.Equal(HttpStatusCode.BadRequest, foreign.StatusCode);
+        }
+
+        using (var ok = await SendLogoutAsync(browser, logout, token, "https://hr.egx.test"))
         {
             Assert.True((int)ok.StatusCode == 302, $"valid: {(int)ok.StatusCode}");
-            Assert.StartsWith(KeycloakRealm.Authority, ok.Headers.Location?.ToString(),
-                StringComparison.OrdinalIgnoreCase);
+            var redirect = Assert.IsType<Uri>(ok.Headers.Location);
+            Assert.StartsWith(fixture.Realm.Authority, redirect.AbsoluteUri, StringComparison.OrdinalIgnoreCase);
+            var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(redirect.Query);
+            Assert.Equal(KeycloakRealm.ClientId, query["client_id"].ToString());
+            Assert.False(query.ContainsKey("id_token_hint"));
+
+            using var confirmation = await browser.GetAsync(redirect);
+            Assert.Equal(HttpStatusCode.OK, confirmation.StatusCode);
         }
     }
 
@@ -123,6 +146,9 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         var login = await KeycloakBrowser.TryLoginAsync(
             browser, HrLogin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         Assert.True(login.LoggedIn && login.UsedCredentials);
+        using var callback = login.Callback!;
+        var cookie = Assert.Single(callback.Headers.GetValues("Set-Cookie"),
+            value => value.StartsWith("__Host-egxg.session=", StringComparison.Ordinal)).Split(';')[0];
 
         // Sanity: the session works.
         using (var before = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/bff/user")))
@@ -131,10 +157,12 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         var logout = new Uri(BffLoginFixture.HrOrigin, "/bff/logout");
         using var signedOut = await SendLogoutAsync(browser, logout, token: await CsrfTokenAsync(browser));
 
-        // The browser still holds its cookie, but the server-side session is gone: the same
-        // cookie no longer authenticates (tokens never lived in the browser, ADR-0025).
-        using (var after = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/bff/user")))
-            Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
+        // Try the previously valid cookie with a client that did not receive the deletion header.
+        using var staleBrowser = fixture.Factory.CreateClient();
+        using var staleRequest = new HttpRequestMessage(HttpMethod.Get, new Uri(BffLoginFixture.HrOrigin, "/bff/user"));
+        staleRequest.Headers.Add("Cookie", cookie);
+        using var after = await staleBrowser.SendAsync(staleRequest);
+        Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
     }
 
     private static async Task<string> CsrfTokenAsync(HttpClient browser)

@@ -2,14 +2,12 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace EgxGenesis.Api.Tests.Bff;
 
 /// <summary>
-/// Re-creates the dev realm <c>egx-genesis</c> from <c>docker/keycloak/egx-genesis-realm.json</c>
-/// over the Keycloak Admin REST API, so tests run against the exact artifact compose imports in
-/// development (ADR-0014). The realm is throwaway: deleted first, created fresh, left behind for
-/// the next run to delete again.
+/// Imports the development realm definition under a unique test name and removes it on teardown.
 /// </summary>
 public sealed class KeycloakRealm
 {
@@ -18,25 +16,25 @@ public sealed class KeycloakRealm
     private const string AdminUsername = "admin";
     private const string AdminPassword = "admin-dev-only";
 
-    public const string RealmName = "egx-genesis";
+    private string RealmName { get; } = $"egx-bff-test-{Guid.NewGuid():N}";
     public const string ClientId = "bff";
     public const string ClientSecret = "bff-dev-only-secret";
     public const string Username = "amira.hassan";
     public const string UserPassword = "amira-dev-only";
+    private bool created;
 
-    public static string Authority => $"{BaseUrl}/realms/{RealmName}";
+    public string Authority => $"{BaseUrl}/realms/{RealmName}";
 
     public async Task InitializeAsync()
     {
         using var http = new HttpClient();
 
         var adminToken = await AdminTokenAsync(http);
-        await SendAsync(http, HttpMethod.Delete, $"{BaseUrl}/admin/realms/{RealmName}", adminToken,
-            allowNotFound: true);
-
-        var realm = await File.ReadAllTextAsync("egx-genesis-realm.json");
+        var realm = JsonNode.Parse(await File.ReadAllTextAsync("egx-genesis-realm.json"))!.AsObject();
+        realm["realm"] = RealmName;
         await SendAsync(http, HttpMethod.Post, $"{BaseUrl}/admin/realms", adminToken,
-            content: new StringContent(realm, Encoding.UTF8, "application/json"));
+            content: new StringContent(realm.ToJsonString(), Encoding.UTF8, "application/json"));
+        created = true;
 
         // The realm needs a moment before it answers discovery; poll, don't sleep a fixed time.
         for (var attempt = 0; ; attempt++)
@@ -109,6 +107,16 @@ public sealed class KeycloakRealm
         payload["attributes"] = JsonSerializer.SerializeToElement(updated);
         await SendAsync(http, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}", adminToken,
             content: JsonContent.Create(payload));
+    }
+
+    public async Task DeleteAsync()
+    {
+        if (!created)
+            return;
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        await SendAsync(http, HttpMethod.Delete, $"{BaseUrl}/admin/realms/{RealmName}", adminToken,
+            allowNotFound: true);
     }
 
     private static async Task<string> AdminTokenAsync(HttpClient http)

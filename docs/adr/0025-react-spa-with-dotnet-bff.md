@@ -25,16 +25,18 @@ no YARP proxying), against Keycloak 26.8, covered by `BffLoginTests` in the fast
   .NET 10 uses PAR by default and Keycloak honours it; the authorization response arrives in
   `form_post` mode.
 - The session cookie is `__Host-egxg.session`: host-only (no `Domain` attribute), HTTP-only,
-  Secure, `SameSite=Lax`. Lax, not Strict: the first top-level navigation from the platform
-  Task Inbox to `{slug}.<platform>` must carry the cookie instead of forcing an extra login
-  redirect. Cross-site writes are stopped by the CSRF layer, not by SameSite alone.
-- The browser cookie is an opaque key; the ticket — with the OIDC tokens — sits in the Access
-  module's `access.bff_sessions` table (ASP.NET Core `ITicketStore`), protected with Data
-  Protection. Logout deletes the row, so a stolen cookie dies with the session.
-- CSRF on cookie-authenticated APIs: the built-in antiforgery token (`__Host-egxg.csrf` cookie,
-  JS-readable, echoed in `X-CSRF-Token`) plus an Origin check, enforced by middleware on unsafe
-  methods under `/api/*` and `/bff/logout`. Origin checking matters because Application
-  subdomains share an eTLD+1 (ADR-0020).
+  Secure, `SameSite=Lax`. Each Application has its own cookie and the server binds its
+  session to the Application host.
+- The browser cookie is an opaque key. The protected ticket lives in the migration-owned
+  `access.bff_sessions` table and expires after eight hours. Row-level security scopes each
+  transaction to the opaque session key. Logout revokes the BFF ticket
+  and initiates Keycloak logout with a client ID, so Keycloak can confirm it without sending
+  an ID token through the browser.
+- CSRF uses an HTTP-only antiforgery cookie and a separate request token returned by
+  `/bff/csrf`. Unsafe API and logout requests send the token in `X-CSRF-Token`. If an
+  Origin is present, its scheme, host and port must match the request.
+- The BFF serves a small authenticated profile page at the login landing URL. The React
+  Runtime bundle will render Application screens.
 - Single sign-on across `{slug}` subdomains works through top-level redirects: each subdomain
   holds its own host-only cookie; Keycloak's first-party session returns a fresh code without a
   credential form.
