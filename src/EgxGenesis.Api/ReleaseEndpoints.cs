@@ -1,0 +1,150 @@
+using System.Security.Cryptography;
+using System.Text;
+using EgxGenesis.Api.Auth;
+using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+
+namespace EgxGenesis.Api;
+
+/// <summary>
+/// Design-time Release operations (ADR-0006, issue #61). A Creator saves Drafts; a Reviewer
+/// (or the platform-wide Admin, ADR-0015) Publishes them and rolls Releases back. Every
+/// Publish and Rollback refreshes the hosts (ADR-0045) and lands in the tamper-evident audit
+/// (ADR-0023). Authorization is deny by default: the Membership's per-Application design-time
+/// roles, checked server-side on every call.
+/// </summary>
+public static class ReleaseEndpoints
+{
+    public sealed record DraftRequest(string Content);
+    public sealed record RollbackRequest(int ReleaseNo);
+    public sealed record RefreshRequest(Guid ApplicationId, int ReleaseNo);
+
+    public static IEndpointRouteBuilder MapReleaseEndpoints(this IEndpointRouteBuilder app)
+    {
+        var sessionRequired = new AuthorizationPolicyBuilder(CookieAuthenticationDefaults.AuthenticationScheme)
+            .RequireAuthenticatedUser().Build();
+        var design = app.MapGroup("/api/design/applications/{slug}").RequireAuthorization(sessionRequired);
+
+        design.MapPut("/draft", async (string slug, DraftRequest body, HttpContext context,
+            IApplications applications, IAccess access) =>
+        {
+            if (string.IsNullOrWhiteSpace(body.Content))
+                return Results.BadRequest(new { error = "empty_draft", message = "A Draft needs content." });
+            if (ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+            if (!await MayAsync(context, access, application.Id, actorId, m => m.Creator))
+                return Results.Forbid();
+
+            await applications.SaveDraftAsync(application.Id, actorId, body.Content, context.RequestAborted);
+            return Results.NoContent();
+        });
+
+        design.MapPost("/publish", async (string slug, HttpContext context,
+            IApplications applications, IAccess access, ActiveReleaseCache cache, ReleaseRefreshClient refresh) =>
+        {
+            if (ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+            if (!await MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
+                return Results.Forbid();
+
+            var releaseNo = await applications.PublishAsync(application.Id, actorId, context.RequestAborted);
+            if (releaseNo is null)
+                return Results.Conflict(new { error = "no_draft", message = "Save a Draft before Publishing." });
+
+            // ADR-0023 / ADR-0015: every Publish is audited with the acting user.
+            await BffEndpoints.RecordAuditAsync(context, context.User, "release.published",
+                new Dictionary<string, string?>
+                {
+                    ["application"] = application.Slug,
+                    ["release"] = releaseNo.Value.ToString(),
+                });
+            return await RefreshHostsAsync(application.Id, releaseNo.Value, cache, refresh,
+                context.RequestAborted)
+                ?? Results.Ok(new { release = releaseNo.Value });
+        });
+
+        design.MapPost("/rollback", async (string slug, RollbackRequest body, HttpContext context,
+            IApplications applications, IAccess access, ActiveReleaseCache cache, ReleaseRefreshClient refresh) =>
+        {
+            if (ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+            if (!await MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
+                return Results.Forbid();
+
+            var previous = await applications.GetActiveReleaseNoAsync(application.Id, context.RequestAborted);
+            if (!await applications.RollbackAsync(application.Id, body.ReleaseNo, context.RequestAborted))
+                return Results.NotFound(new { error = "unknown_release" });
+
+            await BffEndpoints.RecordAuditAsync(context, context.User, "release.rolled_back",
+                new Dictionary<string, string?>
+                {
+                    ["application"] = application.Slug,
+                    ["release"] = body.ReleaseNo.ToString(),
+                    ["previous"] = previous?.ToString(),
+                });
+            return await RefreshHostsAsync(application.Id, body.ReleaseNo, cache, refresh,
+                context.RequestAborted)
+                ?? Results.Ok(new { release = body.ReleaseNo });
+        });
+
+        // ADR-0045 / ADR-0032: hosts refresh each other through this internal Endpoint,
+        // authenticated with the platform's internal token (Service Identity skeleton). It
+        // sits outside the Application host middleware — peers call it by private address,
+        // not by an Application subdomain.
+        app.MapPost("/internal/releases/refresh", (
+            RefreshRequest body, HttpContext context, ActiveReleaseCache cache, IConfiguration configuration) =>
+        {
+            var expected = configuration["Platform:InternalToken"]
+                ?? throw new InvalidOperationException("Platform:InternalToken is required (host refresh, ADR-0045).");
+            // Fail closed on an empty configured token: a missing header reads as "" too.
+            if (expected.Length == 0 || !CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(context.Request.Headers["X-Internal-Token"].ToString()),
+                    Encoding.UTF8.GetBytes(expected)))
+                return Results.Unauthorized();
+            cache.Set(body.ApplicationId, body.ReleaseNo);
+            return Results.NoContent();
+        });
+
+        return app;
+    }
+
+    // This host confirms itself; every configured peer must confirm too, or the operation
+    // reports 502 naming the hosts that did not (the Release is active regardless — ADR-0045).
+    private static async Task<IResult?> RefreshHostsAsync(Guid applicationId, int releaseNo,
+        ActiveReleaseCache cache, ReleaseRefreshClient refresh, CancellationToken cancellationToken)
+    {
+        cache.Set(applicationId, releaseNo);
+        var failures = await refresh.RefreshAllAsync(applicationId, releaseNo, cancellationToken);
+        return failures.Count == 0
+            ? null
+            : Results.Json(
+                new { error = "host_refresh_failed", hosts = failures, release = releaseNo },
+                statusCode: StatusCodes.Status502BadGateway);
+    }
+
+    // ADR-0015: the Admin can do everything; everyone else needs the Membership's
+    // design-time role for this Application. Deny by default.
+    private static async Task<bool> MayAsync(HttpContext context, IAccess access, Guid applicationId,
+        Guid actorId, Func<Membership, bool> role)
+    {
+        if (context.User.Claims.Any(c =>
+                c.Type == "groups" && c.Value == AdminEndpoints.PlatformAdminGroup))
+            return true;
+        var membership = await access.GetMembershipAsync(applicationId, actorId, context.RequestAborted);
+        return membership is not null && role(membership);
+    }
+
+    private static Guid? ActorId(HttpContext context) =>
+        Guid.TryParse(context.User.FindFirst("sub")?.Value, out var actorId) ? actorId : null;
+}

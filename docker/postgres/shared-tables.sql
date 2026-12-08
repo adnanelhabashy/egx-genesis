@@ -72,10 +72,36 @@ CREATE TABLE IF NOT EXISTS access.role_permissions (
 -- host middleware before any Application scope exists, so it cannot sit behind an
 -- application_id policy. It is a platform catalog, not Application data: isolation is by
 -- grants (only egx_applications reaches it), guarded by ApplicationsAdminTests.
+-- active_release points at the active Release (ADR-0006); the module moves it in the same
+-- transaction that inserts the Release, which is what makes activation atomic.
 CREATE TABLE IF NOT EXISTS applications.applications (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     slug text NOT NULL UNIQUE,
     name text NOT NULL
+);
+ALTER TABLE applications.applications ADD COLUMN IF NOT EXISTS active_release integer;
+
+-- Drafts and Releases (ADR-0006, issue #61): a Draft is the editable, unpublished state of
+-- an Application's Definitions (skeleton: one per Application); a Release is an immutable
+-- manifest pinning exact Versions. Unlike the registry these are ordinary Application data,
+-- so they sit behind the same RLS isolation as every other shared table. Releases are never
+-- updated or deleted — the grants below withhold those rights, so even a module bug cannot
+-- rewrite a published Release. No FK from active_release to releases: TRUNCATE-based test
+-- resets must not cascade into the registry, and the module maintains the pointer.
+CREATE TABLE IF NOT EXISTS applications.drafts (
+    application_id uuid PRIMARY KEY,
+    content text NOT NULL,
+    updated_by uuid NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS applications.releases (
+    application_id uuid NOT NULL,
+    release_no integer NOT NULL,
+    manifest jsonb NOT NULL,
+    published_by uuid NOT NULL,
+    published_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (application_id, release_no)
 );
 
 RESET ROLE;
@@ -92,6 +118,10 @@ ALTER TABLE access.role_grants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE access.role_grants FORCE ROW LEVEL SECURITY;
 ALTER TABLE access.role_permissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE access.role_permissions FORCE ROW LEVEL SECURITY;
+ALTER TABLE applications.drafts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE applications.drafts FORCE ROW LEVEL SECURITY;
+ALTER TABLE applications.releases ENABLE ROW LEVEL SECURITY;
+ALTER TABLE applications.releases FORCE ROW LEVEL SECURITY;
 
 -- Deny-when-missing isolation (ADR-0005). NULLIF guards the empty-string residue
 -- SET LOCAL leaves on pooled sessions (docs/research/rls-isolation.md §3).
@@ -125,6 +155,16 @@ CREATE POLICY isolation ON access.role_permissions
     USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
     WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
 
+DROP POLICY IF EXISTS isolation ON applications.drafts;
+CREATE POLICY isolation ON applications.drafts
+    USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
+    WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
+
+DROP POLICY IF EXISTS isolation ON applications.releases;
+CREATE POLICY isolation ON applications.releases
+    USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
+    WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
+
 -- The cross-application Task Inbox (ADR-0012) runs under its own deliberate, named,
 -- SELECT-only policy: a task is visible without an Application scope only to its
 -- current assignee, and only while they are a member of the task's Application.
@@ -155,3 +195,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON access.role_grants TO egx_access;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.role_permissions TO egx_access;
 GRANT SELECT ON access.application_memberships TO egx_workflows;
 GRANT SELECT, INSERT, UPDATE ON applications.applications TO egx_applications;
+GRANT SELECT, INSERT, UPDATE, DELETE ON applications.drafts TO egx_applications;
+-- Immutable Releases (ADR-0006): SELECT and INSERT only, never UPDATE or DELETE.
+GRANT SELECT, INSERT ON applications.releases TO egx_applications;

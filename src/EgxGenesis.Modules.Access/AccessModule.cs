@@ -7,6 +7,11 @@ namespace EgxGenesis.Modules.Access;
 // Indicative interface (ADR-0001); signatures are refined on the module's own ticket.
 public interface IAccess
 {
+    /// <summary>The actor's design-time roles in one Application (ADR-0015), or null when
+    /// they hold no Membership there. Design-time authorization (issue #61) reads this.</summary>
+    Task<Membership?> GetMembershipAsync(Guid applicationId, Guid actorId,
+        CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Deny by default (ADR-0047, issue #60): true only when the actor — directly or
     /// through one of their directory groups — holds an Application Role with an
@@ -45,6 +50,8 @@ public interface IAccess
         CancellationToken cancellationToken = default);
 }
 
+public sealed record Membership(bool Creator, bool Reviewer);
+
 // Runs as egx_access under the target Application's scope, so the RLS isolation policies
 // (shared-tables.sql) see exactly the Application being read or granted into.
 // The connection string is read lazily so composing the host never requires database
@@ -54,6 +61,24 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
     private string? resolved;
 
     public string ScopeFilter(Guid actorId, string entity) => throw new NotImplementedException();
+
+    public async Task<Membership?> GetMembershipAsync(Guid applicationId, Guid actorId,
+        CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT creator, reviewer FROM access.application_memberships
+                WHERE application_id = $1 AND user_id = $2
+                """,
+                conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(actorId);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken)
+                ? new Membership(reader.GetBoolean(0), reader.GetBoolean(1))
+                : null;
+        });
 
     public async Task<bool> CanAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
         string action, string resource, CancellationToken cancellationToken = default)

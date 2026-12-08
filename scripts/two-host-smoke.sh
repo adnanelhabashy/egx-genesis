@@ -179,6 +179,7 @@ AUTH_CLIENT_ID=bff
 AUTH_CLIENT_SECRET=throwaway-proof-only
 AUTH_KEYRING_DIR=${keyring_dir:-$work/keyring}
 AUTH_KEYRING_CERTIFICATE_PASSWORD=throwaway
+PLATFORM_INTERNAL_TOKEN=throwaway-proof-only
 # Only this disposable stack trusts the entire test network. The load balancer must still
 # discard forwarding supplied by callers outside its configured gateway sources.
 EDGE_KNOWN_NETWORKS=0.0.0.0/0

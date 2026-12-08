@@ -46,8 +46,16 @@ public sealed class BffLoginFixture : IAsyncLifetime
     /// (that jar is what makes SSO across subdomains observable). Requests to the throwaway
     /// realm go to the real Keycloak; every other host lands on the in-memory BFF.
     /// </summary>
-    public HttpClient CreateBrowser() => new(
-        new BrowserSession(new Uri(Realm.Authority), Factory.Server.CreateHandler()));
+    public HttpClient CreateBrowser(WebApplicationFactory<Program>? host = null) => new(
+        new BrowserSession(new Uri(Realm.Authority), (host ?? Factory).Server.CreateHandler()));
+
+    /// <summary>
+    /// A second, independent host process against the same database and realm (ADR-0045):
+    /// its start-up reload and its own <c>ActiveReleaseCache</c> are observable through its
+    /// services. The caller disposes it.
+    /// </summary>
+    public WebApplicationFactory<Program> CreateHost(IReadOnlyDictionary<string, string?>? overrides = null)
+        => new BffApiFactory(Realm.Authority, overrides);
 
     private sealed class BrowserSession(Uri realm, HttpMessageHandler app) : DelegatingHandler(app)
     {
@@ -122,7 +130,8 @@ public sealed class BffLoginFixture : IAsyncLifetime
         }
     }
 
-    private sealed class BffApiFactory(string authority) : WebApplicationFactory<Program>
+    private sealed class BffApiFactory(
+        string authority, IReadOnlyDictionary<string, string?>? overrides = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -138,7 +147,8 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Access:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("access"),
                     ["Applications:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("applications"),
                     ["Audit:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("audit"),
-                }));
+                }.Concat(overrides ?? new Dictionary<string, string?>())
+                    .ToDictionary(pair => pair.Key, pair => pair.Value)));
         }
     }
 }

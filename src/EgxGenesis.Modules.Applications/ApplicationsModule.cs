@@ -1,3 +1,4 @@
+using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -5,15 +6,35 @@ namespace EgxGenesis.Modules.Applications;
 
 public sealed record ApplicationInfo(Guid Id, string Slug, string Name);
 
-// Applications module. Draft/Publish are refined on their own tickets; issue #59 adds the
-// Application registry (ADR-0020): the slug catalog the host middleware resolves and the
-// Admin creates Applications in.
+// Applications module (ADR-0001). Issue #59 added the Application registry (ADR-0020): the
+// slug catalog the host middleware resolves and the Admin creates Applications in. Issue #61
+// adds Draft, Publish and Rollback (ADR-0006): a Draft is the editable unpublished state,
+// Publish snapshots it into an immutable Release and activates it atomically, Rollback
+// re-points the active Release for new work. Authorization (Creator/Reviewer/Admin,
+// ADR-0015) is the caller's job — the design-time endpoints in the Api enforce it.
 public interface IApplications
 {
-    Task SaveDraft(Guid applicationId, string draft);
-    Task Publish(Guid applicationId);
-    Task Rollback(Guid applicationId);
-    Task<Guid?> ResolveActiveRelease(Guid applicationId);
+    /// <summary>Saves the Application's Draft, replacing any previous content.</summary>
+    Task SaveDraftAsync(Guid applicationId, Guid actorId, string content,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Publishes the Draft as a new immutable Release and activates it in the same
+    /// transaction; null when the Application has no Draft. Refreshing the hosts
+    /// (ADR-0045) is the caller's final step after a successful Publish.
+    /// </summary>
+    Task<int?> PublishAsync(Guid applicationId, Guid actorId, CancellationToken cancellationToken = default);
+
+    /// <summary>Re-activates an earlier Release for new work; false when that Release
+    /// does not exist. Running instances keep their pinned Versions (ADR-0006).</summary>
+    Task<bool> RollbackAsync(Guid applicationId, int releaseNo, CancellationToken cancellationToken = default);
+
+    /// <summary>The active Release number, or null before the first Publish.</summary>
+    Task<int?> GetActiveReleaseNoAsync(Guid applicationId, CancellationToken cancellationToken = default);
+
+    /// <summary>Every Application's active Release: the host's start-up reload and its
+    /// periodic safety-net check (ADR-0045).</summary>
+    Task<IReadOnlyDictionary<Guid, int>> GetActiveReleasesAsync(CancellationToken cancellationToken = default);
 
     Task<ApplicationInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken = default);
 
@@ -21,18 +42,120 @@ public interface IApplications
     Task<ApplicationInfo?> CreateAsync(string slug, string name, CancellationToken cancellationToken = default);
 }
 
-// Reads and writes applications.applications as egx_applications (shared-tables.sql). The
-// registry is consulted before any Application scope exists, so it is grant-isolated, not
-// RLS-isolated. The connection string is read lazily so composing the host never requires
-// database configuration.
+// Reads and writes the applications schema as egx_applications (shared-tables.sql): the
+// registry is grant-isolated, drafts and releases RLS-isolated under the Application scope.
+// The connection string is read lazily so composing the host never requires database
+// configuration.
 internal sealed class ApplicationsModule(Func<string> connectionString) : IApplications
 {
     private string? resolved;
 
-    public Task SaveDraft(Guid applicationId, string draft) => throw new NotImplementedException();
-    public Task Publish(Guid applicationId) => throw new NotImplementedException();
-    public Task Rollback(Guid applicationId) => throw new NotImplementedException();
-    public Task<Guid?> ResolveActiveRelease(Guid applicationId) => throw new NotImplementedException();
+    private string ConnectionString() => resolved ??= connectionString();
+
+    public async Task SaveDraftAsync(Guid applicationId, Guid actorId, string content,
+        CancellationToken cancellationToken = default)
+    {
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                INSERT INTO applications.drafts (application_id, content, updated_by)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (application_id) DO UPDATE
+                SET content = EXCLUDED.content, updated_by = EXCLUDED.updated_by, updated_at = now()
+                """,
+                conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(content);
+            cmd.Parameters.AddWithValue(actorId);
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        });
+    }
+
+    public async Task<int?> PublishAsync(Guid applicationId, Guid actorId,
+        CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            string? content;
+            await using (var draft = new NpgsqlCommand(
+                "SELECT content FROM applications.drafts WHERE application_id = $1", conn))
+            {
+                draft.Parameters.AddWithValue(applicationId);
+                content = await draft.ExecuteScalarAsync(cancellationToken) as string;
+            }
+            if (content is null)
+                return (int?)null;
+
+            // The Release manifest pins the exact Version published (skeleton: the one
+            // Application definition; per-Definition Versions arrive with their tickets).
+            // shortcut: two concurrent Publishes race on release_no and one fails on the
+            // primary key — loud, never corrupt; lock the registry row if that ever matters.
+            int releaseNo;
+            await using (var insert = new NpgsqlCommand(
+                """
+                INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
+                SELECT $1, n, jsonb_build_object('pinnedVersion', n, 'content', $2::text), $3
+                FROM (SELECT coalesce(max(release_no), 0) + 1 AS n
+                      FROM applications.releases WHERE application_id = $1) next
+                RETURNING release_no
+                """,
+                conn))
+            {
+                insert.Parameters.AddWithValue(applicationId);
+                insert.Parameters.AddWithValue(content);
+                insert.Parameters.AddWithValue(actorId);
+                releaseNo = (int)(await insert.ExecuteScalarAsync(cancellationToken))!;
+            }
+
+            await using var activate = new NpgsqlCommand(
+                "UPDATE applications.applications SET active_release = $2 WHERE id = $1", conn);
+            activate.Parameters.AddWithValue(applicationId);
+            activate.Parameters.AddWithValue(releaseNo);
+            await activate.ExecuteNonQueryAsync(cancellationToken);
+            return releaseNo;
+        });
+
+    public async Task<bool> RollbackAsync(Guid applicationId, int releaseNo,
+        CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                UPDATE applications.applications a SET active_release = $2
+                WHERE a.id = $1 AND EXISTS (
+                    SELECT 1 FROM applications.releases r
+                    WHERE r.application_id = a.id AND r.release_no = $2)
+                """,
+                conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(releaseNo);
+            return await cmd.ExecuteNonQueryAsync(cancellationToken) == 1;
+        });
+
+    public async Task<int?> GetActiveReleaseNoAsync(Guid applicationId,
+        CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                "SELECT active_release FROM applications.applications WHERE id = $1", conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            return await cmd.ExecuteScalarAsync(cancellationToken) is int releaseNo ? releaseNo : (int?)null;
+        });
+
+    public async Task<IReadOnlyDictionary<Guid, int>> GetActiveReleasesAsync(
+        CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync(ConnectionString(), null, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                "SELECT id, active_release FROM applications.applications WHERE active_release IS NOT NULL",
+                conn);
+            var active = new Dictionary<Guid, int>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                active.Add(reader.GetGuid(0), reader.GetInt32(1));
+            return (IReadOnlyDictionary<Guid, int>)active;
+        });
 
     public async Task<ApplicationInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken = default)
     {
@@ -65,8 +188,7 @@ internal sealed class ApplicationsModule(Func<string> connectionString) : IAppli
 
     private async Task<NpgsqlConnection> OpenAsync(CancellationToken cancellationToken)
     {
-        resolved ??= connectionString();
-        var connection = new NpgsqlConnection(resolved);
+        var connection = new NpgsqlConnection(ConnectionString());
         await connection.OpenAsync(cancellationToken);
         return connection;
     }
