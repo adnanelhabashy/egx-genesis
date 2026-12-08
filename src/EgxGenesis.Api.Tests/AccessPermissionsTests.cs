@@ -13,6 +13,15 @@ public sealed class AccessPermissionsTests(SharedTablesFixture db) : IClassFixtu
     private static readonly Guid UserV = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
     private static readonly string[] NoGroups = [];
 
+    // Both users are Members of both Applications, so these tests isolate the role checks.
+    private async Task ResetWithMembersAsync()
+    {
+        await db.ResetDataAsync();
+        foreach (var app in new[] { AppA, AppB })
+        foreach (var user in new[] { UserU, UserV })
+            await access.GrantMembershipAsync(app, user, creator: false, reviewer: false);
+    }
+
     private readonly IAccess access = new ServiceCollection()
         .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
         .BuildServiceProvider()
@@ -21,7 +30,7 @@ public sealed class AccessPermissionsTests(SharedTablesFixture db) : IClassFixtu
     [Fact]
     public async Task RoleGrantedToGroup_GroupMembersCan_OthersCannot()
     {
-        await db.ResetDataAsync();
+        await ResetWithMembersAsync();
         await access.DefineRoleAsync(AppA, "examiner");
         await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure");
         await access.GrantRoleToGroupAsync(AppA, "examiner", "egx-examiners");
@@ -34,7 +43,7 @@ public sealed class AccessPermissionsTests(SharedTablesFixture db) : IClassFixtu
     [Fact]
     public async Task RoleGrantedToUser_OnlyThatUserCan()
     {
-        await db.ResetDataAsync();
+        await ResetWithMembersAsync();
         await access.DefineRoleAsync(AppA, "examiner");
         await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure");
         await access.GrantRoleToUserAsync(AppA, "examiner", UserU);
@@ -46,7 +55,7 @@ public sealed class AccessPermissionsTests(SharedTablesFixture db) : IClassFixtu
     [Fact]
     public async Task NothingGranted_DeniesEveryActionAndResource()
     {
-        await db.ResetDataAsync();
+        await ResetWithMembersAsync();
         // A permission no role holds, and a role nobody holds: neither opens anything.
         await access.DefineRoleAsync(AppA, "examiner");
         await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure");
@@ -61,7 +70,7 @@ public sealed class AccessPermissionsTests(SharedTablesFixture db) : IClassFixtu
     [Fact]
     public async Task GrantedPermission_DoesNotImplyOtherActionsEntitiesOrFields()
     {
-        await db.ResetDataAsync();
+        await ResetWithMembersAsync();
         await access.DefineRoleAsync(AppA, "examiner");
         await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure", "examinerNotes");
         await access.GrantRoleToUserAsync(AppA, "examiner", UserU);
@@ -78,7 +87,7 @@ public sealed class AccessPermissionsTests(SharedTablesFixture db) : IClassFixtu
     [Fact]
     public async Task FieldPermissions_AreEvaluatedPerApplicationRole()
     {
-        await db.ResetDataAsync();
+        await ResetWithMembersAsync();
         await access.DefineRoleAsync(AppA, "examiner");
         await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure", "examinerNotes");
         await access.GrantPermissionAsync(AppA, "examiner", "write", "Disclosure", "examinerNotes");
@@ -102,7 +111,7 @@ public sealed class AccessPermissionsTests(SharedTablesFixture db) : IClassFixtu
     [Fact]
     public async Task GrantInAnotherApplication_DoesNotLeak()
     {
-        await db.ResetDataAsync();
+        await ResetWithMembersAsync();
         await access.DefineRoleAsync(AppA, "examiner");
         await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure");
         await access.GrantRoleToUserAsync(AppA, "examiner", UserU);
@@ -119,7 +128,7 @@ public sealed class AccessPermissionsTests(SharedTablesFixture db) : IClassFixtu
     [InlineData("Disclosure.examinerNotes.extra")]
     public async Task MalformedResource_IsDenied_NotAnError(string resource)
     {
-        await db.ResetDataAsync();
+        await ResetWithMembersAsync();
         await access.DefineRoleAsync(AppA, "examiner");
         await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure", "examinerNotes");
         await access.GrantRoleToUserAsync(AppA, "examiner", UserU);
@@ -127,10 +136,29 @@ public sealed class AccessPermissionsTests(SharedTablesFixture db) : IClassFixtu
         Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "read", resource));
     }
 
+    // GLOSSARY: Membership is a prerequisite for any role. A role held directly or through a
+    // group opens nothing in an Application the user was never admitted to.
+    [Fact]
+    public async Task RoleWithoutMembership_IsDenied()
+    {
+        await db.ResetDataAsync();
+        await access.DefineRoleAsync(AppA, "examiner");
+        await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure");
+        await access.GrantRoleToUserAsync(AppA, "examiner", UserU);
+        await access.GrantRoleToGroupAsync(AppA, "examiner", "egx-examiners");
+
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure"));
+        Assert.False(await access.CanAsync(AppA, UserV, ["egx-examiners"], "read", "Disclosure"));
+
+        await access.GrantMembershipAsync(AppA, UserU, creator: false, reviewer: false);
+        Assert.True(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure"));
+        Assert.False(await access.CanAsync(AppA, UserV, ["egx-examiners"], "read", "Disclosure"));
+    }
+
     [Fact]
     public async Task GrantingToAnUndefinedRole_IsRejected()
     {
-        await db.ResetDataAsync();
+        await ResetWithMembersAsync();
         // Roles are defined per Application before they can be granted or hold permissions.
         await Assert.ThrowsAnyAsync<Exception>(() =>
             access.GrantRoleToUserAsync(AppA, "no-such-role", UserU));

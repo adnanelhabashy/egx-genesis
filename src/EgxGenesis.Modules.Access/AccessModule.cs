@@ -71,6 +71,12 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
                     WHERE p.action = $1 AND p.entity = $2 AND p.field = $3
                       AND ((g.grantee_type = 'user' AND g.grantee = $4)
                         OR (g.grantee_type = 'group' AND g.grantee = ANY($5))))
+                -- GLOSSARY: Membership is a prerequisite for any role in an Application.
+                -- shortcut: only user Membership exists; group admission (GLOSSARY allows it)
+                -- needs a grantee column on application_memberships when it is required.
+                AND EXISTS (
+                    SELECT 1 FROM access.application_memberships m
+                    WHERE m.application_id = $6 AND m.user_id = $7)
                 """,
                 conn);
             cmd.Parameters.AddWithValue(action);
@@ -78,6 +84,8 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
             cmd.Parameters.AddWithValue(field);
             cmd.Parameters.AddWithValue(actorId.ToString());
             cmd.Parameters.AddWithValue(groups.ToArray());
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(actorId);
             return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
         });
     }
