@@ -32,7 +32,7 @@ internal sealed class WorkflowReleaseSync(
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        IReadOnlyDictionary<Guid, int>? previous = null;
+        IReadOnlyDictionary<Guid, ActiveRelease>? previous = null;
         var interval = configuration.GetValue("Platform:ReleaseSyncInterval", TimeSpan.FromSeconds(30));
         using var timer = new PeriodicTimer(interval);
         do
@@ -41,7 +41,7 @@ internal sealed class WorkflowReleaseSync(
             {
                 var active = await applications.GetActiveReleasesAsync(stoppingToken);
                 if (previous is null || active.Count != previous.Count
-                    || active.Any(release => !previous.TryGetValue(release.Key, out var number) || number != release.Value))
+                    || active.Any(release => !previous.TryGetValue(release.Key, out var seen) || seen != release.Value))
                 {
                     await using var scope = scopes.CreateAsyncScope();
                     var engine = scope.ServiceProvider.GetRequiredService<IWorkflowEngine>();

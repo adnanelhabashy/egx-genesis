@@ -93,7 +93,7 @@ public static class ReleaseEndpoints
                     ["application"] = application.Slug,
                     ["release"] = releaseNo.Value.ToString(),
                 });
-            return await RefreshHostsAsync(application.Id, releaseNo.Value, cache, refresh,
+            return await RefreshHostsAsync(application.Id, releaseNo.Value, applications, cache, refresh,
                 context.RequestAborted)
                 ?? Results.Ok(new { release = releaseNo.Value });
         });
@@ -120,7 +120,7 @@ public static class ReleaseEndpoints
                     ["release"] = body.ReleaseNo.ToString(),
                     ["previous"] = previous?.ToString(),
                 });
-            return await RefreshHostsAsync(application.Id, body.ReleaseNo, cache, refresh,
+            return await RefreshHostsAsync(application.Id, body.ReleaseNo, applications, cache, refresh,
                 context.RequestAborted)
                 ?? Results.Ok(new { release = body.ReleaseNo });
         });
@@ -131,7 +131,7 @@ public static class ReleaseEndpoints
         // not by an Application subdomain.
         app.MapPost("/internal/releases/refresh", async (
             RefreshRequest body, HttpContext context, ActiveReleaseCache cache, IConfiguration configuration,
-            ReleaseRefreshClient refresh) =>
+            ReleaseRefreshClient refresh, IApplications applications) =>
         {
             var expected = configuration["Platform:InternalToken"];
             // Fail closed on an empty configured token: a missing header reads as "" too.
@@ -139,7 +139,8 @@ public static class ReleaseEndpoints
                     Encoding.UTF8.GetBytes(context.Request.Headers["X-Internal-Token"].ToString()),
                     Encoding.UTF8.GetBytes(expected)))
                 return Results.Unauthorized();
-            var failure = await ConfirmLocalAsync(body.ApplicationId, body.ReleaseNo, cache, refresh, context.RequestAborted);
+            var failure = await ConfirmLocalAsync(body.ApplicationId, body.ReleaseNo, applications, cache, refresh,
+                context.RequestAborted);
             return failure is null ? Results.NoContent() : Results.StatusCode(StatusCodes.Status502BadGateway);
         });
 
@@ -149,9 +150,9 @@ public static class ReleaseEndpoints
     // This host confirms itself; every configured peer must confirm too, or the operation
     // reports 502 naming the hosts that did not (the Release is active regardless — ADR-0045).
     private static async Task<IResult?> RefreshHostsAsync(Guid applicationId, int releaseNo,
-        ActiveReleaseCache cache, ReleaseRefreshClient refresh, CancellationToken cancellationToken)
+        IApplications applications, ActiveReleaseCache cache, ReleaseRefreshClient refresh, CancellationToken cancellationToken)
     {
-        var local = ConfirmLocalAsync(applicationId, releaseNo, cache, refresh, cancellationToken);
+        var local = ConfirmLocalAsync(applicationId, releaseNo, applications, cache, refresh, cancellationToken);
         var peers = refresh.RefreshAllAsync(applicationId, releaseNo, cancellationToken);
         await Task.WhenAll(local, peers);
         var failures = (await peers).ToList();
@@ -164,12 +165,15 @@ public static class ReleaseEndpoints
                 statusCode: StatusCodes.Status502BadGateway);
     }
 
-    private static Task<string?> ConfirmLocalAsync(Guid applicationId, int releaseNo,
-        ActiveReleaseCache cache, ReleaseRefreshClient refresh, CancellationToken cancellationToken)
+    private static async Task<string?> ConfirmLocalAsync(Guid applicationId, int releaseNo,
+        IApplications applications, ActiveReleaseCache cache, ReleaseRefreshClient refresh,
+        CancellationToken cancellationToken)
     {
-        // The Release has already been activated. Worker confirmation must not delay the
-        // local API cache update and let an older refresh overtake a newer one.
-        cache.Set(applicationId, releaseNo);
-        return refresh.RefreshWorkerAsync(applicationId, releaseNo, cancellationToken);
+        // #152: the database, not the request, says which Release is active, and the cache
+        // keeps the highest activation sequence, so overlapping Publish/Rollback refreshes
+        // converge on the newest activation in any arrival order.
+        if (await applications.GetActiveReleaseAsync(applicationId, cancellationToken) is { } active)
+            cache.Set(applicationId, active);
+        return await refresh.RefreshWorkerAsync(applicationId, releaseNo, cancellationToken);
     }
 }

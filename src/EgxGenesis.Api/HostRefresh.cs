@@ -11,12 +11,16 @@ namespace EgxGenesis.Api;
 /// </summary>
 public sealed class ActiveReleaseCache
 {
-    private readonly ConcurrentDictionary<Guid, int> active = new();
+    private readonly ConcurrentDictionary<Guid, ActiveRelease> active = new();
 
     public int? Get(Guid applicationId) =>
-        active.TryGetValue(applicationId, out var releaseNo) ? releaseNo : null;
+        active.TryGetValue(applicationId, out var release) ? release.ReleaseNo : null;
 
-    public void Set(Guid applicationId, int releaseNo) => active[applicationId] = releaseNo;
+    /// <summary>Keeps the newer activation (#152): an older sequence, from a refresh or a
+    /// sync pass that read the database before a later Publish/Rollback, is ignored.</summary>
+    public void Set(Guid applicationId, ActiveRelease release) =>
+        active.AddOrUpdate(applicationId, release,
+            (_, current) => release.Sequence > current.Sequence ? release : current);
 }
 
 /// <summary>
@@ -48,8 +52,8 @@ public sealed class ActiveReleaseSync(
     {
         try
         {
-            foreach (var (applicationId, releaseNo) in await applications.GetActiveReleasesAsync(cancellationToken))
-                cache.Set(applicationId, releaseNo);
+            foreach (var (applicationId, release) in await applications.GetActiveReleasesAsync(cancellationToken))
+                cache.Set(applicationId, release);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
