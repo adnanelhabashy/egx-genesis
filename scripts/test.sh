@@ -3,8 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The Phase 0 spikes run against PostgreSQL; P2 also needs Keycloak (ADR-0014).
-docker compose up -d --wait postgres keycloak
+# The Phase 0 spikes run against PostgreSQL; P2 also needs Keycloak (ADR-0014)
+# and P10 needs ClamAV (ADR-0028). The first ClamAV start downloads signatures.
+docker compose up -d --wait postgres keycloak clamav
 
 npm exec --prefix web --no -- playwright install --only-shell chromium
 

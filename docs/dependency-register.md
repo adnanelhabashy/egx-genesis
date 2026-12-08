@@ -121,6 +121,7 @@ and CC0-1.0. Some upstream declarations need clarification from package text:
 |---|---|---|---|---|
 | PostgreSQL | 19-alpine @ `sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f` | PostgreSQL | Docker Hub → Harbor | Platform database (dev compose) |
 | Keycloak | 26.8 @ `sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43` | Apache-2.0 | quay.io → Harbor | Identity provider (ADR-0014); tag is rolling, hence digest pin |
+| ClamAV | 1.5.5 @ `sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56` | GPL-2.0 (separate daemon, not linked) | Docker Hub → Harbor; signatures from internal mirror (ADR-0010) | Attachment scanning (ADR-0028, gate P10); official image is amd64-only, Rosetta on dev Macs |
 | Docker Engine + Compose plugin | 29.x / v5 | Apache-2.0 | docker.com | Local containers (ADR-0044); Docker Desktop stays banned (ADR-0050) |
 
 ## Pinned for build phases (verified 2026-12-07)
