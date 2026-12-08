@@ -70,14 +70,9 @@ its EF migration history in the connection's default schema (`public` by default
 dotnet EgxGenesis.Worker.dll migrate-workflows
 ```
 
-Grant the configured Workflows runtime role access to the migrated objects. For the standard
-`egx_workflows` role, run these grants as the migration role after each migration.
-
-```sql
-GRANT USAGE ON SCHEMA "Elsa", quartz TO egx_workflows;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "Elsa", quartz TO egx_workflows;
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA "Elsa", quartz TO egx_workflows;
-```
+The same command then grants the Workflows runtime role (`Workflows__RuntimeRole`, default
+`egx_workflows`) DML on the migrated Elsa and Quartz objects, so no manual GRANT step follows a
+migration.
 
 Both workers use PostgreSQL advisory locks and share the Quartz cluster. Set `PLATFORM_HOSTS`
 to every peer API's private address before starting each production host. Each API forwards
