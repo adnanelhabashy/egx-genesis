@@ -188,7 +188,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
         var slug = await CreateApplicationAsync(admin);
         using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
-            new { content = "Updated Workflow" });
+            new { content = FormSchema("Updated Workflow") });
         Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
 
         var releasedVersion = await cluster.PublishNewVersionAsync(definition);
@@ -231,7 +231,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
         var application = (await applications.CreateAsync(NewSlug(), "Workflow Release"))!;
         var actor = Guid.NewGuid();
-        await applications.SaveDraftAsync(application.Id, actor, "v1");
+        await applications.SaveDraftAsync(application.Id, actor, FormSchema("v1"));
         Assert.Equal(1, await applications.PublishAsync(application.Id, actor));
 
         await using var cluster = new TwoHostElsaCluster(ModuleSchemaFixture.ConnectionStringFor("applications"));
@@ -243,7 +243,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
             Assert.Equal("P3 waiting", await host.RunAsync("store-name", definition));
 
         var version = await cluster.PublishNewVersionAsync(definition);
-        await applications.SaveDraftAsync(application.Id, actor, "v2");
+        await applications.SaveDraftAsync(application.Id, actor, FormSchema("v2"));
         Assert.Equal(2, await applications.PublishAsync(application.Id, actor));
 
         foreach (var host in hosts)
