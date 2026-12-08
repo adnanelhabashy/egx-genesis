@@ -19,7 +19,8 @@ builder.Services
     .AddRulesModule()
     .AddIntegrationsModule()
     .AddEndpointsModule()
-    .AddAuditModule();
+    .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
+        ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
 
 // The Api is the BFF (ADR-0025): OIDC to Keycloak (ADR-0014), cookie session backed by the
 // Access module's server-side store, so the browser holds only a host-only session cookie.

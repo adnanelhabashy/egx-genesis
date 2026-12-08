@@ -1,8 +1,10 @@
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Audit;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EgxGenesis.Api.Auth;
 
@@ -55,11 +57,30 @@ public static class BffEndpoints
 
         // Logout is a write, so antiforgery gates it like every other cookie-authenticated API
         // call (CsrfMiddleware); it ends the server-side session and Keycloak's SSO session.
-        app.MapPost("/bff/logout", () => Results.SignOut(
-            new AuthenticationProperties { RedirectUri = "/" },
-            [CookieAuthenticationDefaults.AuthenticationScheme, BffAuthentication.OidcScheme]))
-            .RequireAuthorization(sessionRequired);
+        app.MapPost("/bff/logout", async (HttpContext context) =>
+        {
+            await RecordAuditAsync(context, context.User, "logout");
+            return Results.SignOut(
+                new AuthenticationProperties { RedirectUri = "/" },
+                [CookieAuthenticationDefaults.AuthenticationScheme, BffAuthentication.OidcScheme]);
+        }).RequireAuthorization(sessionRequired);
         return app;
+    }
+
+    // ADR-0023: logins and logouts are the first audited events (issue #58). Fail-closed:
+    // an audit outage fails the request rather than letting an unaudited session through.
+    internal static async Task RecordAuditAsync(
+        HttpContext context, System.Security.Claims.ClaimsPrincipal principal, string eventType)
+    {
+        var audit = context.RequestServices.GetRequiredService<IAudit>();
+        await audit.Record(new AuditEvent(
+            eventType,
+            principal.FindFirst("sub")?.Value ?? "unknown",
+            new Dictionary<string, string?>
+            {
+                ["username"] = principal.FindFirst("preferred_username")?.Value,
+                ["application"] = ApplicationHost.SlugOf(context),
+            }));
     }
 
     private static bool IsLocalReturnUrl(string? returnUrl) =>

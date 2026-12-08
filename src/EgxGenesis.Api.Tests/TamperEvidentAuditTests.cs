@@ -1,0 +1,246 @@
+using System.Text.Json;
+using EgxGenesis.Api.Tests;
+using EgxGenesis.Modules.Audit;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+
+// Applies the tamper-evident audit schema (ADR-0023, issue #58) to the real PostgreSQL
+// from compose.yml. Idempotent, so re-runs are safe.
+public sealed class AuditFixture : IAsyncLifetime
+{
+    public static string WriterConnectionString => ModuleSchemaFixture.ConnectionStringFor("audit");
+
+    public static string ReaderConnectionString =>
+        "Host=localhost;Port=5432;Username=egx_audit_reader;Password=egx-audit-reader-dev-only;Database=egx_genesis";
+
+    public Task InitializeAsync() => ModuleSchemas.ApplyAsync("audit.sql");
+
+    public Task DisposeAsync() => Task.CompletedTask;
+}
+
+/// <summary>
+/// Issue #58 / AC-17: the audit trail is insert-only for the runtime role, hash-chained,
+/// verified by a job that detects edits and deletions, and forwarded to an external store.
+/// Tampering is done as the admin superuser — the compromised-DBA case the chain exists for.
+/// </summary>
+[Collection("Postgres")]
+public sealed class TamperEvidentAuditTests(AuditFixture db) : IClassFixture<AuditFixture>
+{
+    private static IAudit Audit() => new ServiceCollection()
+        .AddAuditModule(_ => AuditFixture.WriterConnectionString)
+        .BuildServiceProvider()
+        .GetRequiredService<IAudit>();
+
+    [Fact]
+    public async Task Runtime_role_inserts_but_cannot_read_update_or_delete()
+    {
+        await ResetAsync();
+        await Audit().Record(new AuditEvent("login", "user-1", Details(("application", "hr"))));
+        Assert.Equal(1L, await AdminScalarAsync<long>("SELECT count(*) FROM audit.audit_records"));
+
+        await using var conn = new NpgsqlConnection(AuditFixture.WriterConnectionString);
+        await conn.OpenAsync();
+        foreach (var sql in new[]
+        {
+            "SELECT count(*) FROM audit.audit_records",
+            "UPDATE audit.audit_records SET actor = 'mallory'",
+            "DELETE FROM audit.audit_records",
+        })
+        {
+            await using var cmd = new NpgsqlCommand(sql, conn);
+            var denied = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+            Assert.True(denied.SqlState == "42501", $"{sql}: expected 42501, got {denied.SqlState}");
+        }
+    }
+
+    [Fact]
+    public async Task Audit_table_is_migrator_owned_with_exactly_insert_and_select_grants()
+    {
+        // The audit schema is privilege-isolated, not application-scoped, so the
+        // SharedTableIsolationTests catalog guard excludes it; this is its guard.
+        Assert.Equal("egx_migrator", await AdminScalarAsync<string>(
+            """
+            SELECT pg_get_userbyid(c.relowner) FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'audit' AND c.relname = 'audit_records'
+            """));
+
+        var grants = await AdminQueryAsync(
+            """
+            SELECT grantee, privilege_type FROM information_schema.role_table_grants
+            WHERE table_schema = 'audit' AND table_name = 'audit_records'
+              AND grantee IN ('egx_audit', 'egx_audit_reader')
+            """,
+            reader => $"{reader.GetString(0)}:{reader.GetString(1)}");
+        Assert.Equal(
+            new[] { "egx_audit:INSERT", "egx_audit_reader:SELECT" }.Order(),
+            grants.Order());
+    }
+
+    [Fact]
+    public async Task Verification_passes_on_an_untampered_chain()
+    {
+        await ResetAsync();
+        await Audit().Record(new AuditEvent("login", "user-1", Details(("application", "hr"))));
+        await Audit().Record(new AuditEvent("publish", "user-2", Details(("application", "hr"))));
+        await Audit().Record(new AuditEvent("logout", "user-1", Details(("application", "hr"))));
+
+        Assert.Empty(await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString));
+    }
+
+    [Fact]
+    public async Task Concurrent_logins_keep_the_chain_intact()
+    {
+        await ResetAsync();
+        var audit = Audit();
+        await Task.WhenAll(Enumerable.Range(0, 40).Select(i =>
+            audit.Record(new AuditEvent("login", $"user-{i}", Details(("application", "hr"))))));
+
+        Assert.Empty(await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString));
+    }
+
+    [Fact]
+    public async Task Hash_input_is_unambiguous_across_field_boundaries()
+    {
+        await ResetAsync();
+        await Audit().Record(new AuditEvent("login", "user|1", Details(("application", "hr"))));
+
+        // Moving text across the event_type/actor boundary must break the hash.
+        await AdminExecuteAsync("ALTER TABLE audit.audit_records DISABLE TRIGGER USER");
+        try
+        {
+            await AdminExecuteAsync("UPDATE audit.audit_records SET event_type = 'login|user', actor = '1'");
+        }
+        finally
+        {
+            await AdminExecuteAsync("ALTER TABLE audit.audit_records ENABLE TRIGGER USER");
+        }
+        Assert.NotEmpty(await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString));
+    }
+
+    [Fact]
+    public async Task Verification_detects_an_edited_row()
+    {
+        await ResetAsync();
+        await Audit().Record(new AuditEvent("login", "user-1", Details(("application", "hr"))));
+        await Audit().Record(new AuditEvent("publish", "user-2", Details(("application", "hr"))));
+        await Audit().Record(new AuditEvent("logout", "user-1", Details(("application", "hr"))));
+        var edited = await AdminScalarAsync<long>(
+            "SELECT seq FROM audit.audit_records WHERE event_type = 'publish'");
+
+        // The compromised DBA rewrites history; the INSERT trigger never fires on UPDATE.
+        await AdminExecuteAsync($"UPDATE audit.audit_records SET actor = 'mallory' WHERE seq = {edited}");
+
+        var breaks = await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString);
+        Assert.Contains(breaks, b => b.Seq == edited && b.Reason == "hash-mismatch");
+    }
+
+    [Fact]
+    public async Task Verification_detects_a_deleted_row()
+    {
+        await ResetAsync();
+        await Audit().Record(new AuditEvent("login", "user-1", Details(("application", "hr"))));
+        await Audit().Record(new AuditEvent("publish", "user-2", Details(("application", "hr"))));
+        await Audit().Record(new AuditEvent("logout", "user-1", Details(("application", "hr"))));
+        var deleted = await AdminScalarAsync<long>(
+            "SELECT seq FROM audit.audit_records WHERE event_type = 'publish'");
+        var next = await AdminScalarAsync<long>(
+            "SELECT seq FROM audit.audit_records WHERE event_type = 'logout'");
+
+        await AdminExecuteAsync($"DELETE FROM audit.audit_records WHERE seq = {deleted}");
+
+        var breaks = await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString);
+        Assert.Contains(breaks, b => b.Seq == next && b.Reason == "chain-link");
+    }
+
+    [Fact]
+    public async Task Forwarder_copies_new_records_to_the_external_store_without_duplicates()
+    {
+        await ResetAsync();
+        var forwardPath = Path.Combine(Path.GetTempPath(), $"egx-audit-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            await Audit().Record(new AuditEvent("login", "user-1", Details(("application", "hr"))));
+            await Audit().Record(new AuditEvent("logout", "user-1", Details(("application", "hr"))));
+
+            Assert.Equal(2, await AuditForwarder.ForwardAsync(AuditFixture.ReaderConnectionString, forwardPath));
+            // A continuous job re-runs: nothing new, nothing forwarded twice.
+            Assert.Equal(0, await AuditForwarder.ForwardAsync(AuditFixture.ReaderConnectionString, forwardPath));
+
+            await Audit().Record(new AuditEvent("login", "user-2", Details(("application", "procurement"))));
+            Assert.Equal(1, await AuditForwarder.ForwardAsync(AuditFixture.ReaderConnectionString, forwardPath));
+
+            var lines = await File.ReadAllLinesAsync(forwardPath);
+            Assert.Equal(3, lines.Length);
+            var forwarded = lines.Select(line => JsonDocument.Parse(line).RootElement).ToList();
+            var stored = await AdminQueryAsync(
+                "SELECT seq, encode(hash, 'hex') FROM audit.audit_records ORDER BY seq",
+                reader => (Seq: reader.GetInt64(0), Hash: reader.GetString(1)));
+            Assert.Equal(stored.Select(r => r.Hash), forwarded.Select(f => f.GetProperty("Hash").GetString()));
+        }
+        finally
+        {
+            File.Delete(forwardPath);
+        }
+    }
+
+    [Fact]
+    public async Task External_copy_survives_a_database_tail_deletion()
+    {
+        // The chain alone cannot reveal a deleted TAIL (no broken link remains); the
+        // forwarded copy is what preserves that history (ADR-0023).
+        await ResetAsync();
+        var forwardPath = Path.Combine(Path.GetTempPath(), $"egx-audit-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            await Audit().Record(new AuditEvent("login", "user-1", Details(("application", "hr"))));
+            await Audit().Record(new AuditEvent("logout", "user-1", Details(("application", "hr"))));
+            await AuditForwarder.ForwardAsync(AuditFixture.ReaderConnectionString, forwardPath);
+
+            await AdminExecuteAsync(
+                "DELETE FROM audit.audit_records WHERE seq = (SELECT max(seq) FROM audit.audit_records)");
+
+            Assert.Equal(0, await AuditForwarder.ForwardAsync(AuditFixture.ReaderConnectionString, forwardPath));
+            var lines = await File.ReadAllLinesAsync(forwardPath);
+            Assert.Equal(2, lines.Length);
+            Assert.Contains(lines, line => line.Contains("\"EventType\":\"logout\""));
+        }
+        finally
+        {
+            File.Delete(forwardPath);
+        }
+    }
+
+    private static IReadOnlyDictionary<string, string?> Details(params (string Key, string Value)[] pairs) =>
+        pairs.ToDictionary(pair => pair.Key, pair => (string?)pair.Value);
+
+    private async Task ResetAsync() =>
+        await AdminExecuteAsync("TRUNCATE audit.audit_records");
+
+    private static async Task AdminExecuteAsync(string sql)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<T> AdminScalarAsync<T>(string sql)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private static async Task<List<T>> AdminQueryAsync<T>(string sql, Func<NpgsqlDataReader, T> read)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        var rows = new List<T>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) rows.Add(read(reader));
+        return rows;
+    }
+}

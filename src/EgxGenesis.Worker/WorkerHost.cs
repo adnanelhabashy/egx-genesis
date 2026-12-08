@@ -24,8 +24,10 @@ public static class WorkerHost
             .AddRulesModule()
             .AddIntegrationsModule()
             .AddEndpointsModule()
-            .AddAuditModule();
+            .AddAuditModule(sp => sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Audit:ConnectionString"]
+                ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
         builder.Services.AddHostedService<Worker>();
+        builder.Services.AddHostedService<AuditJobs>();
         return builder.Build();
     }
 }
