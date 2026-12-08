@@ -99,6 +99,8 @@ public static class FormioSchema
         null => false,
         JsonValue scalar when scalar.TryGetValue<bool>(out var flag) => flag,
         JsonValue scalar when scalar.TryGetValue<string>(out var text) => text.Length > 0,
+        // A number is a real setting too ("multiple": 1); only 0 is the inert default.
+        JsonValue scalar when scalar.TryGetValue<decimal>(out var number) => number != 0,
         JsonArray array => array.Count > 0,
         // The builder writes inert defaults back (conditional: {show: null, when: null,
         // eq: ""}); only a property with a real value is a feature.

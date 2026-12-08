@@ -38,6 +38,7 @@ public class FormioSchemaTests
     [InlineData("""{"components":[{"type":"textfield","key":"x","customConditional":"show = true"}]}""", "customConditional")]
     [InlineData("""{"components":[{"type":"textfield","key":"x","conditional":{"show":true,"when":"other","eq":"1"}}]}""", "conditional")]
     [InlineData("""{"components":[{"type":"textfield","key":"x","logic":[{"name":"l"}]}]}""", "logic")]
+    [InlineData("""{"components":[{"type":"textfield","key":"x","multiple":1}]}""", "multiple")]
     [InlineData("""{"components":[{"type":"select","key":"x","dataSrc":"url","data":{"url":"https://example.test"}}]}""", "dataSrc")]
     [InlineData("""{"components":[{"type":"textfield","key":"x","customClass":"col-md-6"}]}""", "customClass")]
     [InlineData("""{"components":[{"type":"button","key":"x","action":"event"}]}""", "button action 'event'")]
