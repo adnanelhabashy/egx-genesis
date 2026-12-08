@@ -43,13 +43,14 @@ From the repository root (in WSL, or in any terminal whose `docker` points at th
 ```bash
 docker compose up -d        # PostgreSQL on 5432, Keycloak admin console on http://localhost:8080
 scripts/build.sh            # build the .NET solution and the web app
-scripts/test.sh             # run all tests (starts PostgreSQL and Keycloak for the Phase 0 spikes)
+scripts/test.sh             # fast suite (PostgreSQL only; skips the Phase 0 spikes)
+scripts/test.sh --all       # everything, incl. spikes (starts Keycloak and ClamAV, installs the browser)
 docker compose down         # stop (add -v to also drop the data)
 ```
 
 The RLS isolation (P6), Elsa completion (P1), Elsa Studio Draft-only (P2) and two-host
 cluster (P3) spikes use PostgreSQL. P2 also provisions a temporary Keycloak realm and runs headless Chromium through
-Playwright. The browser is installed by `scripts/test.sh` after `scripts/build.sh` installs the
+Playwright. The browser is installed by `scripts/test.sh --all` after `scripts/build.sh` installs the
 locked web dependencies. The tests use the throwaway Compose credentials.
 
 The credentials in `compose.yml` are throwaway local-development defaults. Override them with a

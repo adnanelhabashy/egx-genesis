@@ -107,11 +107,10 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 | P6 #42 RLS isolation | [rls-isolation](../research/rls-isolation.md) | `src/EgxGenesis.Api.Tests/RlsIsolationTests.cs` | **#56**, #60 |
 | P7 #48 Migration planner | [migration-planner](../research/migration-planner.md) | `MigrationPlanner*.cs` | #98, **#99**, #100 |
 | P8 #49 Dynamic API | [dynamic-api-dispatcher](../research/dynamic-api-dispatcher.md) | `DynamicApi*.cs` | **#86**, #87, #88, #96 |
-| P9 #50 UI libraries | pending | pending | #101–#104, #118 |
-| P10 #51 Attachments | pending | pending | #79 |
+| P9 #50 UI libraries | [ui-rtl-phase0](../research/ui-rtl-phase0.md) (report viewer blocked on Telerik licence, #116/#118) | `UiRtl/`, `Excel/`, `web/src/ui-rtl/` | **#101**, #102–#104, #118 |
+| P10 #51 Attachments | [attachment-scanning](../research/attachment-scanning.md) | `Attachments/` | **#79** |
 | #52 Licences | [dependency-licence-audit](../research/dependency-licence-audit.md), [register](../dependency-register.md) | — | every issue that adds a dependency |
 
-When P9 or P10 closes, fill in its row and the reference section of its tickets.
 
 ## People tasks (chase, not code)
 
