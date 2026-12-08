@@ -49,13 +49,32 @@ builder.Services
     .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
         ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
 
+// Host refresh (ADR-0045, issue #61): Publish calls every peer host's internal refresh
+// Endpoint and each host tracks the active Releases it has confirmed, reloading them from
+// the database on start-up and every Platform:ReleaseSyncInterval as the safety net.
+builder.Services.AddSingleton<ActiveReleaseCache>();
+// Registered as itself too: the safety-net pass (SyncOnceAsync) is invoked directly by tests.
+builder.Services.AddSingleton<ActiveReleaseSync>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ActiveReleaseSync>());
+builder.Services.AddSingleton(sp =>
+{
+    var configuration = sp.GetRequiredService<IConfiguration>();
+    var hosts = (configuration["Platform:Hosts"] ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(host => new Uri(host))
+        .ToArray();
+    return new ReleaseRefreshClient(new HttpClient(), hosts,
+        configuration["Platform:InternalToken"]
+        ?? throw new InvalidOperationException("Platform:InternalToken is required (host refresh, ADR-0045)."));
+});
+
 // The Api is the BFF (ADR-0025): OIDC to Keycloak (ADR-0014), cookie session backed by the
 // Access module's server-side store, so the browser holds only a host-only session cookie.
 builder.Services.AddBffAuthentication(builder.Configuration);
 builder.Services.AddAuthorization(options => options.AddPolicy(AdminEndpoints.PlatformAdminPolicy, policy =>
     policy.AddAuthenticationSchemes(Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationDefaults.AuthenticationScheme)
         .RequireAuthenticatedUser()
-        .RequireClaim("groups", "egx-admins")));
+        .RequireClaim("groups", AdminEndpoints.PlatformAdminGroup)));
 builder.Services.AddRazorPages(options => options.Conventions.AuthorizePage("/Index"));
 
 var app = builder.Build();
@@ -73,6 +92,7 @@ app.UseMiddleware<CsrfMiddleware>();
 
 app.MapBffEndpoints();
 app.MapAdminEndpoints();
+app.MapReleaseEndpoints();
 app.MapRazorPages();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 

@@ -1,0 +1,386 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using EgxGenesis.Api;
+using EgxGenesis.Modules.Applications;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+
+namespace EgxGenesis.Api.Tests.Bff;
+
+/// <summary>
+/// Issue #61 (ADR-0006, ADR-0015, ADR-0045): Creators save Drafts, Reviewers and Admins
+/// Publish immutable Releases and roll them back; Publish refreshes every host and reports
+/// success only when all confirm, while a host that missed it reloads on start-up or at the
+/// next safety-net pass. Publish and Rollback are audited.
+/// In the Postgres collection because releases, memberships and audit rows are shared tables.
+/// </summary>
+[Collection("Postgres")]
+public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
+{
+    private static readonly Uri PlatformOrigin = new($"https://{BffLoginFixture.PlatformDomain}");
+    private const string AdminUsername = "sara.adel";
+    private const string AdminPassword = "sara-dev-only";
+
+    [Fact]
+    public async Task Creator_saves_a_draft_but_cannot_publish()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+
+        using var creator = fixture.CreateBrowser();
+        await LoginAsync(creator, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        var creatorSub = await SubOfAsync(KeycloakRealm.Username);
+        await GrantMembershipAsync(admin, slug, creatorSub, creator: true, reviewer: false);
+
+        // The Creator saves a Draft (ADR-0015).
+        using var saved = await SendAsync(creator, HttpMethod.Put, DesignUrl(BffLoginFixture.HrOrigin, slug, "draft"),
+            new { content = "Disclosure routing v1" });
+        Assert.Equal(HttpStatusCode.NoContent, saved.StatusCode);
+        Assert.Equal("Disclosure routing v1", await AdminScalarAsync<string>(
+            "SELECT content FROM applications.drafts WHERE application_id = $1", applicationId));
+
+        // ...but cannot Publish: 403, and no Release exists.
+        using var denied = await SendAsync(creator, HttpMethod.Post,
+            DesignUrl(BffLoginFixture.HrOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM applications.releases WHERE application_id = $1", applicationId));
+
+        // Anonymous callers get 401 before anything is validated or written.
+        using var anonymous = fixture.CreateBrowser();
+        using var unauthenticated = await anonymous.PutAsJsonAsync(
+            DesignUrl(BffLoginFixture.HrOrigin, slug, "draft"), new { content = "x" });
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+
+        // A member of nothing is denied on another Application (deny by default).
+        var otherSlug = await CreateApplicationAsync(admin);
+        using var notMember = await SendAsync(creator, HttpMethod.Put,
+            DesignUrl(BffLoginFixture.HrOrigin, otherSlug, "draft"), new { content = "x" });
+        Assert.Equal(HttpStatusCode.Forbidden, notMember.StatusCode);
+    }
+
+    [Fact]
+    public async Task Reviewer_publishes_and_the_release_is_immutable()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+
+        using var reviewer = fixture.CreateBrowser();
+        await LoginAsync(reviewer, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        var reviewerSub = await SubOfAsync(KeycloakRealm.Username);
+        await GrantMembershipAsync(admin, slug, reviewerSub, creator: false, reviewer: true);
+
+        // No Draft yet: Publish conflicts instead of releasing nothing.
+        using var noDraft = await SendAsync(reviewer, HttpMethod.Post,
+            DesignUrl(BffLoginFixture.HrOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.Conflict, noDraft.StatusCode);
+
+        using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+            new { content = "Disclosure routing v1" });
+        Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
+
+        var marker = await AuditSeqMarkerAsync();
+        using var published = await SendAsync(reviewer, HttpMethod.Post,
+            DesignUrl(BffLoginFixture.HrOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+        Assert.Equal(1, JsonDocument.Parse(await published.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("release").GetInt32());
+
+        // The Release pins the Draft's content and is active; the publish is audited (ADR-0023).
+        var release = await ReleaseAsync(applicationId, 1);
+        Assert.Equal("Disclosure routing v1", release.Content);
+        Assert.Equal(reviewerSub, release.PublishedBy);
+        Assert.Equal(1, await ActiveReleaseAsync(applicationId));
+        var publishedEvent = Assert.Single(await AuditEventsAfterAsync(marker, "release.published"));
+        Assert.Equal(reviewerSub.ToString(), publishedEvent.Actor);
+        Assert.Equal(KeycloakRealm.Username, publishedEvent.Username);
+        Assert.Equal(slug, publishedEvent.Application);
+        Assert.Equal("1", publishedEvent.Release);
+
+        // A newer Release never rewrites an older one (ADR-0006); the grant-level proof that
+        // no UPDATE/DELETE can touch a Release lives in SharedTableIsolationTests.
+        using var draft2 = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+            new { content = "Disclosure routing v2" });
+        Assert.Equal(HttpStatusCode.NoContent, draft2.StatusCode);
+        using var published2 = await SendAsync(reviewer, HttpMethod.Post,
+            DesignUrl(BffLoginFixture.HrOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, published2.StatusCode);
+
+        Assert.Equal(2, await ActiveReleaseAsync(applicationId));
+        Assert.Equal("Disclosure routing v1", (await ReleaseAsync(applicationId, 1)).Content);
+        Assert.Equal("Disclosure routing v2", (await ReleaseAsync(applicationId, 2)).Content);
+    }
+
+    [Fact]
+    public async Task Publish_confirms_this_host_and_a_host_that_missed_it_reloads_on_start_up()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+
+        using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+            new { content = "v1" });
+        Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode); // no peers configured: all zero confirm
+
+        // This host confirmed the refresh (ADR-0045).
+        Assert.Equal(1, CacheOf(fixture.Factory).Get(applicationId));
+
+        // A host that was down for the publish reloads the active Release on start-up.
+        await using var downHost = fixture.CreateHost();
+        Assert.Equal(1, CacheOf(downHost).Get(applicationId));
+
+        // The 30-second safety net: a Release activated elsewhere is picked up by the next
+        // pass (here triggered directly; the timer wiring is the framework's).
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        await applications.SaveDraftAsync(applicationId, Guid.NewGuid(), "v2");
+        Assert.Equal(2, await applications.PublishAsync(applicationId, Guid.NewGuid()));
+        Assert.Equal(1, CacheOf(downHost).Get(applicationId)); // not yet
+        await downHost.Services.GetRequiredService<ActiveReleaseSync>().SyncOnceAsync(default);
+        Assert.Equal(2, CacheOf(downHost).Get(applicationId));
+    }
+
+    [Fact]
+    public async Task Publish_reports_failure_when_a_peer_cannot_confirm_but_the_release_stays_active()
+    {
+        // A peer that is down (nothing listens on 127.0.0.1:9): Publish must not report
+        // success (ADR-0045), yet the Release is active and this host has confirmed — the
+        // peer catches up on start-up or at the next safety-net pass.
+        await using var host = fixture.CreateHost(new Dictionary<string, string?>
+        {
+            ["Platform:Hosts"] = "http://127.0.0.1:9",
+        });
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+
+        using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+            new { content = "v1" });
+        Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.BadGateway, published.StatusCode);
+        var body = JsonDocument.Parse(await published.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("host_refresh_failed", body.GetProperty("error").GetString());
+        Assert.Contains("127.0.0.1:9", body.GetProperty("hosts").EnumerateArray().Single().GetString());
+
+        Assert.Equal(1, await ActiveReleaseAsync(applicationId));
+        Assert.Equal(1, CacheOf(host).Get(applicationId));
+    }
+
+    [Fact]
+    public async Task The_internal_refresh_endpoint_requires_the_internal_token()
+    {
+        using var browser = fixture.CreateBrowser();
+        var applicationId = Guid.NewGuid();
+        var url = new Uri(PlatformOrigin, "/internal/releases/refresh");
+
+        using var noToken = await browser.PostAsJsonAsync(url, new { applicationId, releaseNo = 1 });
+        Assert.Equal(HttpStatusCode.Unauthorized, noToken.StatusCode);
+        using var wrongToken = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = JsonContent.Create(new { applicationId, releaseNo = 1 }),
+        };
+        wrongToken.Headers.TryAddWithoutValidation("X-Internal-Token", "not-the-token");
+        using var refused = await browser.SendAsync(wrongToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.Null(CacheOf(fixture.Factory).Get(applicationId));
+
+        // Peers call by private address, not by subdomain: the host middleware exempts
+        // /internal, and the token is the guard.
+        var token = fixture.Factory.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()
+            ["Platform:InternalToken"];
+        using var refresh = new HttpRequestMessage(HttpMethod.Post,
+            new Uri("http://10.10.0.5:8080/internal/releases/refresh"))
+        {
+            Content = JsonContent.Create(new { applicationId, releaseNo = 7 }),
+        };
+        refresh.Headers.TryAddWithoutValidation("X-Internal-Token", token);
+        using var confirmed = await browser.SendAsync(refresh);
+        Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
+        Assert.Equal(7, CacheOf(fixture.Factory).Get(applicationId));
+    }
+
+    [Fact]
+    public async Task Rollback_reactivates_an_earlier_release_and_is_audited()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+
+        foreach (var content in new[] { "v1", "v2" })
+        {
+            using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+                new { content });
+            Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
+            using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+            Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+        }
+        Assert.Equal(2, await ActiveReleaseAsync(applicationId));
+
+        var marker = await AuditSeqMarkerAsync();
+        using var rolledBack = await SendAsync(admin, HttpMethod.Post,
+            DesignUrl(PlatformOrigin, slug, "rollback"), new { releaseNo = 1 });
+        Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);
+
+        // The earlier Release is active again for new work; nothing was deleted (ADR-0006).
+        Assert.Equal(1, await ActiveReleaseAsync(applicationId));
+        Assert.Equal(2L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM applications.releases WHERE application_id = $1", applicationId));
+        Assert.Equal(1, CacheOf(fixture.Factory).Get(applicationId));
+
+        var rollbackEvent = Assert.Single(await AuditEventsAfterAsync(marker, "release.rolled_back"));
+        Assert.False(string.IsNullOrWhiteSpace(rollbackEvent.Actor));
+        Assert.Equal(slug, rollbackEvent.Application);
+        Assert.Equal("1", rollbackEvent.Release);
+        Assert.Equal("2", rollbackEvent.Previous);
+
+        // Rolling back to a Release that does not exist changes nothing.
+        using var unknown = await SendAsync(admin, HttpMethod.Post,
+            DesignUrl(PlatformOrigin, slug, "rollback"), new { releaseNo = 99 });
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Equal(1, await ActiveReleaseAsync(applicationId));
+
+        // A Creator-only member cannot roll back (same authority as Publish).
+        using var creator = fixture.CreateBrowser();
+        await LoginAsync(creator, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        var creatorSub = await SubOfAsync(KeycloakRealm.Username);
+        await GrantMembershipAsync(admin, slug, creatorSub, creator: true, reviewer: false);
+        using var denied = await SendAsync(creator, HttpMethod.Post,
+            DesignUrl(BffLoginFixture.HrOrigin, slug, "rollback"), new { releaseNo = 2 });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(1, await ActiveReleaseAsync(applicationId));
+    }
+
+    private static ActiveReleaseCache CacheOf(WebApplicationFactory<Program> host) =>
+        host.Services.GetRequiredService<ActiveReleaseCache>();
+
+    private static Uri DesignUrl(Uri origin, string slug, string operation) =>
+        new(origin, $"/api/design/applications/{slug}/{operation}");
+
+    private static string NewSlug() => "t" + Guid.NewGuid().ToString("N")[..12];
+
+    private async Task<string> CreateApplicationAsync(HttpClient admin)
+    {
+        var slug = NewSlug();
+        using var created = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, "/api/admin/applications"), new { slug, name = "Release Target" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        return slug;
+    }
+
+    private static async Task GrantMembershipAsync(
+        HttpClient admin, string slug, Guid userId, bool creator, bool reviewer)
+    {
+        using var granted = await SendAsync(admin, HttpMethod.Put,
+            new Uri(PlatformOrigin, $"/api/admin/applications/{slug}/memberships/{userId}"),
+            new { creator, reviewer });
+        Assert.Equal(HttpStatusCode.NoContent, granted.StatusCode);
+    }
+
+    private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)
+    {
+        var attempt = await KeycloakBrowser.TryLoginAsync(
+            browser, new Uri(origin, "/bff/login"), username, password);
+        Assert.True(attempt.LoggedIn, $"Login as {username} did not complete.");
+    }
+
+    // Cookie-authenticated writes carry the antiforgery pair, like every SPA call.
+    private static async Task<HttpResponseMessage> SendAsync(
+        HttpClient browser, HttpMethod method, Uri url, object? body = null)
+    {
+        using var csrf = await browser.GetAsync(new Uri(url, "/bff/csrf"));
+        csrf.EnsureSuccessStatusCode();
+        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("token").GetString()!;
+
+        using var request = new HttpRequestMessage(method, url);
+        if (body is not null)
+            request.Content = JsonContent.Create(body);
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        return await browser.SendAsync(request);
+    }
+
+    private static async Task<Guid> ApplicationIdAsync(string slug) =>
+        await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = $1", slug);
+
+    private static async Task<int> ActiveReleaseAsync(Guid applicationId) =>
+        await AdminScalarAsync<int>(
+            "SELECT active_release FROM applications.applications WHERE id = $1", applicationId);
+
+    private static async Task<(string Content, Guid PublishedBy)> ReleaseAsync(Guid applicationId, int releaseNo)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT manifest->>'content', published_by FROM applications.releases
+            WHERE application_id = $1 AND release_no = $2
+            """,
+            conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(releaseNo);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync(), $"No release {releaseNo} for {applicationId}.");
+        return (reader.GetString(0), reader.GetGuid(1));
+    }
+
+    // The user's stable subject id, as the audit trail recorded it at login.
+    private static async Task<Guid> SubOfAsync(string username) =>
+        Guid.Parse(await AdminScalarAsync<string>(
+            """
+            SELECT actor FROM audit.audit_records
+            WHERE event_type = 'login' AND details->>'username' = $1
+            ORDER BY seq DESC LIMIT 1
+            """,
+            username));
+
+    private static async Task<long> AuditSeqMarkerAsync() =>
+        await AdminScalarAsync<long>("SELECT coalesce(max(seq), 0) FROM audit.audit_records");
+
+    private static async Task<T> AdminScalarAsync<T>(string sql, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private sealed record AuditRow(
+        string EventType, string Actor, string? Username, string? Application,
+        string? Release, string? Previous);
+
+    private static async Task<List<AuditRow>> AuditEventsAfterAsync(long marker, string eventType)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT event_type, actor, details->>'username', details->>'application',
+                   details->>'release', details->>'previous'
+            FROM audit.audit_records WHERE seq > $1 AND event_type = $2 ORDER BY seq
+            """,
+            conn);
+        cmd.Parameters.AddWithValue(marker);
+        cmd.Parameters.AddWithValue(eventType);
+        var rows = new List<AuditRow>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            rows.Add(new AuditRow(reader.GetString(0), reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3),
+                reader.IsDBNull(4) ? null : reader.GetString(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5)));
+        return rows;
+    }
+}

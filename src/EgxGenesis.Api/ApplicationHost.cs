@@ -40,7 +40,8 @@ public sealed partial class ApplicationHost
 /// <summary>
 /// Resolves <see cref="ApplicationHost"/> for every request and rejects unknown hosts with 400;
 /// a well-formed slug that names no registered Application gets 404 (issue #59). Health probes
-/// (/healthz) are exempt: orchestrators probe an address, not an Application.
+/// (/healthz) and the host-to-host refresh surface (/internal, ADR-0045) are exempt: they
+/// address a host, not an Application.
 /// </summary>
 public sealed class ApplicationHostMiddleware(RequestDelegate next, string platformDomain)
 {
@@ -48,7 +49,10 @@ public sealed class ApplicationHostMiddleware(RequestDelegate next, string platf
     // traffic makes it measurable.
     public async Task InvokeAsync(HttpContext context, Modules.Applications.IApplications applications)
     {
-        if (!context.Request.Path.StartsWithSegments("/healthz"))
+        // /internal is the host-to-host surface (ADR-0045): peers call it by private
+        // address, not by an Application subdomain, and the internal token guards it.
+        if (!context.Request.Path.StartsWithSegments("/healthz")
+            && !context.Request.Path.StartsWithSegments("/internal"))
         {
             var host = ApplicationHost.Resolve(context.Request, platformDomain);
             if (host is null)
