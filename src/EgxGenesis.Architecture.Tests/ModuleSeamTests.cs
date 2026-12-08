@@ -39,7 +39,7 @@ public class ModuleSeamTests
     }
 
     [Fact]
-    public void Only_the_records_module_uses_the_database_driver()
+    public void Only_table_owning_modules_use_the_database_driver()
     {
         var leaks = ModuleAssemblies
             .SelectMany(assembly => ModuleRules.BusinessTableLeaks(assembly, RootNamespace, Modules))

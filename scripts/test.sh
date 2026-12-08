@@ -12,7 +12,8 @@ if [[ "${1:-}" == "--all" ]]; then
   node --test web/tests/offline-browser-check.mjs
   dotnet test src/EgxGenesis.slnx
 else
-  docker compose up -d --wait postgres
+  # The fast suite includes the BFF login tests (issue #57), which need the throwaway Keycloak realm.
+  docker compose up -d --wait postgres keycloak
   # Spikes are frozen Phase 0 proofs kept for reference (docs/plan/parallel-lanes.md).
   dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName!~.Spikes."
 fi

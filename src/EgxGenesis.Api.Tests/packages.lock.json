@@ -1251,7 +1251,8 @@
           "EgxGenesis.Modules.Integrations": "[1.0.0, )",
           "EgxGenesis.Modules.Records": "[1.0.0, )",
           "EgxGenesis.Modules.Rules": "[1.0.0, )",
-          "EgxGenesis.Modules.Workflows": "[1.0.0, )"
+          "EgxGenesis.Modules.Workflows": "[1.0.0, )",
+          "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.3, )"
         }
       },
       "egxgenesis.export": {
@@ -1264,7 +1265,10 @@
         "type": "Project"
       },
       "egxgenesis.modules.access": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Npgsql": "[10.0.3, )"
+        }
       },
       "egxgenesis.modules.applications": {
         "type": "Project"

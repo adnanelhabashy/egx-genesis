@@ -44,8 +44,7 @@ From the repository root (in WSL, or in any terminal whose `docker` points at th
 docker compose up -d        # PostgreSQL on 5432, Keycloak admin console on http://localhost:8080
 scripts/build.sh            # build the .NET solution and the web app
 scripts/test.sh             # fast suite (PostgreSQL only; skips the Phase 0 spikes)
-scripts/test.sh --all       # everything, incl. spikes (starts Keycloak and ClamAV, installs the browser)
-docker compose down         # stop (add -v to also drop the data)
+scripts/test.sh             # fast suite (PostgreSQL and Keycloak for the login tests; skips the Phase 0 spikes)
 ```
 
 The RLS isolation (P6), Elsa completion (P1), Elsa Studio Draft-only (P2) and two-host
@@ -56,6 +55,21 @@ locked web dependencies. The tests use the throwaway Compose credentials.
 The credentials in `compose.yml` are throwaway local-development defaults. Override them with a
 local `.env` file (git-ignored) if you need different ones. Never put real EGX hostnames or
 credentials in the repository (ADR-0039).
+
+### Logging in on an Application subdomain (issue #57)
+
+Keycloak imports the throwaway realm `egx-genesis` (user `amira.hassan` / `amira-dev-only`) on
+first boot. Run the Api with the `https` profile and open
+`https://hr.localhost:5235/bff/login`: after Keycloak's login form you land back on the
+subdomain, and `https://hr.localhost:5235/bff/user` shows the directory facts (name, department,
+manager) with the Application slug from the host. `*.localhost` resolves to your machine, and
+the session cookie is `__Host-`-prefixed, hence the https profile. A second Application subdomain
+(e.g. `procurement.localhost:5235`) logs in silently: Keycloak's SSO session spans the subdomains
+while each keeps its own host-only cookie (ADR-0020, ADR-0025).
+
+The dev realm, client secret and database credentials in `appsettings.json` and
+`docker/keycloak/egx-genesis-realm.json` are throwaway local-development values; production
+overrides them with environment variables (ADR-0039).
 
 ### Running the Elsa completion spike
 

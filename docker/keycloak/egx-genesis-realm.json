@@ -1,0 +1,101 @@
+{
+  "realm": "egx-genesis",
+  "enabled": true,
+  "displayName": "EGX Genesis (dev)",
+  "clients": [
+    {
+      "clientId": "bff",
+      "name": "EGX Genesis BFF (ADR-0025)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "bff-dev-only-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "redirectUris": [
+        "https://hr.egx.test/signin-oidc",
+        "https://procurement.egx.test/signin-oidc",
+        "https://hr.egx.test/signout-callback-oidc",
+        "https://procurement.egx.test/signout-callback-oidc",
+        "https://localhost:5235/signin-oidc",
+        "https://localhost:5235/signout-callback-oidc",
+        "https://hr.localhost:5235/signin-oidc",
+        "https://hr.localhost:5235/signout-callback-oidc",
+        "https://procurement.localhost:5235/signin-oidc",
+        "https://procurement.localhost:5235/signout-callback-oidc"
+      ],
+      "webOrigins": ["+"],
+      "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "email", "basic"],
+      "protocolMappers": [
+        {
+          "name": "audience-bff-id-token",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "bff",
+            "id.token.claim": "true",
+            "access.token.claim": "false"
+          }
+        },
+        {
+          "name": "department",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "department",
+            "claim.name": "department",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "manager",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "manager",
+            "claim.name": "manager",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "amira.hassan",
+      "enabled": true,
+      "firstName": "Amira",
+      "lastName": "Hassan",
+      "email": "amira.hassan@egx.example",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "amira-dev-only",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "department": ["Disclosure Operations"],
+        "manager": ["CN=Ahmed Mahmoud,OU=Disclosure,DC=egx,DC=local"]
+      }
+    }
+  ]
+}

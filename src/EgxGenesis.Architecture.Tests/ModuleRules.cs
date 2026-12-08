@@ -28,17 +28,16 @@ internal static class ModuleRules
         return leaks;
     }
 
-    // Proxy for "touches Business Records" (ADR-0001): only Records may use the database
-    // driver directly. The database-level half of the enforcement is the per-module schema
-    // grants (docker/postgres/module-schemas.sql, ModuleSchemaGrantTests).
-    // shortcut: forbids Npgsql outside Records entirely, but every module owns a schema;
-    // when Audit (#58) or another module needs its own tables, narrow this to an allowlist
-    // and rely on the schema grants to keep them out of Business Records.
+    // Proxy for "touches Business Records" (ADR-0001): the database driver is allowed only in
+    // the modules that own tables — Records (Business Records) and Access (the BFF's
+    // server-side session store, issue #57). The database-level half of the enforcement is the
+    // per-module schema grants (docker/postgres/module-schemas.sql, ModuleSchemaGrantTests),
+    // which keep every other module out of the records schema entirely.
     public static IReadOnlyList<string> BusinessTableLeaks(
         Assembly assembly, string rootNamespace, IReadOnlyList<string> modules)
     {
         var leaks = new List<string>();
-        foreach (var module in modules.Where(m => m != "Records"))
+        foreach (var module in modules.Where(m => m is not ("Records" or "Access")))
         {
             var result = Types.InAssembly(assembly)
                 .That().ResideInNamespaceStartingWith($"{rootNamespace}.{module}")

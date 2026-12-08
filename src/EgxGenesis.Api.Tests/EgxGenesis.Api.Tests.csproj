@@ -55,6 +55,8 @@
     <Content Include="..\..\forms\validation-cases.json" Link="validation-cases.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Per-module schema grants (ADR-0001, issue #55); applied by ModuleSchemaGrantTests. -->
     <Content Include="..\..\docker\postgres\module-schemas.sql" Link="module-schemas.sql" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The throwaway dev realm shared with compose (issue #57); the login tests re-create it via Admin REST. -->
+    <Content Include="..\..\docker\keycloak\egx-genesis-realm.json" Link="egx-genesis-realm.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

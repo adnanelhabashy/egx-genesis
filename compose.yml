@@ -22,7 +22,9 @@ services:
   keycloak:
     # The 26.8 tag on quay.io is rolling (re-pushed 2026-12-07), so pin by digest (issue #52).
     image: quay.io/keycloak/keycloak:26.8@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
-    command: start-dev
+    # start-dev + realm import (issue #57): the throwaway dev realm is applied on first
+    # boot only; the #57 login tests re-create it over the Admin REST API instead.
+    command: start-dev --import-realm
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:-admin-dev-only}
@@ -31,6 +33,8 @@ services:
       KC_DB_USERNAME: ${POSTGRES_USER:-egx}
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD:-egx-dev-only}
       KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./docker/keycloak:/opt/keycloak/data/import:ro
     ports:
       - "8080:8080"
     depends_on:

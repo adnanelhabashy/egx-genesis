@@ -22,7 +22,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 |---|---|---|---|---|
 | .NET SDK / ASP.NET Core | 10.0.x | MIT | Microsoft build feeds | Backend API and test hosts |
 | Elsa + Elsa.Persistence.EFCore.PostgreSql | 3.7.1 | MIT | nuget.org | P1 Workflow execution and PostgreSQL persistence (3.10.3 is latest; re-pin deliberately) |
-| Npgsql | 10.0.3 | PostgreSQL | nuget.org | PostgreSQL driver (P1, P6, P8 spikes) |
+| Npgsql | 10.0.3 | PostgreSQL | nuget.org | PostgreSQL driver (P1, P6, P8 spikes; Access module BFF session store, #57) |
 | Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.0 | PostgreSQL | nuget.org | Elsa EF Core provider (transitive) |
 | DistributedLock.Core | 1.0.8 | MIT | nuget.org | P1 Elsa resume-lock contention test (transitive) |
 | Microsoft.OpenApi | 2.13.1 | MIT | nuget.org | OpenAPI 3.1 documents for runtime Endpoints (P8) |
@@ -61,7 +61,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | Elsa.Resilience / Elsa.Resilience.Core | 3.7.1 | MIT | nuget.org | P3 scheduling resilience (transitive) |
 | Polly.Extensions | 8.6.5 | BSD-3-Clause | nuget.org | P3 Elsa resilience (transitive) |
 | Open.Linq.AsyncExtensions | 1.2.0 | MIT | nuget.org | P3 distributed runtime (transitive) |
-| Microsoft.AspNetCore.Authentication.OpenIdConnect, Authorization, Components (base, Analyzers, Authorization, CustomElements, Forms, Web), Http.Connections (Client, Common), Metadata, SignalR (Client, Client.Core, Protocols.Json) | 10.0.3 | MIT | nuget.org | P2 Studio authentication, Blazor and SignalR client |
+| Microsoft.AspNetCore.Authentication.OpenIdConnect, Authorization, Components (base, Analyzers, Authorization, CustomElements, Forms, Web), Http.Connections (Client, Common), Metadata, SignalR (Client, Client.Core, Protocols.Json) | 10.0.3 | MIT | nuget.org | P2 Studio authentication, Blazor and SignalR client; OpenIdConnect also the Api's BFF login (#57, ADR-0025) |
 | Microsoft.Extensions.Http, Http.Polly, Validation, Microsoft.JSInterop | 10.0.3 | MIT | nuget.org | P2 Studio HTTP clients, validation and interop |
 | Microsoft.Extensions.Localization, Localization.Abstractions | 10.0.1 | MIT | nuget.org | P2 Studio localization |
 | Microsoft.AspNetCore.SignalR.Common, WebUtilities, Connections.Abstractions, Microsoft.Extensions.Features, Microsoft.Net.Http.Headers | 10.0.15 | MIT | nuget.org | P2 Studio host. SignalR.Common and WebUtilities pinned past GHSA-334f-vvp4-7g6p and GHSA-x33c-w48q-qrgc |

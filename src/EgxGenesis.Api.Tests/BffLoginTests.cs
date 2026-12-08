@@ -1,0 +1,225 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+namespace EgxGenesis.Api.Tests.Bff;
+
+/// <summary>
+/// Issue #57: a user logs in through Keycloak via the .NET BFF and lands on an Application's
+/// {slug} subdomain, seeing their name, department and manager from the directory (ADR-0014,
+/// ADR-0016, ADR-0020, ADR-0025). The tests drive the real OIDC flow against the real Keycloak.
+/// </summary>
+public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
+{
+    private static readonly Uri HrLogin = new($"{BffLoginFixture.HrOrigin}bff/login?returnUrl=%2Fbff%2Fuser");
+
+    [Fact]
+    public async Task Login_shows_directory_facts_with_only_a_host_only_session_cookie()
+    {
+        using var browser = fixture.CreateBrowser();
+        // The credential leg: Keycloak serves its login form and we submit it, as a browser would.
+        var attempt = await KeycloakBrowser.TryLoginAsync(
+            browser, HrLogin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(attempt.LoggedIn, "The login flow did not reach the BFF callback.");
+        Assert.True(attempt.UsedCredentials, "Keycloak served no credential form.");
+
+        // The callback response establishes the session and redirects to the return URL.
+        var callback = attempt.Callback!;
+        Assert.True(callback.StatusCode is HttpStatusCode.Redirect,
+            $"Callback did not redirect to the return URL: {(int)callback.StatusCode}");
+
+        // The session cookie the callback sets: host-only, HTTP-only, Secure, __Host- prefixed
+        // (RFC 10017; ADR-0020 forbids a cookie on the parent domain), and small — it is an
+        // opaque key, because the tokens live in the server-side session store, not the browser.
+        var setCookie = Assert.Single(
+            callback.Headers.GetValues("Set-Cookie"),
+            cookie => cookie.StartsWith("__Host-", StringComparison.Ordinal));
+        Assert.StartsWith("__Host-egxg.session=", setCookie, StringComparison.Ordinal);
+        AssertSessionCookieAttributes(setCookie);
+        var cookieValue = setCookie["__Host-egxg.session=".Length..].Split(';')[0];
+        Assert.True(cookieValue.Length < 1024, $"Session cookie carries data ({cookieValue.Length} chars); a ticket with tokens would be kilobytes.");
+
+        // The user is in, on their Application's subdomain, and sees the directory facts (ADR-0016).
+        var user = await GetJsonAsync(browser, new Uri(BffLoginFixture.HrOrigin, "/bff/user"));
+        Assert.Equal("Amira Hassan", user.GetProperty("name").GetString());
+        Assert.Equal("amira.hassan", user.GetProperty("username").GetString());
+        Assert.Equal("Disclosure Operations", user.GetProperty("department").GetString());
+        Assert.Equal("Ahmed Mahmoud", user.GetProperty("manager").GetString());
+        Assert.Equal("hr", user.GetProperty("applicationSlug").GetString());
+    }
+
+    internal static void AssertSessionCookieAttributes(string setCookie)
+    {
+        var attributes = setCookie[setCookie.IndexOf(';')..].ToLowerInvariant();
+        Assert.Contains("path=/", attributes);
+        Assert.Contains("secure", attributes);
+        Assert.Contains("httponly", attributes);
+        Assert.Contains("samesite=lax", attributes);
+        Assert.DoesNotContain("domain=", attributes); // host-only (ADR-0020)
+    }
+
+    [Fact]
+    public async Task Second_application_subdomain_logs_in_without_credentials()
+    {
+        using var browser = fixture.CreateBrowser();
+
+        // First subdomain: the full credential login.
+        var first = await KeycloakBrowser.TryLoginAsync(
+            browser, HrLogin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(first.LoggedIn && first.UsedCredentials);
+
+        // Second subdomain, same browser: its own host-only session cookie, but Keycloak's SSO
+        // session (top-level redirects, first-party cookie on Keycloak's host) returns a code
+        // without ever serving a credential form (ADR-0020).
+        var second = await KeycloakBrowser.TryLoginAsync(
+            browser,
+            new($"{BffLoginFixture.ProcurementOrigin}bff/login?returnUrl=%2Fbff%2Fuser"),
+            KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(second.LoggedIn, "The second subdomain's login flow did not complete.");
+        Assert.False(second.UsedCredentials, "Keycloak asked for credentials again; SSO is broken.");
+
+        var user = await GetJsonAsync(browser, new Uri(BffLoginFixture.ProcurementOrigin, "/bff/user"));
+        Assert.Equal("amira.hassan", user.GetProperty("username").GetString());
+        Assert.Equal("procurement", user.GetProperty("applicationSlug").GetString());
+    }
+
+    [Fact]
+    public async Task Logout_requires_a_csrf_token_and_a_matching_origin()
+    {
+        using var browser = fixture.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(
+            browser, HrLogin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(login.LoggedIn && login.UsedCredentials);
+
+        var logout = new Uri(BffLoginFixture.HrOrigin, "/bff/logout");
+
+        // No token: rejected, even though the session cookie is valid.
+        using (var none = await browser.PostAsync(logout, null))
+            Assert.True((int)none.StatusCode == 400, $"no token: {(int)none.StatusCode}");
+
+        // Wrong token: rejected.
+        using (var wrong = await SendLogoutAsync(browser, logout, "not-the-token"))
+            Assert.True((int)wrong.StatusCode == 400, $"wrong token: {(int)wrong.StatusCode}");
+
+        // Right token but a foreign Origin (RFC 10017: SameSite alone is not enough when sites
+        // share an eTLD+1): rejected.
+        using (var foreign = await SendLogoutAsync(browser, logout, token: await CsrfTokenAsync(browser),
+            origin: "https://evil.egx.test"))
+            Assert.True((int)foreign.StatusCode == 400, $"foreign origin: {(int)foreign.StatusCode}");
+
+        // Right token, same-origin: the logout proceeds (302 to Keycloak's end-session).
+        using (var ok = await SendLogoutAsync(browser, logout, token: await CsrfTokenAsync(browser)))
+        {
+            Assert.True((int)ok.StatusCode == 302, $"valid: {(int)ok.StatusCode}");
+            Assert.StartsWith(KeycloakRealm.Authority, ok.Headers.Location?.ToString(),
+                StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task Logout_ends_the_session_server_side()
+    {
+        using var browser = fixture.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(
+            browser, HrLogin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(login.LoggedIn && login.UsedCredentials);
+
+        // Sanity: the session works.
+        using (var before = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/bff/user")))
+            Assert.True(before.IsSuccessStatusCode);
+
+        var logout = new Uri(BffLoginFixture.HrOrigin, "/bff/logout");
+        using var signedOut = await SendLogoutAsync(browser, logout, token: await CsrfTokenAsync(browser));
+
+        // The browser still holds its cookie, but the server-side session is gone: the same
+        // cookie no longer authenticates (tokens never lived in the browser, ADR-0025).
+        using (var after = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/bff/user")))
+            Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
+    }
+
+    private static async Task<string> CsrfTokenAsync(HttpClient browser)
+    {
+        using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/bff/csrf"));
+        response.EnsureSuccessStatusCode();
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("token").GetString()
+            ?? throw new InvalidOperationException("No csrf token issued.");
+    }
+
+    private static async Task<HttpResponseMessage> SendLogoutAsync(
+        HttpClient browser, Uri logout, string token, string? origin = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, logout)
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>()),
+        };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        if (origin is not null)
+            request.Headers.TryAddWithoutValidation("Origin", origin);
+        return await browser.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Unknown_host_is_rejected()
+    {
+        using var browser = fixture.CreateBrowser();
+
+        using var foreign = await browser.GetAsync(new Uri("https://evil.example/bff/user"));
+        Assert.Equal(HttpStatusCode.BadRequest, foreign.StatusCode);
+
+        // Not a valid Application slug either (ADR-0020).
+        using var badSlug = await browser.GetAsync(new Uri("https://HR_Tenant.egx.test/bff/user"));
+        Assert.Equal(HttpStatusCode.BadRequest, badSlug.StatusCode);
+    }
+
+    [Fact]
+    public async Task Directory_changes_show_up_at_the_next_login_but_not_in_a_live_session()
+    {
+        // ADR-0016: people facts come from the directory through Keycloak; here the Admin REST
+        // update stands in for the AD sync. Freshness = the next login (token claims are minted
+        // then); an established BFF session keeps the claims it was built with.
+        using var established = fixture.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(
+            established, HrLogin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(login.LoggedIn && login.UsedCredentials);
+
+        await fixture.Realm.SetUserAttributesAsync(KeycloakRealm.Username, new Dictionary<string, string>
+        {
+            ["department"] = "Market Surveillance",
+            ["manager"] = "CN=Sara Ibrahim,OU=Surveillance,DC=egx,DC=local",
+        });
+
+        try
+        {
+            // The established session still shows the facts it logged in with.
+            var stale = await GetJsonAsync(established, new Uri(BffLoginFixture.HrOrigin, "/bff/user"));
+            Assert.Equal("Disclosure Operations", stale.GetProperty("department").GetString());
+
+            // A fresh login sees the updated directory values.
+            using var fresh = fixture.CreateBrowser();
+            var relogin = await KeycloakBrowser.TryLoginAsync(
+                fresh, HrLogin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+            Assert.True(relogin.LoggedIn && relogin.UsedCredentials);
+            var updated = await GetJsonAsync(fresh, new Uri(BffLoginFixture.HrOrigin, "/bff/user"));
+            Assert.Equal("Market Surveillance", updated.GetProperty("department").GetString());
+            Assert.Equal("Sara Ibrahim", updated.GetProperty("manager").GetString());
+        }
+        finally
+        {
+            // The realm is shared by this class's tests: put the directory back.
+            await fixture.Realm.SetUserAttributesAsync(KeycloakRealm.Username, new Dictionary<string, string>
+            {
+                ["department"] = "Disclosure Operations",
+                ["manager"] = "CN=Ahmed Mahmoud,OU=Disclosure,DC=egx,DC=local",
+            });
+        }
+    }
+
+    private static async Task<JsonElement> GetJsonAsync(HttpClient browser, Uri url)
+    {
+        using var response = await browser.GetAsync(url);
+        Assert.True(response.IsSuccessStatusCode,
+            $"GET {url}: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+    }
+}

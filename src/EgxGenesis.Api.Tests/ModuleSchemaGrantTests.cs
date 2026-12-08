@@ -1,3 +1,4 @@
+using EgxGenesis.Api.Tests;
 using Npgsql;
 
 // Applies the per-module schema grants (ADR-0001) to the real PostgreSQL from compose.yml
@@ -9,15 +10,7 @@ public sealed class ModuleSchemaFixture : IAsyncLifetime
 
     public static string ConnectionStringFor(string module) =>
         $"Host=localhost;Port=5432;Username=egx_{module};Password=egx-{module}-dev-only;Database=egx_genesis";
-
-    public async Task InitializeAsync()
-    {
-        var sql = await File.ReadAllTextAsync("module-schemas.sql");
-        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = new NpgsqlCommand(sql, conn);
-        await cmd.ExecuteNonQueryAsync();
-    }
+    public async Task InitializeAsync() => await ModuleSchemas.ApplyAsync();
 
     public Task DisposeAsync() => Task.CompletedTask;
 }
