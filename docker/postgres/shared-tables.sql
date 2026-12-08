@@ -35,6 +35,39 @@ CREATE TABLE IF NOT EXISTS access.application_memberships (
 ALTER TABLE access.application_memberships ADD COLUMN IF NOT EXISTS creator boolean NOT NULL DEFAULT false;
 ALTER TABLE access.application_memberships ADD COLUMN IF NOT EXISTS reviewer boolean NOT NULL DEFAULT false;
 
+-- Application Roles and their permissions (ADR-0016, ADR-0047, issue #60): roles are
+-- defined per Application and granted to directory groups or users; Access evaluates
+-- action, Entity and field permissions from these tables, denying by default. The
+-- composite keys keep application_id in every reference (rls-isolation.md §4, R8).
+-- field '' marks an entity-level permission; entity-level and field-level grants are
+-- distinct, so an entity-level read never opens a field (the ADR-0047 example).
+CREATE TABLE IF NOT EXISTS access.application_roles (
+    application_id uuid NOT NULL,
+    role_name text NOT NULL,
+    PRIMARY KEY (application_id, role_name)
+);
+
+CREATE TABLE IF NOT EXISTS access.role_grants (
+    application_id uuid NOT NULL,
+    role_name text NOT NULL,
+    grantee_type text NOT NULL CHECK (grantee_type IN ('user', 'group')),
+    grantee text NOT NULL,
+    PRIMARY KEY (application_id, role_name, grantee_type, grantee),
+    FOREIGN KEY (application_id, role_name)
+        REFERENCES access.application_roles (application_id, role_name)
+);
+
+CREATE TABLE IF NOT EXISTS access.role_permissions (
+    application_id uuid NOT NULL,
+    role_name text NOT NULL,
+    action text NOT NULL,
+    entity text NOT NULL,
+    field text NOT NULL DEFAULT '',
+    PRIMARY KEY (application_id, role_name, action, entity, field),
+    FOREIGN KEY (application_id, role_name)
+        REFERENCES access.application_roles (application_id, role_name)
+);
+
 -- The Application registry (ADR-0020, issue #59): slug -> Application, consulted by the
 -- host middleware before any Application scope exists, so it cannot sit behind an
 -- application_id policy. It is a platform catalog, not Application data: isolation is by
@@ -53,6 +86,12 @@ ALTER TABLE workflows.human_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workflows.human_tasks FORCE ROW LEVEL SECURITY;
 ALTER TABLE access.application_memberships ENABLE ROW LEVEL SECURITY;
 ALTER TABLE access.application_memberships FORCE ROW LEVEL SECURITY;
+ALTER TABLE access.application_roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE access.application_roles FORCE ROW LEVEL SECURITY;
+ALTER TABLE access.role_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE access.role_grants FORCE ROW LEVEL SECURITY;
+ALTER TABLE access.role_permissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE access.role_permissions FORCE ROW LEVEL SECURITY;
 
 -- Deny-when-missing isolation (ADR-0005). NULLIF guards the empty-string residue
 -- SET LOCAL leaves on pooled sessions (docs/research/rls-isolation.md §3).
@@ -68,6 +107,21 @@ CREATE POLICY isolation ON workflows.human_tasks
 
 DROP POLICY IF EXISTS isolation ON access.application_memberships;
 CREATE POLICY isolation ON access.application_memberships
+    USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
+    WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
+
+DROP POLICY IF EXISTS isolation ON access.application_roles;
+CREATE POLICY isolation ON access.application_roles
+    USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
+    WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
+
+DROP POLICY IF EXISTS isolation ON access.role_grants;
+CREATE POLICY isolation ON access.role_grants
+    USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
+    WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
+
+DROP POLICY IF EXISTS isolation ON access.role_permissions;
+CREATE POLICY isolation ON access.role_permissions
     USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
     WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
 
@@ -96,5 +150,8 @@ CREATE POLICY own_memberships ON access.application_memberships FOR SELECT
 GRANT SELECT, INSERT, UPDATE, DELETE ON records.business_records TO egx_records;
 GRANT SELECT, INSERT, UPDATE, DELETE ON workflows.human_tasks TO egx_workflows;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.application_memberships TO egx_access;
+GRANT SELECT, INSERT, UPDATE, DELETE ON access.application_roles TO egx_access;
+GRANT SELECT, INSERT, UPDATE, DELETE ON access.role_grants TO egx_access;
+GRANT SELECT, INSERT, UPDATE, DELETE ON access.role_permissions TO egx_access;
 GRANT SELECT ON access.application_memberships TO egx_workflows;
 GRANT SELECT, INSERT, UPDATE ON applications.applications TO egx_applications;

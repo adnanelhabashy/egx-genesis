@@ -23,6 +23,20 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             "INSERT INTO workflows.human_tasks (id, application_id, assignee_id) VALUES (gen_random_uuid(), $1, NULL)"],
         ["access.application_memberships", "access",
             "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, gen_random_uuid())"],
+        ["access.application_roles", "access",
+            "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, 'examiner')"],
+        ["access.role_grants", "access",
+            """
+            WITH r AS (INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, 'examiner'))
+            INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+            VALUES ($1, 'examiner', 'user', gen_random_uuid()::text)
+            """],
+        ["access.role_permissions", "access",
+            """
+            WITH r AS (INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, 'examiner'))
+            INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+            VALUES ($1, 'examiner', 'read', 'Disclosure', 'examinerNotes')
+            """],
     ];
 
     [Theory]
