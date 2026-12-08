@@ -13,12 +13,16 @@ const bundleEntry = process.env.EGX_BUNDLE_ENTRY
 export default defineConfig({
   plugins: [react()],
   base: bundleBase,
+  // dragula (via @formio/js) reads the Node-style `global` at module load; browsers have
+  // `globalThis`. Without this the shared chunk throws before React mounts.
+  define: { global: 'globalThis' },
   build: {
     rollupOptions: {
       input: bundleEntry
         ? { main: resolve(here, bundleEntry) }
         : {
-            main: resolve(here, 'index.html'),
+            studio: resolve(here, 'studio.html'),
+            runtime: resolve(here, 'runtime.html'),
             uirtl: resolve(here, 'ui-rtl.html'),
           },
     },

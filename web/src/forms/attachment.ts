@@ -2,7 +2,7 @@
 // `Formio.use` registration pattern works offline and in RTL. Form.io's own
 // File component is premium and is not used (ADR-0050); the real component
 // will upload through the scan pipeline in a later phase.
-import { Components, Formio } from '@formio/js'
+import { Components, Formio } from '@formio/js/form'
 
 // One documented unchecked cast: @formio/js ships `any`-typed declarations, so
 // the base class comes from the runtime registry under a minimal constructable

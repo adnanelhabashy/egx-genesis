@@ -30,13 +30,13 @@ public static class RecordsEndpoints
             async (string slug, string entity, JsonElement body, HttpContext context,
                 IApplications applications, IAccess access, IRecords records) =>
             {
-                if (ReleaseEndpoints.ActorId(context) is not { } actorId)
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
                     return Results.Forbid();
                 var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
                 if (application is null)
                     return Results.NotFound(new { error = "unknown_application" });
                 // Publishing a Data Model Version is a publish act: Reviewer or Admin (ADR-0015).
-                if (!await ReleaseEndpoints.MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
+                if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
                     return Results.Forbid();
 
                 int version;
@@ -68,7 +68,7 @@ public static class RecordsEndpoints
             {
                 if (await RuntimeApplicationAsync(context, applications) is not { } application)
                     return Results.NotFound(new { error = "not_an_application_host" });
-                if (ReleaseEndpoints.ActorId(context) is not { } actorId)
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
                     return Results.Forbid();
 
                 var result = await records.CreateAsync(application.Id, actorId, Groups(context), entity,
@@ -93,7 +93,7 @@ public static class RecordsEndpoints
             {
                 if (await RuntimeApplicationAsync(context, applications) is not { } application)
                     return Results.NotFound(new { error = "not_an_application_host" });
-                if (ReleaseEndpoints.ActorId(context) is not { } actorId)
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
                     return Results.Forbid();
 
                 var result = await records.QueryAsync(application.Id, actorId, Groups(context), entity,

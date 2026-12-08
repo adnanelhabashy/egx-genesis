@@ -7,6 +7,21 @@
  * Vendor styles are scoped to the Form surface and its settings dialog.
  */
 
+body {
+  margin: 0;
+}
+
+.egx-page {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.egx-toolbar {
+  display: flex;
+  gap: 0.5rem;
+}
+
 .form-area {
   border: var(--bs-border-width) solid var(--bs-border-color);
   border-radius: var(--bs-border-radius-lg);

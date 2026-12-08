@@ -1,0 +1,117 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace EgxGenesis.Forms;
+
+/// <summary>
+/// The Publish allowlist of ADR-0017 layer 3: a Form.io schema may only use the supported
+/// component subset, and none of the JavaScript, logic, template, widget or external-data
+/// escape hatches. The browser builder hides them; this is the server-side backstop that a
+/// crafted Draft cannot bypass. Keep <see cref="SupportedTypes"/> in step with
+/// <c>web/src/forms/builder.ts</c> (the builder palette).
+/// </summary>
+public static class FormioSchema
+{
+    public static readonly IReadOnlySet<string> SupportedTypes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "textfield", "textarea", "number", "checkbox", "select", "selectboxes", "radio",
+        "email", "day", "button", "attachment", "columns", "fieldset", "panel",
+    };
+
+    // Keys that carry the features ADR-0017 excludes: JavaScript (custom validation,
+    // calculated values, defaults), Form.io logic, markup templates, widgets, masks and
+    // custom CSS. Empty/false values are ignored: Form.io writes defaults back on save.
+    private static readonly string[] ForbiddenKeys =
+    [
+        "logic", "conditional", "customConditional", "calculateValue", "calculateServer",
+        "allowCalculateOverride", "customDefaultValue", "refreshOn", "template", "widget",
+        "inputMask", "displayMask", "customClass", "properties", "custom", "json",
+        "multiple", "unique", "validateWhenHidden",
+    ];
+
+    /// <summary>Errors for a Draft's content, empty when the Form may be published.</summary>
+    public static IReadOnlyList<string> UnsupportedFeatures(string content)
+    {
+        JsonNode? form;
+        try
+        {
+            form = JsonNode.Parse(content, documentOptions: new JsonDocumentOptions { MaxDepth = 64 });
+        }
+        catch (JsonException)
+        {
+            return ["content is not valid JSON"];
+        }
+
+        var errors = new List<string>();
+        if (form is not JsonObject root)
+        {
+            errors.Add("a Form schema must be a JSON object");
+        }
+        else if (root["components"] is not JsonArray)
+        {
+            errors.Add("components must be an array");
+        }
+        else
+        {
+            Walk(root, "form", errors);
+        }
+        return errors;
+    }
+
+    private static void Walk(JsonNode? node, string path, List<string> errors)
+    {
+        switch (node)
+        {
+            case JsonObject component:
+                string? type = null;
+                if (component["type"] is JsonValue typeValue
+                    && typeValue.TryGetValue<string>(out type)
+                    && !SupportedTypes.Contains(type))
+                    errors.Add($"{path}.type: component '{type}' is not supported");
+
+                if (type is "button"
+                    && component["action"] is JsonValue actionValue
+                    && actionValue.TryGetValue<string>(out var action)
+                    && action is not ("submit" or "reset"))
+                    errors.Add($"{path}.action: button action '{action}' is not supported");
+
+                if (component["dataSrc"] is JsonValue sourceValue
+                    && sourceValue.TryGetValue<string>(out var source)
+                    && source != "values")
+                    errors.Add($"{path}.dataSrc: data source '{source}' is not supported");
+
+                foreach (var (key, value) in component)
+                {
+                    if (ForbiddenKeys.Contains(key) && HasContent(value))
+                        errors.Add($"{path}.{key} is not supported");
+                    Walk(value, $"{path}.{key}", errors);
+                }
+                break;
+            case JsonArray array:
+                for (var index = 0; index < array.Count; index++)
+                    Walk(array[index], $"{path}[{index}]", errors);
+                break;
+        }
+    }
+
+    private static bool HasContent(JsonNode? value) => value switch
+    {
+        null => false,
+        JsonValue scalar when scalar.TryGetValue<bool>(out var flag) => flag,
+        JsonValue scalar when scalar.TryGetValue<string>(out var text) => text.Length > 0,
+        // A number is a real setting too ("multiple": 1); only 0 is the inert default.
+        JsonValue scalar when scalar.TryGetValue<decimal>(out var number) => number != 0,
+        JsonArray array => array.Count > 0,
+        // The builder writes inert defaults back (conditional: {show: null, when: null,
+        // eq: ""}); only a property with a real value is a feature.
+        JsonObject obj => obj.Any(pair => HasContent(pair.Value)),
+        _ => false,
+    };
+}
+
+/// <summary>Publish found a Form outside the supported subset (ADR-0017); nothing was released.</summary>
+public sealed class InvalidFormSchemaException(IReadOnlyList<string> errors)
+    : Exception($"The Form uses features outside the supported subset: {string.Join("; ", errors)}")
+{
+    public IReadOnlyList<string> Errors { get; } = errors;
+}

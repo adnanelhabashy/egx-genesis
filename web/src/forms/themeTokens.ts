@@ -1,6 +1,8 @@
 // Sample Application Theme tokens (ADR-0021) mapped onto Bootstrap 5 CSS
 // variables. The real platform maps a Theme Definition the same way; this is
-// the Phase 0 proof that Form.io markup follows the variables.
+// the default Theme every Form surface renders with until Theme Definitions ship.
+
+import type { CSSProperties } from 'react'
 
 export interface ThemeTokens {
   nameArabic: string
@@ -13,7 +15,7 @@ export interface ThemeTokens {
   mode: 'light' | 'dark'
 }
 
-export const sampleTheme: ThemeTokens = {
+export const defaultTheme: ThemeTokens = {
   nameArabic: 'الإفصاح',
   nameEnglish: 'Disclosure',
   primary: '#0f766e',
@@ -25,7 +27,7 @@ export const sampleTheme: ThemeTokens = {
 }
 
 /** Theme tokens → Bootstrap 5 CSS variables set on the form area. */
-export function themeVariables(theme: ThemeTokens): Record<string, string> {
+export function themeVariables(theme: ThemeTokens): CSSProperties & Record<string, string> {
   return {
     '--egx-primary': theme.primary,
     '--egx-secondary': theme.secondary,

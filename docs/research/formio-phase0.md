@@ -9,15 +9,22 @@ minimal custom Attachment component. Respects ADR-0003, ADR-0017, ADR-0021.
 Form.io OSS 5.7.3, Bootstrap RTL 5.3.3 and Noto Sans Arabic 5.3.1.
 [Dependency register](../dependency-register.md)
 
+The spike page and its Playwright script were replaced by the real bundles in
+issue #69 (`web/src/studio/`, `web/src/runtime/`). The proven pattern (noeval,
+builder overrides, offline assets, RTL, theme variables) moved with it; the
+validation harness in `web/src/forms/validationHarness.ts` is kept for #70.
+
 ## How the proof runs
 
-- `web/src/forms/` is the spike page: a Form.io **builder** and **renderer**
-  mounted in React 19 inside a `dir="rtl" lang="ar"` `.form-area`, with
+- `web/src/forms/` (deleted in #69; see the real bundles in `web/src/studio/`
+  and `web/src/runtime/`) mounted a Form.io **builder** and **renderer** in
+  React 19 inside a `dir="rtl" lang="ar"` `.form-area`, with
   Bootstrap's official **RTL build** imported from npm (no CDN) and the
   Application Theme tokens mapped onto Bootstrap CSS variables
   (`themeTokens.ts` + `themeBridge.css`, ADR-0021). The styles are scoped to
   the Form surface and the builder's settings dialog.
-- `web/tests/formio-offline.mjs` (Playwright, real Chromium) serves the Vite
+- `web/tests/formio-offline.mjs` (Playwright, real Chromium; replaced by
+  `web/tests/formio-bundles.mjs` in #69) served the Vite
   bundle with `vite preview`, **aborts every non-localhost request before it
   reaches the network**, and prints one JSON summary:
   offline facts, RTL facts, theme facts, noeval canaries, builder-lockdown
@@ -106,6 +113,6 @@ Form.io OSS 5.7.3, Bootstrap RTL 5.3.3 and Noto Sans Arabic 5.3.1.
 ```
 scripts/build.sh
 npm exec --prefix web --no -- playwright install --only-shell chromium
-node web/tests/formio-offline.mjs        # prints the JSON summary, exit 0
-dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName~Formio"
+node --test web/tests/formio-bundles.mjs   # Studio + Runtime bundles, offline
+dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName~Form"
 ```
