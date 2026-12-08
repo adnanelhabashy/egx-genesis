@@ -114,10 +114,11 @@ public static class BffAuthentication
             options.SlidingExpiration = false;
 
             const string sessionHost = "egx.session.host";
-            options.Events.OnSigningIn = context =>
+            options.Events.OnSigningIn = async context =>
             {
                 context.Properties.Items[sessionHost] = context.Request.Host.Host;
-                return Task.CompletedTask;
+                // ADR-0023: every completed login lands in the tamper-evident audit (issue #58).
+                await BffEndpoints.RecordAuditAsync(context.HttpContext, context.Principal, "login");
             };
             options.Events.OnValidatePrincipal = context =>
             {

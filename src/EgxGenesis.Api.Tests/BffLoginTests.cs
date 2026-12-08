@@ -8,7 +8,10 @@ namespace EgxGenesis.Api.Tests.Bff;
 /// Issue #57: a user logs in through Keycloak via the .NET BFF and lands on an Application's
 /// {slug} subdomain, seeing their name, department and manager from the directory (ADR-0014,
 /// ADR-0016, ADR-0020, ADR-0025). The tests drive the real OIDC flow against the real Keycloak.
+/// In the Postgres collection because logins and logouts write to the shared audit trail
+/// (issue #58), which the audit suite truncates between tests.
 /// </summary>
+[Collection("Postgres")]
 public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
 {
     private static readonly Uri HrLogin = new(BffLoginFixture.HrOrigin, "/bff/login");
@@ -163,6 +166,61 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         staleRequest.Headers.Add("Cookie", cookie);
         using var after = await staleBrowser.SendAsync(staleRequest);
         Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_and_logout_are_recorded_in_the_tamper_evident_audit()
+    {
+        // ADR-0023, issue #58: logins and logouts are the first audited events.
+        var marker = await AuditSeqMarkerAsync();
+
+        using var browser = fixture.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(
+            browser, HrLogin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(login.LoggedIn && login.UsedCredentials);
+
+        using var signedOut = await SendLogoutAsync(
+            browser, new Uri(BffLoginFixture.HrOrigin, "/bff/logout"), await CsrfTokenAsync(browser));
+        Assert.Equal(HttpStatusCode.Redirect, signedOut.StatusCode);
+
+        var events = await AuditEventsAfterAsync(marker);
+        Assert.Equal(new[] { "login", "logout" }, events.Select(e => e.EventType).ToArray());
+        Assert.All(events, e =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(e.Actor)); // the Keycloak sub
+            Assert.Equal(KeycloakRealm.Username, e.Username);
+            Assert.Equal("hr", e.Application);
+        });
+    }
+
+    private static async Task<long> AuditSeqMarkerAsync()
+    {
+        await using var conn = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new Npgsql.NpgsqlCommand(
+            "SELECT coalesce(max(seq), 0) FROM audit.audit_records", conn);
+        return (long)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private static async Task<List<(string EventType, string Actor, string? Username, string? Application)>>
+        AuditEventsAfterAsync(long marker)
+    {
+        await using var conn = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new Npgsql.NpgsqlCommand(
+            """
+            SELECT event_type, actor, details->>'username', details->>'application'
+            FROM audit.audit_records WHERE seq > $1 ORDER BY seq
+            """,
+            conn);
+        cmd.Parameters.AddWithValue(marker);
+        var events = new List<(string, string, string?, string?)>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            events.Add((reader.GetString(0), reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3)));
+        return events;
     }
 
     private static async Task<string> CsrfTokenAsync(HttpClient browser)
