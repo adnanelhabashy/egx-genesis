@@ -2,7 +2,7 @@
 # Proves the two-host topology on one Docker engine (ADR-0044, issue #62):
 #
 #   1. two identical Compose stacks serve traffic through the health-checked load balancer
-#   2. traffic moves to the survivor when one host stops
+#   2. traffic moves to the survivor when one host is killed
 #   3. scripts/deploy.sh drains, deploys, health-checks and continues host by host, and no
 #      request fails while it runs
 #   4. running the deploy again changes nothing
@@ -177,7 +177,7 @@ AUDIT_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_audit;Password=thro
 AUTH_AUTHORITY=https://keycloak.egx.test/realms/egx-genesis
 AUTH_CLIENT_ID=bff
 AUTH_CLIENT_SECRET=throwaway-proof-only
-AUTH_KEYRING_DIR=$work/keyring
+AUTH_KEYRING_DIR=${keyring_dir:-$work/keyring}
 AUTH_KEYRING_CERTIFICATE_PASSWORD=throwaway
 # Only this disposable stack trusts the entire test network. The load balancer must still
 # discard forwarding supplied by callers outside its configured gateway sources.
@@ -263,9 +263,9 @@ old_asset=$(runtime_asset)
 assert_served_by_both_hosts "$old_asset"
 printf '%s\n' "$images"
 
-log "stopping h2 is routed around"
+log "killing h2 is routed around"
 load_start "$work/kill.log"
-host h2 stop
+host h2 kill
 wait_for_status DOWN 15 api/h2
 wait_for_status DOWN 15 runtime/h2
 wait_for_status DOWN 15 studio/h2
@@ -277,7 +277,7 @@ load_stop
 lost=$(grep -cv '^200 ' "$work/kill.log" || true)
 # The bound scales with the traffic: only requests already in flight to h1 can be lost.
 allowed=$(( $(wc -l < "$work/kill.log") / 10 + 5 ))
-(( lost <= allowed )) || fail "stopping h2 lost $lost requests (at most $allowed): $(grep -v '^200 ' "$work/kill.log" | head -3)"
+(( lost <= allowed )) || fail "killing h2 lost $lost requests (at most $allowed): $(grep -v '^200 ' "$work/kill.log" | head -3)"
 if grep -v '^200 ' "$work/kill.log" | grep -q ' h[12]$'; then
     fail "a failed request was answered by a host: $(grep -v '^200 ' "$work/kill.log" | head -3)"
 fi
@@ -297,7 +297,18 @@ if deploy_local deploy/deploy-host.sh h1 "host.docker.internal:$(api_port h1)"; 
     fail "the rollout accepted a drain with no healthy peer"
 fi
 wait_for_status UP 5 api/h1
+keyring_dir="$work/missing-keyring" write_host_env h2
+load_start "$work/recovery.log"
+if deploy; then
+    fail "the rollout accepted h2 without a key ring"
+fi
+for backend in api runtime studio; do
+    wait_for_status MAINT 5 "$backend/h2"
+done
+write_host_env h2
 deploy
+load_stop
+assert_no_failures "$work/recovery.log" "the failed deployment and subsequent recovery"
 wait_for_status UP 60
 assert_served_by_both_hosts /healthz
 
