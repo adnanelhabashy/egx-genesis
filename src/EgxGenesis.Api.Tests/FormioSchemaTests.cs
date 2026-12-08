@@ -51,6 +51,39 @@ public class FormioSchemaTests
     }
 
     [Fact]
+    public void Entity_at_the_root_is_allowed()
+    {
+        Assert.Empty(FormioSchema.UnsupportedFeatures(
+            """{"display":"form","entity":"Disclosure","components":[{"type":"textfield","key":"amount"}]}"""));
+    }
+
+    [Theory]
+    [InlineData("""{"entity":42,"components":[]}""")]
+    [InlineData("""{"entity":"","components":[]}""")]
+    public void Entity_must_be_a_non_empty_string(string form)
+    {
+        Assert.Contains(FormioSchema.UnsupportedFeatures(form), error => error.Contains("entity"));
+    }
+
+    [Fact]
+    public void Binding_reports_the_entity_and_only_input_keys()
+    {
+        var binding = FormioSchema.Binding("""
+            {"entity":"Disclosure","components":[
+              {"type":"textfield","key":"amount"},
+              {"type":"columns","key":"layout","columns":[{"components":[
+                {"type":"number","key":"copies"}]}]},
+              {"type":"panel","key":"panel","components":[{"type":"select","key":"kind"}]},
+              {"type":"fieldset","key":"group","components":[{"type":"checkbox","key":"urgent"}]},
+              {"type":"button","key":"submit","action":"submit"}
+            ]}
+            """);
+
+        Assert.Equal("Disclosure", binding.Entity);
+        Assert.Equal(["amount", "copies", "kind", "urgent"], binding.Keys);
+    }
+
+    [Fact]
     public void Empty_defaults_are_not_errors()
     {
         // Form.io writes defaults back into saved schemas; a false/empty key is not a feature.

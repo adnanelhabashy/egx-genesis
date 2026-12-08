@@ -4,6 +4,7 @@ using System.Text.Json;
 using EgxGenesis.Api;
 using EgxGenesis.Api.Tests.Workflows;
 using Microsoft.AspNetCore.TestHost;
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -515,6 +516,92 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(HttpStatusCode.Forbidden, otherDraft.StatusCode);
         using var otherForm = await member.GetAsync(new Uri(otherOrigin, "/api/forms/active"));
         Assert.Equal(HttpStatusCode.Forbidden, otherForm.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_bound_form_publishes_only_for_a_published_entity_and_submits_through_records()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+
+        // The Entity exists only after a Data Model Version is published (#63).
+        using var model = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Disclosure"),
+            new
+            {
+                fields = new object[]
+                {
+                    new { name = "amount", type = "number", required = true },
+                    new { name = "reason", type = "string" },
+                },
+            });
+        Assert.Equal(HttpStatusCode.OK, model.StatusCode);
+
+        async Task<HttpResponseMessage> DraftAndPublishAsync(string content)
+        {
+            using var draft = await SendAsync(admin, HttpMethod.Put,
+                DesignUrl(PlatformOrigin, slug, "draft"), new { content });
+            Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
+            return await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        }
+
+        // An unknown Entity is rejected and names it.
+        using var unknownEntity = await DraftAndPublishAsync("""
+            {"display":"form","entity":"Missing","components":[{"type":"textfield","key":"amount"}]}
+            """);
+        Assert.Equal(HttpStatusCode.BadRequest, unknownEntity.StatusCode);
+        var entityErrors = JsonDocument.Parse(await unknownEntity.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("errors").EnumerateArray().Select(e => e.GetString()!).ToList();
+        Assert.Contains(entityErrors, error => error.Contains("Missing"));
+        Assert.Contains(entityErrors, error => error.Contains("no published Data Model Version"));
+
+        // A key the Entity does not define is rejected and named; layout keys are not data.
+        using var unknownKey = await DraftAndPublishAsync("""
+            {"display":"form","entity":"Disclosure","components":[
+              {"type":"textfield","key":"nope"},
+              {"type":"panel","key":"panel","components":[]}
+            ]}
+            """);
+        Assert.Equal(HttpStatusCode.BadRequest, unknownKey.StatusCode);
+        var keyErrors = JsonDocument.Parse(await unknownKey.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("errors").EnumerateArray().Select(e => e.GetString()!).ToList();
+        Assert.Contains(keyErrors, error => error.Contains("\"nope\""));
+        Assert.DoesNotContain(keyErrors, error => error.Contains("\"panel\""));
+
+        // A Form bound to the Entity and its fields publishes.
+        using var bound = await DraftAndPublishAsync("""
+            {"display":"form","entity":"Disclosure","components":[
+              {"type":"number","key":"amount","validate":{"required":true}},
+              {"type":"textfield","key":"reason"}
+            ]}
+            """);
+        Assert.Equal(HttpStatusCode.OK, bound.StatusCode);
+
+        // A runtime user who may create and write the fields stores a Business Record.
+        var memberOrigin = new Uri($"https://{slug}.egx.test");
+        await fixture.Realm.AllowOriginAsync(memberOrigin);
+        using var member = fixture.CreateBrowser();
+        await LoginAsync(member, memberOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        var memberSub = await SubOfAsync(KeycloakRealm.Username);
+
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantMembershipAsync(applicationId, memberSub, creator: false, reviewer: false);
+        await access.DefineRoleAsync(applicationId, "clerk");
+        await access.GrantPermissionAsync(applicationId, "clerk", "create", "Disclosure");
+        foreach (var field in new[] { "amount", "reason" })
+            await access.GrantPermissionAsync(applicationId, "clerk", "write", "Disclosure", field);
+        await access.GrantRoleToUserAsync(applicationId, "clerk", memberSub);
+
+        using var record = await SendAsync(member, HttpMethod.Post,
+            new Uri(memberOrigin, "/api/records/Disclosure"), new { amount = 250, reason = "ok" });
+        Assert.Equal(HttpStatusCode.Created, record.StatusCode);
+        var stored = JsonDocument.Parse(await record.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(JsonValueKind.String, stored.GetProperty("id").ValueKind);
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM records.business_records WHERE application_id = $1 AND entity = 'Disclosure'",
+            applicationId));
     }
 
     private static ActiveReleaseCache CacheOf(WebApplicationFactory<Program> host) =>

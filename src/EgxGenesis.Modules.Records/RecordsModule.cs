@@ -26,6 +26,11 @@ public interface IRecords
     /// <summary>The Entity's Business Records with unreadable fields stripped (ADR-0047).</summary>
     Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
         string entity, CancellationToken cancellationToken = default);
+
+    /// <summary>The field names of the Entity's latest published Data Model Version, or null
+    /// when the Entity has none (the Form Publish binding check, issue #69).</summary>
+    Task<IReadOnlyList<string>?> GetFieldNamesAsync(Guid applicationId, string entity,
+        CancellationToken cancellationToken = default);
 }
 
 public enum RecordOutcome
@@ -198,6 +203,15 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
     private static RecordWriteResult Invalid(params RecordError[] errors) =>
         new(RecordOutcome.Invalid, Errors: errors);
+
+    public async Task<IReadOnlyList<string>?> GetFieldNamesAsync(Guid applicationId, string entity,
+        CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            var model = await LatestVersionAsync(conn, applicationId, entity, cancellationToken);
+            IReadOnlyList<string>? names = model?.Fields.Select(field => field.Name).ToArray();
+            return names;
+        });
 
     // The latest published Data Model Version of the Entity (issue #63 assumption: "the
     // Version" is the newest; Release-pinned Data Models arrive with Definition keys).
