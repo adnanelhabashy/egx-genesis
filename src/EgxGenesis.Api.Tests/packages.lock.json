@@ -1242,7 +1242,17 @@
         "contentHash": "iP4jVLQoQmUjMU88g1WObiNr6YKZGvh4aOXn3yOJsHqZsflwRsxZPcIBvNXgjXO3vQKSLctXGLTpcBPLnWPS8A=="
       },
       "egxgenesis.api": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "EgxGenesis.Modules.Access": "[1.0.0, )",
+          "EgxGenesis.Modules.Applications": "[1.0.0, )",
+          "EgxGenesis.Modules.Audit": "[1.0.0, )",
+          "EgxGenesis.Modules.Endpoints": "[1.0.0, )",
+          "EgxGenesis.Modules.Integrations": "[1.0.0, )",
+          "EgxGenesis.Modules.Records": "[1.0.0, )",
+          "EgxGenesis.Modules.Rules": "[1.0.0, )",
+          "EgxGenesis.Modules.Workflows": "[1.0.0, )"
+        }
       },
       "egxgenesis.export": {
         "type": "Project",
@@ -1251,6 +1261,30 @@
         }
       },
       "egxgenesis.forms": {
+        "type": "Project"
+      },
+      "egxgenesis.modules.access": {
+        "type": "Project"
+      },
+      "egxgenesis.modules.applications": {
+        "type": "Project"
+      },
+      "egxgenesis.modules.audit": {
+        "type": "Project"
+      },
+      "egxgenesis.modules.endpoints": {
+        "type": "Project"
+      },
+      "egxgenesis.modules.integrations": {
+        "type": "Project"
+      },
+      "egxgenesis.modules.records": {
+        "type": "Project"
+      },
+      "egxgenesis.modules.rules": {
+        "type": "Project"
+      },
+      "egxgenesis.modules.workflows": {
         "type": "Project"
       },
       "egxgenesis.rules": {
