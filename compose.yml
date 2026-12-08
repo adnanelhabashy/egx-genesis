@@ -1,5 +1,7 @@
 # Local development only (ADR-0044). Credentials below are throwaway dev
 # defaults, never real ones (ADR-0039). Override via environment or .env.
+# Fixed project name: every git worktree shares one set of dev containers.
+name: egx-genesis
 services:
   postgres:
     # Digest captured 2026-12-07 (issue #52).
