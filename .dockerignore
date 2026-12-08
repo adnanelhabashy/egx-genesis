@@ -1,0 +1,9 @@
+# Build contexts are the repository root (deploy/images/*.Dockerfile).
+.git
+.github
+**/bin
+**/obj
+**/TestResults
+**/node_modules
+web/dist
+docs

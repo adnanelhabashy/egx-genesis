@@ -29,3 +29,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: scripts/smoke.sh
+
+  # Two identical hosts behind the load balancer: failover, host-by-host deploy, idempotency.
+  two-host-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/two-host-smoke.sh

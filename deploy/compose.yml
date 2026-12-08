@@ -1,0 +1,119 @@
+# One application host (ADR-0044). The same file runs on every host, which is what keeps the
+# hosts identical. The load balancer (deploy/lb) health-checks each host and routes around a
+# failed one; deploy/deploy-host.sh deploys one host at a time.
+#
+# Configuration comes from the environment: deploy/.env on the host (from the secret provider,
+# never from the repository, ADR-0039) or --env-file. deploy/.env.example lists every key.
+name: egx-genesis
+
+x-module-databases: &module-databases
+  Access__ConnectionString: ${ACCESS_CONNECTION_STRING:?ACCESS_CONNECTION_STRING is required}
+  Applications__ConnectionString: ${APPLICATIONS_CONNECTION_STRING:?APPLICATIONS_CONNECTION_STRING is required}
+  Audit__ConnectionString: ${AUDIT_CONNECTION_STRING:?AUDIT_CONNECTION_STRING is required}
+
+x-bundle-assets: &bundle-assets
+  type: bind
+  source: ${EGX_ASSETS_DIR:?EGX_ASSETS_DIR must point to shared bundle storage}
+  target: /var/lib/egx
+  bind:
+    create_host_path: false
+
+services:
+  api:
+    image: ${EGX_REGISTRY:-egx}/egx-genesis-api:${EGX_IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: deploy/images/api.Dockerfile
+    restart: always
+    stop_grace_period: 30s
+    environment:
+      <<: *module-databases
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      Platform__Domain: ${PLATFORM_DOMAIN:?PLATFORM_DOMAIN is required}
+      Auth__Authority: ${AUTH_AUTHORITY:?AUTH_AUTHORITY is required}
+      Auth__ClientId: ${AUTH_CLIENT_ID:?AUTH_CLIENT_ID is required}
+      Auth__ClientSecret: ${AUTH_CLIENT_SECRET:?AUTH_CLIENT_SECRET is required}
+      # A Data Protection key ring shared by every host: without it a session started on one
+      # host cannot be read on the other (docs/deployment.md).
+      Auth__KeyRingDirectory: /var/lib/egx/keyring
+      Auth__KeyRingCertificatePath: /var/lib/egx/keyring/egx-keyring.pfx
+      Auth__KeyRingCertificatePassword: ${AUTH_KEYRING_CERTIFICATE_PASSWORD:-}
+      # X-Forwarded-* headers are honoured only from these proxies, i.e. the load balancer.
+      Edge__KnownProxies: ${EDGE_KNOWN_PROXIES:-}
+      Edge__KnownNetworks: ${EDGE_KNOWN_NETWORKS:-}
+    volumes:
+      - type: bind
+        source: ${AUTH_KEYRING_DIR:?AUTH_KEYRING_DIR must point to the shared key ring}
+        target: /var/lib/egx/keyring
+        bind:
+          create_host_path: false
+    ports:
+      - "${EGX_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8080}:8080"
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '200 OK' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  worker:
+    image: ${EGX_REGISTRY:-egx}/egx-genesis-worker:${EGX_IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: deploy/images/worker.Dockerfile
+    restart: always
+    stop_grace_period: 30s
+    environment:
+      <<: *module-databases
+      DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+
+  # The Runtime bundle: the screens Business Users and Partners see on an Application's subdomain.
+  runtime:
+    image: ${EGX_REGISTRY:-egx}/egx-genesis-runtime:${EGX_IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: deploy/images/bundle.Dockerfile
+      args:
+        EGX_BUNDLE_BASE: /runtime/
+        EGX_BUNDLE_ENTRY: runtime.html
+    restart: always
+    volumes:
+      - *bundle-assets
+    ports:
+      - "${EGX_BIND_ADDRESS:-127.0.0.1}:${RUNTIME_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # The Studio bundle is served in dev and test only (ADR-0035); production runs the Runtime
+  # alone. Studio and Runtime publish to separate asset directories.
+  studio:
+    profiles: ["studio"]
+    image: ${EGX_REGISTRY:-egx}/egx-genesis-studio:${EGX_IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: deploy/images/bundle.Dockerfile
+      args:
+        EGX_BUNDLE_BASE: /studio/
+        EGX_BUNDLE_ENTRY: studio.html
+    restart: always
+    environment:
+      EGX_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+    volumes:
+      - *bundle-assets
+    ports:
+      - "${EGX_BIND_ADDRESS:-127.0.0.1}:${STUDIO_PORT:-8082}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
