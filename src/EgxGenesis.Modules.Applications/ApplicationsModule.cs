@@ -7,6 +7,10 @@ namespace EgxGenesis.Modules.Applications;
 
 public sealed record ApplicationInfo(Guid Id, string Slug, string Name);
 
+/// <summary>An Application's active Release and the activation sequence that set it (#152):
+/// the higher sequence is the newer activation, whatever order refreshes arrive in.</summary>
+public sealed record ActiveRelease(int ReleaseNo, long Sequence);
+
 // Applications module (ADR-0001). Issue #59 added the Application registry (ADR-0020): the
 // slug catalog the host middleware resolves and the Admin creates Applications in. Issue #61
 // adds Draft, Publish and Rollback (ADR-0006): a Draft is the editable unpublished state,
@@ -41,9 +45,13 @@ public interface IApplications
     /// <summary>The active Release number, or null before the first Publish.</summary>
     Task<int?> GetActiveReleaseNoAsync(Guid applicationId, CancellationToken cancellationToken = default);
 
+    /// <summary>The active Release with its activation sequence, or null before the first
+    /// Publish: what a host refresh confirms (ADR-0045, #152).</summary>
+    Task<ActiveRelease?> GetActiveReleaseAsync(Guid applicationId, CancellationToken cancellationToken = default);
+
     /// <summary>Every Application's active Release: the host's start-up reload and its
     /// periodic safety-net check (ADR-0045).</summary>
-    Task<IReadOnlyDictionary<Guid, int>> GetActiveReleasesAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyDictionary<Guid, ActiveRelease>> GetActiveReleasesAsync(CancellationToken cancellationToken = default);
 
     Task<ApplicationInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken = default);
 
@@ -134,7 +142,7 @@ internal sealed class ApplicationsModule(Func<string> connectionString) : IAppli
             }
 
             await using var activate = new NpgsqlCommand(
-                "UPDATE applications.applications SET active_release = $2 WHERE id = $1", conn);
+                "UPDATE applications.applications SET active_release = $2, activation_seq = activation_seq + 1 WHERE id = $1", conn);
             activate.Parameters.AddWithValue(applicationId);
             activate.Parameters.AddWithValue(releaseNo);
             await activate.ExecuteNonQueryAsync(cancellationToken);
@@ -147,7 +155,8 @@ internal sealed class ApplicationsModule(Func<string> connectionString) : IAppli
         {
             await using var cmd = new NpgsqlCommand(
                 """
-                UPDATE applications.applications a SET active_release = $2
+                UPDATE applications.applications a
+                SET active_release = $2, activation_seq = a.activation_seq + 1
                 WHERE a.id = $1 AND EXISTS (
                     SELECT 1 FROM applications.releases r
                     WHERE r.application_id = a.id AND r.release_no = $2)
@@ -185,18 +194,36 @@ internal sealed class ApplicationsModule(Func<string> connectionString) : IAppli
             return await cmd.ExecuteScalarAsync(cancellationToken) is int releaseNo ? releaseNo : (int?)null;
         });
 
-    public async Task<IReadOnlyDictionary<Guid, int>> GetActiveReleasesAsync(
+    public async Task<ActiveRelease?> GetActiveReleaseAsync(Guid applicationId,
+        CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT active_release, activation_seq FROM applications.applications
+                WHERE id = $1 AND active_release IS NOT NULL
+                """, conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken)
+                ? new ActiveRelease(reader.GetInt32(0), reader.GetInt64(1))
+                : null;
+        });
+
+    public async Task<IReadOnlyDictionary<Guid, ActiveRelease>> GetActiveReleasesAsync(
         CancellationToken cancellationToken = default)
         => await ApplicationScope.RunAsync(ConnectionString(), null, null, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
-                "SELECT id, active_release FROM applications.applications WHERE active_release IS NOT NULL",
-                conn);
-            var active = new Dictionary<Guid, int>();
+                """
+                SELECT id, active_release, activation_seq FROM applications.applications
+                WHERE active_release IS NOT NULL
+                """, conn);
+            var active = new Dictionary<Guid, ActiveRelease>();
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
-                active.Add(reader.GetGuid(0), reader.GetInt32(1));
-            return (IReadOnlyDictionary<Guid, int>)active;
+                active.Add(reader.GetGuid(0), new ActiveRelease(reader.GetInt32(1), reader.GetInt64(2)));
+            return (IReadOnlyDictionary<Guid, ActiveRelease>)active;
         });
 
     public async Task<ApplicationInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken = default)

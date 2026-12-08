@@ -97,6 +97,9 @@ CREATE TABLE IF NOT EXISTS applications.applications (
     name text NOT NULL
 );
 ALTER TABLE applications.applications ADD COLUMN IF NOT EXISTS active_release integer;
+-- Bumped by every Publish and Rollback (#152): hosts keep the highest-sequence activation they
+-- have seen, so a refresh that arrives late can never overwrite a newer one.
+ALTER TABLE applications.applications ADD COLUMN IF NOT EXISTS activation_seq bigint NOT NULL DEFAULT 0;
 
 -- Drafts and Releases (ADR-0006, issue #61): a Draft is the editable, unpublished state of
 -- an Application's Definitions (skeleton: one per Application); a Release is an immutable

@@ -330,7 +330,9 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         refresh.Headers.TryAddWithoutValidation("X-Internal-Token", token);
         using var confirmed = await browser.SendAsync(refresh);
         Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
-        Assert.Equal(7, CacheOf(fixture.Factory).Get(applicationId));
+        // #152: the database, not the request body, says which Release is active; an
+        // Application with no active Release stays unset whatever number the body claims.
+        Assert.Null(CacheOf(fixture.Factory).Get(applicationId));
 
         // A host whose token is configured empty fails closed: a missing header is "" too.
         await using var misconfigured = fixture.CreateHost(new Dictionary<string, string?> { ["Platform:InternalToken"] = "" });
@@ -367,6 +369,22 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(1, await ActiveReleaseAsync(applicationId));
         Assert.Equal(2L, await AdminScalarAsync<long>(
             "SELECT count(*) FROM applications.releases WHERE application_id = $1", applicationId));
+        Assert.Equal(1, CacheOf(fixture.Factory).Get(applicationId));
+
+        // #152: Release 2's Publish refresh arriving late, after the Rollback, cannot put the
+        // host back on Release 2, and neither can a sync pass that read before the Rollback.
+        var token = fixture.Factory.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()
+            ["Platform:InternalToken"];
+        using (var late = new HttpRequestMessage(HttpMethod.Post, new Uri("http://10.10.0.5:8080/internal/releases/refresh"))
+        {
+            Content = JsonContent.Create(new { applicationId, releaseNo = 2 }),
+        })
+        {
+            late.Headers.TryAddWithoutValidation("X-Internal-Token", token);
+            using var lateRefresh = await admin.SendAsync(late);
+            Assert.Equal(HttpStatusCode.NoContent, lateRefresh.StatusCode);
+        }
+        CacheOf(fixture.Factory).Set(applicationId, new ActiveRelease(2, Sequence: 2)); // stale read
         Assert.Equal(1, CacheOf(fixture.Factory).Get(applicationId));
 
         var rollbackEvent = Assert.Single(await AuditEventsAfterAsync(marker, "release.rolled_back"));
