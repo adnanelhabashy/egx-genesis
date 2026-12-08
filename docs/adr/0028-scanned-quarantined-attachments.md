@@ -15,7 +15,7 @@ Business Records and Human Tasks may carry Attachments (needed for Disclosures: 
 
 ## Phase 0 P10 result
 
-P10 passed: the whole ADR-0028 pipeline works over real ClamAV, with zero new code dependencies — an upload is type-checked from its content (a renamed `MZ` executable is rejected by signature), lands in quarantine, and is unopenable (403) until the verdict; EICAR inside a PDF content stream is caught and isolated; with clamd unreachable the Attachment stays unopenable (fail closed). The clamd INSTREAM protocol is spoken directly (~40 lines, no client package). One caveat recorded for the platform: ClamAV scans parsed PDF content, not comments — signature scanning is not a sandbox, so the quarantine ordering (and the open §11 ICAP question) remains the real control. Full evidence: [attachment-scanning results](../research/attachment-scanning.md).
+The P10 spike passed against ClamAV. It rejects a renamed PE executable, distinguishes DOCX and XLSX from other packages, quarantines uploads, and denies downloads until a clean verdict. It isolates EICAR in a PDF content stream and keeps the Attachment unopenable after a scanner connection failure. The INSTREAM client uses the .NET standard library with a bounded deadline and a complete NUL-terminated verdict. PDF coverage and the open ICAP question are recorded in the [Attachment scanning results](../research/attachment-scanning.md).
 
 ## Considered Options
 

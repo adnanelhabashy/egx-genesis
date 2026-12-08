@@ -7,9 +7,15 @@
 // is openable until a clean verdict exists, and no verdict can be forged by the
 // uploader. Zero new packages: the clamd INSTREAM protocol is ~40 lines.
 
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Text;
+using System.Xml;
+using System.Xml.Linq;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -45,7 +51,12 @@ public class AttachmentScanSpike : IAsyncLifetime
     public const string EicarTestString =
         "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
 
-    private readonly record struct Attachment(Guid Id, string FileName, byte[] Bytes, string Status, string? Signature, int ScanAttempts);
+    private sealed record Attachment(Guid Id, string FileName, byte[] Bytes)
+    {
+        public string Status { get; init; } = StatusPendingScan;
+        public string? Signature { get; init; }
+        public bool ScanFailed { get; init; }
+    }
 
     /// <summary>
     /// Test orchestration for observing the pending window: a warm clamd answers in
@@ -67,7 +78,7 @@ public class AttachmentScanSpike : IAsyncLifetime
     public void ReleaseScans() => _scanGate.TrySetResult();
 
     private readonly string _appId = "app-disclosures";
-    private readonly Dictionary<Guid, Attachment> _attachments = [];
+    private readonly ConcurrentDictionary<Guid, Attachment> _attachments = new();
     private readonly string _quarantineRoot = Path.Combine(Path.GetTempPath(), $"egx_p10_{Guid.NewGuid():N}");
     private WebApplication? _app;
     private HttpClient? _client;
@@ -79,6 +90,8 @@ public class AttachmentScanSpike : IAsyncLifetime
         Directory.CreateDirectory(_quarantineRoot);
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
+        builder.Logging.AddSimpleConsole();
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         var app = builder.Build();
 
@@ -100,7 +113,7 @@ public class AttachmentScanSpike : IAsyncLifetime
                 return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
 
             // Land in quarantine first; the verdict — and only the verdict — opens it.
-            var attachment = new Attachment(Guid.NewGuid(), file.FileName, bytes, StatusPendingScan, null, 0);
+            var attachment = new Attachment(Guid.NewGuid(), file.FileName, bytes);
             var quarantinePath = QuarantinePath(attachment.Id);
             Directory.CreateDirectory(Path.GetDirectoryName(quarantinePath)!);
             await File.WriteAllBytesAsync(quarantinePath, bytes);
@@ -127,7 +140,7 @@ public class AttachmentScanSpike : IAsyncLifetime
         {
             if (!_attachments.TryGetValue(id, out var attachment))
                 return Results.NotFound();
-            return Results.Json(new { attachment.Status, attachment.Signature, attachment.ScanAttempts });
+            return Results.Json(new { attachment.Status, attachment.Signature, attachment.ScanFailed });
         });
 
         await app.StartAsync();
@@ -135,7 +148,7 @@ public class AttachmentScanSpike : IAsyncLifetime
         _client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
     }
 
-    public async Task DisposeAsync()
+    public virtual async Task DisposeAsync()
     {
         _client?.Dispose();
         if (_app is not null)
@@ -151,7 +164,7 @@ public class AttachmentScanSpike : IAsyncLifetime
         using var form = new MultipartFormDataContent();
         using var content = new ByteArrayContent(bytes);
         form.Add(content, "file", fileName);
-        var response = await _client!.PostAsync("/attachments", form);
+        using var response = await _client!.PostAsync("/attachments", form);
         Guid? id = null;
         if (response.IsSuccessStatusCode)
         {
@@ -163,52 +176,119 @@ public class AttachmentScanSpike : IAsyncLifetime
 
     public async Task<DownloadResult> DownloadAsync(Guid id)
     {
-        var response = await _client!.GetAsync($"/attachments/{id}");
+        using var response = await _client!.GetAsync($"/attachments/{id}");
         if (!response.IsSuccessStatusCode)
         {
             var body = await response.Content.ReadFromJsonAsync<BlockedBody>();
             return new DownloadResult(response.StatusCode, body?.Status, null);
         }
-        return new DownloadResult(response.StatusCode, "Clean", await response.Content.ReadAsByteArrayAsync());
+        return new DownloadResult(response.StatusCode, StatusClean, await response.Content.ReadAsByteArrayAsync());
     }
 
     public async Task<StatusResult> StatusAsync(Guid id) =>
         await _client!.GetFromJsonAsync<StatusResult>($"/attachments/{id}/status") ?? throw new InvalidOperationException();
 
     public Task WaitUntilScannedAsync(Guid id) => WaitUntilAsync(async () =>
-        (await StatusAsync(id)).Status != StatusPendingScan,
+    {
+        var status = await StatusAsync(id);
+        Assert.False(status.ScanFailed, $"Scanner failed for Attachment {id}.");
+        return status.Status != StatusPendingScan;
+    },
         timeout: TimeSpan.FromSeconds(120), description: $"scan verdict for attachment {id}");
 
-    public Task WaitUntilScanAttemptedAsync(Guid id) => WaitUntilAsync(async () =>
-        (await StatusAsync(id)).ScanAttempts >= 1,
-        timeout: TimeSpan.FromSeconds(30), description: $"first scan attempt for attachment {id}");
+    public Task WaitUntilScanFailedAsync(Guid id) => WaitUntilAsync(async () =>
+        (await StatusAsync(id)).ScanFailed,
+        timeout: TimeSpan.FromSeconds(30), description: $"scan failure for attachment {id}");
 
     public bool IsQuarantined(Guid id) => File.Exists(QuarantinePath(id));
 
     // --- Content signature (ADR-0028: the bytes, never the name) -------------
 
-    /// <summary>Allowlisted real types: PDF, PNG, JPEG, GIF, OOXML (DOCX/XLSX, both ZIP-based).</summary>
+    /// <summary>Allowlisted types: PDF, PNG, JPEG, GIF, DOCX, and XLSX.</summary>
     private static string? SniffContentType(byte[] bytes) =>
         bytes switch
         {
-            [0x25, 0x50, 0x44, 0x46, ..] => "application/pdf",                      // %PDF-
+            [0x25, 0x50, 0x44, 0x46, 0x2D, ..] => "application/pdf",                // %PDF-
             [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, ..] => "image/png",    // PNG magic
             [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",                                 // JPEG SOI
-            [0x47, 0x49, 0x46, 0x38, ..] => "image/gif",                            // GIF8
-            [0x50, 0x4B, 0x03, 0x04, ..] => IsOoxml(bytes) ? "application/ooxml" : null, // PK..
+            [0x47, 0x49, 0x46, 0x38, 0x37 or 0x39, 0x61, ..] => "image/gif",       // GIF87a / GIF89a
+            [0x50, 0x4B, 0x03, 0x04, ..] => SniffOfficePackage(bytes),
             _ => null,
         };
 
-    /// <summary>OOXML packages carry [Content_Types].xml in their first local file entries.</summary>
-    private static bool IsOoxml(byte[] bytes)
+    private static string? SniffOfficePackage(byte[] bytes)
     {
-        var probe = "[Content_Types].xml"u8;
-        // A truncated ZIP (PK magic but shorter than a local header) is not OOXML.
-        if (bytes.Length <= 30)
-            return false;
-        var window = bytes.AsSpan(30, Math.Min(bytes.Length - 30, 512));
-        return window.IndexOf(probe) >= 0;
+        const string relationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+        const string strictRelationshipType = "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument";
+        XNamespace relationships = "http://schemas.openxmlformats.org/package/2006/relationships";
+        XNamespace contentTypes = "http://schemas.openxmlformats.org/package/2006/content-types";
+        try
+        {
+            using var stream = new MemoryStream(bytes);
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+            var packageRelationships = ReadPackageMetadata(archive, "_rels/.rels");
+            if (packageRelationships?.Name != relationships + "Relationships")
+                return null;
+            var officeParts = packageRelationships.Elements(relationships + "Relationship")
+                .Where(element => (string?)element.Attribute("Type") is relationshipType or strictRelationshipType)
+                .Take(2)
+                .ToArray();
+            if (officeParts is not [var relationship] || (string?)relationship.Attribute("TargetMode") is not (null or "Internal"))
+                return null;
+
+            var target = ((string?)relationship.Attribute("Target"))?.TrimStart('/');
+            if (string.IsNullOrWhiteSpace(target) || FindPart(archive, target) is not { } mainPart)
+                return null;
+
+            var types = ReadPackageMetadata(archive, "[Content_Types].xml");
+            if (types?.Name != contentTypes + "Types")
+                return null;
+            var declaredTypes = types.Elements(contentTypes + "Override")
+                .Where(element => (string?)element.Attribute("PartName") == "/" + target)
+                .Select(element => (string?)element.Attribute("ContentType"))
+                .Take(2)
+                .ToArray();
+            if (declaredTypes is not [var declaredType])
+                return null;
+
+            using var partStream = mainPart.Open();
+            using var reader = XmlReader.Create(partStream, PackageXmlSettings);
+            reader.MoveToContent();
+            return (declaredType, reader.LocalName, reader.NamespaceURI) switch
+            {
+                ("application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml", "document",
+                    "http://schemas.openxmlformats.org/wordprocessingml/2006/main" or "http://purl.oclc.org/ooxml/wordprocessingml/main")
+                    => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml", "workbook",
+                    "http://schemas.openxmlformats.org/spreadsheetml/2006/main" or "http://purl.oclc.org/ooxml/spreadsheetml/main")
+                    => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or XmlException or NotSupportedException)
+        {
+            return null;
+        }
     }
+
+    private static ZipArchiveEntry? FindPart(ZipArchive archive, string name) =>
+        archive.Entries.Where(entry => entry.FullName == name).Take(2).ToArray() is [var part] ? part : null;
+
+    private static XElement? ReadPackageMetadata(ZipArchive archive, string name)
+    {
+        var part = FindPart(archive, name);
+        if (part is null)
+            return null;
+        using var stream = part.Open();
+        using var reader = XmlReader.Create(stream, PackageXmlSettings);
+        return XDocument.Load(reader).Root;
+    }
+
+    private static readonly XmlReaderSettings PackageXmlSettings = new()
+    {
+        DtdProcessing = DtdProcessing.Prohibit,
+        MaxCharactersInDocument = 256 * 1024,
+    };
 
     // --- Scan pipeline -------------------------------------------------------
 
@@ -216,53 +296,51 @@ public class AttachmentScanSpike : IAsyncLifetime
     {
         await _scanGate.Task;
         var attachment = _attachments[id];
-        _attachments[id] = attachment with { ScanAttempts = attachment.ScanAttempts + 1 };
         try
         {
             var (infected, signature) = await ClamDInstreamScanAsync(attachment.Bytes);
-            var current = _attachments[id];
-            _attachments[id] = current with
+            _attachments[id] = attachment with
             {
                 Status = infected ? StatusInfected : StatusClean,
                 Signature = infected ? signature : null,
             };
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException)
         {
             // Scan outage or scanner error: no verdict, no opening. Fail closed;
-            // the Attachment stays PendingScan (ADR-0028), with the reason
-            // surfaced for the uploader and the operator.
-            _attachments[id] = _attachments[id] with { Signature = $"scan-error: {ex.GetType().Name}: {ex.Message}" };
+            // the Attachment stays PendingScan (ADR-0028).
+            _app!.Logger.LogWarning(ex, "Scan failed for Attachment {AttachmentId}", id);
+            _attachments[id] = attachment with { ScanFailed = true };
         }
     }
 
     /// <summary>
     /// clamd INSTREAM over raw TCP: 4-byte big-endian length-prefixed chunks,
-    /// a zero length to finish, then one verdict line ("stream: OK" or
+    /// a zero length to finish, then one NUL-terminated verdict ("stream: OK" or
     /// "stream: &lt;signature&gt; FOUND"). No client library needed.
     /// </summary>
     private async Task<(bool Infected, string Signature)> ClamDInstreamScanAsync(byte[] bytes)
     {
         using var client = new TcpClient();
-        await client.ConnectAsync(_clamdHost, _clamdPort);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var cancellationToken = timeout.Token;
+        await client.ConnectAsync(_clamdHost, _clamdPort, cancellationToken);
         await using var stream = client.GetStream();
 
-        // The clamd TCP protocol is command-based: the session opens with the
-        // null-terminated INSTREAM command, then the chunks follow.
-        await stream.WriteAsync("zINSTREAM\0"u8.ToArray());
-
-        foreach (var chunk in bytes.Chunk(64 * 1024))
+        await stream.WriteAsync("zINSTREAM\0"u8.ToArray(), cancellationToken);
+        const int chunkSize = 64 * 1024;
+        var length = new byte[sizeof(uint)];
+        for (var offset = 0; offset < bytes.Length; offset += chunkSize)
         {
-            stream.Write(BitConverter.GetBytes(Convert.ToUInt32(chunk.Length)).Reverse().ToArray());
-            await stream.WriteAsync(chunk);
+            var chunk = bytes.AsMemory(offset, Math.Min(chunkSize, bytes.Length - offset));
+            BinaryPrimitives.WriteUInt32BigEndian(length, (uint)chunk.Length);
+            await stream.WriteAsync(length, cancellationToken);
+            await stream.WriteAsync(chunk, cancellationToken);
         }
-        await stream.WriteAsync(BitConverter.GetBytes(0u).Reverse().ToArray());
-        await stream.FlushAsync();
+        BinaryPrimitives.WriteUInt32BigEndian(length, 0);
+        await stream.WriteAsync(length, cancellationToken);
 
-        // clamd answers with one line and keeps the session open, so read the
-        // line — never wait for EOF.
-        using var reader = new StreamReader(stream, System.Text.Encoding.ASCII, bufferSize: 1024, leaveOpen: true);
-        var verdict = (await reader.ReadLineAsync() ?? "").Trim('\0', '\r', '\n', ' ');
+        var verdict = await ReadClamdVerdictAsync(stream, cancellationToken);
         if (!verdict.StartsWith("stream: ", StringComparison.Ordinal))
             throw new IOException($"Unexpected clamd verdict: '{verdict}'");
         var body = verdict["stream: ".Length..];
@@ -271,6 +349,23 @@ public class AttachmentScanSpike : IAsyncLifetime
         if (body.EndsWith(" FOUND", StringComparison.Ordinal))
             return (true, body[..^" FOUND".Length]);
         throw new IOException($"clamd scan error: '{verdict}'");
+    }
+
+    internal static async Task<string> ReadClamdVerdictAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        var reply = new byte[1024];
+        var length = 0;
+        while (length < reply.Length)
+        {
+            var count = await stream.ReadAsync(reply.AsMemory(length), cancellationToken);
+            if (count == 0)
+                throw new IOException("clamd disconnected before the verdict terminator.");
+            var terminator = Array.IndexOf(reply, (byte)0, length, count);
+            if (terminator >= 0)
+                return Encoding.ASCII.GetString(reply, 0, terminator);
+            length += count;
+        }
+        throw new IOException("clamd verdict exceeded the reply limit.");
     }
 
     // --- Helpers -------------------------------------------------------------
@@ -293,17 +388,17 @@ public class AttachmentScanSpike : IAsyncLifetime
         }
     }
 
-    /// <summary>A structurally valid single-page PDF whose content stream carries the text.</summary>
+    /// <summary>A minimal single-page PDF fixture whose content stream carries the text.</summary>
     public static byte[] MinimalPdf(string text)
     {
         // The EICAR string must survive byte-for-byte for the signature to match,
-        // so it rides as a header comment (raw, spec-legal) instead of inside a
-        // PDF string literal, which would escape its parentheses and backslash.
+        // so keep it raw in the content stream.
         var eicar = text == EicarTestString;
-        var headerComment = eicar ? $"\n%{text}\n" : "\n";
-        var content = eicar ? text : text.Replace("\\", "\\\\").Replace("(", "\\(").Replace(")", "\\)");
+        var escaped = text.Replace("\\", "\\\\").Replace("(", "\\(").Replace(")", "\\)");
+        var content = eicar ? text : $"BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET";
         var body = $"""
-            %PDF-1.4{headerComment}1 0 obj
+            %PDF-1.4
+            1 0 obj
             << /Type /Catalog /Pages 2 0 R >>
             endobj
             2 0 obj
@@ -329,7 +424,7 @@ public class AttachmentScanSpike : IAsyncLifetime
 
     public record UploadResult(HttpStatusCode StatusCode, Guid? Id);
     public record DownloadResult(HttpStatusCode StatusCode, string? Status, byte[]? Bytes);
-    public record StatusResult(string Status, string? Signature, int ScanAttempts);
+    public record StatusResult(string Status, string? Signature, bool ScanFailed);
 
     private sealed record UploadBody(Guid Id);
     private sealed record BlockedBody(string? Status);
