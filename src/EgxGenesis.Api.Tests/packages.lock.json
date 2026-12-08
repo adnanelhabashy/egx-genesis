@@ -1267,11 +1267,15 @@
       "egxgenesis.modules.access": {
         "type": "Project",
         "dependencies": {
+          "EgxGenesis.Persistence": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"
         }
       },
       "egxgenesis.modules.applications": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Npgsql": "[10.0.3, )"
+        }
       },
       "egxgenesis.modules.audit": {
         "type": "Project",

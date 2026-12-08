@@ -30,15 +30,16 @@ internal static class ModuleRules
 
     // Proxy for "touches Business Records" (ADR-0001): the database driver is allowed only in
     // the allowlist of modules that own tables — Records (Business Records), Access (the BFF's
-    // server-side session store, issue #57) and Audit (the tamper-evident audit trail,
-    // issue #58). The database-level half of the enforcement is the per-module schema grants
+    // server-side session store, issue #57, and Membership, issue #59), Audit (the
+    // tamper-evident audit trail, issue #58) and Applications (the Application registry,
+    // issue #59). The database-level half of the enforcement is the per-module schema grants
     // (docker/postgres/module-schemas.sql, ModuleSchemaGrantTests), which keep every module
     // out of the other modules' schemas entirely.
     public static IReadOnlyList<string> BusinessTableLeaks(
         Assembly assembly, string rootNamespace, IReadOnlyList<string> modules)
     {
         var leaks = new List<string>();
-        foreach (var module in modules.Where(m => m is not ("Records" or "Access" or "Audit")))
+        foreach (var module in modules.Where(m => m is not ("Records" or "Access" or "Audit" or "Applications")))
         {
             var result = Types.InAssembly(assembly)
                 .That().ResideInNamespaceStartingWith($"{rootNamespace}.{module}")

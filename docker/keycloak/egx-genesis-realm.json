@@ -2,6 +2,12 @@
   "realm": "egx-genesis",
   "enabled": true,
   "displayName": "EGX Genesis (dev)",
+  "groups": [
+    {
+      "name": "egx-admins",
+      "description": "Platform-wide Admin (ADR-0015); in production mapped from the EGX directory group."
+    }
+  ],
   "clients": [
     {
       "clientId": "bff",
@@ -17,9 +23,10 @@
       "fullScopeAllowed": false,
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "https://hr.egx.test/signout-callback-oidc##https://procurement.egx.test/signout-callback-oidc##https://dev.localhost:5235/signout-callback-oidc##https://hr.dev.localhost:5235/signout-callback-oidc##https://procurement.dev.localhost:5235/signout-callback-oidc"
+        "post.logout.redirect.uris": "https://egx.test/signout-callback-oidc##https://hr.egx.test/signout-callback-oidc##https://procurement.egx.test/signout-callback-oidc##https://dev.localhost:5235/signout-callback-oidc##https://hr.dev.localhost:5235/signout-callback-oidc##https://procurement.dev.localhost:5235/signout-callback-oidc"
       },
       "redirectUris": [
+        "https://egx.test/signin-oidc",
         "https://hr.egx.test/signin-oidc",
         "https://procurement.egx.test/signin-oidc",
         "https://dev.localhost:5235/signin-oidc",
@@ -36,6 +43,19 @@
           "consentRequired": false,
           "config": {
             "included.client.audience": "bff",
+            "id.token.claim": "true",
+            "access.token.claim": "false"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "groups",
+            "jsonType.label": "String",
+            "full.group.path": "false",
             "id.token.claim": "true",
             "access.token.claim": "false"
           }
@@ -91,6 +111,26 @@
       "attributes": {
         "department": ["Disclosure Operations"],
         "manager": ["CN=Ahmed Mahmoud,OU=Disclosure,DC=egx,DC=local"]
+      }
+    },
+    {
+      "username": "sara.adel",
+      "enabled": true,
+      "firstName": "Sara",
+      "lastName": "Adel",
+      "email": "sara.adel@egx.example",
+      "emailVerified": true,
+      "groups": ["/egx-admins"],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "sara-dev-only",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "department": ["Platform Operations"],
+        "manager": ["CN=Omar Fahmy,OU=Platform,DC=egx,DC=local"]
       }
     }
   ]
