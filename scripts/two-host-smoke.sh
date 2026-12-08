@@ -226,7 +226,8 @@ log "starting the two hosts and the load balancer"
 # The BFF session tickets are protected with a key ring both hosts share, so this is the same
 # shape as a deployment: without the shared ring a session cannot move between hosts.
 mkdir -p "$work/keyring"
-mkdir -p "$work/assets"
+# Keep the directories runner-owned so cleanup can unlink files published by nginx as root.
+mkdir -p "$work/assets/runtime.html/assets" "$work/assets/studio.html/assets"
 chmod 0777 "$work/keyring"
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/key.pem" -out "$work/cert.pem" \
     -days 1 -subj /CN=egx-genesis-proof >/dev/null 2>&1
