@@ -22,7 +22,9 @@ public sealed class ModuleSchemaFixture : IAsyncLifetime
     public Task DisposeAsync() => Task.CompletedTask;
 }
 
-// The fixture is injected only so xUnit applies the grants first.
+// The fixture is injected only so xUnit applies the grants first. Serialized with the
+// other Postgres suites: SharedTablesFixture applies the same idempotent script.
+[Collection("Postgres")]
 public class ModuleSchemaGrantTests(ModuleSchemaFixture _) : IClassFixture<ModuleSchemaFixture>
 {
     [Fact]
