@@ -14,6 +14,9 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
     private const string BusinessRecordSeed =
         "INSERT INTO records.business_records (id, application_id, data) VALUES (gen_random_uuid(), $1, '{}'::jsonb)";
 
+    private const string ReleaseSeed =
+        "INSERT INTO applications.releases (application_id, release_no, manifest, published_by) VALUES ($1, 1, '{}'::jsonb, gen_random_uuid())";
+
     // Every shared table: name, owning module role, a one-row seed for $1 = application_id.
     // The catalog guard below fails when a shared table is missing from this registry.
     public static IEnumerable<object[]> Tables =>
@@ -37,7 +40,16 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
             VALUES ($1, 'examiner', 'read', 'Disclosure', 'examinerNotes')
             """],
+        ["applications.drafts", "applications",
+            "INSERT INTO applications.drafts (application_id, content, updated_by) VALUES ($1, 'draft', gen_random_uuid())"],
+        ["applications.releases", "applications", ReleaseSeed],
     ];
+
+    // applications.releases is immutable by grant (SELECT, INSERT only — ADR-0006), so the
+    // write theories would hit a 42501 grant error instead of "0 rows changed". They run over
+    // the mutable tables; Releases_AreImmutable proves the release denial explicitly.
+    public static IEnumerable<object[]> MutableTables =>
+        Tables.Where(t => (string)t[0] != "applications.releases");
 
     [Theory]
     [MemberData(nameof(Tables))]
@@ -52,7 +64,7 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
     }
 
     [Theory]
-    [MemberData(nameof(Tables))]
+    [MemberData(nameof(MutableTables))]
     public async Task ForgottenFilter_CrossApplicationWrite_ChangesNothing(string table, string role, string seed)
     {
         await db.ResetDataAsync();
@@ -81,7 +93,7 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
     }
 
     [Theory]
-    [MemberData(nameof(Tables))]
+    [MemberData(nameof(MutableTables))]
     public async Task MissingApplicationSetting_DeniesEverything(string table, string role, string seed)
     {
         await db.ResetDataAsync();
@@ -103,14 +115,39 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
     }
 
     [Fact]
+    public async Task Releases_AreImmutable_EvenToTheirOwningModule()
+    {
+        // ADR-0006, issue #61: a published Release is never changed. egx_applications holds
+        // SELECT and INSERT only, so even a module bug cannot rewrite or remove a Release.
+        await db.ResetDataAsync();
+        await SeedAsync("applications", ReleaseSeed, AppA);
+
+        var connStr = SharedTablesFixture.ConnectionStringFor("applications");
+        var update = await Assert.ThrowsAsync<PostgresException>(() =>
+            ApplicationScope.RunAsync(connStr, AppA, null,
+                conn => ExecuteAsync(conn, "UPDATE applications.releases SET manifest = '{\"tampered\": true}'::jsonb")));
+        Assert.Equal("42501", update.SqlState);
+        var delete = await Assert.ThrowsAsync<PostgresException>(() =>
+            ApplicationScope.RunAsync(connStr, AppA, null,
+                conn => ExecuteAsync(conn, "DELETE FROM applications.releases")));
+        Assert.Equal("42501", delete.SqlState);
+
+        // Without an Application scope even the read is denied (RLS fails closed).
+        var visible = await ApplicationScope.RunAsync(connStr, null, null,
+            conn => ScalarAsync<long>(conn, "SELECT count(*) FROM applications.releases"));
+        Assert.Equal(0L, visible);
+    }
+
+    [Fact]
     public async Task EverySharedTable_IsMigratorOwned_ForcedRls_AndCoveredByThisSuite()
     {
         // The audit schema is excluded: audit records are platform-level (not
         // application-scoped), isolated by insert-only/SELECT-only grants instead of
         // RLS (ADR-0023). TamperEvidentAuditTests guards that table's ownership and grants.
-        // The applications schema is excluded for the same reason: the Application registry
-        // is consulted before any Application scope exists (ADR-0020, issue #59) and is
-        // grant-isolated; ApplicationsAdminTests guards its ownership and grants.
+        // applications.applications (the registry) is excluded for the same reason: it is
+        // consulted before any Application scope exists (ADR-0020, issue #59) and is
+        // grant-isolated; ApplicationsAdminTests guards it. The schema's other tables
+        // (drafts and releases, issue #61) are ordinary Application data and must carry RLS.
         var schemas = string.Join(", ",
             SharedTablesFixture.Modules.Where(m => m is not ("audit" or "applications")).Select(m => $"'{m}'"));
         var rows = await db.AdminQueryAsync(
@@ -121,7 +158,9 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
                    c.relforcerowsecurity,
                    (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid)
             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname IN ({schemas}) AND c.relkind = 'r'
+            WHERE (n.nspname IN ({schemas})
+                   OR (n.nspname = 'applications' AND c.relname <> 'applications'))
+              AND c.relkind = 'r'
             """,
             reader => (Table: reader.GetString(0), Owner: reader.GetString(1),
                        Rls: reader.GetBoolean(2), Forced: reader.GetBoolean(3), Policies: reader.GetInt64(4)));

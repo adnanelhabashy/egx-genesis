@@ -23,7 +23,8 @@ public sealed class SharedTablesFixture : IAsyncLifetime
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand(
             "TRUNCATE records.business_records, workflows.human_tasks, access.application_memberships, " +
-            "access.role_grants, access.role_permissions, access.application_roles", conn);
+            "access.role_grants, access.role_permissions, access.application_roles, " +
+            "applications.drafts, applications.releases", conn);
         await cmd.ExecuteNonQueryAsync();
     }
 
