@@ -7,7 +7,7 @@
 -- Module schemas are owned by their module roles (#55). The migrator joins those
 -- roles because PostgreSQL 19 accepts the schema CREATE ACL for CREATE TABLE but
 -- requires schema *ownership* (direct or inherited) for CREATE INDEX.
-GRANT egx_records, egx_workflows, egx_access TO egx_migrator;
+GRANT egx_records, egx_workflows, egx_access, egx_applications TO egx_migrator;
 
 SET ROLE egx_migrator;
 
@@ -23,11 +23,26 @@ CREATE TABLE IF NOT EXISTS workflows.human_tasks (
     assignee_id uuid
 );
 
--- Minimal membership, just what the Task Inbox policy checks; #59 fleshes it out.
+-- Membership (GLOSSARY): admission to one Application, prerequisite for any role or
+-- Human Task. creator/reviewer are the per-Application design-time roles (ADR-0015).
 CREATE TABLE IF NOT EXISTS access.application_memberships (
     application_id uuid NOT NULL,
     user_id uuid NOT NULL,
+    creator boolean NOT NULL DEFAULT false,
+    reviewer boolean NOT NULL DEFAULT false,
     PRIMARY KEY (application_id, user_id)
+);
+ALTER TABLE access.application_memberships ADD COLUMN IF NOT EXISTS creator boolean NOT NULL DEFAULT false;
+ALTER TABLE access.application_memberships ADD COLUMN IF NOT EXISTS reviewer boolean NOT NULL DEFAULT false;
+
+-- The Application registry (ADR-0020, issue #59): slug -> Application, consulted by the
+-- host middleware before any Application scope exists, so it cannot sit behind an
+-- application_id policy. It is a platform catalog, not Application data: isolation is by
+-- grants (only egx_applications reaches it), guarded by ApplicationsAdminTests.
+CREATE TABLE IF NOT EXISTS applications.applications (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug text NOT NULL UNIQUE,
+    name text NOT NULL
 );
 
 RESET ROLE;
@@ -82,3 +97,4 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON records.business_records TO egx_records;
 GRANT SELECT, INSERT, UPDATE, DELETE ON workflows.human_tasks TO egx_workflows;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.application_memberships TO egx_access;
 GRANT SELECT ON access.application_memberships TO egx_workflows;
+GRANT SELECT, INSERT, UPDATE ON applications.applications TO egx_applications;

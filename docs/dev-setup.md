@@ -64,6 +64,9 @@ table on a fresh volume. For an existing local volume, apply the SQL files witho
 ```bash
 docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/module-schemas.sql
 docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/bff-sessions.sql
+docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/shared-tables.sql
+docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/audit.sql
+docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/dev-seeds.sql
 ```
 
 If the realm was already imported, update the `bff` client’s redirect and post-logout

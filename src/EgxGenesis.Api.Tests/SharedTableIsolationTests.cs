@@ -94,8 +94,11 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         // The audit schema is excluded: audit records are platform-level (not
         // application-scoped), isolated by insert-only/SELECT-only grants instead of
         // RLS (ADR-0023). TamperEvidentAuditTests guards that table's ownership and grants.
+        // The applications schema is excluded for the same reason: the Application registry
+        // is consulted before any Application scope exists (ADR-0020, issue #59) and is
+        // grant-isolated; ApplicationsAdminTests guards its ownership and grants.
         var schemas = string.Join(", ",
-            SharedTablesFixture.Modules.Where(m => m != "audit").Select(m => $"'{m}'"));
+            SharedTablesFixture.Modules.Where(m => m is not ("audit" or "applications")).Select(m => $"'{m}'"));
         var rows = await db.AdminQueryAsync(
             $"""
             SELECT n.nspname || '.' || c.relname,

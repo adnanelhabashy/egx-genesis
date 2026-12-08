@@ -63,6 +63,8 @@
     <Content Include="..\..\docker\postgres\shared-tables.sql" Link="shared-tables.sql" CopyToOutputDirectory="PreserveNewest" />
     <!-- Tamper-evident audit (ADR-0023, issue #58); applied by AuditFixture and BffLoginFixture. -->
     <Content Include="..\..\docker\postgres\audit.sql" Link="audit.sql" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Dev Applications hr/procurement (issue #59); applied by BffLoginFixture. -->
+    <Content Include="..\..\docker\postgres\dev-seeds.sql" Link="dev-seeds.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
