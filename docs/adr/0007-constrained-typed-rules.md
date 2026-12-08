@@ -36,6 +36,10 @@ Form.io does not evaluate Rules itself: a small adapter applies Rule results (vi
 
 Advanced behaviour is added only through developer-registered trusted functions implemented in both evaluators.
 
+## Phase 0 P5 result
+
+**PASS** ([issue #47](https://github.com/adnanelhabashy/egx-genesis/issues/47)). The TypeScript and .NET evaluators agree on the shared conformance corpus for decimal money, dates and nulls, run in CI; no JavaScript floating point for money. No change to this decision. [Results](../research/rule-evaluator-parity.md)
+
 ## Research
 
 - [rule-engines](../research/rule-engines.md)

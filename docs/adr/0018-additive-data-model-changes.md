@@ -28,6 +28,10 @@ Any other change (e.g. `int` to `bigint`) is done as add new field, copy in batc
 - Block Rollback for Releases that changed a Data Model: Rollback fails exactly when it is needed.
 - Allow all widening and run large migrations in maintenance windows: needs planned downtime.
 
+## Phase 0 P7 result
+
+**PASS** ([issue #48](https://github.com/adnanelhabashy/egx-genesis/issues/48)). Every allowlisted change ran under `lock_timeout` without blocking users; constraints were added `NOT VALID` then validated, and indexes built `CONCURRENTLY`. The allowlist did not need narrowing. [Results](../research/migration-planner.md)
+
 ## Research
 
 - [schema-migrations](../research/schema-migrations.md)

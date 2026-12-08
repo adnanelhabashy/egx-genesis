@@ -23,6 +23,10 @@ Keycloak has no built-in personal access tokens, so EGX Genesis issues them: ran
 
 Tokens are stored only as hashes, shown once at creation, and listed for the owner and Admin with last-used time. Token creation and revocation are audited.
 
+## Phase 0 P8 result
+
+**PASS** ([issue #49](https://github.com/adnanelhabashy/egx-genesis/issues/49)). A disabled user's token is rejected once the cached status expires (bound ≤ 5 minutes), so the revocation blocker did not trigger. Keycloak was simulated; the real event listener is in #88. [Results](../research/dynamic-api-dispatcher.md)
+
 ## Research
 
 - [identity-authz](../research/identity-authz.md)

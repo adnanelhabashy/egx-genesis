@@ -387,6 +387,16 @@ These are prioritised from pilot feedback (§9) and become new phases.
 - **Licence and version pinning — DONE** (issue #52). Every dependency named in the ADRs is verified against ADR-0050 and pinned in the [dependency register](../dependency-register.md); compose images are pinned by digest; Shouldly 4.3.0 chosen for test assertions; no new licence conflicts (AGPL observability sign-off remains issue #36). [Dependency licence audit](../research/dependency-licence-audit.md)
 - **Thin Disclosure slice — PASS** (issue #53). Preparer → Company Approver → Examiner L1 → L2 completes through Forms and through Step Endpoints, on two hosts with outbound internet blocked (proxy-level canary proof). Step Endpoints are idempotent (byte-identical replay, 422 on key reuse with a different payload) and deny by default (401/403/409 negative tests); a host killed mid-flow is replaced by the survivor. [Disclosure slice results](../research/disclosure-slice.md)
 
+
+### Phase 0 gate (issue #54)
+
+**PASSED — 2026-12-08.** All ten tests and the thin Disclosure slice pass; no ADR is reopened.
+
+- **P1** passed through its planned fallback: the platform outbox (ADR-0013) is the adopted design, not a failure.
+- **P9** is partial by design: the Telerik report viewer stays blocked on EGX's licence and internal mirror (#116, #118). It blocks only #118 in Phase 5; the UI libraries and Excel export pass.
+- Every remaining gap is carried as a checklist item into the later issue that owns it (see `docs/plan/parallel-lanes.md`, "Spike references").
+- Phases may start as their dependencies in §6 allow: Phase 1 needs only P6.
+
 ---
 
 ## 8. Key risks
