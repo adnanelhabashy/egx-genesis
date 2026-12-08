@@ -265,11 +265,6 @@ done
 host h1 run --rm --no-deps \
     -e 'Workflows__ConnectionString=Host=postgres;Port=5432;Username=egx;Password=throwaway;Database=egx_genesis' \
     worker migrate-workflows
-docker exec -i "$database" psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 <<'SQL'
-GRANT USAGE ON SCHEMA "Elsa", quartz TO egx_workflows;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "Elsa", quartz TO egx_workflows;
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA "Elsa", quartz TO egx_workflows;
-SQL
 
 for name in h1 h2; do
     host "$name" up -d --wait --wait-timeout 180

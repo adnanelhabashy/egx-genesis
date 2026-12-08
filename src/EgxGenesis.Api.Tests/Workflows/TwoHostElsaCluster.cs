@@ -56,13 +56,11 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
             create table p3_activity_log (instance_id text not null, activity text not null, host text not null);
             create table p3_trigger_log (trigger_name text not null, trigger_group text not null, host text not null);
             """);
-        await WorkerHost.MigrateWorkflowsAsync([$"--Workflows:ConnectionString={connection}"]);
-        await ExecuteAsync($"""
-            grant usage on schema "Elsa", quartz to {runtimeRole};
-            grant select, insert, update, delete on all tables in schema "Elsa", quartz to {runtimeRole};
-            grant usage on all sequences in schema "Elsa", quartz to {runtimeRole};
-            grant insert on p3_activity_log, p3_trigger_log to {runtimeRole};
-            """);
+        // #154: the migrate command grants the runtime role itself; the workers below run as
+        // that role, so every cluster test proves the grants are complete.
+        await WorkerHost.MigrateWorkflowsAsync(
+            [$"--Workflows:ConnectionString={connection}", $"--Workflows:RuntimeRole={runtimeRole}"]);
+        await ExecuteAsync($"grant insert on p3_activity_log, p3_trigger_log to {runtimeRole}");
         await StartHostsAsync();
     }
 

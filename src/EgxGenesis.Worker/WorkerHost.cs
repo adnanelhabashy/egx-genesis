@@ -17,7 +17,8 @@ public static class WorkerHost
         if (string.IsNullOrWhiteSpace(app.Configuration["Workflows:ConnectionString"]))
             throw new InvalidOperationException("Workflows:ConnectionString is required for migrations.");
         await using var scope = app.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<IWorkflowEngine>().MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<IWorkflowEngine>()
+            .MigrateAsync(app.Configuration["Workflows:RuntimeRole"] ?? "egx_workflows");
     }
 
     public static WebApplication Build(string[] args, Action<IServiceCollection>? configureServices = null)

@@ -60,18 +60,31 @@ public static class WorkflowEngineRegistration
 
 public interface IWorkflowEngine
 {
-    Task MigrateAsync();
+    /// <summary>Migrates the Elsa and Quartz schemas, then grants the workers' runtime role
+    /// DML on them (#154), so no manual GRANT step follows a migration.</summary>
+    Task MigrateAsync(string runtimeRole);
     Task<bool> IsReadyAsync(CancellationToken cancellationToken);
     Task RefreshDefinitionsAsync(CancellationToken cancellationToken);
 }
 
 internal sealed class WorkflowEngine(IServiceProvider services) : IWorkflowEngine
 {
-    public async Task MigrateAsync()
+    public async Task MigrateAsync(string runtimeRole)
     {
+        // A role name can't be a bind parameter in GRANT, so it must be a plain identifier.
+        if (!System.Text.RegularExpressions.Regex.IsMatch(runtimeRole, "^[a-z_][a-z0-9_]{0,62}$"))
+            throw new ArgumentException($"'{runtimeRole}' is not a valid PostgreSQL role name.", nameof(runtimeRole));
         await MigrateAsync<ManagementElsaDbContext>();
         await MigrateAsync<RuntimeElsaDbContext>();
         await MigrateAsync<PostgreSqlQuartzDbContext>();
+
+        var factory = services.GetRequiredService<IDbContextFactory<ManagementElsaDbContext>>();
+        await using var context = await factory.CreateDbContextAsync();
+        await context.Database.ExecuteSqlRawAsync($"""
+            GRANT USAGE ON SCHEMA "Elsa", quartz TO {runtimeRole};
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "Elsa", quartz TO {runtimeRole};
+            GRANT USAGE ON ALL SEQUENCES IN SCHEMA "Elsa", quartz TO {runtimeRole};
+            """);
     }
 
     public async Task<bool> IsReadyAsync(CancellationToken cancellationToken)
