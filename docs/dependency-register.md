@@ -39,6 +39,10 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | xunit.runner.visualstudio | 3.1.x | Apache-2.0 | nuget.org | xunit VSTest adapter |
 | Microsoft.NET.Test.Sdk | 17.14.x | MIT | nuget.org | .NET test runner |
 | coverlet.collector | 6.0.4 | MIT | nuget.org | .NET coverage |
+| NetArchTest.Rules | 1.3.2 | MIT (repo LICENSE; not embedded in the nuspec) | nuget.org | #55 architecture tests enforcing the ADR-0001 module seams |
+| Mono.Cecil | 0.11.3 | MIT | nuget.org | #55 NetArchTest IL reader (transitive) |
+| Microsoft.Extensions.Hosting | 10.0.15 | MIT | nuget.org | #55 worker generic host |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.15 | MIT | nuget.org | #55 module registration seam (`Add<Module>Module`) |
 | Elsa.Workflows.Api, Elsa.Api.Client, Elsa.Expressions.JavaScript, Elsa.SasTokens | 3.7.1 | MIT | nuget.org | P2 workflow definitions API and Studio client |
 | Elsa.Studio and Elsa.Studio.* packages | 3.7.1 | MIT | nuget.org | P2 Studio shell, designer, server host and OIDC integration. Exact package names in the Studio host lockfile |
 | MudBlazor / CodeBeam.MudBlazor.Extensions / Radzen.Blazor / BlazorMonaco | 9.0.0 / 9.0.0-rc.1 / 9.0.5 / 3.4.0 | MIT | nuget.org | P2 Studio UI. BlazorMonaco bundles MIT Monaco editor assets |
