@@ -5,6 +5,8 @@ using Elsa.Common.Models;
 using Elsa.Scheduling.Activities;
 using Elsa.Workflows;
 using Elsa.Workflows.Activities;
+using Elsa.Workflows.Activities.Flowchart.Activities;
+using Elsa.Workflows.Activities.Flowchart.Models;
 using Elsa.Workflows.Management;
 using Elsa.Workflows.Management.Extensions;
 using Elsa.Workflows.Management.Filters;
@@ -32,8 +34,10 @@ internal static class TwoHostElsaWorker
     internal const string DelayActivity = "after-delay";
     internal const string EventName = "P3Event";
     internal const string HumanTaskCompletedActivity = "human-task-completed";
+    internal const string ApprovedActivity = "approved";
     internal static readonly Guid HumanTaskApplicationId = Guid.Parse("66666666-6666-6666-6666-666666666666");
     internal static readonly Guid HumanTaskAssigneeId = Guid.Parse("66666666-6666-6666-6666-666666666667");
+    internal static readonly Guid HumanTaskApproverId = Guid.Parse("66666666-6666-6666-6666-666666666668");
 
     public static async Task Main(string[] args)
     {
@@ -75,6 +79,7 @@ internal static class TwoHostElsaWorker
                     options.Workflows[nameof(P3CrashDelayWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P3CrashDelayWorkflow());
                     options.Workflows[nameof(P66HumanTaskWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P66HumanTaskWorkflow());
                     options.Workflows[nameof(P67ReplayHumanTaskWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P67ReplayHumanTaskWorkflow());
+                    options.Workflows[nameof(P67FlowchartWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P67FlowchartWorkflow());
                 });
             });
         await host.StartAsync();
@@ -148,6 +153,24 @@ internal static class TwoHostElsaWorker
                     },
                 });
                 return replay.WorkflowInstanceId;
+
+            case "start-flowchart":
+                var flowchartRuntime = services.GetRequiredService<IWorkflowRuntime>();
+                var flowchartClient = await flowchartRuntime.CreateClientAsync();
+                var flowchart = await flowchartClient.CreateAndRunInstanceAsync(new CreateAndRunWorkflowInstanceRequest
+                {
+                    WorkflowDefinitionHandle = WorkflowDefinitionHandle.ByDefinitionId(
+                        nameof(P67FlowchartWorkflow), VersionOptions.Published),
+                    Input = new Dictionary<string, object>
+                    {
+                        ["ApplicationId"] = HumanTaskApplicationId,
+                    },
+                    Variables = new Dictionary<string, object>
+                    {
+                        ["ApplicationId"] = HumanTaskApplicationId,
+                    },
+                });
+                return flowchart.WorkflowInstanceId;
 
             case "arm-crash":
                 CrashAfterOpenWorkflows.Armed = true;
@@ -339,7 +362,41 @@ public sealed class P67ReplayHumanTaskWorkflow : WorkflowBase
     }
 }
 
-// Test seam for the crash between saving the Human Task row and Elsa saving the bookmark.
+// #67 criterion 2: a two-step Flowchart where the Approver's outcome decides the route.
+// Accept continues to the recorded step, Return goes back to a new Preparer Human Task,
+// and Reject has no outbound connection, so the Workflow Instance ends.
+public sealed class P67FlowchartWorkflow : WorkflowBase
+{
+    protected override void Build(IWorkflowBuilder builder)
+    {
+        builder.DefinitionId = nameof(P67FlowchartWorkflow);
+        var preparer = new HumanTaskActivity
+        {
+            TaskName = new Input<string>("Prepare disclosure"),
+            AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskAssigneeId),
+        };
+        var approver = new HumanTaskActivity
+        {
+            TaskName = new Input<string>("Approve disclosure"),
+            AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskApproverId),
+        };
+        var approved = new RecordActivity(TwoHostElsaWorker.ApprovedActivity);
+        builder.Root = new Flowchart
+        {
+            Start = preparer,
+            Activities = { preparer, approver, approved },
+            Connections =
+            {
+                new Connection(new Endpoint(preparer, HumanTaskOutcomes.Accept), new Endpoint(approver)),
+                new Connection(new Endpoint(approver, HumanTaskOutcomes.Accept), new Endpoint(approved)),
+                new Connection(new Endpoint(approver, HumanTaskOutcomes.Return), new Endpoint(preparer)),
+                // Reject: deliberately no outbound connection, so the path ends.
+            },
+        };
+    }
+}
+
+
 // Armed only by an explicit worker command; the row is committed by the real module first.
 internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
 {

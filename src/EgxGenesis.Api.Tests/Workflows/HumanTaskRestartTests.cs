@@ -114,7 +114,7 @@ public sealed class HumanTaskRestartTests : IAsyncLifetime
         var oldWorkers = new[] { cluster.HostA.ProcessId, cluster.HostB.ProcessId };
 
         await cluster.StopHostsAsync();
-        var completion = await cluster.CompleteAsync(task.Id, 1, "Approve");
+        var completion = await cluster.CompleteAsync(task.Id, 1, "Accept");
         Assert.Equal(TaskCompletionStatus.Completed, completion.Status);
         Assert.Equal("Pending", await cluster.ResumeStateAsync(task.Id));
 

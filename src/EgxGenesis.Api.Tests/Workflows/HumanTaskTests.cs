@@ -49,12 +49,12 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await AddMemberAsync(AppA, Actor);
         await AddTaskAsync(AppA, id, Actor, "Review disclosure");
 
-        var completed = await Workflows().CompleteTask(AppA, id, Actor, 1, "Approve");
+        var completed = await Workflows().CompleteTask(AppA, id, Actor, 1, "Accept");
 
         Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
         Assert.Equal(2, completed.Revision);
-        Assert.Equal("Approve", completed.Outcome);
-        Assert.Equal("Completed:2:Approve:Pending", await db.AdminQuerySingleAsync<string>(
+        Assert.Equal("Accept", completed.Outcome);
+        Assert.Equal("Completed:2:Accept:Pending", await db.AdminQuerySingleAsync<string>(
             $"""
             SELECT task.state || ':' || task.revision || ':' || outbox.outcome || ':' || outbox.state
             FROM workflows.human_tasks task
@@ -67,9 +67,9 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
 
         var retry = await Workflows().CompleteTask(AppA, id, Actor, 2, "Return");
         Assert.Equal(TaskCompletionStatus.Completed, retry.Status);
-        Assert.Equal("Approve", retry.Outcome);
+        Assert.Equal("Accept", retry.Outcome);
         Assert.Equal(1, await db.AdminQuerySingleAsync<long>(
-            $"SELECT count(*) FROM workflows.resume_outbox WHERE human_task_id = '{id}' AND outcome = 'Approve'"));
+            $"SELECT count(*) FROM workflows.resume_outbox WHERE human_task_id = '{id}' AND outcome = 'Accept'"));
     }
 
     [Fact]
@@ -81,15 +81,31 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await AddTaskAsync(AppA, id, Actor, "Review disclosure");
 
         Assert.Equal(TaskCompletionStatus.Denied,
-            (await Workflows().CompleteTask(AppA, id, Guid.NewGuid(), 1, "Approve")).Status);
+            (await Workflows().CompleteTask(AppA, id, Guid.NewGuid(), 1, "Accept")).Status);
         Assert.Equal(TaskCompletionStatus.NotFound,
-            (await Workflows().CompleteTask(AppB, id, Actor, 1, "Approve")).Status);
+            (await Workflows().CompleteTask(AppB, id, Actor, 1, "Accept")).Status);
 
         await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), AppA, null,
             conn => ExecuteAsync(conn,
                 "DELETE FROM access.application_memberships WHERE application_id = $1 AND user_id = $2", AppA, Actor));
         Assert.Equal(TaskCompletionStatus.Denied,
-            (await Workflows().CompleteTask(AppA, id, Actor, 1, "Approve")).Status);
+            (await Workflows().CompleteTask(AppA, id, Actor, 1, "Accept")).Status);
+        Assert.Equal("Pending:1", await db.AdminQuerySingleAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{id}'"));
+        Assert.Equal(0L, await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM workflows.resume_outbox"));
+    }
+
+    [Fact]
+    public async Task Unknown_outcomes_are_refused_at_completion()
+    {
+        await db.ResetDataAsync();
+        var id = Guid.NewGuid();
+        await AddMemberAsync(AppA, Actor);
+        await AddTaskAsync(AppA, id, Actor, "Review disclosure");
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Workflows().CompleteTask(AppA, id, Actor, 1, "Approve"));
+
         Assert.Equal("Pending:1", await db.AdminQuerySingleAsync<string>(
             $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{id}'"));
         Assert.Equal(0L, await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM workflows.resume_outbox"));
@@ -111,7 +127,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         try
         {
             await Assert.ThrowsAsync<PostgresException>(() =>
-                Workflows().CompleteTask(AppA, id, Actor, 1, "Approve"));
+                Workflows().CompleteTask(AppA, id, Actor, 1, "Accept"));
         }
         finally
         {

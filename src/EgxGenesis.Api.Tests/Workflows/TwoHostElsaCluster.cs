@@ -231,6 +231,10 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         "select count(*) from workflows.human_tasks where workflow_instance_id = @instance",
         row => row.GetInt64(0), ("instance", instanceId))).Single();
 
+    public async Task<long> PendingTaskCountAsync(string instanceId) => (await QueryAsync(
+        "select count(*) from workflows.human_tasks where workflow_instance_id = @instance and state = 'Pending'",
+        row => row.GetInt64(0), ("instance", instanceId))).Single();
+
     public Task SetResumeClaimAsync(Guid taskId, bool stale) => ExecuteAsync(stale
             ? "update workflows.resume_outbox set state = 'Claimed', claimed_at = now() - interval '2 minutes' where human_task_id = @task"
             : "update workflows.resume_outbox set state = 'Claimed', claimed_at = now() where human_task_id = @task",
@@ -239,11 +243,23 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     public async Task<HumanTaskTestRow> HumanTaskAsync(string instanceId)
     {
         var rows = await QueryAsync(
-            "select id, state, activity_instance_id, revision from workflows.human_tasks where workflow_instance_id = @instance",
-            row => new HumanTaskTestRow(row.GetGuid(0), row.GetString(1), row.GetString(2), row.GetInt32(3)),
-            ("instance", instanceId));
+            "select id, state, activity_instance_id, revision, name from workflows.human_tasks where workflow_instance_id = @instance",
+            ReadTaskRow, ("instance", instanceId));
         return Assert.Single(rows);
     }
+
+    public async Task<HumanTaskTestRow> PendingHumanTaskAsync(string instanceId)
+    {
+        var rows = await QueryAsync(
+            """
+            select id, state, activity_instance_id, revision, name
+            from workflows.human_tasks where workflow_instance_id = @instance and state = 'Pending'
+            """, ReadTaskRow, ("instance", instanceId));
+        return Assert.Single(rows);
+    }
+
+    private static HumanTaskTestRow ReadTaskRow(DbDataReader row) =>
+        new(row.GetGuid(0), row.GetString(1), row.GetString(2), row.GetInt32(3), row.GetString(4));
 
     public async Task<bool> HasBookmarkIdColumnAsync() => (await QueryAsync(
         "select count(*) from information_schema.columns where table_schema = 'workflows' and table_name = 'human_tasks' and column_name = 'bookmark_id'",
@@ -263,19 +279,20 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
             (id, application_id, name, state, workflow_instance_id, activity_instance_id, revision)
         values (@task, @application, 'Missing instance', 'Completed', 'missing-instance', 'missing-activity', 2);
         insert into workflows.resume_outbox (application_id, human_task_id, outcome)
-        values (@application, @task, 'Approve');
+        values (@application, @task, 'Accept');
         """, ("task", taskId), ("application", TwoHostElsaWorker.HumanTaskApplicationId));
 
     public async Task<int> FailedResumeAttemptsAsync(Guid taskId) => (await QueryAsync(
         "select failed_attempts from workflows.resume_outbox where human_task_id = @task",
         row => row.GetInt32(0), ("task", taskId))).Single();
 
-    public async Task<HumanTaskCompletion> CompleteAsync(Guid taskId, int revision, string outcome)
+    public async Task<HumanTaskCompletion> CompleteAsync(Guid taskId, int revision, string outcome,
+        Guid? actorId = null)
     {
         using var services = new ServiceCollection()
             .AddWorkflowsModule(_ => runtimeConnection).BuildServiceProvider();
         return await services.GetRequiredService<IWorkflows>().CompleteTask(
-            TwoHostElsaWorker.HumanTaskApplicationId, taskId, TwoHostElsaWorker.HumanTaskAssigneeId,
+            TwoHostElsaWorker.HumanTaskApplicationId, taskId, actorId ?? TwoHostElsaWorker.HumanTaskAssigneeId,
             revision, outcome);
     }
 
@@ -315,7 +332,8 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     }
 }
 
-internal sealed record HumanTaskTestRow(Guid Id, string State, string ActivityInstanceId, int Revision);
+internal sealed record HumanTaskTestRow(Guid Id, string State, string ActivityInstanceId, int Revision,
+    string Name);
 
 internal sealed class ClusterHost : IAsyncDisposable
 {

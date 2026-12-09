@@ -14,6 +14,17 @@ public sealed record HumanTaskCompletion(TaskCompletionStatus Status, int Revisi
 public enum TaskActionStatus { Applied, NotFound, Denied, StaleRevision, Invalid }
 public sealed record HumanTaskActionResult(TaskActionStatus Status, int Revision);
 
+/// <summary>The outcomes a Human Task can be completed with (#67). They are the Activity's
+/// Flowchart ports, so a Creator can wire Accept, Return and Reject to different steps.</summary>
+public static class HumanTaskOutcomes
+{
+    public const string Accept = "Accept";
+    public const string Return = "Return";
+    public const string Reject = "Reject";
+    public static readonly string[] All = [Accept, Return, Reject];
+    public static bool IsValid(string outcome) => Array.IndexOf(All, outcome) >= 0;
+}
+
 // Indicative interface (ADR-0001); signatures are refined on the module's own ticket.
 public interface IWorkflows
 {
@@ -267,6 +278,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
     {
         if (string.IsNullOrWhiteSpace(outcome))
             throw new ArgumentException("A completion outcome is required.", nameof(outcome));
+        if (!HumanTaskOutcomes.IsValid(outcome))
+            throw new ArgumentException("The outcome must be Accept, Return or Reject.", nameof(outcome));
 
         return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {

@@ -54,11 +54,21 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         Assert.DoesNotContain("elsa-must-not-leak", json);
         Assert.DoesNotContain("bookmark", json, StringComparison.OrdinalIgnoreCase);
 
-        using var completed = await SendAsync(browser, id, new
+        // #67: only the three Flowchart outcomes are accepted; an arbitrary outcome is a 400
+        // before any state changes.
+        using var invalidOutcome = await SendAsync(browser, id, new
         {
             applicationId = application.Id,
             revision = 1,
             outcome = "Approve",
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidOutcome.StatusCode);
+
+        using var completed = await SendAsync(browser, id, new
+        {
+            applicationId = application.Id,
+            revision = 1,
+            outcome = "Accept",
         });
         Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
         var completion = JsonDocument.Parse(await completed.Content.ReadAsStringAsync()).RootElement;
@@ -77,7 +87,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         {
             applicationId = Guid.NewGuid(),
             revision = 2,
-            outcome = "Approve",
+            outcome = "Accept",
         });
         Assert.Equal(HttpStatusCode.NotFound, wrongApplication.StatusCode);
         Assert.True(await ScalarAsync<bool>(

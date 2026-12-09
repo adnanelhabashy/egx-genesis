@@ -1,9 +1,14 @@
 using Elsa.Extensions;
 using Elsa.Workflows;
+using Elsa.Workflows.Activities.Flowchart.Attributes;
 using Elsa.Workflows.Models;
 
 namespace EgxGenesis.Modules.Workflows;
 
+/// <summary>Waits for a platform-owned Human Task (ADR-0013) and completes with the
+/// outcome the person chose. The three outcomes are Flowchart ports (#67), so a Creator
+/// can route Return back to an earlier step and Reject to the end.</summary>
+[FlowNode(new[] { HumanTaskOutcomes.Accept, HumanTaskOutcomes.Return, HumanTaskOutcomes.Reject })]
 public sealed class HumanTaskActivity : Activity
 {
     public Input<string> TaskName { get; set; } = default!;
@@ -54,6 +59,21 @@ public sealed class HumanTaskActivity : Activity
         var taskId = await context.GetRequiredService<IWorkflows>().OpenTask(applicationId, resolvedAssignee,
             role, rule, name, context.WorkflowExecutionContext.Id, context.NodeId, context.Id,
             context.CancellationToken);
-        context.CreateBookmark(taskId.ToString(), includeActivityInstanceId: false);
+        context.CreateBookmark(new CreateBookmarkArgs
+        {
+            BookmarkName = taskId.ToString(),
+            Callback = ResumeAsync,
+            IncludeActivityInstanceId = false,
+            AutoBurn = true,
+        });
+    }
+
+    // The worker resumes the bookmark with ["Outcome"] = Accept | Return | Reject; completing
+    // the Activity with it is what lets the Flowchart follow the matching port.
+    private static async ValueTask ResumeAsync(ActivityExecutionContext context)
+    {
+        var outcome = context.WorkflowInput.TryGetValue("Outcome", out var value) ? value?.ToString() : null;
+        await context.CompleteActivityWithOutcomesAsync(
+            string.IsNullOrWhiteSpace(outcome) ? HumanTaskOutcomes.Accept : outcome);
     }
 }
