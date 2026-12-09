@@ -5,8 +5,10 @@
 import { useEffect, useRef } from 'react'
 import { Formio } from '@formio/js/form'
 import { csrfToken } from '../csrf'
+import { readRuleSet } from '../rules/definition'
 import { registerAttachmentComponent } from './attachment'
 import { enableNoEval, formioOptions } from './options'
+import { attachRuleAdapter, type RuleFormInstance } from './ruleAdapter'
 import { inputKeys, type FormSchema } from './schema'
 import { defaultTheme, themeVariables, type ThemeTokens } from './themeTokens'
 import '@fontsource/noto-sans-arabic/arabic-400.css'
@@ -96,8 +98,10 @@ export default function FormRenderer({ schema, theme = defaultTheme }: FormRende
     registerAttachmentComponent()
     const entity = typeof schema.entity === 'string' ? schema.entity.trim() : ''
     const dataKeys = inputKeys(schema.components)
+    const rules = readRuleSet(schema) ?? []
     let savedId: string | undefined
     let form: WebformInstance | undefined
+    let detachRules: (() => void) | undefined
     let cancelled = false
 
     // Form.io validates first; this hook owns the server write and returns RFC 9457 field
@@ -137,12 +141,16 @@ export default function FormRenderer({ schema, theme = defaultTheme }: FormRende
         return
       }
       form = created as WebformInstance // library-typed `any`
+      // The adapter drives visibility/required/calculations; Form.io does not evaluate
+      // Rules and its conditional logic stays outside the Publish subset (ADR-0007).
+      detachRules = attachRuleAdapter(form as unknown as RuleFormInstance, schema, rules)
       form.on?.('submit', () => {
         if (savedId) form?.setAlert?.('success', `Record ${savedId} saved.`)
       })
     })
     return () => {
       cancelled = true
+      detachRules?.()
       form?.destroy?.()
     }
   }, [schema])

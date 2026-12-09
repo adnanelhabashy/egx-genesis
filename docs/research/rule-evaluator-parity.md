@@ -51,3 +51,47 @@ Decimal outputs are canonicalized on both sides before comparison (plain notatio
 ## Sources
 
 - ADR-0007, `docs/research/rule-engines.md` (option research), decimal.js repo (MIT licence, `Decimal.set` semantics), .NET `System.Decimal` docs (scale 0–28, banker's rounding via `MidpointRounding.ToEven`).
+
+## Issue #71: Rule Definitions, editor and Form.io adapter
+
+The P5 engine now carries a Rule Definition, not just an expression. A Form stores its
+Rule set at the schema root:
+
+```json
+{
+  "key": "show-amount",
+  "name": "Show amount",
+  "kind": "visibility",
+  "target": "amount",
+  "expression": { "op": "eq", "args": [ ... ] },
+  "tests": [
+    {
+      "name": "senior",
+      "data": { "kind": { "t": "string", "v": "senior" } },
+      "expect": { "value": { "t": "bool", "v": true } }
+    }
+  ]
+}
+```
+
+`kind` is `visibility`, `required` or `calculation`; the expression is the same typed AST
+the P5 corpus pins. Visibility and required expressions must produce a bool, a calculation
+a decimal. The visual editor writes this JSON; the browser adapter
+(`web/src/forms/ruleAdapter.ts`) applies the results to Form.io, and the server
+(`src/EgxGenesis.Forms/FormRules.cs`) re-runs the same Rules over a submission. Hidden
+fields are null for other Rules, so a child of a hidden parent does not see stale data
+(#159); a Rule set that never settles is an error and the server rejects the write.
+
+**Publish parity.** The editor computes every test's `expect` with the TypeScript
+evaluator on each change. Publish re-runs those cases through the .NET evaluator and
+blocks the Release on any difference (errors compared as presence, values canonically).
+The shared `rules/conformance-cases.json` still runs against both engines in CI, so an
+operator-level divergence is caught before a Creator can record an expectation.
+
+**Operator registry.** Both evaluators register operators in the same-named registry
+(`RuleFunctions` / `registerRuleFunction`); built-ins cannot be replaced. Trusted-function
+plugins (#164) add a function plus conformance cases on both sides.
+
+**AST caps.** Publish rejects expressions deeper than 32 levels or larger than 256 nodes
+(the depth cap joined with the P5 caveat), unknown operators, unknown Form fields and
+calculation cycles. Calculation targets must be number components; one Rule per target.

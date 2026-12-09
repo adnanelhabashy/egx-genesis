@@ -457,6 +457,90 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
     }
 
     [Fact]
+    public async Task Rules_block_publish_on_disagreement_and_hidden_fields_are_not_submitted()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+
+        using var model = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Disclosure"),
+            new
+            {
+                fields = new object[]
+                {
+                    new { name = "kind", type = "string", required = true },
+                    new { name = "amount", type = "number" },
+                    new { name = "reason", type = "string" },
+                },
+            });
+        Assert.Equal(HttpStatusCode.OK, model.StatusCode);
+
+        const string ruleForm = """
+            {"display":"form","entity":"Disclosure","components":[
+              {"type":"select","key":"kind","validate":{"required":true}},
+              {"type":"number","key":"amount"},
+              {"type":"textfield","key":"reason"}
+            ],
+            "rules":[
+              {"key":"show-amount","kind":"visibility","target":"amount",
+               "expression":{"op":"eq","args":[{"field":"kind"},{"lit":{"t":"string","v":"senior"}}]},
+               "tests":[
+                 {"name":"senior","data":{"kind":{"t":"string","v":"senior"}},
+                  "expect":{"value":{"t":"bool","v":true}}},
+                 {"name":"clerk","data":{"kind":{"t":"string","v":"clerk"}},
+                  "expect":{"value":{"t":"bool","v":false}}}
+               ]}
+            ]}
+            """;
+        using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+            new { content = ruleForm });
+        Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+
+        var memberOrigin = new Uri($"https://{slug}.egx.test");
+        await fixture.Realm.AllowOriginAsync(memberOrigin);
+        using var member = fixture.CreateBrowser();
+        await LoginAsync(member, memberOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        var memberSub = await SubOfAsync(KeycloakRealm.Username);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantMembershipAsync(applicationId, memberSub, creator: false, reviewer: false);
+        await access.DefineRoleAsync(applicationId, "clerk");
+        await access.GrantPermissionAsync(applicationId, "clerk", "create", "Disclosure");
+        foreach (var field in new[] { "kind", "amount", "reason" })
+            await access.GrantPermissionAsync(applicationId, "clerk", "write", "Disclosure", field);
+        await access.GrantRoleToUserAsync(applicationId, "clerk", memberSub);
+
+        // A crafted request still carries the hidden amount; Records re-runs the Rule and
+        // stores only the fields that were really submitted.
+        using var record = await SendAsync(member, HttpMethod.Post,
+            new Uri(memberOrigin, "/api/records/Disclosure"),
+            new { kind = "clerk", amount = 999, reason = "ok" });
+        Assert.Equal(HttpStatusCode.Created, record.StatusCode);
+        var stored = await AdminScalarAsync<string>(
+            "SELECT data::text FROM records.business_records WHERE application_id = $1", applicationId);
+        Assert.DoesNotContain("amount", stored);
+
+        // The recorded expectation is what the browser computed; a disagreement blocks
+        // the Release and leaves the previous one active.
+        var disagreeing = ruleForm.Replace(
+            "\"expect\":{\"value\":{\"t\":\"bool\",\"v\":false}}",
+            "\"expect\":{\"value\":{\"t\":\"bool\",\"v\":true}}");
+        using var badDraft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+            new { content = disagreeing });
+        Assert.Equal(HttpStatusCode.NoContent, badDraft.StatusCode);
+        using var rejected = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        var body = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("invalid_form", body.GetProperty("error").GetString());
+        Assert.Contains(body.GetProperty("errors").EnumerateArray().Select(error => error.GetString()!),
+            error => error.Contains("evaluator disagreement"));
+        Assert.Equal(1, await ActiveReleaseAsync(applicationId));
+    }
+
+    [Fact]
     public async Task Draft_and_published_form_are_served_only_to_members()
     {
         using var admin = fixture.CreateBrowser();

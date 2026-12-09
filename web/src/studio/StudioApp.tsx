@@ -2,10 +2,12 @@
 // builds the Form visually and saves it; a Reviewer publishes it (rejections from the
 // ADR-0017 allowlist are shown). Studio is served on the platform domain in dev and test
 // only (ADR-0035), so the Application is named in the URL.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { csrfToken } from '../csrf'
 import FormBuilder from '../forms/FormBuilder'
-import { isFormSchema, type FormSchema } from '../forms/schema'
+import { formFields, isFormSchema, type FormFieldInfo, type FormSchema } from '../forms/schema'
+import { readRuleSet, type RuleDefinition } from '../rules/definition'
+import RuleEditor from './RuleEditor'
 
 type Status =
   | { kind: 'loading' }
@@ -33,7 +35,15 @@ export default function StudioApp() {
     : { kind: 'error', message: 'Add ?application=<slug> to the Studio URL.' })
   const [notice, setNotice] = useState('')
   const [entity, setEntity] = useState('')
+  const [rules, setRules] = useState<RuleDefinition[]>([])
+  const [fields, setFields] = useState<FormFieldInfo[]>([])
+  const [rulesInvalid, setRulesInvalid] = useState(false)
   const latest = useRef<FormSchema>(emptyForm)
+  const builderDocument = useMemo(() => {
+    if (status.kind !== 'ready') return emptyForm
+    const { rules: _, ...rest } = status.schema
+    return rest
+  }, [status])
 
   useEffect(() => {
     if (!url) return
@@ -61,6 +71,16 @@ export default function StudioApp() {
       const schema = parseForm(content)
       latest.current = schema
       setEntity(typeof schema.entity === 'string' ? schema.entity : '')
+      const loadedRules = readRuleSet(schema)
+      if (loadedRules === null) {
+        setRulesInvalid(true)
+        setNotice('The Draft contains Rules in an unknown format; fix the JSON before saving.')
+        setRules([])
+      } else {
+        setRulesInvalid(false)
+        setRules(loadedRules)
+      }
+      setFields(formFields(schema.components))
       setStatus({ kind: 'ready', schema })
     })().catch((error: unknown) => {
       if (active) setStatus({ kind: 'error', message: String(error) })
@@ -77,17 +97,23 @@ export default function StudioApp() {
     })
   }
 
-  // The Entity binding lives at the schema root; it is kept out of the builder's schema so
-  // editing components never drops it.
+  // Entity and Rules live at the schema root; they are kept out of the builder's schema so
+  // editing components never drops them (Form.io writes back only what it knows).
   function bound(): FormSchema {
     const next = { ...latest.current }
     if (entity.trim()) next.entity = entity.trim()
     else delete next.entity
+    if (rules.length > 0) next.rules = rules
+    else delete next.rules
     return next
   }
 
   async function save() {
     setNotice('')
+    if (rulesInvalid) {
+      setNotice('Fix the Rules before saving this Draft.')
+      return
+    }
     const response = await send('PUT')
     setNotice(response.status === 204 ? 'Draft saved.' : `Save failed (${response.status}).`)
   }
@@ -127,7 +153,13 @@ export default function StudioApp() {
       {status.kind === 'loading' && <p>Loading…</p>}
       {status.kind === 'error' && <p role="alert">{status.message}</p>}
       {status.kind === 'ready' && (
-        <FormBuilder schema={status.schema} onChange={(schema) => { latest.current = schema }} />
+        <>
+          <FormBuilder schema={builderDocument} onChange={(schema) => {
+            latest.current = schema
+            setFields(formFields(schema.components))
+          }} />
+          <RuleEditor rules={rules} fields={fields} onChange={setRules} />
+        </>
       )}
     </main>
   )

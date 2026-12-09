@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,8 +21,11 @@ public interface IRecords
 
     /// <summary>Creates a Business Record validated against the Entity's latest Data Model
     /// Version; the stored record names the Version it was validated against (ADR-0009).</summary>
+    /// <param name="formContent">The active Release's Form when the write came through a
+    /// Form (ADR-0007): Records re-runs its Rules to drop hidden fields, recompute
+    /// calculations and enforce conditional required. Null for non-Form paths.</param>
     Task<RecordWriteResult> CreateAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
-        string entity, string data, CancellationToken cancellationToken = default);
+        string entity, string data, string? formContent = null, CancellationToken cancellationToken = default);
 
     /// <summary>The Entity's Business Records with unreadable fields stripped (ADR-0047).</summary>
     Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
@@ -97,7 +101,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     }
 
     public async Task<RecordWriteResult> CreateAsync(Guid applicationId, Guid actorId,
-        IReadOnlyCollection<string> groups, string entity, string data,
+        IReadOnlyCollection<string> groups, string entity, string data, string? formContent = null,
         CancellationToken cancellationToken = default)
     {
         JsonElement payload;
@@ -122,6 +126,21 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             var model = await LatestVersionAsync(conn, applicationId, entity, cancellationToken);
             if (model is null)
                 return new RecordWriteResult(RecordOutcome.UnknownEntity);
+
+            // ADR-0007: a Form submission is re-evaluated here. Hidden fields were cleared
+            // in the browser, but a crafted request may still carry them; they are not part
+            // of the record. Calculations are recomputed, never trusted from the client.
+            // Only the active Form bound to this Entity applies; another Entity's Form must
+            // never filter this payload.
+            if (formContent is not null
+                && string.Equals(FormioSchema.Binding(formContent).Entity, entity, StringComparison.Ordinal))
+            {
+                var rules = FormRules.Apply(formContent, JsonNode.Parse(payload.GetRawText())!.AsObject());
+                if (rules.Errors.Count > 0)
+                    return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
+                using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
+                payload = filtered.RootElement.Clone();
+            }
 
             // Entity-level create never opens a field: every written field needs its own
             // write grant, and one unwritable field rejects the whole record.

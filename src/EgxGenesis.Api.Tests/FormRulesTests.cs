@@ -1,0 +1,300 @@
+using System.Text.Json.Nodes;
+using EgxGenesis.Forms;
+using EgxGenesis.Rules;
+
+namespace EgxGenesis.Api.Tests;
+
+/// <summary>
+/// Issue #71 (ADR-0007): the Form Rule set at the schema root is validated at Publish,
+/// its browser-recorded test cases must agree with the .NET evaluator, and the server
+/// recomputes visibility, conditional required and calculations for every submission.
+/// </summary>
+public class FormRulesTests
+{
+    private const string Form = """
+        {
+          "display": "form",
+          "components": [
+            {"type": "select", "key": "kind"},
+            {"type": "number", "key": "amount"},
+            {"type": "number", "key": "fee"},
+            {"type": "number", "key": "total"},
+            {"type": "textfield", "key": "reason"},
+            {"type": "checkbox", "key": "urgent"}
+          ],
+          "rules": [
+            {
+              "key": "amount-visible",
+              "kind": "visibility",
+              "target": "amount",
+              "expression": {"op": "eq", "args": [
+                {"field": "kind"}, {"lit": {"t": "string", "v": "senior"}}
+              ]},
+              "tests": [
+                {"name": "senior", "data": {"kind": {"t": "string", "v": "senior"}},
+                 "expect": {"value": {"t": "bool", "v": true}}},
+                {"name": "clerk", "data": {"kind": {"t": "string", "v": "clerk"}},
+                 "expect": {"value": {"t": "bool", "v": false}}}
+              ]
+            }
+          ]
+        }
+        """;
+
+    [Fact]
+    public void A_rule_set_whose_browser_expectations_match_the_server_validates()
+    {
+        Assert.Empty(FormRules.Validate(Form));
+    }
+
+    [Fact]
+    public void Publish_blocks_on_evaluator_disagreement()
+    {
+        var form = Form.Replace(
+            "\"expect\": {\"value\": {\"t\": \"bool\", \"v\": false}}",
+            "\"expect\": {\"value\": {\"t\": \"bool\", \"v\": true}}");
+
+        var errors = FormRules.Validate(form);
+
+        Assert.Contains(errors, error => error.Contains("evaluator disagreement")
+            && error.Contains("amount-visible") && error.Contains("clerk"));
+    }
+
+    [Fact]
+    public void Publish_requires_structural_tests_and_known_fields()
+    {
+        var noTests = Form.Replace("\"tests\": [", "\"unusedTests\": [");
+        Assert.Contains(FormRules.Validate(noTests), error => error.Contains("tests must be an array"));
+
+        var unknownField = Form.Replace("\"field\": \"kind\"", "\"field\": \"missing\"");
+        Assert.Contains(FormRules.Validate(unknownField), error => error.Contains("\"missing\" is not a field"));
+    }
+
+    [Fact]
+    public void Hidden_fields_are_removed_and_child_rules_see_the_parent_as_null()
+    {
+        const string form = """
+            {
+              "display": "form",
+              "components": [
+                {"type": "select", "key": "kind"},
+                {"type": "number", "key": "amount"},
+                {"type": "checkbox", "key": "urgent"}
+              ],
+              "rules": [
+                {"key": "show-kind", "kind": "visibility", "target": "kind",
+                 "expression": {"op": "is_null", "args": [{"field": "urgent"}]},
+                 "tests": [{"name": "no urgent", "data": {"urgent": {"t": "null"}},
+                            "expect": {"value": {"t": "bool", "v": true}}}]},
+                {"key": "show-amount", "kind": "visibility", "target": "amount",
+                 "expression": {"op": "eq", "args": [
+                   {"field": "kind"}, {"lit": {"t": "string", "v": "senior"}}]},
+                 "tests": [{"name": "senior", "data": {"kind": {"t": "string", "v": "senior"}},
+                            "expect": {"value": {"t": "bool", "v": true}}}]}
+              ]
+            }
+            """;
+
+        var result = FormRules.Apply(form, JsonNode.Parse(
+            """{"urgent": true, "kind": "senior", "amount": 500}""")!.AsObject());
+
+        Assert.Empty(result.Errors);
+        Assert.False(result.Data.ContainsKey("kind"));
+        Assert.False(result.Data.ContainsKey("amount"));
+        Assert.True(result.Data["urgent"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void Calculations_are_exact_and_run_in_declaration_order()
+    {
+        const string form = """
+            {
+              "display": "form",
+              "components": [
+                {"type": "number", "key": "amount"},
+                {"type": "number", "key": "fee"},
+                {"type": "number", "key": "total"}
+              ],
+              "rules": [
+                {"key": "total-markup", "kind": "calculation", "target": "total",
+                 "expression": {"op": "mul", "args": [
+                   {"op": "add", "args": [{"field": "amount"}, {"field": "fee"}]},
+                   {"lit": {"t": "decimal", "v": "1.1"}}]},
+                 "tests": [{"name": "markup", "data": {"amount": {"t": "decimal", "v": "0.1"},
+                                                      "fee": {"t": "decimal", "v": "0.2"}},
+                            "expect": {"value": {"t": "decimal", "v": "0.33"}}}]}
+              ]
+            }
+            """;
+
+        var result = FormRules.Apply(form, JsonNode.Parse(
+            """{"amount": 0.1, "fee": 0.2, "total": 999}""")!.AsObject());
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(0.33m, result.Data["total"]!.GetValue<decimal>());
+    }
+
+    [Fact]
+    public void Conditional_required_rejects_a_missing_visible_field()
+    {
+        const string form = """
+            {
+              "display": "form",
+              "components": [
+                {"type": "number", "key": "amount"},
+                {"type": "textfield", "key": "reason"}
+              ],
+              "rules": [
+                {"key": "reason-required", "kind": "required", "target": "reason",
+                 "expression": {"op": "gt", "args": [{"field": "amount"},
+                                                      {"lit": {"t": "decimal", "v": "100"}}]},
+                 "tests": [{"name": "large", "data": {"amount": {"t": "decimal", "v": "500"}},
+                            "expect": {"value": {"t": "bool", "v": true}}}]}
+              ]
+            }
+            """;
+
+        var result = FormRules.Apply(form, JsonNode.Parse("""{"amount": 500}""")!.AsObject());
+
+        var error = Assert.Single(result.Errors);
+        Assert.Equal("reason", error.Field);
+        Assert.Equal("Required.", error.Message);
+    }
+
+    [Fact]
+    public void Number_fields_use_the_same_plain_decimal_rule_as_the_browser()
+    {
+        foreach (var amount in new[] { "\"1e3\"", "\"+5\"", "\"79228162514264337593543950336\"" })
+        {
+            var result = FormRules.Apply(Form, JsonNode.Parse(
+                $$"""{"kind": "senior", "amount": {{amount}}}""")!.AsObject());
+            Assert.Contains(result.Errors, error => error.Field == "amount");
+        }
+
+        var overflow = FormRules.Apply(Form, JsonNode.Parse(
+            """{"kind": "senior", "amount": 1e29}""")!.AsObject());
+        Assert.Contains(overflow.Errors, error => error.Field == "amount");
+    }
+
+    [Fact]
+    public void Rule_ast_caps_expression_depth()
+    {
+        JsonNode expression = JsonNode.Parse("""{"lit":{"t":"bool","v":true}}""")!;
+        for (var depth = 0; depth < 40; depth++)
+            expression = new JsonObject { ["op"] = "not", ["args"] = new JsonArray(expression) };
+
+        Assert.Contains(RuleAst.Validate(expression, ["amount"]), error => error.Contains("too deep"));
+    }
+
+    [Fact]
+    public void Publish_rejects_unknown_operators_and_calculation_cycles()
+    {
+        var unknown = Form.Replace("\"op\": \"eq\"", "\"op\": \"nope\"");
+        Assert.Contains(FormRules.Validate(unknown), error => error.Contains("unknown op \"nope\""));
+
+        const string cycle = """
+            {
+              "display": "form",
+              "components": [
+                {"type": "number", "key": "a"},
+                {"type": "number", "key": "b"}
+              ],
+              "rules": [
+                {"key": "a-rule", "kind": "calculation", "target": "a",
+                 "expression": {"op": "add", "args": [{"field": "b"}, {"lit": {"t": "decimal", "v": "1"}}]},
+                 "tests": [{"name": "v", "data": {}, "expect": {"value": {"t": "decimal", "v": "1"}}}]},
+                {"key": "b-rule", "kind": "calculation", "target": "b",
+                 "expression": {"op": "add", "args": [{"field": "a"}, {"lit": {"t": "decimal", "v": "1"}}]},
+                 "tests": [{"name": "v", "data": {}, "expect": {"value": {"t": "decimal", "v": "1"}}}]}
+              ]
+            }
+            """;
+        Assert.Contains(FormRules.Validate(cycle), error => error.Contains("calculation cycle"));
+    }
+
+    [Fact]
+    public void A_malformed_rule_set_fails_closed()
+    {
+        var form = Form.Replace("\"op\": \"eq\"", "\"op\": \"nope\"");
+
+        var result = FormRules.Apply(form, JsonNode.Parse("""{"kind": "senior"}""")!.AsObject());
+
+        Assert.NotEmpty(result.Errors);
+        Assert.Empty(result.Data);
+    }
+
+    [Fact]
+    public void An_untouched_text_field_is_an_empty_string_not_null()
+    {
+        const string form = """
+            {
+              "display": "form",
+              "components": [
+                {"type": "textfield", "key": "reason"},
+                {"type": "number", "key": "amount"}
+              ],
+              "rules": [
+                {"key": "amount-visible", "kind": "visibility", "target": "amount",
+                 "expression": {"op": "is_null", "args": [{"field": "reason"}]},
+                 "tests": [{"name": "missing", "data": {},
+                            "expect": {"value": {"t": "bool", "v": true}}}]}
+              ]
+            }
+            """;
+
+        // Form.io submits an untouched text field as ""; that is a string, not null, so the
+        // Rule hides amount. A number's empty string is null.
+        var result = FormRules.Apply(form, JsonNode.Parse(
+            """{"reason": "", "amount": 5}""")!.AsObject());
+
+        Assert.Empty(result.Errors);
+        Assert.False(result.Data.ContainsKey("amount"));
+    }
+
+    [Fact]
+    public void Rule_test_data_may_use_names_that_are_forbidden_on_components()
+    {
+        // rules are validated separately; a test payload key called "logic" is data, not a
+        // Form.io feature.
+        var form = Form.Replace(
+            "\"data\": {\"kind\": {\"t\": \"string\", \"v\": \"senior\"}}",
+            "\"data\": {\"kind\": {\"t\": \"string\", \"v\": \"senior\"}, \"logic\": {\"t\": \"bool\", \"v\": true}}");
+
+        Assert.Empty(FormioSchema.UnsupportedFeatures(form));
+        Assert.Empty(FormRules.Validate(form));
+    }
+
+    [Fact]
+    public void A_guarded_calculation_with_a_hidden_input_leaves_the_result_empty()
+    {
+        // What the visual editor writes for total = amount + fee (#71 review): a hidden or
+        // empty input is null, and arithmetic on null is a Rule error, so the guard yields null.
+        const string form = """
+            {"display":"form","components":[
+              {"type":"number","key":"amount"},{"type":"number","key":"fee"},
+              {"type":"number","key":"total"},{"type":"checkbox","key":"hasFee"}],
+             "rules":[
+              {"key":"fee-visible","kind":"visibility","target":"fee",
+               "expression":{"op":"eq","args":[{"field":"hasFee"},{"lit":{"t":"bool","v":true}}]},
+               "tests":[{"name":"a","data":{"hasFee":{"t":"bool","v":true}},"expect":{"value":{"t":"bool","v":true}}}]},
+              {"key":"total","kind":"calculation","target":"total",
+               "expression":{"op":"if","args":[
+                 {"op":"or","args":[{"op":"is_null","args":[{"field":"amount"}]},{"op":"is_null","args":[{"field":"fee"}]}]},
+                 {"lit":{"t":"null"}},
+                 {"op":"add","args":[{"field":"amount"},{"field":"fee"}]}]},
+               "tests":[
+                 {"name":"both","data":{"amount":{"t":"decimal","v":"1"},"fee":{"t":"decimal","v":"2"}},"expect":{"value":{"t":"decimal","v":"3"}}},
+                 {"name":"no fee","data":{"amount":{"t":"decimal","v":"1"}},"expect":{"value":{"t":"null"}}}]}]}
+            """;
+        Assert.Empty(FormRules.Validate(form));
+
+        var hidden = FormRules.Apply(form, JsonNode.Parse("""{"amount":10,"fee":5,"hasFee":false,"total":999}""")!.AsObject());
+        Assert.Empty(hidden.Errors);
+        Assert.False(hidden.Data.ContainsKey("fee"));
+        Assert.False(hidden.Data.ContainsKey("total")); // the client's 999 is never kept
+
+        var shown = FormRules.Apply(form, JsonNode.Parse("""{"amount":10,"fee":5,"hasFee":true}""")!.AsObject());
+        Assert.Empty(shown.Errors);
+        Assert.Equal(15m, shown.Data["total"]!.GetValue<decimal>());
+    }
+}

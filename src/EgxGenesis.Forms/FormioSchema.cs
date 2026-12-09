@@ -86,8 +86,49 @@ public static class FormioSchema
         return new FormBinding(entity, keys);
     }
 
+    /// <summary>Every input component's key and Form.io type. Rules are validated against
+    /// this map and the server tags submitted data by the same types (ADR-0007).</summary>
+    public static IReadOnlyDictionary<string, string> ComponentTypes(string content)
+    {
+        var types = new Dictionary<string, string>(StringComparer.Ordinal);
+        JsonNode? form;
+        try
+        {
+            form = JsonNode.Parse(content, documentOptions: new JsonDocumentOptions { MaxDepth = 64 });
+        }
+        catch (JsonException)
+        {
+            return types;
+        }
+        if (form is JsonObject root)
+            CollectTypes(root["components"], types);
+        return types;
+    }
+
     private static readonly HashSet<string> LayoutTypes =
         new(StringComparer.Ordinal) { "columns", "panel", "fieldset", "button" };
+
+    private static void CollectTypes(JsonNode? node, Dictionary<string, string> types)
+    {
+        switch (node)
+        {
+            case JsonObject component:
+                if (component["type"] is JsonValue typeValue
+                    && typeValue.TryGetValue<string>(out var type)
+                    && !LayoutTypes.Contains(type)
+                    && component["key"] is JsonValue keyValue
+                    && keyValue.TryGetValue<string>(out var key)
+                    && key.Trim().Length > 0)
+                    types[key] = type;
+                foreach (var (_, value) in component)
+                    CollectTypes(value, types);
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                    CollectTypes(item, types);
+                break;
+        }
+    }
 
     private static void CollectKeys(JsonNode? node, List<string> keys)
     {
@@ -135,6 +176,9 @@ public static class FormioSchema
 
                 foreach (var (key, value) in component)
                 {
+                    // Rules are validated separately (EgxGenesis.Forms/FormRules.cs); their
+                    // test data may legitimately contain keys like "logic" or "conditional".
+                    if (path == "form" && key == "rules") continue;
                     if (ForbiddenKeys.Contains(key) && HasContent(value))
                         errors.Add($"{path}.{key} is not supported");
                     Walk(value, $"{path}.{key}", errors);

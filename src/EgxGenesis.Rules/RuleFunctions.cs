@@ -1,0 +1,105 @@
+namespace EgxGenesis.Rules;
+
+/// <summary>A trusted Rule function: pure, receives already-evaluated arguments. Arity is
+/// the exact argument count, or null for variadic <c>and</c>/<c>or</c>.</summary>
+public sealed record RuleFunction(int? Arity, Func<IReadOnlyList<RuleValue>, RuleValue> Invoke);
+
+/// <summary>
+/// The operator registry shared by the evaluator, Publish validation and (later) trusted
+/// function plugins (#164). The TypeScript evaluator exposes the same names, arities and
+/// semantics; conformance cases must run against both (ADR-0007).
+/// </summary>
+public static class RuleFunctions
+{
+    private static readonly Dictionary<string, RuleFunction> Functions = new(StringComparer.Ordinal);
+
+    static RuleFunctions()
+    {
+        Register("eq", 2, v => new RuleValue.BoolValue(CompareEq(v[0], v[1])));
+        Register("ne", 2, v => new RuleValue.BoolValue(!CompareEq(v[0], v[1])));
+        Register("lt", 2, v => new RuleValue.BoolValue(CompareOrder("lt", v[0], v[1])));
+        Register("lte", 2, v => new RuleValue.BoolValue(CompareOrder("lte", v[0], v[1])));
+        Register("gt", 2, v => new RuleValue.BoolValue(CompareOrder("gt", v[0], v[1])));
+        Register("gte", 2, v => new RuleValue.BoolValue(CompareOrder("gte", v[0], v[1])));
+        Register("and", null, v => new RuleValue.BoolValue(v.Select(AsBool).All(x => x)));
+        Register("or", null, v => new RuleValue.BoolValue(v.Select(AsBool).Any(x => x)));
+        Register("not", 1, v => new RuleValue.BoolValue(!AsBool(v[0])));
+        Register("is_null", 1, v => new RuleValue.BoolValue(v[0] is RuleValue.NullValue));
+        Register("empty", 1, v => new RuleValue.BoolValue(v[0] switch
+        {
+            RuleValue.NullValue => true,
+            RuleValue.StringValue s => s.V.Length == 0,
+            RuleValue.ListValue l => l.V.Count == 0,
+            _ => false,
+        }));
+        Register("in", 2, v =>
+        {
+            if (v[0] is RuleValue.ListValue || v[1] is not RuleValue.ListValue list)
+                throw new RuleException("op \"in\" requires a scalar item and a list");
+            return new RuleValue.BoolValue(list.V.Any(element => CompareEq(v[0], element)));
+        });
+        Register("add", 2, v => new RuleValue.DecimalValue(AsDecimal(v[0]) + AsDecimal(v[1])));
+        Register("sub", 2, v => new RuleValue.DecimalValue(AsDecimal(v[0]) - AsDecimal(v[1])));
+        Register("mul", 2, v => new RuleValue.DecimalValue(AsDecimal(v[0]) * AsDecimal(v[1])));
+        Register("div", 2, v =>
+        {
+            var divisor = AsDecimal(v[1]);
+            if (divisor == 0) throw new RuleException("division by zero");
+            // Result quantized to 8 dp, half-even (matches the TypeScript evaluator).
+            return new RuleValue.DecimalValue(decimal.Round(AsDecimal(v[0]) / divisor, 8, MidpointRounding.ToEven));
+        });
+    }
+
+    /// <summary>Registers a trusted function; built-ins cannot be replaced.</summary>
+    public static void Register(string name, int? arity, Func<IReadOnlyList<RuleValue>, RuleValue> invoke)
+    {
+        if (string.IsNullOrEmpty(name) || !char.IsAsciiLetterLower(name[0])
+            || !name.Skip(1).All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_'))
+            throw new ArgumentException($"invalid rule function name: {name}", nameof(name));
+        if (!Functions.TryAdd(name, new RuleFunction(arity, invoke)))
+            throw new ArgumentException($"rule function already registered: {name}", nameof(name));
+    }
+
+    public static bool TryGet(string name, out RuleFunction function) => Functions.TryGetValue(name, out function!);
+
+    public static IReadOnlyList<string> Names => [.. Functions.Keys.Order(StringComparer.Ordinal)];
+
+    internal static bool CompareEq(RuleValue a, RuleValue b) => (a, b) switch
+    {
+        (RuleValue.ListValue, _) or (_, RuleValue.ListValue) => throw new RuleException("eq/ne are not defined on lists"),
+        (RuleValue.NullValue, RuleValue.NullValue) => true,
+        (RuleValue.NullValue, _) or (_, RuleValue.NullValue) => false,
+        (RuleValue.BoolValue x, RuleValue.BoolValue y) => x.V == y.V,
+        (RuleValue.DecimalValue x, RuleValue.DecimalValue y) => x.V == y.V,
+        (RuleValue.StringValue x, RuleValue.StringValue y) => x.V == y.V,
+        (RuleValue.DateValue x, RuleValue.DateValue y) => x.V == y.V,
+        _ => false,
+    };
+
+    internal static bool CompareOrder(string op, RuleValue a, RuleValue b)
+    {
+        var comparison = (a, b) switch
+        {
+            (RuleValue.NullValue, _) or (_, RuleValue.NullValue) => throw new RuleException("ordered comparison with null"),
+            (RuleValue.BoolValue, _) or (_, RuleValue.BoolValue) => throw new RuleException("ordered comparison is not defined on bool"),
+            (RuleValue.ListValue, _) or (_, RuleValue.ListValue) => throw new RuleException("ordered comparison is not defined on list"),
+            (RuleValue.DecimalValue x, RuleValue.DecimalValue y) => x.V.CompareTo(y.V),
+            (RuleValue.StringValue x, RuleValue.StringValue y) => string.CompareOrdinal(x.V, y.V),
+            (RuleValue.DateValue x, RuleValue.DateValue y) => x.V.CompareTo(y.V),
+            _ => throw new RuleException("ordered comparison across different types"),
+        };
+        return op switch
+        {
+            "lt" => comparison < 0,
+            "lte" => comparison <= 0,
+            "gt" => comparison > 0,
+            _ => comparison >= 0,
+        };
+    }
+
+    internal static bool AsBool(RuleValue v) =>
+        v is RuleValue.BoolValue boolean ? boolean.V : throw new RuleException($"expected bool, got {v.GetType().Name}");
+
+    internal static decimal AsDecimal(RuleValue v) =>
+        v is RuleValue.DecimalValue d ? d.V : throw new RuleException($"expected decimal, got {v.GetType().Name}");
+}

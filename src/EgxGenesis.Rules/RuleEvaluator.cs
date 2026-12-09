@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace EgxGenesis.Rules;
@@ -34,6 +33,10 @@ public static class RuleEvaluator
         {
             return RuleResult.Failure(e.Message);
         }
+        catch (RuleFormatException e)
+        {
+            return RuleResult.Failure(e.Message);
+        }
         catch (OverflowException)
         {
             // System.Decimal throws where decimal.js rounds at precision 29;
@@ -43,8 +46,6 @@ public static class RuleEvaluator
         }
     }
 
-    private sealed class RuleException(string message) : Exception(message);
-
     private static RuleException Fail(string message) => new(message);
 
     private static RuleValue EvalNode(JsonNode node, JsonNode data)
@@ -52,7 +53,7 @@ public static class RuleEvaluator
         if (node is not JsonObject n)
             throw Fail("rule node must be an object");
         if (n.TryGetPropertyValue("lit", out var lit))
-            return ParseValue(lit);
+            return RuleValues.Parse(lit);
         if (n.TryGetPropertyValue("field", out var field))
         {
             if (field is not JsonValue fv || fv.TryGetValue<string>(out var path) != true)
@@ -70,57 +71,6 @@ public static class RuleEvaluator
         throw Fail("rule node must have lit, field or op");
     }
 
-    private static RuleValue ParseValue(JsonNode? json)
-    {
-        if (json is not JsonObject v)
-            throw Fail("value must be an object");
-        if (!v.TryGetPropertyValue("t", out var tag) || tag is not JsonValue tagValue
-            || tagValue.TryGetValue<string>(out var type) != true)
-            throw Fail("value must have a t tag");
-        switch (type)
-        {
-            case "null":
-                return new RuleValue.NullValue();
-            case "bool":
-                if (v["v"] is not JsonValue bv || bv.TryGetValue<bool>(out var b) != true)
-                    throw Fail("bool value must be a boolean");
-                return new RuleValue.BoolValue(b);
-            case "decimal":
-                if (v["v"] is not JsonValue dv || dv.TryGetValue<string>(out var dec) != true
-                    || !IsPlainDecimal(dec) || !decimal.TryParse(dec, NumberStyles.Number, CultureInfo.InvariantCulture, out var d))
-                    throw Fail("decimal value must be a plain decimal string");
-                return new RuleValue.DecimalValue(d);
-            case "string":
-                if (v["v"] is not JsonValue sv || sv.TryGetValue<string>(out var s) != true)
-                    throw Fail("string value must be a string");
-                return new RuleValue.StringValue(s);
-            case "date":
-                if (v["v"] is not JsonValue dateV || dateV.TryGetValue<string>(out var date) != true
-                    || !DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
-                    throw Fail("date value must be a YYYY-MM-DD calendar date");
-                return new RuleValue.DateValue(dateOnly);
-            case "list":
-                if (v["v"] is not JsonArray list)
-                    throw Fail("list value must be an array");
-                return new RuleValue.ListValue(list.Select(ParseValue).ToList());
-            default:
-                throw Fail($"unknown value type: {type}");
-        }
-    }
-
-    private static bool IsPlainDecimal(string s)
-    {
-        var start = s.StartsWith('-') ? 1 : 0;
-        if (start == s.Length || !char.IsDigit(s[start]))
-            return false;
-        var dot = s.IndexOf('.');
-        if (dot < 0)
-            return s.Skip(start).All(char.IsDigit);
-        return dot > start && dot < s.Length - 1
-            && s.Skip(start).Take(dot - start).All(char.IsDigit)
-            && s.Skip(dot + 1).All(char.IsDigit);
-    }
-
     // Intermediate path segments are plain JSON objects of tagged values; a
     // missing key, an untagged or tagged null, or traversal through null
     // yields null, while traversing through a scalar (tagged) value is an error.
@@ -129,9 +79,9 @@ public static class RuleEvaluator
         JsonNode? current = data;
         foreach (var segment in path.Split('.'))
         {
-            if (current is null || IsNullValue(current))
+            if (current is null || RuleValues.IsNullValue(current))
                 return new RuleValue.NullValue();
-            if (current is not JsonObject obj || IsTagged(current))
+            if (current is not JsonObject obj || RuleValues.IsTagged(current))
                 throw Fail($"cannot traverse field path \"{path}\" through a non-object");
             if (!obj.TryGetPropertyValue(segment, out var next))
                 return new RuleValue.NullValue();
@@ -139,17 +89,8 @@ public static class RuleEvaluator
         }
         if (current is null)
             return new RuleValue.NullValue();
-        return ParseValue(current);
+        return RuleValues.Parse(current);
     }
-
-    private static readonly HashSet<string> ValueTypes = ["null", "bool", "decimal", "string", "date", "list"];
-
-    private static bool IsTagged(JsonNode? json) =>
-        json is JsonObject o && o.TryGetPropertyValue("t", out var tag)
-        && tag is JsonValue tv && tv.TryGetValue<string>(out var s) && ValueTypes.Contains(s);
-
-    private static bool IsNullValue(JsonNode? json) => IsTagged(json)
-        && json is JsonObject o && o["t"] is JsonValue tv && tv.TryGetValue<string>(out var s) && s == "null";
 
     private static RuleValue EvalOp(string op, JsonArray args, JsonNode data)
     {
@@ -159,127 +100,15 @@ public static class RuleEvaluator
             if (args.Count != 3)
                 throw Fail("op \"if\" requires exactly 3 args");
             var cond = EvalNode(args[0]!, data);
-            return EvalNode(AsBool(cond) ? args[1]! : args[2]!, data);
+            return EvalNode(RuleFunctions.AsBool(cond) ? args[1]! : args[2]!, data);
         }
+
+        // Strict like and/or: every argument is evaluated before the function runs.
         var values = args.Select(a => EvalNode(a!, data)).ToList();
-        switch (op)
-        {
-            case "eq":
-            case "ne":
-            case "lt":
-            case "lte":
-            case "gt":
-            case "gte":
-            case "add":
-            case "sub":
-            case "mul":
-            case "div":
-            case "in":
-                if (values.Count != 2)
-                    throw Fail($"op \"{op}\" requires exactly 2 args");
-                break;
-            case "not":
-            case "is_null":
-            case "empty":
-                if (values.Count != 1)
-                    throw Fail($"op \"{op}\" requires exactly 1 arg");
-                break;
-        }
-        switch (op)
-        {
-            case "eq":
-                return new RuleValue.BoolValue(CompareEq(values[0], values[1]));
-            case "ne":
-                return new RuleValue.BoolValue(!CompareEq(values[0], values[1]));
-            case "lt":
-            case "lte":
-            case "gt":
-            case "gte":
-                return new RuleValue.BoolValue(CompareOrder(op, values[0], values[1]));
-            case "and":
-                return new RuleValue.BoolValue(values.Select(AsBool).All(x => x));
-            case "or":
-                return new RuleValue.BoolValue(values.Select(AsBool).Any(x => x));
-            case "not":
-                return new RuleValue.BoolValue(!AsBool(values[0]));
-            case "is_null":
-                return new RuleValue.BoolValue(values[0] is RuleValue.NullValue);
-            case "empty":
-            {
-                var v = values[0];
-                var empty = v switch
-                {
-                    RuleValue.NullValue => true,
-                    RuleValue.StringValue s => s.V.Length == 0,
-                    RuleValue.ListValue l => l.V.Count == 0,
-                    _ => false,
-                };
-                return new RuleValue.BoolValue(empty);
-            }
-            case "in":
-            {
-                if (values[0] is RuleValue.ListValue || values[1] is not RuleValue.ListValue list)
-                    throw Fail("op \"in\" requires a scalar item and a list");
-                return new RuleValue.BoolValue(list.V.Any(element => CompareEq(values[0], element)));
-            }
-            case "add":
-                return new RuleValue.DecimalValue(AsDecimal(values[0]) + AsDecimal(values[1]));
-            case "sub":
-                return new RuleValue.DecimalValue(AsDecimal(values[0]) - AsDecimal(values[1]));
-            case "mul":
-                return new RuleValue.DecimalValue(AsDecimal(values[0]) * AsDecimal(values[1]));
-            case "div":
-            {
-                var divisor = AsDecimal(values[1]);
-                if (divisor == 0)
-                    throw Fail("division by zero");
-                // Result quantized to 8 dp, half-even (matches the TS evaluator).
-                return new RuleValue.DecimalValue(decimal.Round(AsDecimal(values[0]) / divisor, 8, MidpointRounding.ToEven));
-            }
-            default:
-                throw Fail($"unknown op: {op}");
-        }
+        if (!RuleFunctions.TryGet(op, out var function))
+            throw Fail($"unknown op: {op}");
+        if (function.Arity is { } arity && values.Count != arity)
+            throw Fail($"op \"{op}\" requires exactly {arity} arg{(arity == 1 ? string.Empty : "s")}");
+        return function.Invoke(values);
     }
-
-    // eq/ne are null-aware and never error on type mismatch: null equals only
-    // null, and values of different types are simply not equal.
-    private static bool CompareEq(RuleValue a, RuleValue b) => (a, b) switch
-    {
-        (RuleValue.ListValue, _) or (_, RuleValue.ListValue) => throw Fail("eq/ne are not defined on lists"),
-        (RuleValue.NullValue, RuleValue.NullValue) => true,
-        (RuleValue.NullValue, _) or (_, RuleValue.NullValue) => false,
-        (RuleValue.BoolValue x, RuleValue.BoolValue y) => x.V == y.V,
-        (RuleValue.DecimalValue x, RuleValue.DecimalValue y) => x.V == y.V,
-        (RuleValue.StringValue x, RuleValue.StringValue y) => x.V == y.V,
-        (RuleValue.DateValue x, RuleValue.DateValue y) => x.V == y.V,
-        _ => false,
-    };
-
-    // Ordered comparison requires the same non-null scalar type: decimal
-    // numeric, string ordinal (UTF-16 code units, no case folding), date
-    // chronological.
-    private static bool CompareOrder(string op, RuleValue a, RuleValue b)
-    {
-        int cmp = (a, b) switch
-        {
-            (RuleValue.NullValue, _) or (_, RuleValue.NullValue) => throw Fail("ordered comparison with null"),
-            (RuleValue.BoolValue, _) or (_, RuleValue.BoolValue) => throw Fail("ordered comparison is not defined on bool"),
-            (RuleValue.ListValue, _) or (_, RuleValue.ListValue) => throw Fail("ordered comparison is not defined on list"),
-            (RuleValue.DecimalValue x, RuleValue.DecimalValue y) => x.V.CompareTo(y.V),
-            (RuleValue.StringValue x, RuleValue.StringValue y) => string.CompareOrdinal(x.V, y.V),
-            (RuleValue.DateValue x, RuleValue.DateValue y) => x.V.CompareTo(y.V),
-            _ => throw Fail("ordered comparison across different types"),
-        };
-        return op switch
-        {
-            "lt" => cmp < 0,
-            "lte" => cmp <= 0,
-            "gt" => cmp > 0,
-            _ => cmp >= 0,
-        };
-    }
-
-    private static bool AsBool(RuleValue v) => v is RuleValue.BoolValue b ? b.V : throw Fail($"expected bool, got {v.GetType().Name}");
-
-    private static decimal AsDecimal(RuleValue v) => v is RuleValue.DecimalValue d ? d.V : throw Fail($"expected decimal, got {v.GetType().Name}");
 }
