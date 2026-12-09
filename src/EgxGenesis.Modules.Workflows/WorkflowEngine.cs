@@ -21,36 +21,15 @@ namespace EgxGenesis.Modules.Workflows;
 
 public static class WorkflowEngineRegistration
 {
-    public static void AddWorkflowEngine(this IServiceCollection services, string connection,
-        Action<IModule>? configure = null)
+    public static void AddWorkflowEngine(this IServiceCollection services, string connection)
     {
         // Human Tasks belong to the platform (ADR-0013). Elsa's User Tasks feature is never registered.
         services.AddElsa(elsa =>
         {
-            elsa.UseWorkflowManagement(management =>
-                {
-                    management.UseEntityFrameworkCore(ef =>
-                    {
-                        ef.UsePostgreSql(connection);
-                        ef.RunMigrations = false;
-                    });
-                    management.UseCache();
-                })
-                .UseWorkflowRuntime(runtime =>
-                {
-                    runtime.UseEntityFrameworkCore(ef =>
-                    {
-                        ef.UsePostgreSql(connection);
-                        ef.RunMigrations = false;
-                    });
-                    runtime.UseDistributedRuntime();
-                    runtime.DistributedLockProvider = _ => new PostgresDistributedSynchronizationProvider(connection);
-                    runtime.DistributedLockingOptions = options => options.LockAcquisitionTimeout = TimeSpan.FromSeconds(10);
-                })
-                .UseScheduling(scheduling => scheduling.UseQuartzScheduler());
+            UsePersistentWorkflows(elsa, connection, distributed: true);
+            elsa.UseScheduling(scheduling => scheduling.UseQuartzScheduler());
             elsa.UseQuartz(quartz => quartz.UsePostgreSql(connection, useClustering: true));
             elsa.AddActivity<HumanTaskActivity>();
-            configure?.Invoke(elsa);
         });
         // The pinned Quartz provider always registers a startup migration. The deployment
         // applies migrations separately so the worker's database role can stay DML-only.
@@ -61,7 +40,44 @@ public static class WorkflowEngineRegistration
         services.AddScoped<IWorkflowEngine, WorkflowEngine>();
         services.AddScoped<IWorkflowResumeProcessor>(sp =>
             new WorkflowResumeProcessor(connection, sp));
+    }
+
+    public static void AddWorkflowDesignHost(this IServiceCollection services, string connection,
+        Action<IModule> configure)
+    {
+        services.AddElsa(elsa =>
+        {
+            UsePersistentWorkflows(elsa, connection, distributed: false);
+            configure(elsa);
+        });
         services.AddScoped<IWorkflowReleasePublisher, WorkflowReleasePublisher>();
+    }
+
+    private static void UsePersistentWorkflows(IModule elsa, string connection, bool distributed)
+    {
+        elsa.UseWorkflowManagement(management =>
+            {
+                management.UseEntityFrameworkCore(ef =>
+                {
+                    ef.UsePostgreSql(connection);
+                    ef.RunMigrations = false;
+                });
+                management.UseCache();
+            })
+            .UseWorkflowRuntime(runtime =>
+            {
+                runtime.UseEntityFrameworkCore(ef =>
+                {
+                    ef.UsePostgreSql(connection);
+                    ef.RunMigrations = false;
+                });
+                if (distributed)
+                {
+                    runtime.UseDistributedRuntime();
+                    runtime.DistributedLockProvider = _ => new PostgresDistributedSynchronizationProvider(connection);
+                    runtime.DistributedLockingOptions = options => options.LockAcquisitionTimeout = TimeSpan.FromSeconds(10);
+                }
+            });
     }
 }
 
@@ -103,8 +119,6 @@ internal sealed class WorkflowEngine(IServiceProvider services) : IWorkflowEngin
     public async Task RefreshDefinitionsAsync(CancellationToken cancellationToken)
     {
         var cache = services.GetRequiredService<IWorkflowDefinitionCacheManager>();
-        // shortcut: worker-wide eviction. Narrow to Application scope when #65 adds Elsa
-        // Definition IDs to the Release manifest.
         await cache.Cache.TriggerTokenAsync(typeof(CachingWorkflowDefinitionStore).FullName!, cancellationToken);
         var store = services.GetRequiredService<IWorkflowDefinitionStore>();
         var definitions = await store.FindSummariesAsync(new WorkflowDefinitionFilter(), cancellationToken);

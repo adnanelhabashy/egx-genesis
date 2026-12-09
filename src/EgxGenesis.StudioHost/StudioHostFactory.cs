@@ -125,7 +125,7 @@ public static class StudioHostFactory
             .AddApplicationsModule(_ => options.ApplicationsConnectionString)
             .AddAccessModule(_ => options.AccessConnectionString)
             .AddRecordsModule(_ => options.RecordsConnectionString);
-        builder.Services.AddWorkflowEngine(options.WorkflowsConnectionString, elsa =>
+        builder.Services.AddWorkflowDesignHost(options.WorkflowsConnectionString, elsa =>
         {
             elsa.UseTenants(tenants => tenants.ConfigureMultitenancy(multitenancy =>
                 multitenancy.TenantResolverPipelineBuilder.Clear().Append<ApplicationTenantResolver>()));
