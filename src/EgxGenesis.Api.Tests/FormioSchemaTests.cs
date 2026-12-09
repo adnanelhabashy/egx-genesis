@@ -41,6 +41,8 @@ public class FormioSchemaTests
     [InlineData("""{"components":[{"type":"textfield","key":"x","multiple":1}]}""", "multiple")]
     [InlineData("""{"components":[{"type":"select","key":"x","dataSrc":"url","data":{"url":"https://example.test"}}]}""", "dataSrc")]
     [InlineData("""{"components":[{"type":"textfield","key":"x","customClass":"col-md-6"}]}""", "customClass")]
+    [InlineData("""{"components":[{"type":"textfield","key":"x","widget":{"type":"calendar"}}]}""", "widget")]
+    [InlineData("""{"components":[{"type":"textfield","key":"x","widget":{"type":"input","format":"yyyy"}}]}""", "widget")]
     [InlineData("""{"components":[{"type":"button","key":"x","action":"event"}]}""", "button action 'event'")]
     [InlineData("""{"components":[{"type":"file","key":"x"}],"name":"nested"}""", "component 'file'")]
     public void Unsupported_features_are_reported(string form, string expected)
@@ -48,6 +50,14 @@ public class FormioSchemaTests
         var errors = FormioSchema.UnsupportedFeatures(form);
 
         Assert.Contains(errors, error => error.Contains(expected));
+    }
+
+    [Fact]
+    public void The_builders_plain_input_widget_is_not_a_feature()
+    {
+        // What the Studio builder actually saves for a dragged-in Text Field.
+        Assert.Empty(FormioSchema.UnsupportedFeatures(
+            """{"components":[{"type":"textfield","key":"x","widget":{"type":"input"}}]}"""));
     }
 
     [Fact]
