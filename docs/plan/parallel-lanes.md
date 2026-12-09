@@ -35,15 +35,16 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 | #58 Tamper-evident audit | M | #59 Applications and Membership (needs A's #56, #58) | M |
 | #60 Permissions in Access | L | #61 Publish and Rollback | L |
 
-## Phase 2: Core workflow (A 33 · B 34)
+## Phase 2: Core workflow (A 34 · B 34)
 
-The plan audit of 2026-12-09 added the screens, links between features and management APIs the ADRs assume (#171–#184, #166). Rows marked *new* start as `needs-triage` until the owner confirms them.
+The plan audit of 2026-12-09 added the screens, links between features and management APIs the ADRs assume (#171–#184, #190, #166). Rows marked *new* start as `needs-triage` until the owner confirms them.
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
 | #63 Record Store Entities | L | #64 Elsa on two hosts | M |
+| #172 Records: read one and update with revision (*new*) | M | | |
 | #69 Form.io builder and renderer | L | #65 Elsa Studio in dev/test | M |
-| #172 Records: read one and update with revision (*new*) | M | #66 First Human Task (needs A's #63) | L |
+| #190 Deny anonymous by default (*new*, bug; first) | S | #66 First Human Task (needs A's #63) | L |
 | #184 Field types: date, date-time, decimal (*new*) | M | #67 Task Queues and outcomes | M |
 | #181 Audit in the action's transaction (*new*) | M | #68 Distinct-Actor Rule | M |
 | #171 Release manifest pins every Definition by key (*new*; blocks most below) | XL | #173 Platform Activities in Elsa Studio (*new*) | S |
@@ -93,12 +94,13 @@ The plan audit of 2026-12-09 added the screens, links between features and manag
 | #118 Telerik reports (needs B's #103) | L | #107 Builders demo | M |
 | #183 Relationships between Entities (*new*, decision first) | L | | |
 
-## Phase 6: Production readiness (A 6 · B 8)
+## Phase 6: Production readiness (A 8 · B 8)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
 | #108 Application Packages | L | #109 PostgreSQL HA and backups | L |
 | #111 Outage Notice | S | #110 Infrastructure baseline | L |
+| #191 Retention and cleanup jobs (*new*, periods from #35) | M | | |
 | #113 Keycloak upgrade routine | M | #187 Performance and load test (*new*, targets from the owner) | M |
 
 **Both:** #112 move to GitLab, #114 pen test and runbooks, #115 pilot go-live.
@@ -128,7 +130,7 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 ## People tasks (chase, not code)
 
 - Lane A owner: sign-offs #32–#37, Telerik licence #116.
-- Both: confirm the plan-audit issues (#171–#186, swap `needs-triage` for `ready-for-agent`); decide #187 (load targets) and #188 (archiving an Application).
+- Both: confirm the plan-audit issues (#171–#186, #190, #191, swap `needs-triage` for `ready-for-agent`); decide #187 (load targets) and #188 (archiving an Application).
 - Lane B owner: facts #38 (SOAP/queues, before #94), #39 (deadline rule, before #83), #40 (ICAP, before #110).
 
-**Total weight:** Lane A 110 · Lane B 110.
+**Total weight:** Lane A 113 · Lane B 110.
