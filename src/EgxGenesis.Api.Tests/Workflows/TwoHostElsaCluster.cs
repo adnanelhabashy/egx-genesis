@@ -1,4 +1,4 @@
-using System.Data.Common;
+﻿using System.Data.Common;
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
@@ -12,7 +12,8 @@ using Npgsql;
 
 namespace EgxGenesis.Api.Tests.Workflows;
 
-internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, bool emptyPeerToken = false)
+internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, bool emptyPeerToken = false,
+    string? resumePollInterval = null)
     : IAsyncDisposable
 {
     private readonly string databaseName = $"egx_p3_{Guid.NewGuid():N}";
@@ -62,7 +63,9 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         await ExecuteAsync($"""
             grant usage on schema workflows, access to {runtimeRole};
             grant select, insert, update, delete on workflows.human_tasks, workflows.resume_outbox to {runtimeRole};
-            grant select on access.application_memberships to {runtimeRole};
+            grant select, insert on workflows.human_task_events to {runtimeRole};
+            grant usage, select on all sequences in schema workflows to {runtimeRole};
+            grant select on access.application_memberships, access.application_roles, access.role_grants to {runtimeRole};
             """);
         // #154: the migrate command grants the runtime role itself; the workers below run as
         // that role, so every cluster test proves the grants are complete.
@@ -78,8 +81,10 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
             throw new InvalidOperationException("Stop both hosts before starting the cluster.");
 
         // Start one at a time, as in a rolling deployment.
-        hostA = await ClusterHost.StartAsync("host-a", runtimeConnection, InternalToken, applicationsConnection);
-        hostB = await ClusterHost.StartAsync("host-b", runtimeConnection, emptyPeerToken ? "" : InternalToken, applicationsConnection);
+        hostA = await ClusterHost.StartAsync("host-a", runtimeConnection, InternalToken, applicationsConnection,
+            resumePollInterval);
+        hostB = await ClusterHost.StartAsync("host-b", runtimeConnection, emptyPeerToken ? "" : InternalToken,
+            applicationsConnection, resumePollInterval);
         Assert.NotEqual(HostA.SchedulerId, HostB.SchedulerId);
         await Eventually.WaitAsync(async () =>
         {
@@ -115,6 +120,14 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         var worker = HostA;
         hostA = null;
         await worker.KillAsync(requireRunning: true);
+    }
+
+    /// <summary>Detaches a host that has already exited (the crash test's FailFast).</summary>
+    public async Task ForgetDeadHostAAsync()
+    {
+        var worker = HostA;
+        hostA = null;
+        await worker.KillAsync();
     }
 
     public async ValueTask DisposeAsync()
@@ -214,11 +227,20 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         "insert into access.application_memberships (application_id, user_id) values (@application, @actor)",
         ("application", applicationId), ("actor", actorId));
 
+    public async Task<long> HumanTaskCountAsync(string instanceId) => (await QueryAsync(
+        "select count(*) from workflows.human_tasks where workflow_instance_id = @instance",
+        row => row.GetInt64(0), ("instance", instanceId))).Single();
+
+    public Task SetResumeClaimAsync(Guid taskId, bool stale) => ExecuteAsync(stale
+            ? "update workflows.resume_outbox set state = 'Claimed', claimed_at = now() - interval '2 minutes' where human_task_id = @task"
+            : "update workflows.resume_outbox set state = 'Claimed', claimed_at = now() where human_task_id = @task",
+        ("task", taskId));
+
     public async Task<HumanTaskTestRow> HumanTaskAsync(string instanceId)
     {
         var rows = await QueryAsync(
-            "select id, state, activity_instance_id from workflows.human_tasks where workflow_instance_id = @instance",
-            row => new HumanTaskTestRow(row.GetGuid(0), row.GetString(1), row.GetString(2)),
+            "select id, state, activity_instance_id, revision from workflows.human_tasks where workflow_instance_id = @instance",
+            row => new HumanTaskTestRow(row.GetGuid(0), row.GetString(1), row.GetString(2), row.GetInt32(3)),
             ("instance", instanceId));
         return Assert.Single(rows);
     }
@@ -261,7 +283,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     {
         using var services = new ServiceCollection()
             .AddWorkflowsModule(_ => runtimeConnection).BuildServiceProvider();
-        return await services.GetRequiredService<IWorkflows>().Inbox(actorId);
+        return await services.GetRequiredService<IWorkflows>().Inbox(actorId, []);
     }
 
     private async Task<int> ExecuteAsync(string sql, params (string Name, object Value)[] parameters)
@@ -293,13 +315,14 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     }
 }
 
-internal sealed record HumanTaskTestRow(Guid Id, string State, string ActivityInstanceId);
+internal sealed record HumanTaskTestRow(Guid Id, string State, string ActivityInstanceId, int Revision);
 
 internal sealed class ClusterHost : IAsyncDisposable
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
     private readonly Process process;
-    private readonly Task<string> diagnostics;
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> diagnostics = new();
+    private readonly Task diagnosticsReader;
     public string SchedulerId { get; private set; } = null!;
     public Uri Address { get; private set; } = null!;
     public int ProcessId => process.Id;
@@ -307,11 +330,15 @@ internal sealed class ClusterHost : IAsyncDisposable
     private ClusterHost(Process process)
     {
         this.process = process;
-        diagnostics = process.StandardError.ReadToEndAsync();
+        diagnosticsReader = Task.Run(async () =>
+        {
+            while (await process.StandardError.ReadLineAsync() is { } line)
+                diagnostics.Enqueue(line);
+        });
     }
 
     public static async Task<ClusterHost> StartAsync(string name, string connection, string internalToken,
-        string? applicationsConnection)
+        string? applicationsConnection, string? resumePollInterval = null)
     {
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
@@ -323,6 +350,8 @@ internal sealed class ClusterHost : IAsyncDisposable
         start.ArgumentList.Add(typeof(TwoHostElsaWorker).Assembly.Location);
         start.ArgumentList.Add(name);
         start.Environment[TwoHostElsaWorker.ConnectionVariable] = connection;
+        if (resumePollInterval is not null)
+            start.Environment["EGX_TEST_RESUME_INTERVAL"] = resumePollInterval;
 
         start.Environment["Platform__InternalToken"] = internalToken;
         if (applicationsConnection is not null)
@@ -362,6 +391,14 @@ internal sealed class ClusterHost : IAsyncDisposable
         return JsonSerializer.Deserialize<WorkerReply>(await ReadAsync())!;
     }
 
+    public bool HasExited => process.HasExited;
+
+    public async Task SendOnlyAsync(params string[] command)
+    {
+        await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(command)).WaitAsync(Timeout);
+        await process.StandardInput.FlushAsync().WaitAsync(Timeout);
+    }
+
     public async Task<string?> RunAsync(params string[] command)
     {
         var reply = await SendAsync(command);
@@ -372,8 +409,10 @@ internal sealed class ClusterHost : IAsyncDisposable
     private async Task<string> ReadAsync()
     {
         var line = await process.StandardOutput.ReadLineAsync().WaitAsync(Timeout);
-        return line ?? throw new InvalidOperationException($"P3 worker stopped unexpectedly. {await diagnostics.WaitAsync(Timeout)}");
+        return line ?? throw new InvalidOperationException($"P3 worker stopped unexpectedly. {Diagnostics}");
     }
+
+    public string Diagnostics => string.Join(Environment.NewLine, diagnostics);
 
     public async Task KillAsync(bool requireRunning = false)
     {
@@ -393,7 +432,8 @@ internal sealed class ClusterHost : IAsyncDisposable
         {
             process.StandardInput.Close();
             await process.WaitForExitAsync().WaitAsync(Timeout);
-            Assert.True(process.ExitCode == 0, await diagnostics.WaitAsync(Timeout));
+            await diagnosticsReader.WaitAsync(Timeout);
+            Assert.True(process.ExitCode == 0, Diagnostics);
         }
         finally
         {

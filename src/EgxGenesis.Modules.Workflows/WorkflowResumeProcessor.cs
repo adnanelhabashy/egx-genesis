@@ -14,11 +14,19 @@ public interface IWorkflowResumeProcessor
     Task ReconcileAsync(CancellationToken cancellationToken = default);
 }
 
+// Delivers committed resume requests (#67). A pass claims a batch with FOR UPDATE SKIP
+// LOCKED and COMMITS before resuming, so the resumed Workflow's own writes never wait on
+// the outbox row (the cross-connection self-deadlock the P53 spike found). A host that dies
+// mid-resume leaves Claimed rows, which any live host reclaims after the staleness bound;
+// Elsa's instance lock and bookmark consumption keep the resume itself single.
 internal sealed class WorkflowResumeProcessor(string connection, IServiceProvider services) : IWorkflowResumeProcessor
 {
+    private const int BatchSize = 16;
+
     public async Task ReconcileAsync(CancellationToken cancellationToken = default)
     {
-        foreach (var request in await PendingAsync(cancellationToken))
+        await ReclaimStaleAsync(cancellationToken);
+        foreach (var request in await ClaimPendingAsync(cancellationToken))
         {
             try
             {
@@ -69,7 +77,8 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
             }, cancellationToken) is null;
     }
 
-    private async Task<IReadOnlyList<ResumeRequest>> PendingAsync(CancellationToken cancellationToken)
+    // Claimed and committed before any Elsa call: a second host skips rows another host holds.
+    private async Task<IReadOnlyList<ResumeRequest>> ClaimPendingAsync(CancellationToken cancellationToken)
     {
         await using var database = new NpgsqlConnection(connection);
         await database.OpenAsync(cancellationToken);
@@ -77,14 +86,26 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
         await DeclareWorkerAsync(database, transaction, cancellationToken);
         await using var command = new NpgsqlCommand(
             """
-            SELECT outbox.application_id, outbox.human_task_id, task.workflow_instance_id,
-                   task.activity_instance_id, outbox.outcome
-            FROM workflows.resume_outbox outbox
-            JOIN workflows.human_tasks task
-              ON task.application_id = outbox.application_id AND task.id = outbox.human_task_id
-            WHERE outbox.state = 'Pending'
-            ORDER BY outbox.application_id, outbox.human_task_id
+            WITH candidate AS (
+                SELECT outbox.application_id, outbox.human_task_id
+                FROM workflows.resume_outbox outbox
+                WHERE outbox.state = 'Pending'
+                ORDER BY outbox.application_id, outbox.human_task_id
+                LIMIT $1
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE workflows.resume_outbox outbox
+            SET state = 'Claimed', claimed_at = now()
+            FROM candidate, workflows.human_tasks task
+            WHERE outbox.application_id = candidate.application_id
+              AND outbox.human_task_id = candidate.human_task_id
+              AND task.application_id = outbox.application_id
+              AND task.id = outbox.human_task_id
+              AND outbox.state = 'Pending'
+            RETURNING outbox.application_id, outbox.human_task_id, task.workflow_instance_id,
+                      task.activity_instance_id, outbox.outcome
             """, database, transaction);
+        command.Parameters.AddWithValue(BatchSize);
         var requests = new List<ResumeRequest>();
         await using (var rows = await command.ExecuteReaderAsync(cancellationToken))
         {
@@ -93,6 +114,22 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
         }
         await transaction.CommitAsync(cancellationToken);
         return requests;
+    }
+
+    // A host that died after claiming would otherwise hold the request forever.
+    private async Task ReclaimStaleAsync(CancellationToken cancellationToken)
+    {
+        await using var database = new NpgsqlConnection(connection);
+        await database.OpenAsync(cancellationToken);
+        await using var transaction = await database.BeginTransactionAsync(cancellationToken);
+        await DeclareWorkerAsync(database, transaction, cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            UPDATE workflows.resume_outbox SET state = 'Pending', claimed_at = NULL
+            WHERE state = 'Claimed' AND claimed_at < now() - interval '60 seconds'
+            """, database, transaction);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     private async Task UpdateAsync(ResumeRequest request, string? delivered, CancellationToken cancellationToken)
@@ -105,13 +142,13 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
             delivered is null
                 ? """
                   UPDATE workflows.resume_outbox
-                  SET failed_attempts = failed_attempts + 1,
+                  SET failed_attempts = failed_attempts + 1, claimed_at = NULL,
                       state = CASE WHEN failed_attempts + 1 >= 3 THEN 'Incident' ELSE 'Pending' END
-                  WHERE application_id = $1 AND human_task_id = $2 AND state = 'Pending'
+                  WHERE application_id = $1 AND human_task_id = $2 AND state = 'Claimed'
                   """
                 : """
                   UPDATE workflows.resume_outbox SET state = 'Delivered'
-                  WHERE application_id = $1 AND human_task_id = $2 AND state = 'Pending'
+                  WHERE application_id = $1 AND human_task_id = $2 AND state = 'Claimed'
                   """, database, transaction);
         command.Parameters.AddWithValue(request.ApplicationId);
         command.Parameters.AddWithValue(request.HumanTaskId);

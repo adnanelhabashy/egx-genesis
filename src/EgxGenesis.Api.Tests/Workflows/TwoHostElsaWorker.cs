@@ -53,19 +53,28 @@ internal static class TwoHostElsaWorker
         Console.SetOut(Console.Error);
 
         await using var host = WorkerHost.Build(
-            [$"--Workflows:ConnectionString={connection}", "--Workflows:ResumePollInterval=00:00:00.1", "--Logging:LogLevel:Default=Warning"],
+            [
+                $"--Workflows:ConnectionString={connection}",
+                $"--Workflows:ResumePollInterval={Environment.GetEnvironmentVariable("EGX_TEST_RESUME_INTERVAL") ?? "00:00:00.1"}",
+                "--Logging:LogLevel:Default=Warning",
+            ],
             services =>
             {
                 services.AddActivity<WaitForP3Event>()
                     .AddActivity<HumanTaskActivity>()
                     .AddActivity<RecordActivity>()
                     .AddSingleton(new ActivityRecorder(args[0], connection));
+                var workflows = services.Single(descriptor => descriptor.ServiceType == typeof(IWorkflows));
+                services.Remove(workflows);
+                services.AddSingleton<IWorkflows>(provider =>
+                    new CrashAfterOpenWorkflows((IWorkflows)workflows.ImplementationFactory!(provider)));
                 services.Configure<RuntimeOptions>(options =>
                 {
                     options.Workflows[nameof(P3WaitingWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P3WaitingWorkflow());
                     options.Workflows[nameof(P3DelayWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P3DelayWorkflow());
                     options.Workflows[nameof(P3CrashDelayWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P3CrashDelayWorkflow());
                     options.Workflows[nameof(P66HumanTaskWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P66HumanTaskWorkflow());
+                    options.Workflows[nameof(P67ReplayHumanTaskWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P67ReplayHumanTaskWorkflow());
                 });
             });
         await host.StartAsync();
@@ -121,6 +130,28 @@ internal static class TwoHostElsaWorker
                     },
                 });
                 return humanTask.WorkflowInstanceId;
+
+            case "start-replay-human-task":
+                var replayRuntime = services.GetRequiredService<IWorkflowRuntime>();
+                var replayClient = await replayRuntime.CreateClientAsync();
+                var replay = await replayClient.CreateAndRunInstanceAsync(new CreateAndRunWorkflowInstanceRequest
+                {
+                    WorkflowDefinitionHandle = WorkflowDefinitionHandle.ByDefinitionId(
+                        nameof(P67ReplayHumanTaskWorkflow), VersionOptions.Published),
+                    Input = new Dictionary<string, object>
+                    {
+                        ["ApplicationId"] = HumanTaskApplicationId,
+                    },
+                    Variables = new Dictionary<string, object>
+                    {
+                        ["ApplicationId"] = HumanTaskApplicationId,
+                    },
+                });
+                return replay.WorkflowInstanceId;
+
+            case "arm-crash":
+                CrashAfterOpenWorkflows.Armed = true;
+                return null;
 
             case "reconcile":
                 await services.GetRequiredService<IWorkflowResumeProcessor>().ReconcileAsync();
@@ -282,4 +313,69 @@ public sealed class P66HumanTaskWorkflow : WorkflowBase
             },
         };
     }
+}
+
+// #67 crash test: the first bookmark is committed, then the resumed execution opens the
+// Human Task and dies before Elsa commits the Human Task bookmark. Replaying the stimulus
+// must not create a second task.
+public sealed class P67ReplayHumanTaskWorkflow : WorkflowBase
+{
+    protected override void Build(IWorkflowBuilder builder)
+    {
+        builder.DefinitionId = nameof(P67ReplayHumanTaskWorkflow);
+        builder.Root = new Sequence
+        {
+            Activities =
+            {
+                new WaitForP3Event(),
+                new HumanTaskActivity
+                {
+                    TaskName = new Input<string>("Review after replay"),
+                    AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskAssigneeId),
+                },
+                new RecordActivity(TwoHostElsaWorker.HumanTaskCompletedActivity),
+            },
+        };
+    }
+}
+
+// Test seam for the crash between saving the Human Task row and Elsa saving the bookmark.
+// Armed only by an explicit worker command; the row is committed by the real module first.
+internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
+{
+    internal static volatile bool Armed;
+
+    public Task<Guid> Start(string definitionId, Guid actorId) => inner.Start(definitionId, actorId);
+
+    public async Task<Guid> OpenTask(Guid applicationId, Guid? assigneeId, string? assignmentRole,
+        string assignmentRule, string name, string workflowInstanceId, string activityId,
+        string activityInstanceId, CancellationToken cancellationToken = default)
+    {
+        var id = await inner.OpenTask(applicationId, assigneeId, assignmentRole, assignmentRule, name,
+            workflowInstanceId, activityId, activityInstanceId, cancellationToken);
+        if (Armed)
+            Environment.FailFast("P67: crash between the Human Task row and the Elsa bookmark.");
+        return id;
+    }
+
+    public Task<HumanTaskActionResult> ClaimTask(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, int revision, CancellationToken cancellationToken = default) =>
+        inner.ClaimTask(applicationId, taskId, actorId, groups, revision, cancellationToken);
+
+    public Task<HumanTaskActionResult> ReleaseTask(Guid applicationId, Guid taskId, Guid actorId,
+        int revision, CancellationToken cancellationToken = default) =>
+        inner.ReleaseTask(applicationId, taskId, actorId, revision, cancellationToken);
+
+    public Task<HumanTaskActionResult> ReassignTask(Guid applicationId, Guid taskId, Guid actorId,
+        Guid? assigneeId, string? assignmentRole, string assignmentRule, int revision,
+        CancellationToken cancellationToken = default) =>
+        inner.ReassignTask(applicationId, taskId, actorId, assigneeId, assignmentRole, assignmentRule, revision,
+            cancellationToken);
+
+    public Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
+        int revision, string outcome, CancellationToken cancellationToken = default) =>
+        inner.CompleteTask(applicationId, taskId, actorId, revision, outcome, cancellationToken);
+
+    public Task<IReadOnlyList<HumanTaskInfo>> Inbox(Guid actorId, IReadOnlyCollection<string> groups,
+        CancellationToken cancellationToken = default) => inner.Inbox(actorId, groups, cancellationToken);
 }
