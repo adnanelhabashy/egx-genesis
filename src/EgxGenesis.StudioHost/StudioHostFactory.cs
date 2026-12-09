@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using Elsa.Common.Multitenancy;
 using Elsa.Extensions;
@@ -61,6 +63,25 @@ public static class StudioHostFactory
 {
     public const string DesignRolesPolicy = "EgxDesignRoles";
     private const string AuthenticationPolicyScheme = "EgxStudioOrApi";
+
+    private static async ValueTask<Stream> ConnectLocalhostToLoopbackAsync(SocketsHttpConnectionContext context,
+        CancellationToken cancellationToken)
+    {
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            if (context.DnsEndPoint.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
+                await socket.ConnectAsync(IPAddress.Loopback, context.DnsEndPoint.Port, cancellationToken);
+            else
+                await socket.ConnectAsync(context.DnsEndPoint, cancellationToken);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
 
     public static WebApplication Create(StudioHostOptions options, string[]? args = null,
         Action<IServiceCollection>? configureServices = null)
@@ -141,6 +162,10 @@ public static class StudioHostFactory
         builder.Services.AddCore();
         builder.Services.AddShell();
         builder.Services.AddRemoteBackend(backend);
+        // Studio calls its Elsa API server-side on the Application host. Windows does not resolve
+        // *.localhost names (browsers do), so connect those to loopback; every other host uses DNS.
+        builder.Services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() =>
+            new SocketsHttpHandler { ConnectCallback = ConnectLocalhostToLoopbackAsync }));
         builder.Services.Replace(ServiceDescriptor.Scoped<IRemoteBackendAccessor, ApplicationRemoteBackend>());
         builder.Services.AddDashboardModule();
         builder.Services.AddStudioWorkflows();
