@@ -293,7 +293,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
             .AddWorkflowsModule(_ => runtimeConnection).BuildServiceProvider();
         return await services.GetRequiredService<IWorkflows>().CompleteTask(
             TwoHostElsaWorker.HumanTaskApplicationId, taskId, actorId ?? TwoHostElsaWorker.HumanTaskAssigneeId,
-            revision, outcome);
+            [], revision, outcome);
     }
 
     public async Task<IReadOnlyList<HumanTaskInfo>> InboxAsync(Guid actorId)

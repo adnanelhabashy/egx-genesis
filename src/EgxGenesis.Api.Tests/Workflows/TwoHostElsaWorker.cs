@@ -406,10 +406,12 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
 
     public async Task<Guid> OpenTask(Guid applicationId, Guid? assigneeId, string? assignmentRole,
         string assignmentRule, string name, string workflowInstanceId, string activityId,
-        string activityInstanceId, CancellationToken cancellationToken = default)
+        string activityInstanceId, IReadOnlyCollection<string>? distinctFromActivityIds = null,
+        string? escalationRole = null, CancellationToken cancellationToken = default)
     {
         var id = await inner.OpenTask(applicationId, assigneeId, assignmentRole, assignmentRule, name,
-            workflowInstanceId, activityId, activityInstanceId, cancellationToken);
+            workflowInstanceId, activityId, activityInstanceId, distinctFromActivityIds, escalationRole,
+            cancellationToken);
         if (Armed)
             Environment.FailFast("P67: crash between the Human Task row and the Elsa bookmark.");
         return id;
@@ -430,8 +432,9 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
             cancellationToken);
 
     public Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
-        int revision, string outcome, CancellationToken cancellationToken = default) =>
-        inner.CompleteTask(applicationId, taskId, actorId, revision, outcome, cancellationToken);
+        IReadOnlyCollection<string> groups, int revision, string outcome,
+        CancellationToken cancellationToken = default) =>
+        inner.CompleteTask(applicationId, taskId, actorId, groups, revision, outcome, cancellationToken);
 
     public Task<IReadOnlyList<HumanTaskInfo>> Inbox(Guid actorId, IReadOnlyCollection<string> groups,
         CancellationToken cancellationToken = default) => inner.Inbox(actorId, groups, cancellationToken);

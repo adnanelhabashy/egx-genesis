@@ -13,3 +13,12 @@ This is a runtime check on business actions. It is unrelated to Publishing, whic
 ## Considered Options
 
 - Hard-coding the check in each Workflow with an Elsa expression: every Application must remember it, and the UI, Step Endpoints and Delegation would each need their own copy.
+
+## Implementation (issue #68)
+
+- `HumanTaskActivity` carries `DistinctFrom` — comma- or semicolon-separated Elsa Activity ids of earlier Human Task steps in the same Workflow Instance — and `EscalationRole`.
+- The rule resolves at task creation, following ADR-0016's resolve-at-creation rule: `Workflows` reads the Completed tasks of those earlier steps and snapshots their `completed_by` actors in `human_tasks.excluded_actor_ids`. Any outcome counts, because the person did act.
+- `IWorkflows.ClaimTask` and `CompleteTask` carry the exclusion in the same SQL predicate as the state change, so Form, Step Endpoint and Delegation callers share one check. A refusal returns `Excluded`, appends a `refused` Human Task event, and the BFF audit records `human_task.claim_refused` or `human_task.completion_refused` with `reason = distinct_actor`.
+- The Task Inbox and the cross-Application `task_inbox` RLS policy hide the task from an excluded actor.
+- When no named assignee, or no known holder of the target Application Role, remains eligible, the task starts `Escalated` instead of `Pending`/`Queued`. Its `escalation_role` sees it in the Inbox and reassigns it through the explicit, audited path; escalation never acts on the task itself. The Activity and the module require an escalation role whenever the rule is configured, and reassignment refuses an excluded user or a role whose only known holders are excluded, so a stranded task is never silent.
+- Directory group grants cannot be resolved inside the platform. A queue with a group grant counts as possibly eligible at creation, and exclusion is enforced when a member tries to claim. A group whose every member is excluded therefore does not auto-escalate at creation; the general overdue escalation work (#83) covers that path.

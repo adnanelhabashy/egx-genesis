@@ -14,6 +14,23 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
     private static readonly Guid UserV = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 
     [Fact]
+    public async Task AssigneeExcludedByTheDistinctActorRule_SeesNothing()
+    {
+        await db.ResetDataAsync();
+        await AddMemberAsync(AppA, UserU);
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), AppA, null,
+            conn => ExecuteAsync(conn,
+                """
+                INSERT INTO workflows.human_tasks
+                    (id, application_id, assignee_id, workflow_instance_id, activity_id, excluded_actor_ids)
+                VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, 'activity-1', ARRAY[$2]::uuid[])
+                """,
+                AppA, UserU));
+
+        Assert.Empty(await InboxAsync(UserU));
+    }
+
+    [Fact]
     public async Task MemberAssignee_SeesTheirTasks_AcrossApplications()
     {
         await db.ResetDataAsync();
