@@ -37,7 +37,7 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 | #58 Tamper-evident audit | M | #59 Applications and Membership (needs A's #56, #58) | M |
 | #60 Permissions in Access | L | #61 Publish and Rollback | L |
 
-## Phase 2: Core workflow (A 34 · B 39)
+## Phase 2: Core workflow (A 36 · B 39)
 
 The plan audit of 2026-12-09 added the screens, links between features and management APIs the ADRs assume. Done rows stay for the record.
 
@@ -45,21 +45,21 @@ The plan audit of 2026-12-09 added the screens, links between features and manag
 |---|---|---|---|
 | ~~#63 Record Store Entities~~ (done) | L | ~~#64 Elsa on two hosts~~ (done) | M |
 | ~~#69 Form.io builder and renderer~~ (done) | L | ~~#65 Elsa Studio in dev/test~~ (done) | M |
-| #190 Deny anonymous by default (*new*, bug, first) | S | ~~#66 First Human Task~~ (done) | L |
-| #172 Records: read one, update with revision (*new*) | M | ~~#67 Task Queues and outcomes~~ (done) | M |
+| ~~#71 Rules~~ (done, PR #197) | XL | ~~#66 First Human Task~~ (done) | L |
+| #190 Deny anonymous by default (*new*, bug, first) | S | ~~#67 Task Queues and outcomes~~ (done) | M |
+| #172 Records: read one, update with revision (*new*) | M | ~~#68 Distinct-Actor Rule~~ (done, PR #169) | M |
 | #184 Field types: date, date-time, decimal (*new*) | M | #195 Login tests leave Keycloak realms behind (*new*, bug) | S |
 | #181 Audit in the action's transaction (*new*) | M | #193 CI secret scanning and vulnerability checks (*new*) | M |
 | #171 Release manifest pins every Definition by key (*new*; blocks most below) | XL | #151 Speed up the two-host worker tests | M |
-| #174 Application Roles and permissions (*new*, needs #171) | L | #68 Distinct-Actor Rule (PR #169) | M |
-| #175 Data Model designer (*new*, needs #171) | M | #173 Platform Activities in Elsa Studio (*new*) | S |
-| #71 Rules (needs #171) | XL | #180 Arabic/English screens, accessibility CI (*new*; before the screens) | M |
-| #74 Pinning and Admin bulk actions (needs #171, #73) | M | #166 Requester's manager assignment | M |
-| #182 History screens (*new*, needs B's #177, #179) | M | #70 Server-side Form validation | L |
+| #174 Application Roles and permissions (*new*, needs #171) | L | #173 Platform Activities in Elsa Studio (*new*) | S |
+| #175 Data Model designer (*new*, needs #171) | M | #180 Arabic/English screens, accessibility CI (*new*; before the screens) | M |
+| #199 Rules parity follow-ups from #71 (*new*) | M | #166 Requester's manager assignment | M |
+| #74 Pinning and Admin bulk actions (needs #171, #73) | M | #70 Server-side Form validation | L |
+| #182 History screens (*new*, needs B's #177, #179) | M | #72 Evaluate Rule Activity (#71 done, ready to start) | S |
 | #75 Internal Disclosure flow (last: integration and browser proof) | M | #176 Human Task step: Form, record, outcomes (*new*, needs A's #171, #172) | L |
 | | | #177 Task Inbox page (*new*, needs #176) | L |
 | | | #178 Entry Points: Form and schedule (*new*, needs A's #171, #172, #174 and #176) | L |
 | | | #179 Studio shell and Admin screens (*new*, needs A's #171) | XL |
-| | | #72 Evaluate Rule Activity (needs A's #71) | S |
 
 **Both:** #73 decision on cancelling instances (before #74).
 
@@ -122,6 +122,16 @@ The plan audit of 2026-12-09 added the screens, links between features and manag
 | #162 ADR: Plugins | S | #163 Code plugins: manifest, registry, per-Application enablement (needs #162) | L |
 | #165 Content plugins: install an Application template (needs #162, #108) | M | #164 Code plugins: Connector, Rule function, Form component (needs #163) | L |
 
+## Waiting for review or a decision
+
+Merged on 2026-12-09: #144, #189, #170, #169 (closes #68), #197 (closes #71), #198. Only `main` is left.
+
+- **#197 (Lane A, Rules):** the reviewer added commit 8063c94 before merge. A calculation with an empty or hidden input now gives an empty result instead of blocking the Form (null guard in the editor, a calculated value from the browser is never kept). The author should read it; see the PR comment.
+- **#176 (Lane B):** new comment. Human Task completion must pass its Form to `IRecords.CreateAsync(..., formContent)`, or hidden and calculated fields go unchecked on that path.
+- **#199 (Lane A, *new*):** Rules follow-ups that #71 left open: overflow parity, one shared effects corpus for browser and server, stable error codes, date and duration arithmetic, a Publish warning when a Rule hides a field the Data Model requires. Needs triage.
+- **Triage first:** #190, #77, #176 (security criteria); then the rest of the plan-audit issues.
+- **Decisions:** #187 (load targets), #188 (archiving an Application), #194 (privacy sign-off), #196 (MFA, before #76), #73 (before #74), #157 (before #158).
+
 ## Spike references (reuse, don't re-invent)
 
 Each Phase 0 spike answered a design question. The later tickets below build the real feature:
@@ -147,7 +157,7 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 ## People tasks (chase, not code)
 
 - Lane A owner: sign-offs #32–#37, Telerik licence #116.
-- Both: confirm the plan-audit issues (#171–#186, #190–#193, #195, swap `needs-triage` for `ready-for-agent`); decide #187 (load targets) and #188 (archiving an Application); get the privacy sign-off #194; decide MFA for privileged accounts #196 (before #76).
+- Both: confirm the plan-audit issues (#171–#186, #190–#193, #195, #199, swap `needs-triage` for `ready-for-agent`); decide #187 (load targets) and #188 (archiving an Application); get the privacy sign-off #194; decide MFA for privileged accounts #196 (before #76).
 - Lane B owner: facts #38 (SOAP/queues, before #94), #39 (deadline rule, before #83), #40 (ICAP, before #110).
 
-**Total weight (MVP, Phases 0–6):** Lane A 115 · Lane B 122. Lane B is heavier since the Lookup issues (#158–#160) were added; move one of them to lane A if that matters. Phase 7 (post-MVP) adds A 3 · B 6.
+**Total weight (MVP, Phases 0–6):** Lane A 117 · Lane B 122. Lane B is heavier since the Lookup issues (#158–#160) were added; move one of them to lane A if that matters. Phase 7 (post-MVP) adds A 3 · B 6.
