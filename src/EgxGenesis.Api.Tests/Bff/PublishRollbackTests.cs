@@ -157,7 +157,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
     [Fact]
     public async Task Publish_refreshes_Elsa_on_both_hosts_before_confirming()
     {
-        await using var cluster = new TwoHostElsaCluster();
+        await using var cluster = new TwoHostElsaCluster(ModuleSchemaFixture.ConnectionStringFor("applications"));
         await cluster.StartAsync();
 
         const string definition = nameof(P3WaitingWorkflow);

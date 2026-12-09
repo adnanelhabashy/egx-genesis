@@ -5,11 +5,14 @@ using EgxGenesis.Modules.Workflows;
 
 namespace EgxGenesis.Worker;
 
+internal sealed record WorkflowRefreshRequest(Guid ApplicationId, int ReleaseNo);
+
 internal static class WorkflowRefresh
 {
     public static void MapWorkflowRefresh(this WebApplication app)
     {
-        app.MapPost("/internal/releases/refresh", async (HttpContext context, IConfiguration configuration) =>
+        app.MapPost("/internal/releases/refresh", async (HttpContext context, IConfiguration configuration,
+            WorkflowRefreshRequest? body) =>
         {
             var expected = configuration["Platform:InternalToken"];
             if (string.IsNullOrEmpty(expected) || !CryptographicOperations.FixedTimeEquals(
@@ -18,7 +21,10 @@ internal static class WorkflowRefresh
                 return Results.Unauthorized();
 
             var engine = context.RequestServices.GetRequiredService<IWorkflowEngine>();
-            await engine.RefreshDefinitionsAsync(context.RequestAborted);
+            if (body is null)
+                await engine.RefreshDefinitionsAsync(context.RequestAborted);
+            else
+                await engine.RefreshDefinitionsAsync(body.ApplicationId, context.RequestAborted);
             return Results.NoContent();
         });
     }
@@ -40,12 +46,14 @@ internal sealed class WorkflowReleaseSync(
             try
             {
                 var active = await applications.GetActiveReleasesAsync(stoppingToken);
-                if (previous is null || active.Count != previous.Count
-                    || active.Any(release => !previous.TryGetValue(release.Key, out var seen) || seen != release.Value))
+                var changed = active.Where(release => previous is null
+                    || !previous.TryGetValue(release.Key, out var seen) || seen != release.Value).ToArray();
+                if (changed.Length > 0)
                 {
                     await using var scope = scopes.CreateAsyncScope();
                     var engine = scope.ServiceProvider.GetRequiredService<IWorkflowEngine>();
-                    await engine.RefreshDefinitionsAsync(stoppingToken);
+                    foreach (var release in changed)
+                        await engine.RefreshDefinitionsAsync(release.Key, stoppingToken);
                     previous = active;
                 }
             }
