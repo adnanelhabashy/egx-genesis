@@ -392,8 +392,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
                     : new HumanTaskCompletion(TaskCompletionStatus.Denied, currentRevision);
             // ADR-0049: the rule binds on completion as well as claim, on every path. The
             // attempt is kept in the task history even though no state changes. The claimer
-            // is checked too, so an exclusion that arrived after a claim cannot slip through
-            // when a caller supplies no directory groups.
+            // is checked too, so an exclusion present on the row cannot slip through when a
+            // caller supplies no directory groups.
             if (IsExcludedActor(excluded, actorId, assignee, claimedBy, roleHolder))
             {
                 await RecordRefusalAsync(conn, applicationId, taskId, actorId, cancellationToken);
