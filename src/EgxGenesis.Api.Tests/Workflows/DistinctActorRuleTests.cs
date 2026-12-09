@@ -147,6 +147,45 @@ public sealed class DistinctActorRuleTests(SharedTablesFixture db) : IClassFixtu
     }
 
     [Fact]
+    public async Task A_claim_that_finds_no_other_eligible_holder_escalates_the_task()
+    {
+        await db.ResetDataAsync();
+        await AddMemberAsync(ExaminerL1);
+        await AddMemberAsync(ExaminerL2);
+        await AddMemberAsync(Manager);
+        await DefineRoleAsync("examiner-l1");
+        await GrantRoleAsync("examiner-l1", "user", ExaminerL1);
+        await DefineRoleAsync(L2);
+        await GrantRoleAsync(L2, "user", ExaminerL1);
+        await GrantRoleAsync(L2, "user", ExaminerL2);
+        await DefineRoleAsync(Compliance);
+        await GrantRoleAsync(Compliance, "user", Manager);
+
+        var l1 = await OpenAsync(null, "examiner-l1", "role", L1, "instance-5", "exec-1");
+        await ClaimAsync(l1, ExaminerL1, 1);
+        await CompleteAsync(l1, ExaminerL1, [], 2, HumanTaskOutcomes.Accept);
+        var l2 = await OpenAsync(null, L2, "role", L2, "instance-5", "exec-2", [L1], Compliance);
+        Assert.Equal("Queued", await StateAsync(l2));
+
+        // The only other holder loses the role after creation; the excluded holder's
+        // attempt is where the platform notices that nobody eligible remains.
+        await ExecuteAccessAsync(
+            "DELETE FROM access.role_grants WHERE application_id = $1 AND role_name = $2 AND grantee = $3",
+            App, L2, ExaminerL2.ToString());
+
+        var refused = await Workflows().ClaimTask(App, l2, ExaminerL1, [], 1);
+        Assert.Equal(TaskActionStatus.Excluded, refused.Status);
+        Assert.Equal(2, refused.Revision);
+        Assert.Equal("Escalated", await StateAsync(l2));
+        Assert.Equal(1L, await db.AdminQuerySingleAsync<long>(
+            $"""
+             SELECT count(*) FROM workflows.human_task_events
+             WHERE human_task_id = '{l2}' AND event = 'escalated' AND to_role = '{Compliance}'
+             """));
+        Assert.Contains(await Workflows().Inbox(Manager, []), task => task.Id == l2 && task.State == "Escalated");
+    }
+
+    [Fact]
     public async Task A_distinct_actor_rule_requires_an_escalation_role()
     {
         await db.ResetDataAsync();
