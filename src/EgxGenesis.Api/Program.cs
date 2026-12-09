@@ -105,6 +105,15 @@ app.UseApplicationHost(builder.Configuration["Platform:Domain"]
     ?? throw new InvalidOperationException("Platform:Domain is required (ADR-0020)."));
 
 app.UseRequestLocalization("en", "ar");
+
+// Dev only: serve the built Studio and Runtime bundles (web/dist) on the BFF's own origin, so
+// their cookie and CSRF calls work. Deployments serve the bundles from the edge (ADR-0025).
+var webDist = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "..", "web", "dist"));
+if (app.Environment.IsDevelopment() && Directory.Exists(webDist))
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(webDist),
+    });
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseMiddleware<CsrfMiddleware>();

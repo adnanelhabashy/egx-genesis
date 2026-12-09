@@ -179,6 +179,10 @@ public static class FormioSchema
                     // Rules are validated separately (EgxGenesis.Forms/FormRules.cs); their
                     // test data may legitimately contain keys like "logic" or "conditional".
                     if (path == "form" && key == "rules") continue;
+                    // The builder writes the plain text widget ({type: "input"}) onto every
+                    // text field; only another widget (calendar, ...) is the feature.
+                    if (key == "widget" && IsPlainInputWidget(value))
+                        continue;
                     if (ForbiddenKeys.Contains(key) && HasContent(value))
                         errors.Add($"{path}.{key} is not supported");
                     Walk(value, $"{path}.{key}", errors);
@@ -190,6 +194,11 @@ public static class FormioSchema
                 break;
         }
     }
+
+    private static bool IsPlainInputWidget(JsonNode? value) =>
+        value is JsonObject widget
+        && widget["type"] is JsonValue type && type.TryGetValue<string>(out var name) && name == "input"
+        && widget.Where(pair => pair.Key != "type").All(pair => !HasContent(pair.Value));
 
     private static bool HasContent(JsonNode? value) => value switch
     {
