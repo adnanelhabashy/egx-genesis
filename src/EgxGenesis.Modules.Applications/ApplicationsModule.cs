@@ -1,12 +1,17 @@
+using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace EgxGenesis.Modules.Applications;
 
 public sealed record ApplicationInfo(Guid Id, string Slug, string Name);
+
+/// <summary>An exact Elsa Workflow Version pinned by a Release.</summary>
+public sealed record WorkflowReleasePin(string DefinitionId, int Version, string VersionId);
 
 /// <summary>An Application's active Release and the activation sequence that set it (#152):
 /// the higher sequence is the newer activation, whatever order refreshes arrive in.</summary>
@@ -34,7 +39,12 @@ public interface IApplications
     /// <see cref="InvalidFormSchemaException"/> and releases nothing when the Draft's Form
     /// uses features outside the ADR-0017 subset.
     /// </summary>
-    Task<int?> PublishAsync(Guid applicationId, Guid actorId, CancellationToken cancellationToken = default);
+    Task<int?> PublishAsync(Guid applicationId, Guid actorId, IReadOnlyList<WorkflowReleasePin>? workflows = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>The active Release's exact Workflow Versions, empty when it has none.</summary>
+    Task<IReadOnlyList<WorkflowReleasePin>> GetActiveReleaseWorkflowsAsync(Guid applicationId,
+        CancellationToken cancellationToken = default);
 
     /// <summary>The active Release's content (the Runtime's Form), or null before Publish.</summary>
     Task<string?> GetActiveReleaseContentAsync(Guid applicationId, CancellationToken cancellationToken = default);
@@ -55,6 +65,8 @@ public interface IApplications
     Task<IReadOnlyDictionary<Guid, ActiveRelease>> GetActiveReleasesAsync(CancellationToken cancellationToken = default);
 
     Task<ApplicationInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ApplicationInfo>> ListAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Creates the Application; null when the slug is already taken.</summary>
     Task<ApplicationInfo?> CreateAsync(string slug, string name, CancellationToken cancellationToken = default);
@@ -102,7 +114,7 @@ internal sealed class ApplicationsModule(Func<string> connectionString, IRecords
         });
 
     public async Task<int?> PublishAsync(Guid applicationId, Guid actorId,
-        CancellationToken cancellationToken = default)
+        IReadOnlyList<WorkflowReleasePin>? workflows = null, CancellationToken cancellationToken = default)
         => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {
             string? content;
@@ -112,40 +124,43 @@ internal sealed class ApplicationsModule(Func<string> connectionString, IRecords
                 draft.Parameters.AddWithValue(applicationId);
                 content = await draft.ExecuteScalarAsync(cancellationToken) as string;
             }
-            if (content is null)
+            workflows ??= [];
+            if (content is null && workflows.Count == 0)
                 return (int?)null;
 
-            // ADR-0017 layer 3: the server-side backstop for the builder's hidden features.
-            // Validated inside the transaction, so an unsupported Draft is never released.
-            var errors = FormioSchema.UnsupportedFeatures(content);
-            if (errors.Count > 0)
-                throw new InvalidFormSchemaException(errors);
-
-            // A bound Form (issue #69) must name a published Entity and only its fields; the
-            // check goes through Records, never the records schema (ADR-0001).
-            var binding = FormioSchema.Binding(content);
-            if (binding.Entity is not null)
+            if (content is not null)
             {
-                var fields = await records.GetFieldNamesAsync(applicationId, binding.Entity, cancellationToken);
-                if (fields is null)
-                    throw new InvalidFormSchemaException(
-                        [$"""entity: no published Data Model Version for "{binding.Entity}" """]);
-                var known = new HashSet<string>(fields, StringComparer.Ordinal);
-                var unknown = binding.Keys.Where(key => !known.Contains(key)).Distinct().ToArray();
-                if (unknown.Length > 0)
-                    throw new InvalidFormSchemaException(unknown.Select(key =>
-                        $"""component key "{key}" is not a field of Entity "{binding.Entity}" """).ToList());
+                // Validated inside the transaction, so an unsupported Draft is never released.
+                var errors = FormioSchema.UnsupportedFeatures(content);
+                if (errors.Count > 0)
+                    throw new InvalidFormSchemaException(errors);
+
+                // A bound Form must name a published Entity and only its fields (issue #69).
+                var binding = FormioSchema.Binding(content);
+                if (binding.Entity is not null)
+                {
+                    var fields = await records.GetFieldNamesAsync(applicationId, binding.Entity, cancellationToken);
+                    if (fields is null)
+                        throw new InvalidFormSchemaException(
+                            [$"""entity: no published Data Model Version for "{binding.Entity}" """]);
+                    var known = new HashSet<string>(fields, StringComparer.Ordinal);
+                    var unknown = binding.Keys.Where(key => !known.Contains(key)).Distinct().ToArray();
+                    if (unknown.Length > 0)
+                        throw new InvalidFormSchemaException(unknown.Select(key =>
+                            $"""component key "{key}" is not a field of Entity "{binding.Entity}" """).ToList());
+                }
             }
 
-            // The Release manifest pins the exact Version published (skeleton: the one
-            // Application definition; per-Definition Versions arrive with their tickets).
+            // The immutable Release manifest pins the Form content and every exact Workflow Version.
             // shortcut: two concurrent Publishes race on release_no and one fails on the
             // primary key — loud, never corrupt; lock the registry row if that ever matters.
             int releaseNo;
             await using (var insert = new NpgsqlCommand(
                 """
                 INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
-                SELECT $1, n, jsonb_build_object('pinnedVersion', n, 'content', $2::text), $3
+                SELECT $1, n, jsonb_build_object(
+                    'pinnedVersion', n, 'content', $2::text,
+                    'workflows', $3::jsonb), $4
                 FROM (SELECT coalesce(max(release_no), 0) + 1 AS n
                       FROM applications.releases WHERE application_id = $1) next
                 RETURNING release_no
@@ -153,7 +168,16 @@ internal sealed class ApplicationsModule(Func<string> connectionString, IRecords
                 conn))
             {
                 insert.Parameters.AddWithValue(applicationId);
-                insert.Parameters.AddWithValue(content);
+                insert.Parameters.Add(new NpgsqlParameter
+                {
+                    Value = content is null ? DBNull.Value : content,
+                    NpgsqlDbType = NpgsqlDbType.Text,
+                });
+                insert.Parameters.Add(new NpgsqlParameter
+                {
+                    Value = JsonSerializer.Serialize(workflows, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+                    NpgsqlDbType = NpgsqlDbType.Jsonb,
+                });
                 insert.Parameters.AddWithValue(actorId);
                 releaseNo = (int)(await insert.ExecuteScalarAsync(cancellationToken))!;
             }
@@ -164,6 +188,25 @@ internal sealed class ApplicationsModule(Func<string> connectionString, IRecords
             activate.Parameters.AddWithValue(releaseNo);
             await activate.ExecuteNonQueryAsync(cancellationToken);
             return releaseNo;
+        });
+
+    public async Task<IReadOnlyList<WorkflowReleasePin>> GetActiveReleaseWorkflowsAsync(Guid applicationId,
+        CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var command = new NpgsqlCommand(
+                """
+                SELECT r.manifest->'workflows'
+                FROM applications.applications a
+                JOIN applications.releases r ON r.application_id = a.id AND r.release_no = a.active_release
+                WHERE a.id = $1
+                """, conn);
+            command.Parameters.AddWithValue(applicationId);
+            var json = await command.ExecuteScalarAsync(cancellationToken) as string;
+            return json is null
+                ? (IReadOnlyList<WorkflowReleasePin>)[]
+                : JsonSerializer.Deserialize<WorkflowReleasePin[]>(json,
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? [];
         });
 
     public async Task<bool> RollbackAsync(Guid applicationId, int releaseNo,
@@ -253,6 +296,17 @@ internal sealed class ApplicationsModule(Func<string> connectionString, IRecords
         return await reader.ReadAsync(cancellationToken)
             ? new ApplicationInfo(reader.GetGuid(0), reader.GetString(1), reader.GetString(2))
             : null;
+    }
+
+    public async Task<IReadOnlyList<ApplicationInfo>> ListAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("SELECT id, slug, name FROM applications.applications", connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var applications = new List<ApplicationInfo>();
+        while (await reader.ReadAsync(cancellationToken))
+            applications.Add(new ApplicationInfo(reader.GetGuid(0), reader.GetString(1), reader.GetString(2)));
+        return applications;
     }
 
     public async Task<ApplicationInfo?> CreateAsync(

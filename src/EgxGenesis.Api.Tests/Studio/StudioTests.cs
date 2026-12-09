@@ -1,0 +1,364 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using EgxGenesis.Api.Tests.Bff;
+using EgxGenesis.Modules.Applications;
+using EgxGenesis.StudioHost;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Npgsql;
+
+namespace EgxGenesis.Api.Tests.Studio;
+
+[Collection("Postgres")]
+public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFixture>
+{
+    private const string AdminUsername = "sara.adel";
+    private const string AdminPassword = "sara-dev-only";
+
+    [Fact]
+    public async Task Studio_admits_only_admins_and_application_design_members()
+    {
+        var userId = await fixture.UserIdAsync();
+
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: false);
+        using (var creator = fixture.CreateStudioBrowser())
+        {
+            await fixture.LoginStudioAsync(creator, fixture.ApplicationA);
+            using var home = await creator.GetAsync(fixture.StudioOrigin(fixture.ApplicationA));
+            Assert.Equal(HttpStatusCode.OK, home.StatusCode);
+            Assert.Contains("blazor.web.js", await home.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        }
+
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: false, reviewer: true);
+        using (var reviewer = fixture.CreateStudioBrowser())
+        {
+            await fixture.LoginStudioAsync(reviewer, fixture.ApplicationA);
+            using var home = await reviewer.GetAsync(fixture.StudioOrigin(fixture.ApplicationA));
+            Assert.Equal(HttpStatusCode.OK, home.StatusCode);
+        }
+
+        using (var admin = fixture.CreateStudioBrowser())
+        {
+            await fixture.LoginStudioAsync(admin, fixture.ApplicationA, AdminUsername, AdminPassword);
+            using var home = await admin.GetAsync(fixture.StudioOrigin(fixture.ApplicationA));
+            Assert.Equal(HttpStatusCode.OK, home.StatusCode);
+        }
+
+        await fixture.RemoveMembershipAsync(fixture.ApplicationA, userId);
+        using (var outsider = fixture.CreateStudioBrowser())
+        {
+            await fixture.LoginStudioAsync(outsider, fixture.ApplicationA);
+            using var home = await outsider.GetAsync(fixture.StudioOrigin(fixture.ApplicationA));
+            await AssertStudioDeniedAsync(outsider, fixture.StudioOrigin(fixture.ApplicationA), home);
+        }
+
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: false, reviewer: false);
+        await fixture.Access.DefineRoleAsync(fixture.ApplicationA.Id, "clerk");
+        await fixture.Access.GrantPermissionAsync(fixture.ApplicationA.Id, "clerk", "read", "Disclosure");
+        await fixture.Access.GrantRoleToUserAsync(fixture.ApplicationA.Id, "clerk", userId);
+        using (var applicationRoleOnly = fixture.CreateStudioBrowser())
+        {
+            await fixture.LoginStudioAsync(applicationRoleOnly, fixture.ApplicationA);
+            using var home = await applicationRoleOnly.GetAsync(fixture.StudioOrigin(fixture.ApplicationA));
+            await AssertStudioDeniedAsync(applicationRoleOnly, fixture.StudioOrigin(fixture.ApplicationA), home);
+        }
+
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: false);
+        using var removed = fixture.CreateStudioBrowser();
+        await fixture.LoginStudioAsync(removed, fixture.ApplicationA);
+        using (var beforeRemoval = await removed.GetAsync(fixture.StudioOrigin(fixture.ApplicationA)))
+            Assert.Equal(HttpStatusCode.OK, beforeRemoval.StatusCode);
+        await fixture.RemoveMembershipAsync(fixture.ApplicationA, userId);
+        using var afterRemoval = await removed.GetAsync(fixture.StudioOrigin(fixture.ApplicationA));
+        await AssertStudioDeniedAsync(removed, fixture.StudioOrigin(fixture.ApplicationA), afterRemoval);
+
+        using var anonymous = fixture.CreateStudioBrowser();
+        using var challenge = await anonymous.GetAsync(fixture.StudioOrigin(fixture.ApplicationA));
+        Assert.Equal(HttpStatusCode.Redirect, challenge.StatusCode);
+        using var login = await anonymous.GetAsync(new Uri(fixture.StudioOrigin(fixture.ApplicationA),
+            challenge.Headers.Location!.ToString()));
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        Assert.Contains("/protocol/openid-connect/auth", login.Headers.Location!.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Elsa_api_enforces_application_membership_and_ignores_tenant_spoofing()
+    {
+        var userId = await fixture.UserIdAsync();
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: false);
+        await fixture.RemoveMembershipAsync(fixture.ApplicationB, userId);
+        var creatorToken = await fixture.UserTokenAsync();
+
+        using var saved = await fixture.SaveDraftAsync(fixture.ApplicationA, creatorToken, "Application A");
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        using var savedDocument = JsonDocument.Parse(await saved.Content.ReadAsStringAsync());
+        var definition = StudioFixture.Definition(savedDocument);
+        var definitionA = definition.GetProperty("definitionId").GetString()!;
+        Assert.False(definition.GetProperty("isPublished").GetBoolean());
+
+        using var listA = await fixture.SendApiAsync(fixture.ApplicationA, creatorToken, HttpMethod.Get,
+            "/workflow-definitions");
+        Assert.Equal(HttpStatusCode.OK, listA.StatusCode);
+        Assert.Contains(definitionA, await listA.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        foreach (var operation in new[]
+                 {
+                     await fixture.SendApiAsync(fixture.ApplicationB, creatorToken, HttpMethod.Get, "/workflow-definitions"),
+                     await fixture.SendApiAsync(fixture.ApplicationB, creatorToken, HttpMethod.Get,
+                         $"/workflow-definitions/{definitionA}"),
+                     await fixture.SaveDraftAsync(fixture.ApplicationB, creatorToken, "Application B"),
+                 })
+        {
+            using (operation)
+                Assert.Equal(HttpStatusCode.Forbidden, operation.StatusCode);
+        }
+
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationB.Id, userId, creator: false, reviewer: true);
+        var adminToken = await fixture.UserTokenAsync(AdminUsername, AdminPassword);
+        using var savedB = await fixture.SaveDraftAsync(fixture.ApplicationB, adminToken, "Application B");
+        Assert.Equal(HttpStatusCode.OK, savedB.StatusCode);
+        using var savedBDocument = JsonDocument.Parse(await savedB.Content.ReadAsStringAsync());
+        var definitionB = StudioFixture.Definition(savedBDocument).GetProperty("definitionId").GetString()!;
+        Assert.Equal(fixture.ApplicationA.Id.ToString(), await ScalarAsync<string>(
+            "SELECT \"TenantId\" FROM \"Elsa\".\"WorkflowDefinitions\" WHERE \"DefinitionId\" = $1", definitionA));
+        Assert.Equal(fixture.ApplicationB.Id.ToString(), await ScalarAsync<string>(
+            "SELECT \"TenantId\" FROM \"Elsa\".\"WorkflowDefinitions\" WHERE \"DefinitionId\" = $1", definitionB));
+
+        using var spoofedList = await fixture.SendApiAsync(fixture.ApplicationA, creatorToken, HttpMethod.Get,
+            "/workflow-definitions", tenantHeader: fixture.ApplicationB.Id.ToString());
+        Assert.Equal(HttpStatusCode.OK, spoofedList.StatusCode);
+        var listBody = await spoofedList.Content.ReadAsStringAsync();
+        using var listDocument = JsonDocument.Parse(listBody);
+        var listedIds = listDocument.RootElement.GetProperty("items").EnumerateArray()
+            .Select(item => item.GetProperty("definitionId").GetString()).ToArray();
+        Assert.Contains(definitionA, listedIds);
+        Assert.DoesNotContain(definitionB, listedIds);
+
+        using var spoofedRead = await fixture.SendApiAsync(fixture.ApplicationA, creatorToken, HttpMethod.Get,
+            $"/workflow-definitions/{definitionB}", tenantHeader: fixture.ApplicationB.Id.ToString());
+        Assert.Equal(HttpStatusCode.NotFound, spoofedRead.StatusCode);
+        using var reviewerSave = await fixture.SaveDraftAsync(fixture.ApplicationB, creatorToken,
+            "Reviewer cannot save", definitionB, tenantHeader: fixture.ApplicationA.Id.ToString());
+        Assert.Equal(HttpStatusCode.Forbidden, reviewerSave.StatusCode);
+
+        using var anonymous = await fixture.SaveDraftAsync(fixture.ApplicationA, null!, "Anonymous");
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+    }
+
+    [Fact]
+    public async Task Studio_users_cannot_publish_or_execute_a_draft()
+    {
+        var userId = await fixture.UserIdAsync();
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: false);
+        var creatorToken = await fixture.UserTokenAsync();
+        using var saved = await fixture.SaveDraftAsync(fixture.ApplicationA, creatorToken, "Draft only");
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        using var document = JsonDocument.Parse(await saved.Content.ReadAsStringAsync());
+        var draft = StudioFixture.Definition(document);
+        var definitionId = draft.GetProperty("definitionId").GetString()!;
+        var versionId = draft.GetProperty("id").GetString()!;
+        using (var noToken = await fixture.PublishInternalAsync(fixture.ApplicationA, null))
+            Assert.Equal(HttpStatusCode.Unauthorized, noToken.StatusCode);
+        using (var wrongToken = await fixture.PublishInternalAsync(fixture.ApplicationA, "wrong"))
+            Assert.Equal(HttpStatusCode.Unauthorized, wrongToken.StatusCode);
+
+        foreach (var (token, creator, reviewer) in new[]
+                 {
+                     (creatorToken, true, false),
+                     (creatorToken, false, true),
+                     (await fixture.UserTokenAsync(AdminUsername, AdminPassword), false, false),
+                 })
+        {
+            await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator, reviewer);
+            using var publish = await fixture.SendApiAsync(fixture.ApplicationA, token, HttpMethod.Post,
+                $"/workflow-definitions/{definitionId}/publish");
+            Assert.Equal(HttpStatusCode.Forbidden, publish.StatusCode);
+            using var bulk = await fixture.SendApiAsync(fixture.ApplicationA, token, HttpMethod.Post,
+                "/bulk-actions/publish/workflow-definitions/by-definition-ids", new { definitionIds = new[] { definitionId } });
+            Assert.Equal(HttpStatusCode.Forbidden, bulk.StatusCode);
+            using var saveAndPublish = await fixture.SaveDraftAsync(fixture.ApplicationA, token,
+                "Draft only", definitionId, publish: true);
+            Assert.Equal(HttpStatusCode.Forbidden, saveAndPublish.StatusCode);
+        }
+
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: false);
+        using var execute = await fixture.SendApiAsync(fixture.ApplicationA, creatorToken, HttpMethod.Post,
+            $"/workflow-definitions/{definitionId}/execute");
+        Assert.Equal(HttpStatusCode.Forbidden, execute.StatusCode);
+        using var read = await fixture.SendApiAsync(fixture.ApplicationA, creatorToken, HttpMethod.Get,
+            $"/workflow-definitions/{definitionId}");
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        using var after = JsonDocument.Parse(await read.Content.ReadAsStringAsync());
+        Assert.False(StudioFixture.Definition(after).GetProperty("isPublished").GetBoolean());
+        Assert.Equal(0L, await ScalarAsync<long>(
+            "SELECT count(*) FROM \"Elsa\".\"WorkflowInstances\" WHERE \"DefinitionVersionId\" = $1", versionId));
+    }
+
+    [Fact]
+    public void Production_configuration_cannot_serve_studio()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            StudioHostFactory.Create(fixture.Options, ["--environment=Production"]));
+    }
+
+    [Fact]
+    public async Task Reviewer_publish_pins_only_this_applications_workflows_and_rollback_repoints_them()
+    {
+        var userId = await fixture.UserIdAsync();
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: false);
+        var creatorToken = await fixture.UserTokenAsync();
+        using var saved = await fixture.SaveDraftAsync(fixture.ApplicationA, creatorToken, "Release A");
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        using var savedDocument = JsonDocument.Parse(await saved.Content.ReadAsStringAsync());
+        var draftA = StudioFixture.Definition(savedDocument);
+        var definitionA = draftA.GetProperty("definitionId").GetString()!;
+        var versionA1 = draftA.GetProperty("id").GetString()!;
+
+        var adminToken = await fixture.UserTokenAsync(AdminUsername, AdminPassword);
+        using var savedB = await fixture.SaveDraftAsync(fixture.ApplicationB, adminToken, "Release B");
+        Assert.Equal(HttpStatusCode.OK, savedB.StatusCode);
+        using var savedBDocument = JsonDocument.Parse(await savedB.Content.ReadAsStringAsync());
+        var definitionB = StudioFixture.Definition(savedBDocument).GetProperty("definitionId").GetString()!;
+
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: false, reviewer: true);
+        await using var host = fixture.CreateBffHost();
+        using var reviewer = fixture.Bff.CreateBrowser(host);
+        await fixture.LoginBffAsync(reviewer, fixture.ApplicationA);
+        using var published1 = await SendBffAsync(reviewer, host, fixture.ApplicationA, "publish");
+        Assert.Equal(HttpStatusCode.OK, published1.StatusCode);
+        var pins1 = await WorkflowPinsAsync(fixture.ApplicationA.Id, 1);
+        Assert.Contains(pins1, pin => pin.DefinitionId == definitionA && pin.Version == 1 && pin.VersionId == versionA1);
+        Assert.DoesNotContain(pins1, pin => pin.DefinitionId == definitionB);
+        Assert.Equal(0L, await ScalarAsync<long>(
+            "SELECT count(*) FROM applications.releases WHERE application_id = $1", fixture.ApplicationB.Id));
+        Assert.True(await ScalarAsync<bool>(
+            "SELECT \"IsPublished\" FROM \"Elsa\".\"WorkflowDefinitions\" WHERE \"Id\" = $1", versionA1));
+        Assert.False(await ScalarAsync<bool>(
+            "SELECT \"IsPublished\" FROM \"Elsa\".\"WorkflowDefinitions\" WHERE \"DefinitionId\" = $1", definitionB));
+
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: true);
+        using var edited = await fixture.SaveDraftAsync(fixture.ApplicationA, creatorToken, "Release A v2", definitionA);
+        Assert.Equal(HttpStatusCode.OK, edited.StatusCode);
+        using var editedDocument = JsonDocument.Parse(await edited.Content.ReadAsStringAsync());
+        var draftA2 = StudioFixture.Definition(editedDocument);
+        Assert.Equal(2, draftA2.GetProperty("version").GetInt32());
+        var versionA2 = draftA2.GetProperty("id").GetString()!;
+        using var published2 = await SendBffAsync(reviewer, host, fixture.ApplicationA, "publish");
+        Assert.Equal(HttpStatusCode.OK, published2.StatusCode);
+        Assert.Contains(await WorkflowPinsAsync(fixture.ApplicationA.Id, 2),
+            pin => pin.DefinitionId == definitionA && pin.Version == 2 && pin.VersionId == versionA2);
+
+        using var rolledBack = await SendBffAsync(reviewer, host, fixture.ApplicationA, "rollback", new { releaseNo = 1 });
+        Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);
+        var activePin = await ScalarAsync<string>(
+            """
+            SELECT pin->>'versionId'
+            FROM applications.applications a
+            JOIN applications.releases r ON r.application_id = a.id AND r.release_no = a.active_release
+            CROSS JOIN LATERAL jsonb_array_elements(r.manifest->'workflows') pin
+            WHERE a.id = $1 AND pin->>'definitionId' = $2
+            """, fixture.ApplicationA.Id, definitionA);
+        Assert.Equal(versionA1, activePin);
+        Assert.Contains(await WorkflowPinsAsync(fixture.ApplicationA.Id, 2),
+            pin => pin.DefinitionId == definitionA && pin.Version == 2 && pin.VersionId == versionA2);
+    }
+
+    [Fact]
+    public async Task Creator_builds_and_saves_a_draft_in_the_real_studio_ui()
+    {
+        var userId = await fixture.UserIdAsync();
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: false);
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "web", "package.json")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+
+        var start = new ProcessStartInfo("node")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+        };
+        start.ArgumentList.Add(Path.Combine(directory.FullName, "web", "tests", "studio-draft.mjs"));
+        using var browser = Process.Start(start)!;
+        var errors = browser.StandardError.ReadToEndAsync();
+        var output = browser.StandardOutput.ReadToEndAsync();
+        await browser.StandardInput.WriteAsync(JsonSerializer.Serialize(new
+        {
+            studioUrl = new Uri(fixture.StudioOrigin(fixture.ApplicationA), "/workflows/definitions").ToString(),
+            username = KeycloakRealm.Username,
+            password = KeycloakRealm.UserPassword,
+        }));
+        browser.StandardInput.Close();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try
+        {
+            await browser.WaitForExitAsync(timeout.Token);
+        }
+        finally
+        {
+            if (!browser.HasExited)
+                browser.Kill(entireProcessTree: true);
+        }
+        Assert.True(browser.ExitCode == 0, await errors);
+        var definitionId = (await output).Trim();
+        Assert.NotEmpty(definitionId);
+        var tenantId = await ScalarAsync<string>(
+            "SELECT \"TenantId\" FROM \"Elsa\".\"WorkflowDefinitions\" WHERE \"DefinitionId\" = $1 AND \"IsLatest\"",
+            definitionId);
+        Assert.Equal(fixture.ApplicationA.Id.ToString(), tenantId);
+        Assert.False(await ScalarAsync<bool>(
+            "SELECT \"IsPublished\" FROM \"Elsa\".\"WorkflowDefinitions\" WHERE \"DefinitionId\" = $1 AND \"IsLatest\"",
+            definitionId));
+    }
+
+    private static async Task AssertStudioDeniedAsync(HttpClient browser, Uri origin, HttpResponseMessage response)
+    {
+        if (response.StatusCode == HttpStatusCode.Redirect)
+        {
+            var deniedUrl = new Uri(origin, response.Headers.Location!.ToString());
+            Assert.Equal("/denied", deniedUrl.AbsolutePath);
+            using var denied = await browser.GetAsync(deniedUrl);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            return;
+        }
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    private async Task<HttpResponseMessage> SendBffAsync(HttpClient browser,
+        WebApplicationFactory<Program> host, ApplicationInfo application, string operation, object? body = null)
+    {
+        var origin = fixture.BffOrigin(application);
+        using var csrf = await browser.GetAsync(new Uri(origin, "/bff/csrf"));
+        csrf.EnsureSuccessStatusCode();
+        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("token").GetString()!;
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            new Uri(origin, $"/api/design/applications/{application.Slug}/{operation}"));
+        if (body is not null)
+            request.Content = JsonContent.Create(body);
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        return await browser.SendAsync(request);
+    }
+
+    private static async Task<IReadOnlyList<WorkflowReleasePin>> WorkflowPinsAsync(
+        Guid applicationId, int releaseNo)
+    {
+        var json = await ScalarAsync<string>(
+            "SELECT manifest->'workflows' FROM applications.releases WHERE application_id = $1 AND release_no = $2",
+            applicationId, releaseNo);
+        return JsonSerializer.Deserialize<List<WorkflowReleasePin>>(json,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+    }
+
+    private static async Task<T> ScalarAsync<T>(string sql, params object[] args)
+    {
+        await using var connection = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        foreach (var arg in args)
+            command.Parameters.AddWithValue(arg);
+        return (T)(await command.ExecuteScalarAsync())!;
+    }
+}

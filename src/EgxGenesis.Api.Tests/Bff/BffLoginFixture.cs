@@ -46,8 +46,11 @@ public sealed class BffLoginFixture : IAsyncLifetime
     /// (that jar is what makes SSO across subdomains observable). Requests to the throwaway
     /// realm go to the real Keycloak; every other host lands on the in-memory BFF.
     /// </summary>
-    public HttpClient CreateBrowser(WebApplicationFactory<Program>? host = null) => new(
-        new BrowserSession(new Uri(Realm.Authority), (host ?? Factory).Server.CreateHandler()));
+    public HttpClient CreateBrowser(WebApplicationFactory<Program>? host = null) =>
+        CreateBrowser((host ?? Factory).Server.CreateHandler());
+
+    public HttpClient CreateBrowser(HttpMessageHandler app) => new(
+        new BrowserSession(new Uri(Realm.Authority), app));
 
     /// <summary>
     /// A second, independent host process against the same database and realm (ADR-0045):

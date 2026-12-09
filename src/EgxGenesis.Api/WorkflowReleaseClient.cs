@@ -1,0 +1,33 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using EgxGenesis.Modules.Applications;
+
+namespace EgxGenesis.Api;
+
+/// <summary>Calls the dev/test Studio host as the platform Release Service Identity.</summary>
+public sealed class WorkflowReleaseClient(HttpClient http, string? studioUrl, string? internalToken)
+{
+    public const string HttpClientName = "EgxGenesis.WorkflowReleases";
+
+    public async Task<IReadOnlyList<WorkflowReleasePin>> PublishAsync(Guid applicationId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(studioUrl))
+            return [];
+        if (string.IsNullOrEmpty(internalToken))
+            throw new InvalidOperationException("Platform:StudioInternalToken is required when Platform:StudioUrl is configured.");
+
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            new Uri(new Uri(studioUrl), "/internal/workflows/publish"))
+        {
+            Content = JsonContent.Create(new { applicationId }),
+        };
+        request.Headers.TryAddWithoutValidation("X-Internal-Token", internalToken);
+        using var response = await http.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException(
+                $"Studio Publish returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(cancellationToken)}");
+        return await response.Content.ReadFromJsonAsync<WorkflowReleasePin[]>(
+            new JsonSerializerOptions(JsonSerializerDefaults.Web), cancellationToken) ?? [];
+    }
+}

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Razor">
 
   <PropertyGroup>
+    <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -15,6 +16,8 @@
     <PackageReference Include="Elsa.Studio.Authentication.OpenIdConnect" Version="3.7.1" />
     <PackageReference Include="Elsa.Studio.Authentication.OpenIdConnect.BlazorServer" Version="3.7.1" />
     <PackageReference Include="Elsa.Studio.Core.BlazorServer" Version="3.7.1" />
+    <PackageReference Include="Elsa.Tenants.AspNetCore" Version="3.7.1" />
+    <PackageReference Include="Elsa.Workflows.Api" Version="3.7.1" />
     <!-- Pin Studio's transitive dependencies past GHSA-334f-vvp4-7g6p and GHSA-x33c-w48q-qrgc. -->
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Common" Version="10.0.15" NoWarn="NU1510" />
     <PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="10.0.15" NoWarn="NU1510" />
@@ -26,6 +29,13 @@
     <!-- The .NET SDK only includes its Blazor boot script automatically for executable web projects. -->
     <EmbeddedResource Include="$(PkgMicrosoft_AspNetCore_App_Internal_Assets)/_framework/blazor.web.js"
                       LogicalName="BlazorWebScript" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Records\EgxGenesis.Modules.Records.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Workflows\EgxGenesis.Modules.Workflows.csproj" />
   </ItemGroup>
 
 </Project>

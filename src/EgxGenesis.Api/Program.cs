@@ -67,6 +67,11 @@ builder.Services.AddSingleton<ActiveReleaseSync>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ActiveReleaseSync>());
 builder.Services.AddHttpClient(nameof(ReleaseRefreshClient), http => http.Timeout = TimeSpan.FromSeconds(5))
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddHttpClient(WorkflowReleaseClient.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton(sp => new WorkflowReleaseClient(
+    sp.GetRequiredService<IHttpClientFactory>().CreateClient(WorkflowReleaseClient.HttpClientName),
+    builder.Configuration["Platform:StudioUrl"], builder.Configuration["Platform:StudioInternalToken"]));
 builder.Services.AddSingleton(sp =>
 {
     var configuration = sp.GetRequiredService<IConfiguration>();

@@ -3,6 +3,7 @@ using Elsa.Persistence.EFCore;
 using Elsa.Persistence.EFCore.Extensions;
 using Elsa.Persistence.EFCore.Modules.Management;
 using Elsa.Persistence.EFCore.Modules.Runtime;
+using Elsa.Features.Services;
 using Elsa.Scheduling;
 using Elsa.Scheduling.Quartz.EFCore.PostgreSql;
 using Elsa.Scheduling.Quartz.Features;
@@ -20,7 +21,8 @@ namespace EgxGenesis.Modules.Workflows;
 
 public static class WorkflowEngineRegistration
 {
-    public static void AddWorkflowEngine(this IServiceCollection services, string connection)
+    public static void AddWorkflowEngine(this IServiceCollection services, string connection,
+        Action<IModule>? configure = null)
     {
         // Human Tasks belong to the platform (ADR-0013). Elsa's User Tasks feature is never registered.
         services.AddElsa(elsa =>
@@ -48,6 +50,7 @@ public static class WorkflowEngineRegistration
                 .UseScheduling(scheduling => scheduling.UseQuartzScheduler());
             elsa.UseQuartz(quartz => quartz.UsePostgreSql(connection, useClustering: true));
             elsa.AddActivity<HumanTaskActivity>();
+            configure?.Invoke(elsa);
         });
         // The pinned Quartz provider always registers a startup migration. The deployment
         // applies migrations separately so the worker's database role can stay DML-only.
@@ -58,6 +61,7 @@ public static class WorkflowEngineRegistration
         services.AddScoped<IWorkflowEngine, WorkflowEngine>();
         services.AddScoped<IWorkflowResumeProcessor>(sp =>
             new WorkflowResumeProcessor(connection, sp));
+        services.AddScoped<IWorkflowReleasePublisher, WorkflowReleasePublisher>();
     }
 }
 
