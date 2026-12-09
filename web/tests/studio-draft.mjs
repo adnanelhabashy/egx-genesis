@@ -2,11 +2,20 @@ import { readFileSync } from "node:fs";
 import { chromium, expect } from "playwright/test";
 
 const { studioUrl, username, password } = JSON.parse(readFileSync(0, "utf8"));
-const browser = await chromium.launch();
+const browser = await chromium.launch({
+  args: ["--host-resolver-rules=MAP *.egx.test 127.0.0.1"],
+});
 try {
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
   page.setDefaultTimeout(15_000);
   page.on("pageerror", (error) => console.error(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") console.error(`browser: ${message.text()}`);
+  });
+  page.on("requestfailed", (request) => console.error(`request failed: ${request.method()} ${request.url()}`));
+  page.on("response", (response) => {
+    if (response.status() >= 400) console.error(`HTTP ${response.status()}: ${response.url()}`);
+  });
   await page.goto(studioUrl);
   await page.locator("#username").fill(username);
   await page.locator("#password").fill(password);

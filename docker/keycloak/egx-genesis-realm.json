@@ -91,10 +91,58 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "elsa-studio",
+      "name": "EGX Genesis Elsa Studio (dev/test only)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "elsa-studio-dev-only",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "redirectUris": [
+        "https://hr.dev.localhost:5237/signin-oidc",
+        "https://procurement.dev.localhost:5237/signin-oidc"
+      ],
+      "webOrigins": ["+"],
+      "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "email", "basic"],
+      "protocolMappers": [
+        {
+          "name": "audience-elsa-studio",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "elsa-studio",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "groups",
+            "jsonType.label": "String",
+            "full.group.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        }
+      ]
     }
   ],
   "users": [
     {
+      "id": "5eed0000-0000-4000-8000-000000000101",
       "username": "amira.hassan",
       "enabled": true,
       "firstName": "Amira",
@@ -114,6 +162,7 @@
       }
     },
     {
+      "id": "5eed0000-0000-4000-8000-000000000102",
       "username": "sara.adel",
       "enabled": true,
       "firstName": "Sara",

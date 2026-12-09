@@ -32,6 +32,10 @@ public sealed class KeycloakRealm
         var adminToken = await AdminTokenAsync(http);
         var realm = JsonNode.Parse(await File.ReadAllTextAsync("egx-genesis-realm.json"))!.AsObject();
         realm["realm"] = RealmName;
+        // Dev user ids make the local Membership seed deterministic; Keycloak ids are global,
+        // so every disposable test realm must generate its own instead.
+        foreach (var user in realm["users"]!.AsArray())
+            user!.AsObject().Remove("id");
         await SendAsync(http, HttpMethod.Post, $"{BaseUrl}/admin/realms", adminToken,
             content: new StringContent(realm.ToJsonString(), Encoding.UTF8, "application/json"));
         created = true;
@@ -143,6 +147,71 @@ public sealed class KeycloakRealm
         await SendAsync(http, HttpMethod.Put,
             $"{BaseUrl}/admin/realms/{RealmName}/clients/{clientId}", adminToken,
             content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
+    }
+
+    public async Task ConfigureStudioClientAsync(IReadOnlyCollection<Uri> origins)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var client = await FindClientAsync(http, adminToken, "elsa-studio");
+        client["redirectUris"] = new JsonArray([.. origins.Select(origin =>
+            JsonValue.Create(new Uri(origin, "/signin-oidc").ToString()))]);
+        client["directAccessGrantsEnabled"] = true; // test-only token minting; the dev client keeps this off
+        await SendAsync(http, HttpMethod.Put,
+            $"{BaseUrl}/admin/realms/{RealmName}/clients/{client["id"]!.GetValue<string>()}", adminToken,
+            content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
+    }
+
+    public async Task<string> UserTokenAsync(string username, string password, string clientId, string clientSecret)
+    {
+        using var http = new HttpClient();
+        using var response = await http.PostAsync($"{Authority}/protocol/openid-connect/token",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["grant_type"] = "password",
+                ["client_id"] = clientId,
+                ["client_secret"] = clientSecret,
+                ["username"] = username,
+                ["password"] = password,
+                ["scope"] = "openid profile",
+            }));
+        using var document = JsonDocument.Parse(await response.EnsureSuccessStatusCode().Content.ReadAsStringAsync());
+        return document.RootElement.GetProperty("access_token").GetString()!;
+    }
+
+    public async Task<Guid> GetUserIdAsync(string username)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        using var search = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users?username={Uri.EscapeDataString(username)}&exact=true")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        search.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await search.Content.ReadAsStringAsync());
+        return document.RootElement.EnumerateArray().Single().GetProperty("id").GetGuid();
+    }
+
+    private async Task<JsonObject> FindClientAsync(HttpClient http, string adminToken, string clientId)
+    {
+        using var search = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/clients?clientId={clientId}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        search.EnsureSuccessStatusCode();
+        using var found = JsonDocument.Parse(await search.Content.ReadAsStringAsync());
+        var id = found.RootElement.EnumerateArray().First().GetProperty("id").GetString()
+            ?? throw new InvalidOperationException($"Client {clientId} has no id.");
+
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/clients/{id}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
     }
 
     public async Task DeleteAsync()

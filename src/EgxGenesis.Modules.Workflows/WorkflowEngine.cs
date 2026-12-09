@@ -1,11 +1,14 @@
+using Elsa.Common.Multitenancy;
 using Elsa.Extensions;
 using Elsa.Persistence.EFCore;
 using Elsa.Persistence.EFCore.Extensions;
 using Elsa.Persistence.EFCore.Modules.Management;
 using Elsa.Persistence.EFCore.Modules.Runtime;
+using Elsa.Features.Services;
 using Elsa.Scheduling;
 using Elsa.Scheduling.Quartz.EFCore.PostgreSql;
 using Elsa.Scheduling.Quartz.Features;
+using Elsa.Tenants.Extensions;
 using Elsa.Workflows.Management;
 using Elsa.Workflows.Management.Filters;
 using Elsa.Workflows.Management.Stores;
@@ -13,6 +16,7 @@ using Elsa.Workflows.Runtime.Distributed.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Medallion.Threading.Postgres;
+using EgxGenesis.Modules.Applications;
 using Microsoft.EntityFrameworkCore;
 using Quartz;
 
@@ -25,27 +29,9 @@ public static class WorkflowEngineRegistration
         // Human Tasks belong to the platform (ADR-0013). Elsa's User Tasks feature is never registered.
         services.AddElsa(elsa =>
         {
-            elsa.UseWorkflowManagement(management =>
-                {
-                    management.UseEntityFrameworkCore(ef =>
-                    {
-                        ef.UsePostgreSql(connection);
-                        ef.RunMigrations = false;
-                    });
-                    management.UseCache();
-                })
-                .UseWorkflowRuntime(runtime =>
-                {
-                    runtime.UseEntityFrameworkCore(ef =>
-                    {
-                        ef.UsePostgreSql(connection);
-                        ef.RunMigrations = false;
-                    });
-                    runtime.UseDistributedRuntime();
-                    runtime.DistributedLockProvider = _ => new PostgresDistributedSynchronizationProvider(connection);
-                    runtime.DistributedLockingOptions = options => options.LockAcquisitionTimeout = TimeSpan.FromSeconds(10);
-                })
-                .UseScheduling(scheduling => scheduling.UseQuartzScheduler());
+            elsa.UseTenants();
+            UsePersistentWorkflows(elsa, connection, distributed: true);
+            elsa.UseScheduling(scheduling => scheduling.UseQuartzScheduler());
             elsa.UseQuartz(quartz => quartz.UsePostgreSql(connection, useClustering: true));
             elsa.AddActivity<HumanTaskActivity>();
         });
@@ -59,6 +45,44 @@ public static class WorkflowEngineRegistration
         services.AddScoped<IWorkflowResumeProcessor>(sp =>
             new WorkflowResumeProcessor(connection, sp));
     }
+
+    public static void AddWorkflowDesignHost(this IServiceCollection services, string connection,
+        Action<IModule> configure)
+    {
+        services.AddElsa(elsa =>
+        {
+            UsePersistentWorkflows(elsa, connection, distributed: false);
+            configure(elsa);
+        });
+        services.AddScoped<IWorkflowReleasePublisher, WorkflowReleasePublisher>();
+    }
+
+    private static void UsePersistentWorkflows(IModule elsa, string connection, bool distributed)
+    {
+        elsa.UseWorkflowManagement(management =>
+            {
+                management.UseEntityFrameworkCore(ef =>
+                {
+                    ef.UsePostgreSql(connection);
+                    ef.RunMigrations = false;
+                });
+                management.UseCache();
+            })
+            .UseWorkflowRuntime(runtime =>
+            {
+                runtime.UseEntityFrameworkCore(ef =>
+                {
+                    ef.UsePostgreSql(connection);
+                    ef.RunMigrations = false;
+                });
+                if (distributed)
+                {
+                    runtime.UseDistributedRuntime();
+                    runtime.DistributedLockProvider = _ => new PostgresDistributedSynchronizationProvider(connection);
+                    runtime.DistributedLockingOptions = options => options.LockAcquisitionTimeout = TimeSpan.FromSeconds(10);
+                }
+            });
+    }
 }
 
 public interface IWorkflowEngine
@@ -68,6 +92,7 @@ public interface IWorkflowEngine
     Task MigrateAsync(string runtimeRole);
     Task<bool> IsReadyAsync(CancellationToken cancellationToken);
     Task RefreshDefinitionsAsync(CancellationToken cancellationToken);
+    Task RefreshDefinitionsAsync(Guid applicationId, CancellationToken cancellationToken);
 }
 
 internal sealed class WorkflowEngine(IServiceProvider services) : IWorkflowEngine
@@ -99,14 +124,27 @@ internal sealed class WorkflowEngine(IServiceProvider services) : IWorkflowEngin
     public async Task RefreshDefinitionsAsync(CancellationToken cancellationToken)
     {
         var cache = services.GetRequiredService<IWorkflowDefinitionCacheManager>();
-        // shortcut: worker-wide eviction. Narrow to Application scope when #65 adds Elsa
-        // Definition IDs to the Release manifest.
         await cache.Cache.TriggerTokenAsync(typeof(CachingWorkflowDefinitionStore).FullName!, cancellationToken);
         var store = services.GetRequiredService<IWorkflowDefinitionStore>();
         var definitions = await store.FindSummariesAsync(new WorkflowDefinitionFilter(), cancellationToken);
         foreach (var definitionId in definitions.Select(definition => definition.DefinitionId).Distinct())
             await cache.EvictWorkflowDefinitionAsync(definitionId, cancellationToken);
     }
+    public async Task RefreshDefinitionsAsync(Guid applicationId, CancellationToken cancellationToken)
+    {
+        await RefreshDefinitionsAsync(cancellationToken);
+        var applications = services.GetRequiredService<IApplications>();
+        var pins = await applications.GetActiveReleaseWorkflowsAsync(applicationId, cancellationToken);
+        await using var tenant = services.GetRequiredService<ITenantScopeFactory>().CreateScope(new Tenant
+        {
+            Id = applicationId.ToString(),
+            Name = applicationId.ToString(),
+        });
+        var cache = tenant.ServiceProvider.GetRequiredService<IWorkflowDefinitionCacheManager>();
+        foreach (var definitionId in pins.Select(pin => pin.DefinitionId).Distinct())
+            await cache.EvictWorkflowDefinitionAsync(definitionId, cancellationToken);
+    }
+
     private async Task MigrateAsync<T>() where T : DbContext
     {
         var factory = services.GetRequiredService<IDbContextFactory<T>>();

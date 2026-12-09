@@ -63,7 +63,8 @@ public static class ReleaseEndpoints
         });
 
         design.MapPost("/publish", async (string slug, HttpContext context,
-            IApplications applications, IAccess access, ActiveReleaseCache cache, ReleaseRefreshClient refresh) =>
+            IApplications applications, IAccess access, ActiveReleaseCache cache, ReleaseRefreshClient refresh,
+            WorkflowReleaseClient workflowReleases) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -74,14 +75,32 @@ public static class ReleaseEndpoints
                 return Results.Forbid();
 
             int? releaseNo;
+            IReadOnlyList<WorkflowReleasePin> workflows;
             try
             {
-                releaseNo = await applications.PublishAsync(application.Id, actorId, context.RequestAborted);
+                // shortcut: Elsa versions are published before Form validation; an invalid Form leaves them published but unpinned. Validate first if unpinned published versions ever matter.
+                workflows = await workflowReleases.PublishAsync(application.Id, context.RequestAborted);
+                releaseNo = await applications.PublishAsync(application.Id, actorId, workflows,
+                    context.RequestAborted);
+            }
+            catch (WorkflowReleaseClient.InvalidWorkflowException exception)
+            {
+                return Results.BadRequest(new { error = "invalid_workflow", errors = exception.Errors });
             }
             catch (EgxGenesis.Forms.InvalidFormSchemaException exception)
             {
                 // ADR-0017: the unsupported Form stays a Draft; nothing was released.
                 return Results.BadRequest(new { error = "invalid_form", errors = exception.Errors });
+            }
+            catch (HttpRequestException exception)
+            {
+                return Results.Json(new { error = "workflow_publish_failed", message = exception.Message },
+                    statusCode: StatusCodes.Status502BadGateway);
+            }
+            catch (TaskCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Json(new { error = "workflow_publish_failed", message = "Studio Publish timed out." },
+                    statusCode: StatusCodes.Status502BadGateway);
             }
             if (releaseNo is null)
                 return Results.Conflict(new { error = "no_draft", message = "Save a Draft before Publishing." });

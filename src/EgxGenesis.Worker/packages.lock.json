@@ -799,6 +799,7 @@
         "type": "Project",
         "dependencies": {
           "DistributedLock.Postgres": "[1.3.0, )",
+          "EgxGenesis.Modules.Applications": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "Elsa": "[3.7.1, )",
           "Elsa.Persistence.EFCore.PostgreSql": "[3.7.1, )",

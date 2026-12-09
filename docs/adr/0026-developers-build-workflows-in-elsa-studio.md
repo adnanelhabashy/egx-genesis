@@ -33,6 +33,14 @@ P2 passed with Elsa Studio 3.7.1 (the pin already chosen for ADR-0050) and Keycl
 
 `StudioDraftOnlyTests` runs a real Keycloak realm, PostgreSQL, the Elsa hosts and headless Chromium. A Creator signs in through Keycloak, adds an Activity in Elsa Studio and verifies that the exported Workflow remains a Draft. [Elsa fit, sections 7–8](../research/elsa-fit.md)
 
+**Phase 1 update (#65):** the implementation replaces P2's realm-role simplification with the binding ADR-0015 model: the `egx-admins` group for Admin and per-Application Membership for Creator and Reviewer. No Keycloak realm-role mapping is used.
+
+### Workflow Drafts belong to Applications through Elsa tenants
+
+By owner decision, each Application id is also its Elsa TenantId. Studio resolves that tenant from the Application host on the server; a client-supplied tenant header or Definition id cannot switch the tenant. Creator edits require Creator Membership in that Application, while Reviewer is read-only.
+
+Elsa filters its own tables by tenant in code, not through PostgreSQL row-level security. This is a deliberate exception to ADR-0005 for Elsa's tables. Reviewer Publish writes the Application's exact Workflow Definition ids and Versions into the same immutable Release manifest as its other Definitions; Rollback re-points the active Release and therefore those pins.
+
 ## Research
 
 - [elsa-fit](../research/elsa-fit.md)
