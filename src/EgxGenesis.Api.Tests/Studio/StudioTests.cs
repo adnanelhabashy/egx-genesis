@@ -1,11 +1,17 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json;
 using EgxGenesis.Api.Tests.Bff;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Workflows;
 using EgxGenesis.StudioHost;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace EgxGenesis.Api.Tests.Studio;
@@ -144,6 +150,52 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
 
         using var anonymous = await fixture.SaveDraftAsync(fixture.ApplicationA, null!, "Anonymous");
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+    }
+
+    [Fact]
+    public async Task Incoming_wildcard_permissions_grant_nothing_without_membership()
+    {
+        var userId = await fixture.UserIdAsync();
+        await fixture.RemoveMembershipAsync(fixture.ApplicationA, userId);
+        var identity = new ClaimsIdentity(
+        [
+            new Claim("sub", userId.ToString()),
+            new Claim("permissions", "*"),
+        ], authenticationType: "test");
+        var http = new DefaultHttpContext();
+        http.Items[ApplicationHost.ApplicationItemKey] = fixture.ApplicationA;
+        var accessor = new HttpContextAccessor { HttpContext = http };
+
+        var transformed = await new StudioPermissionClaims(accessor, fixture.Access)
+            .TransformAsync(new ClaimsPrincipal(identity));
+
+        Assert.DoesNotContain(transformed.Claims, claim => claim.Type == "permissions");
+    }
+
+    [Fact]
+    public async Task Invalid_workflow_publish_returns_validation_errors_through_studio_and_bff()
+    {
+        await using var invalidStudio = StudioHostFactory.Create(fixture.Options, ["--environment=Development"],
+            services => services.AddSingleton<IWorkflowReleasePublisher>(new InvalidWorkflowPublisher()));
+        await invalidStudio.StartAsync();
+        var address = new Uri(invalidStudio.Services.GetRequiredService<IServer>()
+            .Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+
+        using var direct = await fixture.PublishInternalAsync(fixture.ApplicationA, "studio-test-internal", address.Port);
+        Assert.Equal(HttpStatusCode.BadRequest, direct.StatusCode);
+        using var directBody = JsonDocument.Parse(await direct.Content.ReadAsStringAsync());
+        Assert.Equal("invalid_workflow", directBody.RootElement.GetProperty("error").GetString());
+        Assert.Equal("Write Line requires text.",
+            directBody.RootElement.GetProperty("errors")[0].GetString());
+
+        await using var host = fixture.CreateBffHost(address.Port);
+        using var admin = fixture.Bff.CreateBrowser(host);
+        await fixture.LoginBffAsync(admin, fixture.ApplicationA, AdminUsername, AdminPassword);
+        using var published = await SendBffAsync(admin, host, fixture.ApplicationA, "publish");
+        Assert.Equal(HttpStatusCode.BadRequest, published.StatusCode);
+        using var body = JsonDocument.Parse(await published.Content.ReadAsStringAsync());
+        Assert.Equal("invalid_workflow", body.RootElement.GetProperty("error").GetString());
+        Assert.Equal("Write Line requires text.", body.RootElement.GetProperty("errors")[0].GetString());
     }
 
     [Fact]
@@ -311,6 +363,13 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
         Assert.False(await ScalarAsync<bool>(
             "SELECT \"IsPublished\" FROM \"Elsa\".\"WorkflowDefinitions\" WHERE \"DefinitionId\" = $1 AND \"IsLatest\"",
             definitionId));
+    }
+
+    private sealed class InvalidWorkflowPublisher : IWorkflowReleasePublisher
+    {
+        public Task<IReadOnlyList<WorkflowReleasePin>> PublishAsync(Guid applicationId,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Write Line requires text.");
     }
 
     private static async Task AssertStudioDeniedAsync(HttpClient browser, Uri origin, HttpResponseMessage response)

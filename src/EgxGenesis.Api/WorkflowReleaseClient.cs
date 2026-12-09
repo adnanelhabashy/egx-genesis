@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Modules.Applications;
@@ -24,10 +25,22 @@ public sealed class WorkflowReleaseClient(HttpClient http, string? studioUrl, st
         };
         request.Headers.TryAddWithoutValidation("X-Internal-Token", internalToken);
         using var response = await http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.BadRequest)
+        {
+            var failure = await response.Content.ReadFromJsonAsync<StudioPublishFailure>(
+                new JsonSerializerOptions(JsonSerializerDefaults.Web), cancellationToken);
+            throw new InvalidWorkflowException(failure?.Errors ?? []);
+        }
         if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException(
-                $"Studio Publish returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(cancellationToken)}");
+            throw new HttpRequestException($"Studio Publish returned {(int)response.StatusCode}.");
         return await response.Content.ReadFromJsonAsync<WorkflowReleasePin[]>(
             new JsonSerializerOptions(JsonSerializerDefaults.Web), cancellationToken) ?? [];
     }
+
+    public sealed class InvalidWorkflowException(IReadOnlyList<string> errors) : Exception
+    {
+        public IReadOnlyList<string> Errors { get; } = errors;
+    }
+
+    private sealed record StudioPublishFailure(string Error, string[] Errors);
 }

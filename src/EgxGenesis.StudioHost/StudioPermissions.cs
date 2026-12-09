@@ -35,8 +35,11 @@ internal sealed class StudioPermissionClaims(IHttpContextAccessor http, IAccess 
 {
     public async Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
     {
-        if (principal.Identity is not ClaimsIdentity { IsAuthenticated: true } identity
-            || http.HttpContext is not { } context
+        if (principal.Identity is not ClaimsIdentity { IsAuthenticated: true } identity)
+            return principal;
+        foreach (var claim in identity.FindAll("permissions").ToArray())
+            identity.RemoveClaim(claim);
+        if (http.HttpContext is not { } context
             || ApplicationHost.ApplicationOf(context) is not { } application
             || DesignTimeAuthorization.ActorId(principal) is not { } actorId)
             return principal;

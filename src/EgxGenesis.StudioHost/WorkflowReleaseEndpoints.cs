@@ -20,6 +20,13 @@ internal static class WorkflowReleaseEndpoints
                     Encoding.UTF8.GetBytes(expected)))
                 return Results.Unauthorized();
 
-            return Results.Ok(await workflows.PublishAsync(body.ApplicationId, context.RequestAborted));
+            try
+            {
+                return Results.Ok(await workflows.PublishAsync(body.ApplicationId, context.RequestAborted));
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.BadRequest(new { error = "invalid_workflow", errors = new[] { exception.Message } });
+            }
         });
 }

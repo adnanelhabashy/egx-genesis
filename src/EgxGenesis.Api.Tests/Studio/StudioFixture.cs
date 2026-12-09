@@ -96,7 +96,8 @@ public sealed class StudioFixture : IAsyncLifetime
         await Bff.DisposeAsync();
     }
 
-    public Uri StudioOrigin(ApplicationInfo application) => Origin(application, StudioPort);
+    public Uri StudioOrigin(ApplicationInfo application, int? studioPort = null) =>
+        Origin(application, studioPort ?? StudioPort);
     public Uri BffOrigin(ApplicationInfo application) => Origin(application, null);
 
     public HttpClient CreateStudioBrowser() => Bff.CreateBrowser(StudioTransport());
@@ -148,11 +149,12 @@ public sealed class StudioFixture : IAsyncLifetime
             publish,
         }, tenantHeader);
 
-    public async Task<HttpResponseMessage> PublishInternalAsync(ApplicationInfo application, string? token)
+    public async Task<HttpResponseMessage> PublishInternalAsync(ApplicationInfo application, string? token,
+        int? studioPort = null)
     {
         using var client = new HttpClient(StudioTransport());
         using var request = new HttpRequestMessage(HttpMethod.Post,
-            new Uri(StudioOrigin(application), "/internal/workflows/publish"))
+            new Uri(StudioOrigin(application, studioPort), "/internal/workflows/publish"))
         {
             Content = JsonContent.Create(new { applicationId = application.Id }),
         };
@@ -161,9 +163,9 @@ public sealed class StudioFixture : IAsyncLifetime
         return await client.SendAsync(request);
     }
 
-    public WebApplicationFactory<Program> CreateBffHost() => Bff.CreateHost(new Dictionary<string, string?>
+    public WebApplicationFactory<Program> CreateBffHost(int? studioPort = null) => Bff.CreateHost(new Dictionary<string, string?>
     {
-        ["Platform:StudioUrl"] = $"https://127.0.0.1:{StudioPort}",
+        ["Platform:StudioUrl"] = $"https://127.0.0.1:{studioPort ?? StudioPort}",
         ["Platform:StudioInternalToken"] = "studio-test-internal",
     }).WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         services.AddHttpClient(WorkflowReleaseClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() =>

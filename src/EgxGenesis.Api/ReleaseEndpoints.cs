@@ -78,9 +78,14 @@ public static class ReleaseEndpoints
             IReadOnlyList<WorkflowReleasePin> workflows;
             try
             {
+                // shortcut: Elsa versions are published before Form validation; an invalid Form leaves them published but unpinned. Validate first if unpinned published versions ever matter.
                 workflows = await workflowReleases.PublishAsync(application.Id, context.RequestAborted);
                 releaseNo = await applications.PublishAsync(application.Id, actorId, workflows,
                     context.RequestAborted);
+            }
+            catch (WorkflowReleaseClient.InvalidWorkflowException exception)
+            {
+                return Results.BadRequest(new { error = "invalid_workflow", errors = exception.Errors });
             }
             catch (EgxGenesis.Forms.InvalidFormSchemaException exception)
             {
@@ -90,6 +95,11 @@ public static class ReleaseEndpoints
             catch (HttpRequestException exception)
             {
                 return Results.Json(new { error = "workflow_publish_failed", message = exception.Message },
+                    statusCode: StatusCodes.Status502BadGateway);
+            }
+            catch (TaskCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Json(new { error = "workflow_publish_failed", message = "Studio Publish timed out." },
                     statusCode: StatusCodes.Status502BadGateway);
             }
             if (releaseNo is null)
