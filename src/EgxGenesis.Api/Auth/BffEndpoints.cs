@@ -1,4 +1,5 @@
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Audit;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;

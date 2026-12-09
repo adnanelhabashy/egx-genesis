@@ -1,6 +1,8 @@
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 
-namespace EgxGenesis.Api;
+namespace EgxGenesis.Modules.Applications;
 
 /// <summary>
 /// The host the request arrived on: the platform domain (Task Inbox, Studio, platform APIs) or an
@@ -11,6 +13,7 @@ namespace EgxGenesis.Api;
 public sealed partial class ApplicationHost
 {
     public const string HttpContextItemKey = "EgxGenesis.ApplicationSlug";
+    public const string ApplicationItemKey = "EgxGenesis.Application";
 
     /// <summary>The Application slug, or null on the platform domain itself.</summary>
     public string? Slug { get; private init; }
@@ -33,6 +36,9 @@ public sealed partial class ApplicationHost
     public static string? SlugOf(HttpContext context) =>
         context.Items.TryGetValue(HttpContextItemKey, out var slug) ? slug as string : null;
 
+    public static ApplicationInfo? ApplicationOf(HttpContext context) =>
+        context.Items.TryGetValue(ApplicationItemKey, out var application) ? application as ApplicationInfo : null;
+
     [GeneratedRegex("""^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$""", RegexOptions.CultureInvariant)]
     private static partial Regex SlugRegex();
 }
@@ -47,7 +53,7 @@ public sealed class ApplicationHostMiddleware(RequestDelegate next, string platf
 {
     // shortcut: one registry query per subdomain request; add a short-TTL cache when runtime
     // traffic makes it measurable.
-    public async Task InvokeAsync(HttpContext context, Modules.Applications.IApplications applications)
+    public async Task InvokeAsync(HttpContext context, IApplications applications)
     {
         // /internal is the host-to-host surface (ADR-0045): peers call it by private
         // address, not by an Application subdomain, and the internal token guards it.
@@ -65,18 +71,23 @@ public sealed class ApplicationHostMiddleware(RequestDelegate next, string platf
                 });
                 return;
             }
-            if (host.Slug is not null
-                && await applications.FindBySlugAsync(host.Slug, context.RequestAborted) is null)
+            ApplicationInfo? application = null;
+            if (host.Slug is not null)
             {
-                context.Response.StatusCode = StatusCodes.Status404NotFound;
-                await context.Response.WriteAsJsonAsync(new
+                application = await applications.FindBySlugAsync(host.Slug, context.RequestAborted);
+                if (application is null)
                 {
-                    error = "unknown_application",
-                    message = $"No Application is registered as {host.Slug}.{platformDomain}.",
-                });
-                return;
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    await context.Response.WriteAsJsonAsync(new
+                    {
+                        error = "unknown_application",
+                        message = $"No Application is registered as {host.Slug}.{platformDomain}.",
+                    });
+                    return;
+                }
             }
             context.Items[ApplicationHost.HttpContextItemKey] = host.Slug;
+            context.Items[ApplicationHost.ApplicationItemKey] = application;
         }
 
         await next(context);

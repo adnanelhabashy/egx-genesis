@@ -46,10 +46,9 @@ scripts/build.sh            # build the .NET solution and the web app
 scripts/test.sh             # fast suite (PostgreSQL and Keycloak for the login tests; skips the Phase 0 spikes)
 ```
 
-The RLS isolation (P6), Elsa completion (P1), Elsa Studio Draft-only (P2) and two-host
-cluster (P3) spikes use PostgreSQL. P2 also provisions a temporary Keycloak realm and runs headless Chromium through
-Playwright. The browser is installed by `scripts/test.sh --all` after `scripts/build.sh` installs the
-locked web dependencies. The tests use the throwaway Compose credentials.
+The RLS isolation (P6), Elsa completion (P1) and two-host cluster (P3) proofs use PostgreSQL.
+Browser checks run through Playwright; `scripts/test.sh` installs Chromium after `scripts/build.sh`
+installs the locked web dependencies. The tests use the throwaway Compose credentials.
 
 The credentials in `compose.yml` are throwaway local-development defaults. Override them with a
 local `.env` file (git-ignored) if you need different ones. Never put real EGX hostnames or
@@ -105,19 +104,44 @@ docker compose up -d --wait postgres
 dotnet test src/EgxGenesis.slnx --filter FullyQualifiedName~HumanTaskRestartTests
 ```
 
-### Running the Elsa Studio draft-only spike
+### Opening Elsa Studio locally (issue #65)
 
-The P2 fixture provisions one throwaway Keycloak realm, two Elsa API hosts (development and
-production-like) and the real Elsa Studio host, then removes them all. On Linux install the
-Chromium system libraries once with `npm exec --prefix web --no -- playwright install-deps chromium`
-after `npm ci --prefix web`. Run the spike with:
+Elsa Studio is a separate Development/Test host; the production Compose configuration does not
+serve it. The throwaway realm includes its OIDC client, and `dev-seeds.sql` grants `amira.hassan`
+Creator Membership in the `hr` Application.
 
 ```bash
-npm ci --prefix web
-npm exec --prefix web --no -- playwright install --only-shell chromium
 docker compose up -d --wait postgres keycloak
-dotnet test src/EgxGenesis.slnx --filter FullyQualifiedName~StudioDraftOnlyTests
+
+# Apply the current schemas and seed Membership when reusing an existing database volume.
+docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/module-schemas.sql
+docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/shared-tables.sql
+docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/dev-seeds.sql
+
+# Create or upgrade Elsa's tables in the shared development database.
+dotnet run --project src/EgxGenesis.Worker -- migrate-workflows \
+  "--Workflows:ConnectionString=Host=127.0.0.1;Port=5432;Username=egx;Password=egx-dev-only;Database=egx_genesis" \
+  --Workflows:RuntimeRole=egx_workflows
+
+dotnet dev-certs https --trust
+dotnet run --project src/EgxGenesis.StudioHost --launch-profile https
 ```
+
+Open **https://hr.dev.localhost:5237/workflows/definitions** and log in as **amira.hassan** with
+**amira-dev-only**. Create a Workflow, add an Activity and save: it remains a Draft in the `hr`
+Application's Elsa tenant. Creator, Reviewer and Admin direct Publish/execute calls are refused.
+
+Publish remains on the existing Release path. To exercise it, also run
+`dotnet run --project src/EgxGenesis.Api --launch-profile https` and configure its Development
+`Platform:StudioUrl` (already `https://127.0.0.1:5237`) to reach the Studio host. A Reviewer or Admin
+can then POST `/api/design/applications/hr/publish` through the authenticated, CSRF-protected BFF;
+the Release manifest pins the Workflow Definition ids and Versions.
+
+Keycloak imports the realm only when it does not already exist. If an older local realm is still
+present, delete the throwaway `egx-genesis` realm in the admin console at
+`http://localhost:8080` (`admin` / `admin-dev-only`) and restart Keycloak with
+`docker compose restart keycloak`; then reapply the database seed above. This replaces only local
+throwaway accounts and clients.
 
 ### Running the attachment scan spike
 

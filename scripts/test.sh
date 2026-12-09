@@ -13,8 +13,9 @@ if [[ "${1:-}" == "--all" ]]; then
   node --test web/tests/offline-browser-check.mjs web/tests/formio-bundles.mjs
   dotnet test src/EgxGenesis.slnx
 else
-  # The fast suite includes the BFF login tests (issue #57), which need the throwaway Keycloak realm.
+  # The fast suite includes Keycloak login tests and the real Elsa Studio Chromium proof (#65).
   docker compose up -d --wait postgres keycloak
+  npm exec --prefix web --no -- playwright install --only-shell chromium
   # Spikes are frozen Phase 0 proofs kept for reference (docs/plan/parallel-lanes.md).
   dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName!~.Spikes."
 fi

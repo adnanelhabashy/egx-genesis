@@ -24,4 +24,8 @@
     <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
+  </ItemGroup>
+
 </Project>

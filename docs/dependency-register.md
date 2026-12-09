@@ -44,6 +44,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | Microsoft.Extensions.Hosting | 10.0.15 | MIT | nuget.org | #55 worker generic host |
 | Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.15 | MIT | nuget.org | #55 module registration seam (`Add<Module>Module`) |
 | Elsa.Workflows.Api, Elsa.Api.Client, Elsa.Expressions.JavaScript, Elsa.SasTokens | 3.7.1 | MIT | nuget.org | P2 workflow definitions API and Studio client |
+| Elsa.Tenants.AspNetCore | 3.7.1 | MIT | nuget.org | #65 server-side Application tenant resolution for Elsa Studio and its API |
 | Elsa.Studio and Elsa.Studio.* packages | 3.7.1 | MIT | nuget.org | P2 Studio shell, designer, server host and OIDC integration. Exact package names in the Studio host lockfile |
 | MudBlazor / CodeBeam.MudBlazor.Extensions / Radzen.Blazor / BlazorMonaco | 9.0.0 / 9.0.0-rc.1 / 9.0.5 / 3.4.0 | MIT | nuget.org | P2 Studio UI. BlazorMonaco bundles MIT Monaco editor assets |
 | FastEndpoints (+ Core, Attributes, JobQueues, Messaging, Messaging.Core, Security, Swagger) | 7.2.0 | MIT | nuget.org | P2 API routing, binding and authorization. Some already resolve through P1 |

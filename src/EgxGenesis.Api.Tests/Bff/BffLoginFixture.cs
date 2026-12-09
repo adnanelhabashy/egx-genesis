@@ -46,8 +46,11 @@ public sealed class BffLoginFixture : IAsyncLifetime
     /// (that jar is what makes SSO across subdomains observable). Requests to the throwaway
     /// realm go to the real Keycloak; every other host lands on the in-memory BFF.
     /// </summary>
-    public HttpClient CreateBrowser(WebApplicationFactory<Program>? host = null) => new(
-        new BrowserSession(new Uri(Realm.Authority), (host ?? Factory).Server.CreateHandler()));
+    public HttpClient CreateBrowser(WebApplicationFactory<Program>? host = null) =>
+        CreateBrowser((host ?? Factory).Server.CreateHandler());
+
+    public HttpClient CreateBrowser(HttpMessageHandler app) => new(
+        new BrowserSession(new Uri(Realm.Authority), app));
 
     /// <summary>
     /// A second, independent host process against the same database and realm (ADR-0045):
@@ -136,21 +139,26 @@ public sealed class BffLoginFixture : IAsyncLifetime
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             // In-memory config added last, so it overrides appsettings.json (UseSetting would not).
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
-                new Dictionary<string, string?>
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                var settings = new Dictionary<string, string?>
                 {
                     ["Auth:Authority"] = authority,
                     ["Auth:ClientId"] = KeycloakRealm.ClientId,
                     ["Auth:ClientSecret"] = KeycloakRealm.ClientSecret,
                     ["Auth:RequireHttpsMetadata"] = "false", // throwaway dev realm over http
                     ["Platform:Domain"] = PlatformDomain,
+                    ["Platform:StudioUrl"] = "",
                     ["Access:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("access"),
                     ["Applications:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("applications"),
                     ["Records:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("records"),
                     ["Workflows:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("workflows"),
                     ["Audit:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("audit"),
-                }.Concat(overrides ?? new Dictionary<string, string?>())
-                    .ToDictionary(pair => pair.Key, pair => pair.Value)));
+                };
+                foreach (var (key, value) in overrides ?? new Dictionary<string, string?>())
+                    settings[key] = value;
+                config.AddInMemoryCollection(settings);
+            });
         }
     }
 }

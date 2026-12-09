@@ -16,7 +16,7 @@ public static class AdminEndpoints
 
     /// <summary>The directory group whose members hold the platform-wide Admin role
     /// (ADR-0015, ADR-0016); surfaces as the "groups" claim.</summary>
-    public const string PlatformAdminGroup = "egx-admins";
+    public const string PlatformAdminGroup = DesignTimeAuthorization.AdminGroup;
 
     public sealed record CreateApplicationRequest(string Slug, string Name);
     public sealed record GrantMembershipRequest(bool Creator, bool Reviewer);
