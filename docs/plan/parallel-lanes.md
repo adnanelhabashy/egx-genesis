@@ -35,7 +35,7 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 | #58 Tamper-evident audit | M | #59 Applications and Membership (needs A's #56, #58) | M |
 | #60 Permissions in Access | L | #61 Publish and Rollback | L |
 
-## Phase 2: Core workflow (A 34 · B 34)
+## Phase 2: Core workflow (A 34 · B 37)
 
 The plan audit of 2026-12-09 added the screens, links between features and management APIs the ADRs assume (#171–#184, #190, #166). Rows marked *new* start as `needs-triage` until the owner confirms them.
 
@@ -54,12 +54,14 @@ The plan audit of 2026-12-09 added the screens, links between features and manag
 | #74 Pinning and Admin bulk actions (needs #171) | M | #177 Task Inbox page (*new*, needs #176) | L |
 | #182 History screens (*new*, needs B's #177, #179) | M | #178 Entry Points: Form and schedule (*new*, needs A's #171, #172, #174 and #176) | L |
 | #75 Internal Disclosure flow (last: integration and browser proof) | M | #179 Studio shell and Admin screens (*new*, needs A's #171) | XL |
+| | | #193 CI secret scanning and vulnerability checks (*new*) | M |
+| | | #195 Login tests leave Keycloak realms behind (*new*, bug) | S |
 | | | #70 Server-side Form validation (needs A's #69) | L |
 | | | #72 Evaluate Rule Activity (needs A's #71) | S |
 
 **Both:** #73 decision on cancelling instances (before #74).
 
-## Phase 3: Partner-facing (A 13 · B 11)
+## Phase 3: Partner-facing (A 15 · B 11)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
@@ -68,6 +70,7 @@ The plan audit of 2026-12-09 added the screens, links between features and manag
 | #78 Partner Administrators | M | #82 Notifications | M |
 | #81 Localised Text | M | #83 Due Times, Reminders, Escalation | M |
 | #185 Security headers and CSP (*new*, before #76) | M | #84 Delegation | M |
+| #192 End sessions when access ends (*new*, before #76) | M | | |
 | #85 Partner Disclosure flow | M | | |
 
 ## Phase 4: Integration and API (A 15 · B 16)
@@ -130,7 +133,7 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 ## People tasks (chase, not code)
 
 - Lane A owner: sign-offs #32–#37, Telerik licence #116.
-- Both: confirm the plan-audit issues (#171–#186, #190, #191, swap `needs-triage` for `ready-for-agent`); decide #187 (load targets) and #188 (archiving an Application).
+- Both: confirm the plan-audit issues (#171–#186, #190–#193, #195, swap `needs-triage` for `ready-for-agent`); decide #187 (load targets) and #188 (archiving an Application); get the privacy sign-off #194.
 - Lane B owner: facts #38 (SOAP/queues, before #94), #39 (deadline rule, before #83), #40 (ICAP, before #110).
 
-**Total weight:** Lane A 113 · Lane B 110.
+**Total weight:** Lane A 115 · Lane B 113.
