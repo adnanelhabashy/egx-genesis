@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using EgxGenesis.Modules.Rules;
 using EgxGenesis.Rules;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EgxGenesis.Api.Tests;
 
@@ -76,5 +78,50 @@ public class RuleConformanceTests
             return s;
         s = s.TrimEnd('0');
         return s.EndsWith('.') ? s[..^1] : s;
+    }
+}
+
+/// <summary>The Rules module seam returns canonical tagged JSON and exposes the function
+/// registry, so the Evaluate Rule Activity (#72) and Publish share one engine.</summary>
+public class RulesModuleTests
+{
+    private static IRules Module() => new ServiceCollection()
+        .AddRulesModule()
+        .BuildServiceProvider()
+        .GetRequiredService<IRules>();
+
+    [Fact]
+    public void Evaluate_returns_the_canonical_tagged_value()
+    {
+        var result = Module().Evaluate(
+            """{"op":"div","args":[{"lit":{"t":"decimal","v":"1"}},{"lit":{"t":"decimal","v":"8"}}]}""",
+            "{}");
+
+        Assert.True(result.Ok);
+        Assert.Equal("""{"t":"decimal","v":"0.125"}""", result.Value);
+    }
+
+    [Fact]
+    public void Evaluate_reports_rule_and_json_errors()
+    {
+        var rules = Module();
+        Assert.False(rules.Evaluate("""{"op":"nope","args":[]}""", "{}").Ok);
+        Assert.False(rules.Evaluate("not json", "{}").Ok);
+        Assert.False(rules.Evaluate("{}", "{}").Ok);
+    }
+
+    [Fact]
+    public void The_function_name_grammar_matches_the_TypeScript_side()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            RuleFunctions.Register("2b", 0, _ => new RuleValue.NullValue()));
+    }
+
+    [Fact]
+    public void The_function_registry_matches_the_TypeScript_side()
+    {
+        Assert.Equal(
+            ["add", "and", "div", "empty", "eq", "gt", "gte", "in", "is_null", "lt", "lte", "mul", "ne", "not", "or", "sub"],
+            Module().Functions);
     }
 }

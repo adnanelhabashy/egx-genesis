@@ -1005,7 +1005,10 @@
         "contentHash": "iP4jVLQoQmUjMU88g1WObiNr6YKZGvh4aOXn3yOJsHqZsflwRsxZPcIBvNXgjXO3vQKSLctXGLTpcBPLnWPS8A=="
       },
       "egxgenesis.forms": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "EgxGenesis.Rules": "[1.0.0, )"
+        }
       },
       "egxgenesis.modules.access": {
         "type": "Project",
@@ -1027,6 +1030,7 @@
       "egxgenesis.modules.records": {
         "type": "Project",
         "dependencies": {
+          "EgxGenesis.Forms": "[1.0.0, )",
           "EgxGenesis.Modules.Access": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
@@ -1038,6 +1042,9 @@
         "dependencies": {
           "Npgsql": "[10.0.3, )"
         }
+      },
+      "egxgenesis.rules": {
+        "type": "Project"
       }
     }
   }

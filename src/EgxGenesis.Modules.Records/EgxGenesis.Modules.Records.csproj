@@ -16,6 +16,7 @@
   <ItemGroup>
     <!-- Access evaluates field permissions (ADR-0047); only its public interface is used. -->
     <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Forms\EgxGenesis.Forms.csproj" />
     <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
   </ItemGroup>
 
