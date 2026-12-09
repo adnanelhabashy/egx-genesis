@@ -158,19 +158,35 @@ export interface RuleCalculation {
 }
 
 export function calculationToExpression(calculation: RuleCalculation): JsonObject {
+  const left = { field: calculation.left.field }
+  const right = calculation.right.kind === 'field'
+    ? { field: calculation.right.field }
+    : { lit: { t: 'decimal', v: calculation.right.value } }
+  // Arithmetic on null is a Rule error by design (P5 corpus), and an empty or hidden input
+  // is null (#159). The guard leaves the result empty instead of blocking the whole Form;
+  // a zero field divisor is guarded the same way.
+  const guards: JsonObject[] = [{ op: 'is_null', args: [left] }]
+  if (calculation.right.kind === 'field') {
+    guards.push({ op: 'is_null', args: [right] })
+    if (calculation.op === 'div') guards.push({ op: 'eq', args: [right, { lit: { t: 'decimal', v: '0' } }] })
+  }
   return {
-    op: calculation.op,
+    op: 'if',
     args: [
-      { field: calculation.left.field },
-      calculation.right.kind === 'field'
-        ? { field: calculation.right.field }
-        : { lit: { t: 'decimal', v: calculation.right.value } },
+      guards.length === 1 ? guards[0] : { op: 'or', args: guards },
+      { lit: { t: 'null' } },
+      { op: calculation.op, args: [left, right] },
     ],
   }
 }
 
-/** Reads the calculation subset the editor writes; null for anything else. */
+/** Reads the calculation subset the editor writes (guarded, or unguarded from older
+ * Drafts); null for anything else. */
 export function expressionToCalculation(expression: unknown): RuleCalculation | null {
+  if (isObject(expression) && expression.op === 'if' && Array.isArray(expression.args) && expression.args.length === 3) {
+    const [, otherwise, body] = expression.args as unknown[]
+    if (isObject(otherwise) && isObject(otherwise.lit) && otherwise.lit.t === 'null') expression = body
+  }
   if (!isObject(expression) || typeof expression.op !== 'string' || !(expression.op in CALCULATION_OPS)) return null
   const args = expression.args
   if (!Array.isArray(args) || args.length !== 2 || !isField(args[0])) return null

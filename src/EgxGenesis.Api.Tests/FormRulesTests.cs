@@ -263,4 +263,38 @@ public class FormRulesTests
         Assert.Empty(FormioSchema.UnsupportedFeatures(form));
         Assert.Empty(FormRules.Validate(form));
     }
+
+    [Fact]
+    public void A_guarded_calculation_with_a_hidden_input_leaves_the_result_empty()
+    {
+        // What the visual editor writes for total = amount + fee (#71 review): a hidden or
+        // empty input is null, and arithmetic on null is a Rule error, so the guard yields null.
+        const string form = """
+            {"display":"form","components":[
+              {"type":"number","key":"amount"},{"type":"number","key":"fee"},
+              {"type":"number","key":"total"},{"type":"checkbox","key":"hasFee"}],
+             "rules":[
+              {"key":"fee-visible","kind":"visibility","target":"fee",
+               "expression":{"op":"eq","args":[{"field":"hasFee"},{"lit":{"t":"bool","v":true}}]},
+               "tests":[{"name":"a","data":{"hasFee":{"t":"bool","v":true}},"expect":{"value":{"t":"bool","v":true}}}]},
+              {"key":"total","kind":"calculation","target":"total",
+               "expression":{"op":"if","args":[
+                 {"op":"or","args":[{"op":"is_null","args":[{"field":"amount"}]},{"op":"is_null","args":[{"field":"fee"}]}]},
+                 {"lit":{"t":"null"}},
+                 {"op":"add","args":[{"field":"amount"},{"field":"fee"}]}]},
+               "tests":[
+                 {"name":"both","data":{"amount":{"t":"decimal","v":"1"},"fee":{"t":"decimal","v":"2"}},"expect":{"value":{"t":"decimal","v":"3"}}},
+                 {"name":"no fee","data":{"amount":{"t":"decimal","v":"1"}},"expect":{"value":{"t":"null"}}}]}]}
+            """;
+        Assert.Empty(FormRules.Validate(form));
+
+        var hidden = FormRules.Apply(form, JsonNode.Parse("""{"amount":10,"fee":5,"hasFee":false,"total":999}""")!.AsObject());
+        Assert.Empty(hidden.Errors);
+        Assert.False(hidden.Data.ContainsKey("fee"));
+        Assert.False(hidden.Data.ContainsKey("total")); // the client's 999 is never kept
+
+        var shown = FormRules.Apply(form, JsonNode.Parse("""{"amount":10,"fee":5,"hasFee":true}""")!.AsObject());
+        Assert.Empty(shown.Errors);
+        Assert.Equal(15m, shown.Data["total"]!.GetValue<decimal>());
+    }
 }

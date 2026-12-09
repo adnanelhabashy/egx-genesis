@@ -100,6 +100,8 @@ public static class FormRules
         foreach (var rule in calculations)
         {
             if (hidden.Contains(rule.Target)) continue;
+            // Never keep a client-sent value for a calculated field, even when the result is null.
+            data.Remove(rule.Target);
             if (ParseTagged(working[rule.Target]) is RuleValue.DecimalValue calculated)
                 data[rule.Target] = calculated.V;
         }
@@ -220,12 +222,13 @@ public static class FormRules
                 error = new FormRuleError("$", $"rule \"{rule.Key}\": {result.Error}");
                 return false;
             }
-            if (result.Value is not RuleValue.DecimalValue calculation)
+            // Null is a guarded "cannot compute yet" (an empty or hidden input): the field stays empty.
+            if (result.Value is not (RuleValue.DecimalValue or RuleValue.NullValue))
             {
-                error = new FormRuleError("$", $"rule \"{rule.Key}\": calculation must produce a decimal");
+                error = new FormRuleError("$", $"rule \"{rule.Key}\": calculation must produce a decimal or null");
                 return false;
             }
-            working[rule.Target] = RuleValues.ToJson(calculation);
+            working[rule.Target] = RuleValues.ToJson(result.Value);
         }
         return true;
     }

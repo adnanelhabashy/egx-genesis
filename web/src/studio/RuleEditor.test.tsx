@@ -60,8 +60,12 @@ describe('Rule editor', () => {
     expect(changed.kind).toBe('calculation')
     expect(changed.target).toBe('amount')
     expect(changed.expression).toEqual({
-      op: 'add',
-      args: [{ field: 'amount' }, { lit: { t: 'decimal', v: '0' } }],
+      op: 'if',
+      args: [
+        { op: 'is_null', args: [{ field: 'amount' }] },
+        { lit: { t: 'null' } },
+        { op: 'add', args: [{ field: 'amount' }, { lit: { t: 'decimal', v: '0' } }] },
+      ],
     })
   })
 

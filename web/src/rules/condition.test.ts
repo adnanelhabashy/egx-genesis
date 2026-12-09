@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { condition, conditionToExpression, expressionToCondition, group } from './condition'
+import { calculationToExpression, condition, conditionToExpression, expressionToCalculation, expressionToCondition, group, type RuleCalculation } from './condition'
+import { evaluateRule } from './evaluator'
 
 describe('visual condition JSON', () => {
   test('ordered comparisons are wrapped in a null guard so a Creator cannot build a crash', () => {
@@ -38,5 +39,30 @@ describe('visual condition JSON', () => {
 
   test('an expression the visual editor cannot represent returns null', () => {
     expect(expressionToCondition({ op: 'add', args: [{ field: 'a' }, { field: 'b' }] })).toBeNull()
+  })
+
+  test('calculations are null-guarded so an empty or hidden input never blocks the Form', () => {
+    const calculation: RuleCalculation = {
+      op: 'div',
+      left: { kind: 'field', field: 'amount' },
+      right: { kind: 'field', field: 'count' },
+    }
+
+    const expression = calculationToExpression(calculation)
+
+    expect(expression).toEqual({
+      op: 'if',
+      args: [
+        { op: 'or', args: [
+          { op: 'is_null', args: [{ field: 'amount' }] },
+          { op: 'is_null', args: [{ field: 'count' }] },
+          { op: 'eq', args: [{ field: 'count' }, { lit: { t: 'decimal', v: '0' } }] },
+        ] },
+        { lit: { t: 'null' } },
+        { op: 'div', args: [{ field: 'amount' }, { field: 'count' }] },
+      ],
+    })
+    expect(expressionToCalculation(expression)).toEqual(calculation)
+    expect(evaluateRule(expression, { amount: { t: 'decimal', v: '1' } })).toEqual({ ok: true, value: { t: 'null' } })
   })
 })

@@ -116,8 +116,9 @@ function applyCalculations(
       effects.errors.push({ rule: rule.key, message: result.error })
       return false
     }
-    if (result.value.t !== 'decimal') {
-      effects.errors.push({ rule: rule.key, message: 'calculation must produce a decimal' })
+    // Null is a guarded "cannot compute yet" (an empty or hidden input): the field stays empty.
+    if (result.value.t !== 'decimal' && result.value.t !== 'null') {
+      effects.errors.push({ rule: rule.key, message: 'calculation must produce a decimal or null' })
       return false
     }
     working[rule.target] = canonicalRuleValue(result.value)

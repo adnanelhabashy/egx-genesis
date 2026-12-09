@@ -211,9 +211,9 @@ public static partial class RuleDefinitions
                     errors.Add($"{label}: a {KindName(rule.Kind)} condition must produce a boolean");
                     continue;
                 }
-                if (rule.Kind == RuleKind.Calculation && result.Value is not RuleValue.DecimalValue)
+                if (rule.Kind == RuleKind.Calculation && result.Value is not (RuleValue.DecimalValue or RuleValue.NullValue))
                 {
-                    errors.Add($"{label}: a calculation must produce a decimal");
+                    errors.Add($"{label}: a calculation must produce a decimal or null");
                     continue;
                 }
                 var expected = RuleValues.Canonical(test.Expect.Value!);
