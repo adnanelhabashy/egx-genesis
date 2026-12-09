@@ -799,12 +799,14 @@
         "type": "Project",
         "dependencies": {
           "DistributedLock.Postgres": "[1.3.0, )",
+          "EgxGenesis.Persistence": "[1.0.0, )",
           "Elsa": "[3.7.1, )",
           "Elsa.Persistence.EFCore.PostgreSql": "[3.7.1, )",
           "Elsa.Scheduling": "[3.7.1, )",
           "Elsa.Scheduling.Quartz": "[3.7.1, )",
           "Elsa.Scheduling.Quartz.EFCore.PostgreSql": "[3.7.1, )",
-          "Elsa.Workflows.Runtime.Distributed": "[3.7.1, )"
+          "Elsa.Workflows.Runtime.Distributed": "[3.7.1, )",
+          "Npgsql": "[10.0.3, )"
         }
       },
       "egxgenesis.persistence": {

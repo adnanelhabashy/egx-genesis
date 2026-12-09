@@ -1,0 +1,27 @@
+using EgxGenesis.Modules.Workflows;
+
+namespace EgxGenesis.Worker;
+
+internal sealed class HumanTaskResumeWorker(
+    IServiceScopeFactory scopes, IConfiguration configuration, ILogger<HumanTaskResumeWorker> logger)
+    : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var interval = configuration.GetValue("Workflows:ResumePollInterval", TimeSpan.FromSeconds(1));
+        using var timer = new PeriodicTimer(interval);
+        do
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<IWorkflowResumeProcessor>()
+                    .ReconcileAsync(stoppingToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                logger.LogWarning(exception, "Human Task resume reconciliation failed; the next pass retries.");
+            }
+        } while (await timer.WaitForNextTickAsync(stoppingToken));
+    }
+}

@@ -47,6 +47,7 @@ public static class WorkflowEngineRegistration
                 })
                 .UseScheduling(scheduling => scheduling.UseQuartzScheduler());
             elsa.UseQuartz(quartz => quartz.UsePostgreSql(connection, useClustering: true));
+            elsa.AddActivity<HumanTaskActivity>();
         });
         // The pinned Quartz provider always registers a startup migration. The deployment
         // applies migrations separately so the worker's database role can stay DML-only.
@@ -55,6 +56,8 @@ public static class WorkflowEngineRegistration
             && descriptor.ImplementationType == typeof(RunMigrationsHostedService<PostgreSqlQuartzDbContext>));
         services.Remove(quartzMigration);
         services.AddScoped<IWorkflowEngine, WorkflowEngine>();
+        services.AddScoped<IWorkflowResumeProcessor>(sp =>
+            new WorkflowResumeProcessor(connection, sp));
     }
 }
 

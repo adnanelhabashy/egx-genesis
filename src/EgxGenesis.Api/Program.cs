@@ -43,7 +43,8 @@ builder.Services
         ?? throw new InvalidOperationException("Access:ConnectionString is required (Membership, ADR-0015)."))
     .AddRecordsModule(sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
         ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."))
-    .AddWorkflowsModule()
+    .AddWorkflowsModule(sp => sp.GetRequiredService<IConfiguration>()["Workflows:ConnectionString"]
+        ?? throw new InvalidOperationException("Workflows:ConnectionString is required (Human Tasks, ADR-0013)."))
     .AddRulesModule()
     .AddIntegrationsModule()
     .AddEndpointsModule()
@@ -108,6 +109,7 @@ app.MapAdminEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
 app.MapFormEndpoints();
+app.MapTaskInboxEndpoints();
 app.MapRazorPages();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 

@@ -2,8 +2,10 @@ using System.Data.Common;
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Worker;
 using Medallion.Threading;
+using Microsoft.Extensions.DependencyInjection;
 
 using Medallion.Threading.Postgres;
 using Npgsql;
@@ -55,6 +57,12 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         await ExecuteAsync("""
             create table p3_activity_log (instance_id text not null, activity text not null, host text not null);
             create table p3_trigger_log (trigger_name text not null, trigger_group text not null, host text not null);
+            """);
+        await ModuleSchemas.ApplyToDatabaseAsync(connection, "shared-tables.sql");
+        await ExecuteAsync($"""
+            grant usage on schema workflows, access to {runtimeRole};
+            grant select, insert, update, delete on workflows.human_tasks, workflows.resume_outbox to {runtimeRole};
+            grant select on access.application_memberships to {runtimeRole};
             """);
         // #154: the migrate command grants the runtime role itself; the workers below run as
         // that role, so every cluster test proves the grants are complete.
@@ -202,6 +210,60 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         return versionId;
     }
 
+    public Task AddMembershipAsync(Guid applicationId, Guid actorId) => ExecuteAsync(
+        "insert into access.application_memberships (application_id, user_id) values (@application, @actor)",
+        ("application", applicationId), ("actor", actorId));
+
+    public async Task<HumanTaskTestRow> HumanTaskAsync(string instanceId)
+    {
+        var rows = await QueryAsync(
+            "select id, state, activity_instance_id from workflows.human_tasks where workflow_instance_id = @instance",
+            row => new HumanTaskTestRow(row.GetGuid(0), row.GetString(1), row.GetString(2)),
+            ("instance", instanceId));
+        return Assert.Single(rows);
+    }
+
+    public async Task<bool> HasBookmarkIdColumnAsync() => (await QueryAsync(
+        "select count(*) from information_schema.columns where table_schema = 'workflows' and table_name = 'human_tasks' and column_name = 'bookmark_id'",
+        row => row.GetInt64(0))).Single() != 0;
+
+    public async Task<string> ResumeStateAsync(Guid taskId) => (await QueryAsync(
+        "select state from workflows.resume_outbox where human_task_id = @task",
+        row => row.GetString(0), ("task", taskId))).Single();
+
+    public Task RequeueResumeAsync(Guid taskId) => ExecuteAsync(
+        "update workflows.resume_outbox set state = 'Pending', failed_attempts = 0 where human_task_id = @task",
+        ("task", taskId));
+
+    public Task SeedOrphanResumeAsync(Guid taskId) => ExecuteAsync(
+        """
+        insert into workflows.human_tasks
+            (id, application_id, name, state, workflow_instance_id, activity_instance_id, revision)
+        values (@task, @application, 'Missing instance', 'Completed', 'missing-instance', 'missing-activity', 2);
+        insert into workflows.resume_outbox (application_id, human_task_id, outcome)
+        values (@application, @task, 'Approve');
+        """, ("task", taskId), ("application", TwoHostElsaWorker.HumanTaskApplicationId));
+
+    public async Task<int> FailedResumeAttemptsAsync(Guid taskId) => (await QueryAsync(
+        "select failed_attempts from workflows.resume_outbox where human_task_id = @task",
+        row => row.GetInt32(0), ("task", taskId))).Single();
+
+    public async Task<HumanTaskCompletion> CompleteAsync(Guid taskId, int revision, string outcome)
+    {
+        using var services = new ServiceCollection()
+            .AddWorkflowsModule(_ => runtimeConnection).BuildServiceProvider();
+        return await services.GetRequiredService<IWorkflows>().CompleteTask(
+            TwoHostElsaWorker.HumanTaskApplicationId, taskId, TwoHostElsaWorker.HumanTaskAssigneeId,
+            revision, outcome);
+    }
+
+    public async Task<IReadOnlyList<HumanTaskInfo>> InboxAsync(Guid actorId)
+    {
+        using var services = new ServiceCollection()
+            .AddWorkflowsModule(_ => runtimeConnection).BuildServiceProvider();
+        return await services.GetRequiredService<IWorkflows>().Inbox(actorId);
+    }
+
     private async Task<int> ExecuteAsync(string sql, params (string Name, object Value)[] parameters)
     {
         await using var database = new NpgsqlConnection(connection);
@@ -230,6 +292,8 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         return command;
     }
 }
+
+internal sealed record HumanTaskTestRow(Guid Id, string State, string ActivityInstanceId);
 
 internal sealed class ClusterHost : IAsyncDisposable
 {

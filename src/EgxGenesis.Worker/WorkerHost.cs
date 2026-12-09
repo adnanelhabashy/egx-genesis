@@ -33,7 +33,8 @@ public static class WorkerHost
                 ?? throw new InvalidOperationException("Access:ConnectionString is required (Membership, ADR-0015)."))
             .AddRecordsModule(sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
                 ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."))
-            .AddWorkflowsModule()
+            .AddWorkflowsModule(sp => sp.GetRequiredService<IConfiguration>()["Workflows:ConnectionString"]
+                ?? throw new InvalidOperationException("Workflows:ConnectionString is required (Human Tasks, ADR-0013)."))
             .AddRulesModule()
             .AddIntegrationsModule()
             .AddEndpointsModule()
@@ -46,6 +47,7 @@ public static class WorkerHost
         {
             builder.Services.AddWorkflowEngine(connection);
             builder.Services.AddHostedService<WorkflowReleaseSync>();
+            builder.Services.AddHostedService<HumanTaskResumeWorker>();
         }
         configureServices?.Invoke(builder.Services);
 
