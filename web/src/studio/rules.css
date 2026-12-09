@@ -1,0 +1,69 @@
+/* Rule editor (ADR-0007, issue #71): plain, RTL-safe form controls over the Studio page. */
+.egx-rules {
+  margin-block-start: 2rem;
+  border-block-start: 1px solid #d0d0d0;
+  padding-block-start: 1rem;
+}
+
+.egx-rule {
+  border: 1px solid #d0d0d0;
+  border-radius: 0.5rem;
+  padding: 1rem;
+  margin-block-end: 1rem;
+  background: #fafafa;
+}
+
+.egx-rule-header,
+.egx-condition-leaf,
+.egx-rule-actions,
+.egx-rule-test-data {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.egx-rule-header {
+  margin-block-end: 0.75rem;
+}
+
+.egx-rule label,
+.egx-rule fieldset label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.egx-condition-group,
+.egx-calculation,
+.egx-rule-tests {
+  border: 1px solid #e0e0e0;
+  border-radius: 0.375rem;
+  padding: 0.75rem;
+  margin-block: 0.75rem;
+}
+
+.egx-rule-errors {
+  color: #a40000;
+  margin-block: 0.5rem;
+}
+
+.egx-rule-pass {
+  color: #1a6b1a;
+}
+
+.egx-rule-fail {
+  color: #a40000;
+}
+
+.egx-rule-test {
+  border-block-start: 1px dashed #d0d0d0;
+  padding-block: 0.75rem;
+}
+
+.egx-rule-advanced pre {
+  max-height: 12rem;
+  overflow: auto;
+  background: #f0f0f0;
+  padding: 0.5rem;
+}

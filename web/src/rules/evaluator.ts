@@ -16,6 +16,44 @@ export type RuleValue =
 
 export type RuleResult = { ok: true; value: RuleValue } | { ok: false; error: string }
 
+/**
+ * Trusted Rule functions are pure: they receive already-evaluated arguments. The .NET
+ * evaluator exposes the same registry (EgxGenesis.Rules/RuleFunctions.cs), and a function
+ * added on one side must ship conformance cases that run against both (ADR-0007).
+ */
+export type RuleFunction = (args: RuleValue[]) => RuleValue
+
+interface RuleFunctionDefinition {
+  /** Exact argument count; omitted for variadic `and`/`or`. */
+  arity?: number
+  fn: RuleFunction
+}
+
+const functions = new Map<string, RuleFunctionDefinition>()
+
+/** Registers a trusted function; names are lower snake case and cannot shadow a built-in. */
+export function registerRuleFunction(name: string, arity: number | undefined, fn: RuleFunction): void {
+  if (!/^[a-z][a-z0-9_]*$/.test(name)) throw new Error(`invalid rule function name: ${name}`)
+  if (functions.has(name)) throw new Error(`rule function already registered: ${name}`)
+  functions.set(name, { arity, fn })
+}
+
+/** The registered function names, sorted: the editor and Publish validate against this. */
+export function ruleFunctionNames(): string[] {
+  return [...functions.keys()].sort()
+}
+
+export interface RuleFunctionInfo {
+  /** Exact argument count; omitted for variadic functions. */
+  arity?: number
+}
+
+/** The registry entry for an operator, or null when no such function is registered. */
+export function ruleFunctionInfo(name: string): RuleFunctionInfo | null {
+  const definition = functions.get(name)
+  return definition ? { arity: definition.arity } : null
+}
+
 export function evaluateRule(rule: unknown, data: JsonObject): RuleResult {
   try {
     return { ok: true, value: evalNode(rule, data) }
@@ -120,76 +158,50 @@ function evalOp(op: string, args: unknown, data: JsonObject): RuleValue {
     const cond = evalNode(args[0], data)
     return evalNode(asBool(cond) ? args[1] : args[2], data)
   }
+  // Strict like `and`/`or`: every argument is evaluated before the function runs.
   const values = args.map((a) => evalNode(a, data))
-  switch (op) {
-    case 'eq':
-    case 'ne':
-    case 'lt':
-    case 'lte':
-    case 'gt':
-    case 'gte':
-    case 'add':
-    case 'sub':
-    case 'mul':
-    case 'div':
-    case 'in':
-      if (values.length !== 2) fail(`op "${op}" requires exactly 2 args`)
-      break
-    case 'not':
-    case 'is_null':
-    case 'empty':
-      if (values.length !== 1) fail(`op "${op}" requires exactly 1 arg`)
-      break
+  const definition = functions.get(op)
+  if (!definition) fail(`unknown op: ${op}`)
+  if (definition.arity !== undefined && values.length !== definition.arity) {
+    fail(`op "${op}" requires exactly ${definition.arity} arg${definition.arity === 1 ? '' : 's'}`)
   }
-  switch (op) {
-    case 'eq':
-      return { t: 'bool', v: compareEq(values[0], values[1]) }
-    case 'ne':
-      return { t: 'bool', v: !compareEq(values[0], values[1]) }
-    case 'lt':
-    case 'lte':
-    case 'gt':
-    case 'gte':
-      return { t: 'bool', v: compareOrder(op, values[0], values[1]) }
-    case 'and':
-      return { t: 'bool', v: values.map(asBool).every(Boolean) }
-    case 'or':
-      return { t: 'bool', v: values.map(asBool).some(Boolean) }
-    case 'not':
-      return { t: 'bool', v: !asBool(values[0]) }
-    case 'is_null':
-      return { t: 'bool', v: values[0].t === 'null' }
-    case 'empty': {
-      const v = values[0]
-      return {
-        t: 'bool',
-        v: v.t === 'null' || (v.t === 'string' && v.v.length === 0) || (v.t === 'list' && v.v.length === 0),
-      }
-    }
-    case 'in': {
-      const item = values[0]
-      const list = values[1]
-      if (item.t === 'list' || list.t !== 'list') fail('op "in" requires a scalar item and a list')
-      return { t: 'bool', v: list.v.some((element) => compareEq(item, element)) }
-    }
-    case 'add':
-      return { t: 'decimal', v: asDecimal(values[0]).add(asDecimal(values[1])) }
-    case 'sub':
-      return { t: 'decimal', v: asDecimal(values[0]).sub(asDecimal(values[1])) }
-    case 'mul':
-      return { t: 'decimal', v: asDecimal(values[0]).mul(asDecimal(values[1])) }
-    case 'div': {
-      const divisor = asDecimal(values[1])
-      if (divisor.isZero()) fail('division by zero')
-      return {
-        t: 'decimal',
-        v: asDecimal(values[0]).div(divisor).toDecimalPlaces(8, Decimal.ROUND_HALF_EVEN),
-      }
-    }
-    default:
-      fail(`unknown op: ${op}`)
-  }
+  return definition.fn(values)
 }
+
+// Built-ins: the same names, arities and semantics as EgxGenesis.Rules/RuleFunctions.cs.
+registerRuleFunction('eq', 2, (v) => ({ t: 'bool', v: compareEq(v[0], v[1]) }))
+registerRuleFunction('ne', 2, (v) => ({ t: 'bool', v: !compareEq(v[0], v[1]) }))
+registerRuleFunction('lt', 2, (v) => ({ t: 'bool', v: compareOrder('lt', v[0], v[1]) }))
+registerRuleFunction('lte', 2, (v) => ({ t: 'bool', v: compareOrder('lte', v[0], v[1]) }))
+registerRuleFunction('gt', 2, (v) => ({ t: 'bool', v: compareOrder('gt', v[0], v[1]) }))
+registerRuleFunction('gte', 2, (v) => ({ t: 'bool', v: compareOrder('gte', v[0], v[1]) }))
+registerRuleFunction('and', undefined, (v) => ({ t: 'bool', v: v.map(asBool).every(Boolean) }))
+registerRuleFunction('or', undefined, (v) => ({ t: 'bool', v: v.map(asBool).some(Boolean) }))
+registerRuleFunction('not', 1, (v) => ({ t: 'bool', v: !asBool(v[0]) }))
+registerRuleFunction('is_null', 1, (v) => ({ t: 'bool', v: v[0].t === 'null' }))
+registerRuleFunction('empty', 1, (v) => ({
+  t: 'bool',
+  v: v[0].t === 'null'
+    || (v[0].t === 'string' && v[0].v.length === 0)
+    || (v[0].t === 'list' && v[0].v.length === 0),
+}))
+registerRuleFunction('in', 2, (v) => {
+  const item = v[0]
+  const list = v[1]
+  if (item.t === 'list' || list.t !== 'list') fail('op "in" requires a scalar item and a list')
+  return { t: 'bool', v: list.v.some((element) => compareEq(item, element)) }
+})
+registerRuleFunction('add', 2, (v) => ({ t: 'decimal', v: asDecimal(v[0]).add(asDecimal(v[1])) }))
+registerRuleFunction('sub', 2, (v) => ({ t: 'decimal', v: asDecimal(v[0]).sub(asDecimal(v[1])) }))
+registerRuleFunction('mul', 2, (v) => ({ t: 'decimal', v: asDecimal(v[0]).mul(asDecimal(v[1])) }))
+registerRuleFunction('div', 2, (v) => {
+  const divisor = asDecimal(v[1])
+  if (divisor.isZero()) fail('division by zero')
+  return {
+    t: 'decimal',
+    v: asDecimal(v[0]).div(divisor).toDecimalPlaces(8, Decimal.ROUND_HALF_EVEN),
+  }
+})
 
 // eq/ne are null-aware and never error on type mismatch: null equals only
 // null, and values of different types are simply not equal.
@@ -197,14 +209,10 @@ function compareEq(a: RuleValue, b: RuleValue): boolean {
   if (a.t === 'list' || b.t === 'list') fail('eq/ne are not defined on lists')
   if (a.t === 'null' || b.t === 'null') return a.t === 'null' && b.t === 'null'
   if (a.t !== b.t) return false
-  switch (a.t) {
-    case 'bool':
-      return a.v === (b as { t: 'bool'; v: boolean }).v
-    case 'decimal':
-      return a.v.eq((b as { t: 'decimal'; v: Decimal }).v)
-    default:
-      return a.v === (b as { t: 'string' | 'date'; v: string }).v
-  }
+  if (a.t === 'bool' && b.t === 'bool') return a.v === b.v
+  if (a.t === 'decimal' && b.t === 'decimal') return a.v.eq(b.v)
+  if ((a.t === 'string' || a.t === 'date') && (b.t === 'string' || b.t === 'date')) return a.v === b.v
+  return false
 }
 
 // Ordered comparison requires the same non-null scalar type: decimal numeric,
@@ -213,9 +221,9 @@ function compareOrder(op: string, a: RuleValue, b: RuleValue): boolean {
   if (a.t === 'null' || b.t === 'null') fail('ordered comparison with null')
   if (a.t !== b.t) fail('ordered comparison across different types')
   if (a.t === 'bool' || a.t === 'list') fail(`ordered comparison is not defined on ${a.t}`)
-  const left = a.t === 'decimal' ? a.v : null
-  const right = b.t === 'decimal' ? (b as { t: 'decimal'; v: Decimal }).v : null
-  const cmp = left && right ? left.cmp(right) : a.v < b.v ? -1 : a.v > b.v ? 1 : 0
+  const cmp = a.t === 'decimal' && b.t === 'decimal'
+    ? a.v.cmp(b.v)
+    : a.v < b.v ? -1 : a.v > b.v ? 1 : 0
   switch (op) {
     case 'lt':
       return cmp < 0

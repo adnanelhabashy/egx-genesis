@@ -172,7 +172,64 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
             """, id.ToString()));
     }
 
-    private static async Task<Guid> AddQueuedTaskAsync(Guid applicationId, string role)
+    [Fact]
+    public async Task Excluded_role_holder_is_hidden_refused_and_the_refusals_are_audited()
+    {
+        using var browser = fixture.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(browser,
+            new Uri(PlatformOrigin, "/bff/login"), KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(login.LoggedIn);
+        var actor = await ActorIdAsync();
+        var application = await fixture.Factory.Services.GetRequiredService<IApplications>()
+            .FindBySlugAsync("hr");
+        Assert.NotNull(application);
+        await fixture.Factory.Services.GetRequiredService<IAccess>()
+            .GrantMembershipAsync(application.Id, actor, false, false);
+        var role = $"distinct-l2-{Guid.NewGuid():N}";
+        await ExecuteAccessAsync(application.Id,
+            "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, $2)", role);
+        await ExecuteAccessAsync(application.Id,
+            """
+            INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+            VALUES ($1, $2, 'user', $3)
+            """, role, actor.ToString());
+        var id = await AddQueuedTaskAsync(application.Id, role, [actor]);
+
+        // The Task Queue hides it from the person the rule excludes.
+        using var listed = await browser.GetAsync(new Uri(PlatformOrigin, "/api/tasks"));
+        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+        Assert.DoesNotContain(id.ToString(), await listed.Content.ReadAsStringAsync());
+
+        using var claim = await SendTaskAsync(browser, id, "claim", new { applicationId = application.Id, revision = 1 });
+        Assert.Equal(HttpStatusCode.Forbidden, claim.StatusCode);
+        Assert.Equal("distinct_actor",
+            JsonDocument.Parse(await claim.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
+
+        using var complete = await SendTaskAsync(browser, id, "complete", new
+        {
+            applicationId = application.Id,
+            revision = 1,
+            outcome = "Accept",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, complete.StatusCode);
+        Assert.Equal("distinct_actor",
+            JsonDocument.Parse(await complete.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
+
+        Assert.Equal("Queued:1", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{id}'"));
+        Assert.True(await ScalarAsync<bool>(
+            """
+            SELECT EXISTS (SELECT 1 FROM audit.audit_records
+                           WHERE event_type = 'human_task.claim_refused'
+                             AND details->>'humanTaskId' = $1 AND details->>'reason' = 'distinct_actor')
+               AND EXISTS (SELECT 1 FROM audit.audit_records
+                           WHERE event_type = 'human_task.completion_refused'
+                             AND details->>'humanTaskId' = $1 AND details->>'reason' = 'distinct_actor')
+            """, id.ToString()));
+    }
+
+    private static async Task<Guid> AddQueuedTaskAsync(Guid applicationId, string role,
+        Guid[]? excludedActorIds = null, string? escalationRole = null)
     {
         var id = Guid.NewGuid();
         await ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), applicationId, null,
@@ -182,13 +239,17 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
                     """
                     INSERT INTO workflows.human_tasks
                         (id, application_id, name, state, assignment_role, assignment_rule,
-                         workflow_instance_id, activity_id, activity_instance_id)
-                    VALUES ($1, $2, 'Review disclosure', 'Queued', $3, 'role', $4, 'activity-1', 'execution-1')
+                         workflow_instance_id, activity_id, activity_instance_id,
+                         excluded_actor_ids, escalation_role)
+                    VALUES ($1, $2, 'Review disclosure', 'Queued', $3, 'role', $4, 'activity-1', 'execution-1',
+                            $5, $6)
                     """, conn);
                 cmd.Parameters.AddWithValue(id);
                 cmd.Parameters.AddWithValue(applicationId);
                 cmd.Parameters.AddWithValue(role);
                 cmd.Parameters.AddWithValue($"elsa-must-not-leak-{id:N}");
+                cmd.Parameters.AddWithValue(excludedActorIds ?? []);
+                cmd.Parameters.AddWithValue(escalationRole is null ? DBNull.Value : escalationRole);
                 await cmd.ExecuteNonQueryAsync();
                 return 0;
             });

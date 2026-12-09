@@ -139,6 +139,109 @@ test("the Runtime bundle renders the active Form offline and holds noeval", asyn
   assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
 });
 
+test("the Runtime applies visibility, conditional required and calculations Rules", async () => {
+  const schema = {
+    display: "form",
+    entity: "Disclosure",
+    components: [
+      { type: "textfield", key: "kind", label: "Kind", input: true },
+      { type: "number", key: "amount", label: "Amount", input: true, validate: { required: true } },
+      { type: "number", key: "total", label: "Total", input: true },
+      { type: "button", key: "submit", label: "إرسال", action: "submit" },
+    ],
+    rules: [
+      {
+        key: "show-amount", kind: "visibility", target: "amount",
+        expression: { op: "eq", args: [{ field: "kind" }, { lit: { t: "string", v: "senior" } }] },
+        tests: [],
+      },
+      {
+        key: "amount-required", kind: "required", target: "amount",
+        expression: { op: "eq", args: [{ field: "kind" }, { lit: { t: "string", v: "senior" } }] },
+        tests: [],
+      },
+      {
+        key: "double-total", kind: "calculation", target: "total",
+        expression: {
+          op: "if",
+          args: [
+            { op: "is_null", args: [{ field: "amount" }] },
+            { lit: { t: "decimal", v: "0" } },
+            { op: "mul", args: [{ field: "amount" }, { lit: { t: "decimal", v: "2" } }] },
+          ],
+        },
+        tests: [],
+      },
+    ],
+  };
+  const offline = offlineReport();
+  const posted = [];
+  await withBundles(offline, async (page, origin) => {
+    await page.route("**/api/forms/active", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ content: JSON.stringify(schema) }),
+    }));
+    await page.route("**/bff/csrf", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ token: "test-token" }),
+    }));
+    await page.route("**/api/records/Disclosure", (route) => {
+      posted.push(JSON.parse(route.request().postData() ?? "{}"));
+      return route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({ id: "22222222-2222-2222-2222-222222222222" }),
+      });
+    });
+    await page.goto(`${origin}/runtime.html`);
+    await page.locator(".formio-component-amount.formio-hidden").waitFor({ state: "attached" });
+
+    // Rule-hidden on load; the Rule is server-side too, so the value is never trusted.
+    assert.equal(await page.locator(".formio-component-amount").isVisible(), false);
+
+    // Conditional required fires only once the visibility Rule shows the field.
+    const submitAndPost = async () => {
+      const response = page.waitForResponse(
+        (candidate) => candidate.url().includes("/api/records/Disclosure")
+          && candidate.request().method() === "POST",
+      );
+      await page.locator(".egx-renderer button[type='submit']").click();
+      await response;
+    };
+
+    // The component is statically required, but a Rule hides it; Form.io skips hidden
+    // validation, so the submission goes through without amount.
+    await submitAndPost();
+    assert.equal(posted.length, 1);
+    assert.notEqual(posted[0].amount, 5);
+
+    await page.locator(".formio-component-kind input").fill("senior");
+    await page.locator(".formio-component-amount").waitFor({ state: "visible" });
+    await page.locator(".egx-renderer button[type='submit']").click();
+    await page.locator(".formio-component-amount .is-invalid").waitFor();
+
+    await page.locator(".formio-component-amount input").fill("5");
+    await page.waitForFunction(() => {
+      const input = document.querySelector(".formio-component-total input");
+      return input && input.value === "10";
+    });
+    await submitAndPost();
+    assert.equal(posted.length, 2);
+    assert.deepEqual(posted[1], { kind: "senior", amount: 5, total: 10 });
+
+    // Hiding clears the value and the submitted payload; total is recomputed as 0.
+    await page.locator(".formio-component-kind input").fill("clerk");
+    await page.locator(".formio-component-amount.formio-hidden").waitFor({ state: "attached" });
+    await submitAndPost();
+    assert.equal(posted.length, 3);
+    assert.notEqual(posted[2].amount, 5);
+    assert.equal(posted[2].total, 0);
+  });
+  assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+});
+
 test("the Runtime shows RFC 9457 field errors from Records", async () => {
   const schema = {
     display: "form",
@@ -233,6 +336,10 @@ test("the Studio bundle offers the supported palette, locked down, offline", asy
     await page.locator(".component-edit-container [ref='saveButton']").click();
     await page.locator(".egx-builder .formio-component-textarea").waitFor();
     await page.getByLabel("Entity").fill("Disclosure");
+
+    // The visual Rule editor writes the typed JSON at the schema root (AC1).
+    await page.getByRole("button", { name: "Add Rule" }).click();
+    await page.locator(".egx-rule").waitFor();
     await page.getByRole("button", { name: "Save Draft" }).click();
     await savedBody;
 
@@ -240,6 +347,10 @@ test("the Studio bundle offers the supported palette, locked down, offline", asy
     const form = JSON.parse(saved.content);
     assert.equal(form.entity, "Disclosure");
     assert.ok(form.components.some((component) => component.type === "textarea"), "the new component was saved");
+    assert.equal(form.rules.length, 1, "the Rule editor wrote the Rule set");
+    assert.equal(form.rules[0].kind, "visibility");
+    assert.equal(typeof form.rules[0].expression, "object");
+    assert.equal(form.rules[0].tests.length, 1, "each Rule carries a test case");
     // Form.io writes empty defaults back; only a non-empty feature is a failure.
     const featureKeys = ["calculateValue", "customDefaultValue", "customConditional", "logic", "conditional", "custom", "json"];
     const empty = (value) => value === null || value === "" || value === false

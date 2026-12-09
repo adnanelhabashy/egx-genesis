@@ -208,6 +208,58 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     }
 
     [Fact]
+    public async Task Form_rules_filter_the_bound_entity_only()
+    {
+        await db.ResetDataAsync();
+        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", """
+            {"fields": [
+              {"name": "kind", "type": "string"},
+              {"name": "amount", "type": "number"}
+            ]}
+            """);
+        await records.PublishDataModelAsync(AppA, UserU, "Other", """
+            {"fields": [{"name": "amount", "type": "number"}]}
+            """);
+        await SeedClerkAsync(AppA, UserU);
+        await access.GrantPermissionAsync(AppA, "clerk", "write", "Disclosure", "kind");
+        await access.GrantPermissionAsync(AppA, "clerk", "create", "Other");
+        await access.GrantPermissionAsync(AppA, "clerk", "write", "Other", "amount");
+
+        const string form = """
+            {
+              "display": "form",
+              "entity": "Disclosure",
+              "components": [
+                {"type": "textfield", "key": "kind"},
+                {"type": "number", "key": "amount"}
+              ],
+              "rules": [
+                {"key": "show-amount", "kind": "visibility", "target": "amount",
+                 "expression": {"op": "eq", "args": [
+                   {"field": "kind"}, {"lit": {"t": "string", "v": "senior"}}]},
+                 "tests": [{"name": "clerk", "data": {"kind": {"t": "string", "v": "clerk"}},
+                            "expect": {"value": {"t": "bool", "v": false}}}]}
+              ]
+            }
+            """;
+
+        var disclosure = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+            """{"kind": "clerk", "amount": 5}""", form);
+        Assert.Equal(RecordOutcome.Ok, disclosure.Outcome);
+        var disclosureData = await db.AdminQuerySingleAsync<string>(
+            $"SELECT data::text FROM records.business_records WHERE id = '{disclosure.Id}'");
+        Assert.DoesNotContain("amount", disclosureData);
+
+        // The same active Form must never filter another Entity's payload.
+        var other = await records.CreateAsync(AppA, UserU, NoGroups, "Other",
+            """{"amount": 5}""", form);
+        Assert.Equal(RecordOutcome.Ok, other.Outcome);
+        var otherData = await db.AdminQuerySingleAsync<string>(
+            $"SELECT data::text FROM records.business_records WHERE id = '{other.Id}'");
+        Assert.Contains("\"amount\": 5", otherData);
+    }
+
+    [Fact]
     public async Task Query_strips_fields_the_actor_cannot_read()
     {
         await db.ResetDataAsync();

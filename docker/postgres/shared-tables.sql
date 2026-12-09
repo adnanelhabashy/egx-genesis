@@ -56,13 +56,32 @@ ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS assignment_role text;
 ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS assignment_rule text NOT NULL DEFAULT 'user';
 ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS claimed_by uuid;
 ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS claimed_at timestamptz;
+-- Distinct-Actor Rule (ADR-0049, issue #68): the actors who completed the earlier steps
+-- this task is distinct from, resolved from the same Workflow Instance when the task is
+-- created (ADR-0016's resolve-at-creation rule). A UUID array keeps the snapshot on the
+-- task so later changes to history or grants cannot weaken the rule. escalation_role is
+-- the Application Role that receives a task the rule strands (ADR-0034).
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS excluded_actor_ids uuid[] NOT NULL DEFAULT '{}';
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS escalation_role text;
 CREATE UNIQUE INDEX IF NOT EXISTS human_tasks_application_id_id ON workflows.human_tasks (application_id, id);
 -- #67: a crash between saving this row and Elsa saving its bookmark replays the Activity.
 -- One open task per Workflow Instance and Activity makes that replay a no-op; the completed
 -- task leaves the index so a later visit to the same Activity still creates a new task.
-CREATE UNIQUE INDEX IF NOT EXISTS human_tasks_open_activity
-    ON workflows.human_tasks (application_id, workflow_instance_id, activity_id)
-    WHERE state IN ('Pending', 'Queued', 'Claimed');
+-- Escalated is open for this purpose too: the replay must find the stranded task (#68).
+-- The predicate changed with #68, so replace the old index once; afterwards this is a no-op.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_indexes
+        WHERE schemaname = 'workflows' AND indexname = 'human_tasks_open_activity'
+          AND indexdef LIKE '%Escalated%')
+    THEN
+        DROP INDEX IF EXISTS workflows.human_tasks_open_activity;
+        CREATE UNIQUE INDEX human_tasks_open_activity
+            ON workflows.human_tasks (application_id, workflow_instance_id, activity_id)
+            WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated');
+    END IF;
+END $$;
 
 -- Append-only Human Task history (ADR-0016 reassignment, ADR-0023 pattern): claim, release,
 -- reassignment and every outcome are kept. The runtime role may only SELECT and INSERT.
@@ -273,6 +292,8 @@ DROP POLICY IF EXISTS task_inbox ON workflows.human_tasks;
 CREATE POLICY task_inbox ON workflows.human_tasks FOR SELECT
     USING (NULLIF(current_setting('app.application_id', true), '') IS NULL
            AND assignee_id = (SELECT NULLIF(current_setting('app.user_id', true), ''))::uuid
+           AND NOT ((SELECT NULLIF(current_setting('app.user_id', true), ''))::uuid
+                    = ANY(excluded_actor_ids))
            AND EXISTS (SELECT 1 FROM access.application_memberships m
                        WHERE m.application_id = human_tasks.application_id
                          AND m.user_id = (SELECT NULLIF(current_setting('app.user_id', true), ''))::uuid));

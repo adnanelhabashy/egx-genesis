@@ -92,7 +92,7 @@ _Avoid_: SLA (for the single value), deadline (reserved for regulatory deadlines
 An optional email and in-app notice sent at a configured offset before or after a Due Time.
 
 **Escalation**:
-Notifying a chosen Application Role when a Human Task is overdue, so it can be reassigned.
+Notifying a chosen Application Role when a Human Task is overdue, so it can be reassigned. The Distinct-Actor Rule also uses this role when it leaves nobody eligible, without waiting for a Due Time.
 _Avoid_: Auto-reassign
 
 **Delegation**:

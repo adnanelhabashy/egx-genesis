@@ -30,6 +30,12 @@ public static class TaskInboxEndpoints
 
             var result = await workflows.ClaimTask(request.ApplicationId, id, actorId,
                 Groups(context), request.Revision, context.RequestAborted);
+            if (result.Status == TaskActionStatus.Excluded)
+            {
+                await BffEndpoints.RecordAuditAsync(context, context.User, "human_task.claim_refused",
+                    RefusalDetails(id, request.ApplicationId));
+                return DistinctActorRefusal();
+            }
             if (result.Status != TaskActionStatus.Applied)
                 return ActionFailure(result);
 
@@ -122,13 +128,19 @@ public static class TaskInboxEndpoints
             try
             {
                 completion = await workflows.CompleteTask(request.ApplicationId, id, actorId,
-                    request.Revision, request.Outcome, context.RequestAborted);
+                    Groups(context), request.Revision, request.Outcome, context.RequestAborted);
             }
             catch (ArgumentException error)
             {
                 return Results.BadRequest(new { error = "invalid_completion", message = error.Message });
             }
 
+            if (completion.Status == TaskCompletionStatus.Excluded)
+            {
+                await BffEndpoints.RecordAuditAsync(context, context.User, "human_task.completion_refused",
+                    RefusalDetails(id, request.ApplicationId));
+                return DistinctActorRefusal();
+            }
             if (completion.Status != TaskCompletionStatus.Completed)
                 return completion.Status switch
                 {
@@ -164,7 +176,23 @@ public static class TaskInboxEndpoints
             TaskActionStatus.NotFound => Results.NotFound(new { error = "task_not_found" }),
             TaskActionStatus.StaleRevision => Results.Conflict(new { error = "stale_revision", revision = result.Revision }),
             TaskActionStatus.Invalid => Results.BadRequest(new { error = "invalid_assignment" }),
+            TaskActionStatus.Excluded => DistinctActorRefusal(),
             _ => Results.Forbid(),
+        };
+
+    private static IResult DistinctActorRefusal() =>
+        Results.Json(new
+        {
+            error = "distinct_actor",
+            message = "The Distinct-Actor Rule excludes this person from the task.",
+        }, statusCode: StatusCodes.Status403Forbidden);
+
+    private static IReadOnlyDictionary<string, string?> RefusalDetails(Guid id, Guid applicationId) =>
+        new Dictionary<string, string?>
+        {
+            ["applicationId"] = applicationId.ToString(),
+            ["humanTaskId"] = id.ToString(),
+            ["reason"] = "distinct_actor",
         };
 
     private static IReadOnlyDictionary<string, string?> Details(Guid id, Guid applicationId, int revision) =>

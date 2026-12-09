@@ -1,16 +1,48 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using EgxGenesis.Rules;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EgxGenesis.Modules.Rules;
 
-// Indicative interface (ADR-0001); signatures are refined on the module's own ticket.
+/// <summary>The result of evaluating one Rule expression: the canonical tagged value, or
+/// an error. Callers compare values; error messages are not part of the contract.</summary>
+public sealed record RuleEvaluation(bool Ok, string? Value, string? Error);
+
+/// <summary>The Rules module seam (ADR-0001, ADR-0007). The evaluator itself is
+/// EgxGenesis.Rules, shared with Publish validation and the browser conformance corpus.</summary>
 public interface IRules
 {
-    bool Evaluate(string rule, string context);
+    /// <summary>Evaluates a Rule expression against tagged Rule data. Inputs and the
+    /// result are JSON strings; the result is canonical tagged JSON.</summary>
+    RuleEvaluation Evaluate(string ruleJson, string dataJson);
+
+    /// <summary>The trusted function names both evaluators implement.</summary>
+    IReadOnlyList<string> Functions { get; }
 }
 
 internal sealed class RulesModule : IRules
 {
-    public bool Evaluate(string rule, string context) => throw new NotImplementedException();
+    public IReadOnlyList<string> Functions => RuleFunctions.Names;
+
+    public RuleEvaluation Evaluate(string ruleJson, string dataJson)
+    {
+        try
+        {
+            var rule = JsonNode.Parse(ruleJson);
+            var data = JsonNode.Parse(dataJson);
+            if (rule is null || data is null)
+                return new RuleEvaluation(false, null, "rule and data must be JSON values");
+            var result = RuleEvaluator.Evaluate(rule, data);
+            return result.Ok
+                ? new RuleEvaluation(true, RuleValues.Canonical(result.Value!), null)
+                : new RuleEvaluation(false, null, result.Error);
+        }
+        catch (JsonException exception)
+        {
+            return new RuleEvaluation(false, null, $"invalid JSON: {exception.Message}");
+        }
+    }
 }
 
 public static class RulesModuleRegistration

@@ -151,6 +151,15 @@ internal sealed class ApplicationsModule(Func<string> connectionString, IRecords
                 }
             }
 
+            if (content is not null)
+            {
+                // ADR-0007: every Rule carries test cases recorded by the browser evaluator;
+                // the .NET evaluator re-runs them and any disagreement blocks the Release.
+                var ruleErrors = FormRules.Validate(content);
+                if (ruleErrors.Count > 0)
+                    throw new InvalidFormSchemaException(ruleErrors.Select(error => $"rules: {error}").ToList());
+            }
+
             // The immutable Release manifest pins the Form content and every exact Workflow Version.
             // shortcut: two concurrent Publishes race on release_no and one fails on the
             // primary key — loud, never corrupt; lock the registry row if that ever matters.
