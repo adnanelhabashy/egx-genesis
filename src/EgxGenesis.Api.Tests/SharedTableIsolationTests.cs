@@ -28,10 +28,16 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         ["records.data_model_versions", "records", DataModelVersionSeed],
         ["workflows.human_tasks", "workflows",
             "INSERT INTO workflows.human_tasks (id, application_id, assignee_id) VALUES (gen_random_uuid(), $1, NULL)"],
+        ["workflows.human_task_events", "workflows",
+            """
+            WITH task AS (INSERT INTO workflows.human_tasks (id, application_id) VALUES (gen_random_uuid(), $1) RETURNING id)
+            INSERT INTO workflows.human_task_events (application_id, human_task_id, event)
+            SELECT $1, id, 'created' FROM task
+            """],
         ["workflows.resume_outbox", "workflows",
             """
             WITH task AS (INSERT INTO workflows.human_tasks (id, application_id) VALUES (gen_random_uuid(), $1) RETURNING id)
-            INSERT INTO workflows.resume_outbox (application_id, human_task_id, outcome) SELECT $1, id, 'Approve' FROM task
+            INSERT INTO workflows.resume_outbox (application_id, human_task_id, outcome) SELECT $1, id, 'Accept' FROM task
             """],
         ["access.application_memberships", "access",
             "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, gen_random_uuid())"],
@@ -54,12 +60,13 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         ["applications.releases", "applications", ReleaseSeed],
     ];
 
-    // applications.releases and records.data_model_versions are immutable by grant
-    // (SELECT, INSERT only — ADR-0006, ADR-0009), so the write theories would hit a 42501
-    // grant error instead of "0 rows changed". They run over the mutable tables; the
-    // *_AreImmutable tests prove the grant denial explicitly.
+    // applications.releases, records.data_model_versions and workflows.human_task_events are
+    // immutable by grant (SELECT, INSERT only — ADR-0006, ADR-0009, #67), so the write
+    // theories would hit a 42501 grant error instead of "0 rows changed". They run over the
+    // mutable tables; the *_AreImmutable tests prove the grant denial explicitly.
     public static IEnumerable<object[]> MutableTables =>
-        Tables.Where(t => (string)t[0] is not ("applications.releases" or "records.data_model_versions"));
+        Tables.Where(t => (string)t[0] is not
+            ("applications.releases" or "records.data_model_versions" or "workflows.human_task_events"));
 
     [Theory]
     [MemberData(nameof(Tables))]

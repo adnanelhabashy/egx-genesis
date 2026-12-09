@@ -136,7 +136,11 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
     private async Task AddTaskAsync(Guid applicationId, Guid assigneeId) =>
         await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), applicationId, null,
             conn => ExecuteAsync(conn,
-                "INSERT INTO workflows.human_tasks (id, application_id, assignee_id) VALUES (gen_random_uuid(), $1, $2)",
+                """
+                INSERT INTO workflows.human_tasks
+                    (id, application_id, assignee_id, workflow_instance_id, activity_id)
+                VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, 'activity-1')
+                """,
                 applicationId, assigneeId));
 
     private static async Task<int> ExecuteAsync(NpgsqlConnection conn, string sql, params object[] args)

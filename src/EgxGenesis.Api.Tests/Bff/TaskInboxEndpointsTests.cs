@@ -33,12 +33,14 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
             {
                 await using var cmd = new NpgsqlCommand(
                     """
-                    INSERT INTO workflows.human_tasks (id, application_id, assignee_id, name, workflow_instance_id)
-                    VALUES ($1, $2, $3, 'Review disclosure', 'elsa-instance-must-not-leak')
+                    INSERT INTO workflows.human_tasks
+                        (id, application_id, assignee_id, name, workflow_instance_id, activity_id)
+                    VALUES ($1, $2, $3, 'Review disclosure', $4, 'activity-1')
                     """, conn);
                 cmd.Parameters.AddWithValue(id);
                 cmd.Parameters.AddWithValue(application.Id);
                 cmd.Parameters.AddWithValue(actor);
+                cmd.Parameters.AddWithValue($"elsa-must-not-leak-{id:N}");
                 await cmd.ExecuteNonQueryAsync();
                 return 0;
             });
@@ -49,14 +51,24 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         var task = Assert.Single(JsonDocument.Parse(json).RootElement.EnumerateArray());
         Assert.Equal(id, task.GetProperty("id").GetGuid());
         Assert.Equal(1, task.GetProperty("revision").GetInt32());
-        Assert.DoesNotContain("elsa-instance-must-not-leak", json);
+        Assert.DoesNotContain("elsa-must-not-leak", json);
         Assert.DoesNotContain("bookmark", json, StringComparison.OrdinalIgnoreCase);
+
+        // #67: only the three Flowchart outcomes are accepted; an arbitrary outcome is a 400
+        // before any state changes.
+        using var invalidOutcome = await SendAsync(browser, id, new
+        {
+            applicationId = application.Id,
+            revision = 1,
+            outcome = "Approve",
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidOutcome.StatusCode);
 
         using var completed = await SendAsync(browser, id, new
         {
             applicationId = application.Id,
             revision = 1,
-            outcome = "Approve",
+            outcome = "Accept",
         });
         Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
         var completion = JsonDocument.Parse(await completed.Content.ReadAsStringAsync()).RootElement;
@@ -75,7 +87,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         {
             applicationId = Guid.NewGuid(),
             revision = 2,
-            outcome = "Approve",
+            outcome = "Accept",
         });
         Assert.Equal(HttpStatusCode.NotFound, wrongApplication.StatusCode);
         Assert.True(await ScalarAsync<bool>(
@@ -89,14 +101,122 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
     }
 
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient browser, Guid id, object body)
+    [Fact]
+    public async Task Role_holder_claims_releases_and_is_refused_reassignment_without_the_right()
+    {
+        using var browser = fixture.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(browser,
+            new Uri(PlatformOrigin, "/bff/login"), KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(login.LoggedIn);
+        var actor = await ActorIdAsync();
+        var application = await fixture.Factory.Services.GetRequiredService<IApplications>()
+            .FindBySlugAsync("hr");
+        Assert.NotNull(application);
+        await fixture.Factory.Services.GetRequiredService<IAccess>()
+            .GrantMembershipAsync(application.Id, actor, false, false);
+        await ExecuteAccessAsync(application.Id,
+            "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, 'examiner') ON CONFLICT DO NOTHING");
+        await ExecuteAccessAsync(application.Id,
+            """
+            INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+            VALUES ($1, 'examiner', 'user', $2) ON CONFLICT DO NOTHING
+            """, actor.ToString());
+        var id = await AddQueuedTaskAsync(application.Id, "examiner");
+
+        using var claim = await SendTaskAsync(browser, id, "claim", new { applicationId = application.Id, revision = 1 });
+        Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
+        Assert.Equal(2, JsonDocument.Parse(await claim.Content.ReadAsStringAsync()).RootElement.GetProperty("revision").GetInt32());
+
+        using var release = await SendTaskAsync(browser, id, "release", new { applicationId = application.Id, revision = 2 });
+        Assert.Equal(HttpStatusCode.OK, release.StatusCode);
+
+        // A plain member without the 'reassign' permission is refused.
+        using var denied = await SendTaskAsync(browser, id, "reassign", new
+        {
+            applicationId = application.Id,
+            revision = 3,
+            assigneeId = actor,
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        // The Application Role's defined right allows it; the change and its audit land.
+        await ExecuteAccessAsync(application.Id,
+            """
+            INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+            VALUES ($1, 'examiner', 'reassign', 'HumanTask', '') ON CONFLICT DO NOTHING
+            """);
+        using var reassigned = await SendTaskAsync(browser, id, "reassign", new
+        {
+            applicationId = application.Id,
+            revision = 3,
+            assigneeId = actor,
+        });
+        Assert.Equal(HttpStatusCode.OK, reassigned.StatusCode);
+
+        using var invalid = await SendTaskAsync(browser, id, "reassign", new
+        {
+            applicationId = application.Id,
+            revision = 4,
+            assigneeId = Guid.NewGuid(),
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+
+        Assert.True(await ScalarAsync<bool>(
+            """
+            SELECT EXISTS (SELECT 1 FROM audit.audit_records
+                           WHERE event_type = 'human_task.claimed' AND details->>'humanTaskId' = $1)
+               AND EXISTS (SELECT 1 FROM audit.audit_records
+                           WHERE event_type = 'human_task.released' AND details->>'humanTaskId' = $1)
+               AND EXISTS (SELECT 1 FROM audit.audit_records
+                           WHERE event_type = 'human_task.reassigned' AND details->>'humanTaskId' = $1)
+            """, id.ToString()));
+    }
+
+    private static async Task<Guid> AddQueuedTaskAsync(Guid applicationId, string role)
+    {
+        var id = Guid.NewGuid();
+        await ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), applicationId, null,
+            async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(
+                    """
+                    INSERT INTO workflows.human_tasks
+                        (id, application_id, name, state, assignment_role, assignment_rule,
+                         workflow_instance_id, activity_id, activity_instance_id)
+                    VALUES ($1, $2, 'Review disclosure', 'Queued', $3, 'role', $4, 'activity-1', 'execution-1')
+                    """, conn);
+                cmd.Parameters.AddWithValue(id);
+                cmd.Parameters.AddWithValue(applicationId);
+                cmd.Parameters.AddWithValue(role);
+                cmd.Parameters.AddWithValue($"elsa-must-not-leak-{id:N}");
+                await cmd.ExecuteNonQueryAsync();
+                return 0;
+            });
+        return id;
+    }
+
+    private static Task ExecuteAccessAsync(Guid applicationId, string sql, params object[] args) =>
+        ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("access"), applicationId, null,
+            async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(sql, conn);
+                cmd.Parameters.AddWithValue(applicationId);
+                foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+                return await cmd.ExecuteNonQueryAsync();
+            });
+
+    private static Task<HttpResponseMessage> SendAsync(HttpClient browser, Guid id, object body) =>
+        SendTaskAsync(browser, id, "complete", body);
+
+    private static async Task<HttpResponseMessage> SendTaskAsync(HttpClient browser, Guid id, string action,
+        object body)
     {
         using var csrf = await browser.GetAsync(new Uri(PlatformOrigin, "/bff/csrf"));
         csrf.EnsureSuccessStatusCode();
         var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
             .RootElement.GetProperty("token").GetString()!;
         using var request = new HttpRequestMessage(HttpMethod.Post,
-            new Uri(PlatformOrigin, $"/api/tasks/{id}/complete"))
+            new Uri(PlatformOrigin, $"/api/tasks/{id}/{action}"))
         {
             Content = JsonContent.Create(body),
         };

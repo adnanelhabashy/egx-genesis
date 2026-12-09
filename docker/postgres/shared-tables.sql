@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS records.data_model_versions (
     PRIMARY KEY (application_id, entity, version)
 );
 
+-- Human Tasks (ADR-0013): Assignment is stored resolved at creation (ADR-0016): either a
+-- user (assignee_id) or an Application Role (assignment_role, a Task Queue), plus the rule
+-- that produced it ('user', 'role', later 'requesters-manager' — issue #166). A queue task
+-- starts Queued and a role holder claims it (Claimed); a named task starts Pending.
 CREATE TABLE IF NOT EXISTS workflows.human_tasks (
     id uuid PRIMARY KEY,
     application_id uuid NOT NULL,
@@ -47,7 +51,38 @@ ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS completed_by uuid;
 ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS completed_at timestamptz;
 ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS workflow_instance_id text NOT NULL DEFAULT '';
 ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS activity_instance_id text NOT NULL DEFAULT '';
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS activity_id text NOT NULL DEFAULT '';
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS assignment_role text;
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS assignment_rule text NOT NULL DEFAULT 'user';
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS claimed_by uuid;
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS claimed_at timestamptz;
 CREATE UNIQUE INDEX IF NOT EXISTS human_tasks_application_id_id ON workflows.human_tasks (application_id, id);
+-- #67: a crash between saving this row and Elsa saving its bookmark replays the Activity.
+-- One open task per Workflow Instance and Activity makes that replay a no-op; the completed
+-- task leaves the index so a later visit to the same Activity still creates a new task.
+CREATE UNIQUE INDEX IF NOT EXISTS human_tasks_open_activity
+    ON workflows.human_tasks (application_id, workflow_instance_id, activity_id)
+    WHERE state IN ('Pending', 'Queued', 'Claimed');
+
+-- Append-only Human Task history (ADR-0016 reassignment, ADR-0023 pattern): claim, release,
+-- reassignment and every outcome are kept. The runtime role may only SELECT and INSERT.
+CREATE TABLE IF NOT EXISTS workflows.human_task_events (
+    seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    application_id uuid NOT NULL,
+    human_task_id uuid NOT NULL,
+    event text NOT NULL,
+    actor_id uuid,
+    outcome text,
+    from_assignee_id uuid,
+    to_assignee_id uuid,
+    from_role text,
+    to_role text,
+    from_rule text,
+    to_rule text,
+    occurred_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (application_id, human_task_id)
+        REFERENCES workflows.human_tasks (application_id, id)
+);
 
 CREATE TABLE IF NOT EXISTS workflows.resume_outbox (
     application_id uuid NOT NULL,
@@ -59,6 +94,9 @@ CREATE TABLE IF NOT EXISTS workflows.resume_outbox (
     FOREIGN KEY (application_id, human_task_id)
         REFERENCES workflows.human_tasks (application_id, id)
 );
+-- A host claims a batch (Pending -> Claimed) and commits before resuming; a dead host's
+-- claim is reclaimed after a staleness bound (#67).
+ALTER TABLE workflows.resume_outbox ADD COLUMN IF NOT EXISTS claimed_at timestamptz;
 
 -- Membership (GLOSSARY): admission to one Application, prerequisite for any role or
 -- Human Task. creator/reviewer are the per-Application design-time roles (ADR-0015).
@@ -152,6 +190,8 @@ ALTER TABLE records.data_model_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE records.data_model_versions FORCE ROW LEVEL SECURITY;
 ALTER TABLE workflows.human_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workflows.human_tasks FORCE ROW LEVEL SECURITY;
+ALTER TABLE workflows.human_task_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workflows.human_task_events FORCE ROW LEVEL SECURITY;
 ALTER TABLE workflows.resume_outbox ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workflows.resume_outbox FORCE ROW LEVEL SECURITY;
 ALTER TABLE access.application_memberships ENABLE ROW LEVEL SECURITY;
@@ -181,6 +221,11 @@ CREATE POLICY isolation ON records.data_model_versions
 
 DROP POLICY IF EXISTS isolation ON workflows.human_tasks;
 CREATE POLICY isolation ON workflows.human_tasks
+    USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
+    WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
+
+DROP POLICY IF EXISTS isolation ON workflows.human_task_events;
+CREATE POLICY isolation ON workflows.human_task_events
     USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
     WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
 
@@ -258,13 +303,19 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON records.business_records TO egx_records;
 -- Immutable Data Model Versions (ADR-0009): SELECT and INSERT only, never UPDATE or DELETE.
 GRANT SELECT, INSERT ON records.data_model_versions TO egx_records;
 GRANT SELECT, INSERT, UPDATE, DELETE ON workflows.human_tasks TO egx_workflows;
+-- History is append-only like the audit: no UPDATE or DELETE grant.
+GRANT SELECT, INSERT ON workflows.human_task_events TO egx_workflows;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA workflows TO egx_workflows;
 GRANT SELECT, INSERT, UPDATE, DELETE ON workflows.resume_outbox TO egx_workflows;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.application_memberships TO egx_access;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.application_roles TO egx_access;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.role_grants TO egx_access;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.role_permissions TO egx_access;
+-- Workflows owns Assignment, Task Queues and Claim (ADR-0001, ADR-0013): it reads the
+-- Membership (prerequisite) and Application Role grants it authorizes against, always under
+-- the Application and user scopes its policies require.
 GRANT USAGE ON SCHEMA access TO egx_workflows;
-GRANT SELECT ON access.application_memberships TO egx_workflows;
+GRANT SELECT ON access.application_memberships, access.application_roles, access.role_grants TO egx_workflows;
 GRANT SELECT, INSERT, UPDATE ON applications.applications TO egx_applications;
 GRANT SELECT, INSERT, UPDATE, DELETE ON applications.drafts TO egx_applications;
 -- Immutable Releases (ADR-0006): SELECT and INSERT only, never UPDATE or DELETE.
