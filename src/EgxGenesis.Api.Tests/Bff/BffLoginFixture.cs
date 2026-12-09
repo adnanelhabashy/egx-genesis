@@ -147,6 +147,7 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Access:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("access"),
                     ["Applications:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("applications"),
                     ["Records:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("records"),
+                    ["Workflows:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("workflows"),
                     ["Audit:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("audit"),
                 }.Concat(overrides ?? new Dictionary<string, string?>())
                     .ToDictionary(pair => pair.Key, pair => pair.Value)));

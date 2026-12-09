@@ -9,10 +9,13 @@ namespace EgxGenesis.Api.Tests;
 /// </summary>
 internal static class ModuleSchemas
 {
-    public static async Task ApplyAsync(params string[] migrations)
+    public static Task ApplyAsync(params string[] migrations) =>
+        ApplyToDatabaseAsync(PostgresTestSettings.AdminConnectionString, migrations);
+
+    public static async Task ApplyToDatabaseAsync(string connectionString, params string[] migrations)
     {
         var sql = await File.ReadAllTextAsync("module-schemas.sql");
-        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync();
         await using var transaction = await conn.BeginTransactionAsync();
         await using (var takeLock = new NpgsqlCommand("SELECT pg_advisory_xact_lock(570001)", conn, transaction))

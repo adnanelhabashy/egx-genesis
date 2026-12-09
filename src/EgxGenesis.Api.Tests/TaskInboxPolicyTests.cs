@@ -108,8 +108,9 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
             """,
             reader => (Name: reader.GetString(0), Cmd: reader.GetString(1)));
 
-        Assert.Equal(["isolation", "task_inbox"], policies.Select(p => p.Name));
+        Assert.Equal(["isolation", "resume_worker", "task_inbox"], policies.Select(p => p.Name));
         Assert.Equal("*", policies.Single(p => p.Name == "isolation").Cmd);
+        Assert.Equal("r", policies.Single(p => p.Name == "resume_worker").Cmd);
         Assert.Equal("r", policies.Single(p => p.Name == "task_inbox").Cmd);
     }
 

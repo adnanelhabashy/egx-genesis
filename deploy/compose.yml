@@ -11,6 +11,7 @@ x-module-databases: &module-databases
   Applications__ConnectionString: ${APPLICATIONS_CONNECTION_STRING:?APPLICATIONS_CONNECTION_STRING is required}
   Audit__ConnectionString: ${AUDIT_CONNECTION_STRING:?AUDIT_CONNECTION_STRING is required}
   Records__ConnectionString: ${RECORDS_CONNECTION_STRING:?RECORDS_CONNECTION_STRING is required}
+  Workflows__ConnectionString: ${WORKFLOWS_CONNECTION_STRING:?WORKFLOWS_CONNECTION_STRING is required}
 
 x-bundle-assets: &bundle-assets
   type: bind
@@ -80,7 +81,6 @@ services:
     environment:
       <<: *module-databases
       DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
-      Workflows__ConnectionString: ${WORKFLOWS_CONNECTION_STRING:?WORKFLOWS_CONNECTION_STRING is required}
       Workflows__ListenUrl: http://0.0.0.0:8080
       Platform__InternalToken: ${PLATFORM_INTERNAL_TOKEN:?PLATFORM_INTERNAL_TOKEN is required}
     healthcheck:

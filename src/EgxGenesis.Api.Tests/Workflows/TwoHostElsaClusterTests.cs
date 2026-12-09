@@ -3,6 +3,7 @@ using System.Text.Json;
 
 namespace EgxGenesis.Api.Tests.Workflows;
 
+[Collection("Postgres")]
 public sealed class TwoHostElsaClusterTests : IAsyncLifetime
 {
     private readonly TwoHostElsaCluster cluster = new();
@@ -97,6 +98,7 @@ public sealed class TwoHostElsaClusterTests : IAsyncLifetime
     }
 }
 
+[Collection("Postgres")]
 public sealed class WorkerRefreshAuthorizationTests
 {
     [Fact]

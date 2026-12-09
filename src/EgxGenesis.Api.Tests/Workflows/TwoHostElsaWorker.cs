@@ -1,4 +1,5 @@
 using System.Text.Json;
+using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Worker;
 using Elsa.Common.Models;
 using Elsa.Scheduling.Activities;
@@ -30,6 +31,9 @@ internal static class TwoHostElsaWorker
     internal const string UpdatedWaitActivity = "after-wait-v2";
     internal const string DelayActivity = "after-delay";
     internal const string EventName = "P3Event";
+    internal const string HumanTaskCompletedActivity = "human-task-completed";
+    internal static readonly Guid HumanTaskApplicationId = Guid.Parse("66666666-6666-6666-6666-666666666666");
+    internal static readonly Guid HumanTaskAssigneeId = Guid.Parse("66666666-6666-6666-6666-666666666667");
 
     public static async Task Main(string[] args)
     {
@@ -49,10 +53,11 @@ internal static class TwoHostElsaWorker
         Console.SetOut(Console.Error);
 
         await using var host = WorkerHost.Build(
-            [$"--Workflows:ConnectionString={connection}", "--Logging:LogLevel:Default=Warning"],
+            [$"--Workflows:ConnectionString={connection}", "--Workflows:ResumePollInterval=00:00:00.1", "--Logging:LogLevel:Default=Warning"],
             services =>
             {
                 services.AddActivity<WaitForP3Event>()
+                    .AddActivity<HumanTaskActivity>()
                     .AddActivity<RecordActivity>()
                     .AddSingleton(new ActivityRecorder(args[0], connection));
                 services.Configure<RuntimeOptions>(options =>
@@ -60,6 +65,7 @@ internal static class TwoHostElsaWorker
                     options.Workflows[nameof(P3WaitingWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P3WaitingWorkflow());
                     options.Workflows[nameof(P3DelayWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P3DelayWorkflow());
                     options.Workflows[nameof(P3CrashDelayWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P3CrashDelayWorkflow());
+                    options.Workflows[nameof(P66HumanTaskWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P66HumanTaskWorkflow());
                 });
             });
         await host.StartAsync();
@@ -101,6 +107,24 @@ internal static class TwoHostElsaWorker
                     WorkflowDefinitionHandle = WorkflowDefinitionHandle.ByDefinitionId(command[1], VersionOptions.Published),
                 });
                 return result.WorkflowInstanceId;
+
+            case "start-human-task":
+                var humanTaskRuntime = services.GetRequiredService<IWorkflowRuntime>();
+                var humanTaskClient = await humanTaskRuntime.CreateClientAsync();
+                var humanTask = await humanTaskClient.CreateAndRunInstanceAsync(new CreateAndRunWorkflowInstanceRequest
+                {
+                    WorkflowDefinitionHandle = WorkflowDefinitionHandle.ByDefinitionId(
+                        nameof(P66HumanTaskWorkflow), VersionOptions.Published),
+                    Input = new Dictionary<string, object>
+                    {
+                        ["ApplicationId"] = HumanTaskApplicationId,
+                    },
+                });
+                return humanTask.WorkflowInstanceId;
+
+            case "reconcile":
+                await services.GetRequiredService<IWorkflowResumeProcessor>().ReconcileAsync();
+                return null;
 
             case "bookmark":
                 var bookmarks = await services.GetRequiredService<IBookmarkStore>().FindManyAsync(
@@ -235,6 +259,27 @@ public sealed class P3CrashDelayWorkflow : WorkflowBase
         builder.Root = new Sequence
         {
             Activities = { Delay.FromSeconds(25), new RecordActivity(TwoHostElsaWorker.DelayActivity) },
+        };
+    }
+}
+
+
+public sealed class P66HumanTaskWorkflow : WorkflowBase
+{
+    protected override void Build(IWorkflowBuilder builder)
+    {
+        builder.DefinitionId = nameof(P66HumanTaskWorkflow);
+        builder.Root = new Sequence
+        {
+            Activities =
+            {
+                new HumanTaskActivity
+                {
+                    TaskName = new Input<string>("Review disclosure"),
+                    AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskAssigneeId),
+                },
+                new RecordActivity(TwoHostElsaWorker.HumanTaskCompletedActivity),
+            },
         };
     }
 }

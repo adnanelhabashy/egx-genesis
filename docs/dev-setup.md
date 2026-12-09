@@ -95,13 +95,14 @@ on each host. The edge must preserve the HTTPS scheme and Application host seen 
 See [ADR-0016](adr/0016-people-facts-from-directory-roles-per-application.md#keycloak-federation-settings)
 for the EGX Active Directory configuration and freshness checks.
 
-### Running the Elsa completion spike
+### Running the Human Task integration tests
 
-Each P1 test creates and drops its own database. To run P1 on its own:
+Each two-host test creates and drops its own database. To run the Human Task restart and
+reconciliation tests on their own:
 
 ```bash
 docker compose up -d --wait postgres
-dotnet test src/EgxGenesis.slnx --filter FullyQualifiedName~ElsaCompletionTests
+dotnet test src/EgxGenesis.slnx --filter FullyQualifiedName~HumanTaskRestartTests
 ```
 
 ### Running the Elsa Studio draft-only spike

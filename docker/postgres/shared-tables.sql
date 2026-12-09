@@ -39,6 +39,26 @@ CREATE TABLE IF NOT EXISTS workflows.human_tasks (
     application_id uuid NOT NULL,
     assignee_id uuid
 );
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT '';
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS state text NOT NULL DEFAULT 'Pending';
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1;
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS outcome text;
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS completed_by uuid;
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS completed_at timestamptz;
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS workflow_instance_id text NOT NULL DEFAULT '';
+ALTER TABLE workflows.human_tasks ADD COLUMN IF NOT EXISTS activity_instance_id text NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS human_tasks_application_id_id ON workflows.human_tasks (application_id, id);
+
+CREATE TABLE IF NOT EXISTS workflows.resume_outbox (
+    application_id uuid NOT NULL,
+    human_task_id uuid NOT NULL,
+    outcome text NOT NULL,
+    state text NOT NULL DEFAULT 'Pending',
+    failed_attempts integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (application_id, human_task_id),
+    FOREIGN KEY (application_id, human_task_id)
+        REFERENCES workflows.human_tasks (application_id, id)
+);
 
 -- Membership (GLOSSARY): admission to one Application, prerequisite for any role or
 -- Human Task. creator/reviewer are the per-Application design-time roles (ADR-0015).
@@ -132,6 +152,8 @@ ALTER TABLE records.data_model_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE records.data_model_versions FORCE ROW LEVEL SECURITY;
 ALTER TABLE workflows.human_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workflows.human_tasks FORCE ROW LEVEL SECURITY;
+ALTER TABLE workflows.resume_outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workflows.resume_outbox FORCE ROW LEVEL SECURITY;
 ALTER TABLE access.application_memberships ENABLE ROW LEVEL SECURITY;
 ALTER TABLE access.application_memberships FORCE ROW LEVEL SECURITY;
 ALTER TABLE access.application_roles ENABLE ROW LEVEL SECURITY;
@@ -159,6 +181,11 @@ CREATE POLICY isolation ON records.data_model_versions
 
 DROP POLICY IF EXISTS isolation ON workflows.human_tasks;
 CREATE POLICY isolation ON workflows.human_tasks
+    USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
+    WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
+
+DROP POLICY IF EXISTS isolation ON workflows.resume_outbox;
+CREATE POLICY isolation ON workflows.resume_outbox
     USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
     WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
 
@@ -207,6 +234,19 @@ CREATE POLICY task_inbox ON workflows.human_tasks FOR SELECT
 
 -- Lets the inbox policy's membership check see exactly the current user's own
 -- memberships and nothing else; the check runs as the querying module role.
+-- Only the resume processor sets this named worker scope; it can find pending requests and
+-- acknowledge them across Applications, but cannot create tasks or resume requests.
+DROP POLICY IF EXISTS resume_worker ON workflows.human_tasks;
+CREATE POLICY resume_worker ON workflows.human_tasks FOR SELECT
+    USING (current_setting('app.resume_worker', true) = 'on');
+DROP POLICY IF EXISTS resume_worker_select ON workflows.resume_outbox;
+CREATE POLICY resume_worker_select ON workflows.resume_outbox FOR SELECT
+    USING (current_setting('app.resume_worker', true) = 'on');
+DROP POLICY IF EXISTS resume_worker_update ON workflows.resume_outbox;
+CREATE POLICY resume_worker_update ON workflows.resume_outbox FOR UPDATE
+    USING (current_setting('app.resume_worker', true) = 'on')
+    WITH CHECK (current_setting('app.resume_worker', true) = 'on');
+
 DROP POLICY IF EXISTS own_memberships ON access.application_memberships;
 CREATE POLICY own_memberships ON access.application_memberships FOR SELECT
     USING (NULLIF(current_setting('app.application_id', true), '') IS NULL
@@ -218,10 +258,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON records.business_records TO egx_records;
 -- Immutable Data Model Versions (ADR-0009): SELECT and INSERT only, never UPDATE or DELETE.
 GRANT SELECT, INSERT ON records.data_model_versions TO egx_records;
 GRANT SELECT, INSERT, UPDATE, DELETE ON workflows.human_tasks TO egx_workflows;
+GRANT SELECT, INSERT, UPDATE, DELETE ON workflows.resume_outbox TO egx_workflows;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.application_memberships TO egx_access;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.application_roles TO egx_access;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.role_grants TO egx_access;
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.role_permissions TO egx_access;
+GRANT USAGE ON SCHEMA access TO egx_workflows;
 GRANT SELECT ON access.application_memberships TO egx_workflows;
 GRANT SELECT, INSERT, UPDATE ON applications.applications TO egx_applications;
 GRANT SELECT, INSERT, UPDATE, DELETE ON applications.drafts TO egx_applications;
