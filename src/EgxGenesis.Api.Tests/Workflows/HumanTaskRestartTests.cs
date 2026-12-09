@@ -80,7 +80,15 @@ public sealed class HumanTaskRestartTests : IAsyncLifetime
         Assert.Equal(1L, await cluster.HumanTaskCountAsync(instance));
         Assert.Empty(await cluster.ActivitiesAsync(instance));
 
-        await cluster.HostB.RunAsync("stimulus", instance);
+        // The dead process's PostgreSQL session can still hold Elsa's instance lock for a
+        // moment, so retry the stimulus until the replayed execution replaces the crashed
+        // activity instance (rather than failing on the lock timeout).
+        var crashed = await cluster.HumanTaskAsync(instance);
+        await Eventually.WaitAsync(async () =>
+        {
+            await cluster.HostB.SendAsync("stimulus", instance);
+            return (await cluster.HumanTaskAsync(instance)).ActivityInstanceId != crashed.ActivityInstanceId;
+        }, "the replayed Human Task Activity to run");
 
         var task = await cluster.HumanTaskAsync(instance);
         Assert.Equal(1L, await cluster.HumanTaskCountAsync(instance));
