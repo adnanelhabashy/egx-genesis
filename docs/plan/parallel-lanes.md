@@ -35,21 +35,30 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 | #58 Tamper-evident audit | M | #59 Applications and Membership (needs A's #56, #58) | M |
 | #60 Permissions in Access | L | #61 Publish and Rollback | L |
 
-## Phase 2: Core workflow (A 15 · B 15)
+## Phase 2: Core workflow (A 33 · B 34)
+
+The plan audit of 2026-12-09 added the screens, links between features and management APIs the ADRs assume (#171–#184, #166). Rows marked *new* start as `needs-triage` until the owner confirms them.
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
 | #63 Record Store Entities | L | #64 Elsa on two hosts | M |
 | #69 Form.io builder and renderer | L | #65 Elsa Studio in dev/test | M |
-| #71 Rules | XL | #66 First Human Task (needs A's #63) | L |
-| #74 Pinning and Admin bulk actions | M | #67 Task Queues and outcomes | M |
-| #75 Internal Disclosure flow | M | #68 Distinct-Actor Rule | M |
+| #172 Records: read one and update with revision (*new*) | M | #66 First Human Task (needs A's #63) | L |
+| #184 Field types: date, date-time, decimal (*new*) | M | #67 Task Queues and outcomes | M |
+| #181 Audit in the action's transaction (*new*) | M | #68 Distinct-Actor Rule | M |
+| #171 Release manifest pins every Definition by key (*new*; blocks most below) | XL | #173 Platform Activities in Elsa Studio (*new*) | S |
+| #174 Application Roles and permissions (*new*, needs #171) | L | #180 Arabic/English screens, accessibility CI (*new*; before the screens) | M |
+| #175 Data Model designer (*new*, needs #171) | M | #166 Requester's manager assignment | M |
+| #71 Rules (needs #171) | XL | #176 Human Task step: Form, record, outcomes (*new*, needs A's #171, #172) | L |
+| #74 Pinning and Admin bulk actions (needs #171) | M | #177 Task Inbox page (*new*, needs #176) | L |
+| #182 History screens (*new*, needs B's #177, #179) | M | #178 Entry Points: Form and schedule (*new*, needs A's #171, #172, #174 and #176) | L |
+| #75 Internal Disclosure flow (last: integration and browser proof) | M | #179 Studio shell and Admin screens (*new*, needs A's #171) | XL |
 | | | #70 Server-side Form validation (needs A's #69) | L |
 | | | #72 Evaluate Rule Activity (needs A's #71) | S |
 
 **Both:** #73 decision on cancelling instances (before #74).
 
-## Phase 3: Partner-facing (A 11 · B 11)
+## Phase 3: Partner-facing (A 13 · B 11)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
@@ -57,9 +66,10 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 | #77 Partners and Partner Owner scoping | L | #80 Submission Points and Receipts | M |
 | #78 Partner Administrators | M | #82 Notifications | M |
 | #81 Localised Text | M | #83 Due Times, Reminders, Escalation | M |
-| #85 Partner Disclosure flow | M | #84 Delegation | M |
+| #185 Security headers and CSP (*new*, before #76) | M | #84 Delegation | M |
+| #85 Partner Disclosure flow | M | | |
 
-## Phase 4: Integration and API (A 15 · B 14)
+## Phase 4: Integration and API (A 15 · B 16)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
@@ -68,9 +78,10 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 | #88 Personal API Tokens | L | #94 REST, SQL Server, SMTP Connectors | M |
 | #89 Service Identities | M | #95 Retries and Incidents | L |
 | #90 Step Endpoints | L | #96 Partner Endpoint gateway (needs A's #90) | M |
-| #91 Asynchronous Endpoints | M | #97 API and integration demo | M |
+| #91 Asynchronous Endpoints | M | #186 Telemetry from the platform code (*new*; can start earlier) | M |
+| | | #97 API and integration demo | M |
 
-## Phase 5: Builders and data (A 17 · B 16)
+## Phase 5: Builders and data (A 20 · B 16)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
@@ -80,14 +91,15 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 | #106 Custom domains | M | #104 Dashboards | M |
 | #117 Reporting Views | L | #105 Themes and Layout Templates | M |
 | #118 Telerik reports (needs B's #103) | L | #107 Builders demo | M |
+| #183 Relationships between Entities (*new*, decision first) | L | | |
 
-## Phase 6: Production readiness (A 6 · B 6)
+## Phase 6: Production readiness (A 6 · B 8)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
 | #108 Application Packages | L | #109 PostgreSQL HA and backups | L |
 | #111 Outage Notice | S | #110 Infrastructure baseline | L |
-| #113 Keycloak upgrade routine | M | | |
+| #113 Keycloak upgrade routine | M | #187 Performance and load test (*new*, targets from the owner) | M |
 
 **Both:** #112 move to GitLab, #114 pen test and runbooks, #115 pilot go-live.
 
@@ -109,12 +121,14 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 | P8 #49 Dynamic API | [dynamic-api-dispatcher](../research/dynamic-api-dispatcher.md) | `DynamicApi*.cs` | **#86**, #87, #88, #96 |
 | P9 #50 UI libraries | [ui-rtl-phase0](../research/ui-rtl-phase0.md) (report viewer blocked on Telerik licence, #116/#118) | `UiRtl/`, `Excel/`, `web/src/ui-rtl/` | **#101**, #102–#104, #118 |
 | P10 #51 Attachments | [attachment-scanning](../research/attachment-scanning.md) | `Attachments/` | **#79** |
+| #53 Thin Disclosure slice | [disclosure-slice](../research/disclosure-slice.md) | `Disclosure/` | **#75**, #178, #87 |
 | #52 Licences | [dependency-licence-audit](../research/dependency-licence-audit.md), [register](../dependency-register.md) | — | every issue that adds a dependency |
 
 
 ## People tasks (chase, not code)
 
 - Lane A owner: sign-offs #32–#37, Telerik licence #116.
+- Both: confirm the plan-audit issues (#171–#186, swap `needs-triage` for `ready-for-agent`); decide #187 (load targets) and #188 (archiving an Application).
 - Lane B owner: facts #38 (SOAP/queues, before #94), #39 (deadline rule, before #83), #40 (ICAP, before #110).
 
-**Total weight:** Lane A 87 · Lane B 87.
+**Total weight:** Lane A 110 · Lane B 110.
