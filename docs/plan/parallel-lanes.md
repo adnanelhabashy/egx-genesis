@@ -133,7 +133,7 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 ## People tasks (chase, not code)
 
 - Lane A owner: sign-offs #32–#37, Telerik licence #116.
-- Both: confirm the plan-audit issues (#171–#186, #190–#193, #195, swap `needs-triage` for `ready-for-agent`); decide #187 (load targets) and #188 (archiving an Application); get the privacy sign-off #194.
+- Both: confirm the plan-audit issues (#171–#186, #190–#193, #195, swap `needs-triage` for `ready-for-agent`); decide #187 (load targets) and #188 (archiving an Application); get the privacy sign-off #194; decide MFA for privileged accounts #196 (before #76).
 - Lane B owner: facts #38 (SOAP/queues, before #94), #39 (deadline rule, before #83), #40 (ICAP, before #110).
 
 **Total weight:** Lane A 115 · Lane B 113.
