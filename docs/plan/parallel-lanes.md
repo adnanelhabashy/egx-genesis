@@ -15,27 +15,27 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 4. **Security fixes go first in any phase:** #190 (deny anonymous by default), and the security criteria in #77 (Partner scoping of Human Tasks), #176 (no default Accept), #87 (idempotency scoped to the caller) and #192 (end sessions when access ends).
 5. Rows marked *new* came from the plan audit of 2026-12-09 and stay `needs-triage` until the owner confirms them.
 
-## Phase 0: Technical validation (A 14 · B 15)
+## Phase 0: Technical validation (A 14 · B 15) — done
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| #42 P6 RLS isolation | M | #43 P1 Elsa narrow transaction | L |
-| #47 P5 Rule evaluator parity | M | #44 P2 Elsa Studio drafts only | M |
-| #48 P7 Migration planner (after #42) | L | #45 P3 Elsa on two hosts (after #43) | L |
-| #49 P8 Dynamic API | L | #46 P4 Form.io | L |
-| #52 Licence and version pinning | S | #50 P9 UI libraries + Telerik viewer | M |
-| #53 Thin Disclosure slice (needs B's #43–#46) | L | #51 P10 Attachments | M |
+| ~~#42 P6 RLS isolation~~ | M | ~~#43 P1 Elsa narrow transaction~~ | L |
+| ~~#47 P5 Rule evaluator parity~~ | M | ~~#44 P2 Elsa Studio drafts only~~ | M |
+| ~~#48 P7 Migration planner (after #42)~~ | L | ~~#45 P3 Elsa on two hosts (after #43)~~ | L |
+| ~~#49 P8 Dynamic API~~ | L | ~~#46 P4 Form.io~~ | L |
+| ~~#52 Licence and version pinning~~ | S | ~~#50 P9 UI libraries + Telerik viewer~~ | M |
+| ~~#53 Thin Disclosure slice (needs B's #43–#46)~~ | L | ~~#51 P10 Attachments~~ | M |
 
-**Both:** #54 Phase 0 gate review.
+**Both:** ~~#54 Phase 0 gate review~~ (passed).
 
-## Phase 1: Foundation (A 9 · B 10)
+## Phase 1: Foundation (A 9 · B 10) — done
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| #55 Module skeleton (first; blocks everything) | M | #57 Login on an Application subdomain | L |
-| #56 Isolated database access | M | #62 Two-host deployment | M |
-| #58 Tamper-evident audit | M | #59 Applications and Membership (needs A's #56, #58) | M |
-| #60 Permissions in Access | L | #61 Publish and Rollback | L |
+| ~~#55 Module skeleton (first; blocks everything)~~ | M | ~~#57 Login on an Application subdomain~~ | L |
+| ~~#56 Isolated database access~~ | M | ~~#62 Two-host deployment~~ | M |
+| ~~#58 Tamper-evident audit~~ | M | ~~#59 Applications and Membership (needs A's #56, #58)~~ | M |
+| ~~#60 Permissions in Access~~ | L | ~~#61 Publish and Rollback~~ | L |
 
 ## Phase 2: Core workflow (A 36 · B 39)
 
