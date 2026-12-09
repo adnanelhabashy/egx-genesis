@@ -49,7 +49,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await AddMemberAsync(AppA, Actor);
         await AddTaskAsync(AppA, id, Actor, "Review disclosure");
 
-        var completed = await Workflows().CompleteTask(AppA, id, Actor, 1, "Accept");
+        var completed = await Workflows().CompleteTask(AppA, id, Actor, [], 1, "Accept");
 
         Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
         Assert.Equal(2, completed.Revision);
@@ -62,10 +62,10 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
             WHERE task.id = '{id}'
             """));
 
-        var stale = await Workflows().CompleteTask(AppA, id, Actor, 1, "Return");
+        var stale = await Workflows().CompleteTask(AppA, id, Actor, [], 1, "Return");
         Assert.Equal(TaskCompletionStatus.StaleRevision, stale.Status);
 
-        var retry = await Workflows().CompleteTask(AppA, id, Actor, 2, "Return");
+        var retry = await Workflows().CompleteTask(AppA, id, Actor, [], 2, "Return");
         Assert.Equal(TaskCompletionStatus.Completed, retry.Status);
         Assert.Equal("Accept", retry.Outcome);
         Assert.Equal(1, await db.AdminQuerySingleAsync<long>(
@@ -81,15 +81,15 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await AddTaskAsync(AppA, id, Actor, "Review disclosure");
 
         Assert.Equal(TaskCompletionStatus.Denied,
-            (await Workflows().CompleteTask(AppA, id, Guid.NewGuid(), 1, "Accept")).Status);
+            (await Workflows().CompleteTask(AppA, id, Guid.NewGuid(), [], 1, "Accept")).Status);
         Assert.Equal(TaskCompletionStatus.NotFound,
-            (await Workflows().CompleteTask(AppB, id, Actor, 1, "Accept")).Status);
+            (await Workflows().CompleteTask(AppB, id, Actor, [], 1, "Accept")).Status);
 
         await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), AppA, null,
             conn => ExecuteAsync(conn,
                 "DELETE FROM access.application_memberships WHERE application_id = $1 AND user_id = $2", AppA, Actor));
         Assert.Equal(TaskCompletionStatus.Denied,
-            (await Workflows().CompleteTask(AppA, id, Actor, 1, "Accept")).Status);
+            (await Workflows().CompleteTask(AppA, id, Actor, [], 1, "Accept")).Status);
         Assert.Equal("Pending:1", await db.AdminQuerySingleAsync<string>(
             $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{id}'"));
         Assert.Equal(0L, await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM workflows.resume_outbox"));
@@ -104,7 +104,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await AddTaskAsync(AppA, id, Actor, "Review disclosure");
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            Workflows().CompleteTask(AppA, id, Actor, 1, "Approve"));
+            Workflows().CompleteTask(AppA, id, Actor, [], 1, "Approve"));
 
         Assert.Equal("Pending:1", await db.AdminQuerySingleAsync<string>(
             $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{id}'"));
@@ -127,7 +127,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         try
         {
             await Assert.ThrowsAsync<PostgresException>(() =>
-                Workflows().CompleteTask(AppA, id, Actor, 1, "Accept"));
+                Workflows().CompleteTask(AppA, id, Actor, [], 1, "Accept"));
         }
         finally
         {
@@ -247,8 +247,8 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         Assert.Equal(TaskActionStatus.Applied, (await Workflows().ClaimTask(AppA, id, Actor, [], 1)).Status);
 
         Assert.Equal(TaskCompletionStatus.Denied,
-            (await Workflows().CompleteTask(AppA, id, Other, 2, "Accept")).Status);
-        var returned = await Workflows().CompleteTask(AppA, id, Actor, 2, "Return");
+            (await Workflows().CompleteTask(AppA, id, Other, [], 2, "Accept")).Status);
+        var returned = await Workflows().CompleteTask(AppA, id, Actor, [], 2, "Return");
         Assert.Equal(TaskCompletionStatus.Completed, returned.Status);
         Assert.Equal(3, returned.Revision);
         Assert.Equal("Return", await db.AdminQuerySingleAsync<string>(
@@ -260,7 +260,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
             "instance-2", "activity-1", "execution-1");
         await Workflows().ClaimTask(AppA, second, Actor, [], 1);
         Assert.Equal(TaskCompletionStatus.Completed,
-            (await Workflows().CompleteTask(AppA, second, Actor, 2, "Reject")).Status);
+            (await Workflows().CompleteTask(AppA, second, Actor, [], 2, "Reject")).Status);
         Assert.Equal("Reject", await db.AdminQuerySingleAsync<string>(
             $"SELECT outcome FROM workflows.resume_outbox WHERE human_task_id = '{second}'"));
         Assert.Equal("rejected", await db.AdminQuerySingleAsync<string>(

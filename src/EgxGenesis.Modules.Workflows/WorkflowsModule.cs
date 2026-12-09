@@ -7,11 +7,14 @@ namespace EgxGenesis.Modules.Workflows;
 // Assignment is stored resolved at creation (ADR-0016): a user id or an Application Role
 // (Task Queue), plus the rule that produced it. Issue #166 adds the 'requesters-manager'
 // rule through the same columns; no schema change is needed for it.
+// The Distinct-Actor Rule (ADR-0049) is snapshotted at creation too: excluded_actor_ids
+// names the people who acted on the earlier steps the Creator marked, and escalation_role
+// is the Application Role that receives the task when the rule leaves nobody eligible.
 public sealed record HumanTaskInfo(Guid Id, Guid ApplicationId, string Name, int Revision, string State,
     string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy);
-public enum TaskCompletionStatus { Completed, NotFound, Denied, StaleRevision }
+public enum TaskCompletionStatus { Completed, NotFound, Denied, StaleRevision, Excluded }
 public sealed record HumanTaskCompletion(TaskCompletionStatus Status, int Revision, string? Outcome = null);
-public enum TaskActionStatus { Applied, NotFound, Denied, StaleRevision, Invalid }
+public enum TaskActionStatus { Applied, NotFound, Denied, StaleRevision, Invalid, Excluded }
 public sealed record HumanTaskActionResult(TaskActionStatus Status, int Revision);
 
 /// <summary>The outcomes a Human Task can be completed with (#67). They are the Activity's
@@ -33,13 +36,18 @@ public interface IWorkflows
     /// <summary>Stores the Human Task with its already-resolved Assignment and returns the
     /// stored id. Replaying the same Workflow Instance and Activity (a crash between this
     /// row and Elsa's bookmark) updates the activity instance instead of creating a second
-    /// task — the duplicate in #66's finding.</summary>
+    /// task — the duplicate in #66's finding. <paramref name="distinctFromActivityIds"/>
+    /// resolves the Distinct-Actor Rule against completed earlier steps of the same
+    /// instance and snapshots the result on the task; when the rule leaves nobody eligible,
+    /// the task starts Escalated and <paramref name="escalationRole"/> receives it.</summary>
     Task<Guid> OpenTask(Guid applicationId, Guid? assigneeId, string? assignmentRole, string assignmentRule,
         string name, string workflowInstanceId, string activityId, string activityInstanceId,
+        IReadOnlyCollection<string>? distinctFromActivityIds = null, string? escalationRole = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>Queued task: one eligible holder of its Application Role wins the claim.
-    /// The authorization and the state change are the same SQL statement (#67).</summary>
+    /// The authorization and the state change are the same SQL statement (#67). A holder
+    /// the Distinct-Actor Rule excludes is refused and the attempt is kept (#68).</summary>
     Task<HumanTaskActionResult> ClaimTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, CancellationToken cancellationToken = default);
 
@@ -48,13 +56,15 @@ public interface IWorkflows
         int revision, CancellationToken cancellationToken = default);
 
     /// <summary>Explicit reassignment (ADR-0016): stores the new resolved Assignment and
-    /// keeps the previous one in the task history. The caller decides who may reassign.</summary>
+    /// keeps the previous one in the task history. The caller decides who may reassign;
+    /// a target the Distinct-Actor Rule excludes is refused.</summary>
     Task<HumanTaskActionResult> ReassignTask(Guid applicationId, Guid taskId, Guid actorId,
         Guid? assigneeId, string? assignmentRole, string assignmentRule, int revision,
         CancellationToken cancellationToken = default);
 
     Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
-        int revision, string outcome, CancellationToken cancellationToken = default);
+        IReadOnlyCollection<string> groups, int revision, string outcome,
+        CancellationToken cancellationToken = default);
     Task<IReadOnlyList<HumanTaskInfo>> Inbox(Guid actorId, IReadOnlyCollection<string> groups,
         CancellationToken cancellationToken = default);
 }
@@ -67,7 +77,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
 
     public async Task<Guid> OpenTask(Guid applicationId, Guid? assigneeId, string? assignmentRole,
         string assignmentRule, string name, string workflowInstanceId, string activityId,
-        string activityInstanceId, CancellationToken cancellationToken = default)
+        string activityInstanceId, IReadOnlyCollection<string>? distinctFromActivityIds = null,
+        string? escalationRole = null, CancellationToken cancellationToken = default)
     {
         assignmentRole = string.IsNullOrWhiteSpace(assignmentRole) ? null : assignmentRole;
         if ((assigneeId is null) == (assignmentRole is null))
@@ -76,24 +87,53 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
             || string.IsNullOrWhiteSpace(workflowInstanceId) || string.IsNullOrWhiteSpace(activityId))
             throw new ArgumentException("Assignment rule, name, Workflow Instance and Activity are required.");
 
+        var distinctFrom = (distinctFromActivityIds ?? [])
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        escalationRole = string.IsNullOrWhiteSpace(escalationRole) ? null : escalationRole.Trim();
+        // ADR-0049: the rule must escalate, never strand the task in silence.
+        if (distinctFrom.Length > 0 && escalationRole is null)
+            throw new ArgumentException("A step with the Distinct-Actor Rule needs an escalation Application Role.",
+                nameof(escalationRole));
+
         return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {
+            var excluded = distinctFrom.Length == 0
+                ? []
+                : await ActorsOfEarlierStepsAsync(conn, applicationId, workflowInstanceId, distinctFrom,
+                    cancellationToken);
+            var state = assigneeId is not null
+                ? (excluded.Contains(assigneeId.Value) ? "Escalated" : "Pending")
+                : (excluded.Length > 0
+                    && !await RoleHasKnownEligibleHolderAsync(conn, applicationId, assignmentRole!, excluded,
+                        cancellationToken)
+                    ? "Escalated"
+                    : "Queued");
+
             await using var cmd = new NpgsqlCommand(
                 """
                 WITH upsert AS (
                     INSERT INTO workflows.human_tasks
                         (id, application_id, assignee_id, assignment_role, assignment_rule, name,
-                         workflow_instance_id, activity_id, activity_instance_id, state)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-                            CASE WHEN $4::text IS NULL THEN 'Pending' ELSE 'Queued' END)
+                         workflow_instance_id, activity_id, activity_instance_id, state,
+                         excluded_actor_ids, escalation_role)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
                     ON CONFLICT (application_id, workflow_instance_id, activity_id)
-                        WHERE state IN ('Pending', 'Queued', 'Claimed')
+                        WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
                     DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id
                     RETURNING application_id, id, (xmax = 0) AS inserted
                 ), logged AS (
                     INSERT INTO workflows.human_task_events
                         (application_id, human_task_id, event, to_assignee_id, to_role, to_rule)
                     SELECT application_id, id, 'created', $3, $4, $5 FROM upsert WHERE inserted
+                    RETURNING 1
+                ), escalated AS (
+                    INSERT INTO workflows.human_task_events
+                        (application_id, human_task_id, event, to_role)
+                    SELECT application_id, id, 'escalated', $12 FROM upsert
+                    WHERE inserted AND $10 = 'Escalated'
                     RETURNING 1
                 )
                 SELECT id FROM upsert
@@ -107,6 +147,9 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
             cmd.Parameters.AddWithValue(workflowInstanceId);
             cmd.Parameters.AddWithValue(activityId);
             cmd.Parameters.AddWithValue(activityInstanceId);
+            cmd.Parameters.AddWithValue(state);
+            cmd.Parameters.AddWithValue(excluded);
+            cmd.Parameters.AddWithValue(escalationRole is null ? DBNull.Value : escalationRole);
             return (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
         });
     }
@@ -124,6 +167,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
                     SET state = 'Claimed', claimed_by = $2, claimed_at = now(), revision = revision + 1
                     WHERE task.application_id = $1 AND task.id = $3 AND task.revision = $4
                       AND task.state = 'Queued' AND task.assignment_role IS NOT NULL
+                      AND NOT ($2 = ANY(task.excluded_actor_ids))
                       AND EXISTS (SELECT 1 FROM access.application_memberships m
                                   WHERE m.application_id = task.application_id AND m.user_id = $2)
                       AND EXISTS (SELECT 1 FROM access.role_grants g
@@ -151,7 +195,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
                     return new HumanTaskActionResult(TaskActionStatus.Applied, newRevision);
             }
 
-            return await ReadFailureAsync(conn, applicationId, taskId, actorId, revision,
+            return await ReadFailureAsync(conn, applicationId, taskId, actorId, groups, revision,
                 TaskActionKind.Claim, cancellationToken);
         });
     }
@@ -185,7 +229,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
                     return new HumanTaskActionResult(TaskActionStatus.Applied, newRevision);
             }
 
-            return await ReadFailureAsync(conn, applicationId, taskId, actorId, revision,
+            return await ReadFailureAsync(conn, applicationId, taskId, actorId, [], revision,
                 TaskActionKind.Release, cancellationToken);
         });
 
@@ -205,9 +249,10 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
             string? fromRoleName = null, fromRule;
             string state;
             int currentRevision;
+            Guid[] excluded;
             await using (var read = new NpgsqlCommand(
                 """
-                SELECT assignee_id, assignment_role, assignment_rule, state, revision
+                SELECT assignee_id, assignment_role, assignment_rule, state, revision, excluded_actor_ids
                 FROM workflows.human_tasks
                 WHERE application_id = $1 AND id = $2
                 FOR UPDATE
@@ -223,10 +268,21 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
                 fromRule = row.GetString(2);
                 state = row.GetString(3);
                 currentRevision = row.GetInt32(4);
+                excluded = (Guid[])row.GetValue(5);
             }
 
             if (currentRevision != revision || state == "Completed")
                 return new HumanTaskActionResult(TaskActionStatus.StaleRevision, currentRevision);
+
+            // The rule still binds after an explicit reassignment: an excluded person must
+            // not be handed a task they can never act on, and nor must a role whose only
+            // known holders are excluded (ADR-0049).
+            if (assigneeId is not null && excluded.Contains(assigneeId.Value))
+                return new HumanTaskActionResult(TaskActionStatus.Invalid, currentRevision);
+            if (assignmentRole is not null && excluded.Length > 0
+                && !await RoleHasKnownEligibleHolderAsync(conn, applicationId, assignmentRole, excluded,
+                    cancellationToken))
+                return new HumanTaskActionResult(TaskActionStatus.Invalid, currentRevision);
 
             await using (var valid = new NpgsqlCommand(
                 assigneeId is not null
@@ -274,12 +330,14 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
     }
 
     public async Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
-        int revision, string outcome, CancellationToken cancellationToken = default)
+        IReadOnlyCollection<string> groups, int revision, string outcome,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(outcome))
             throw new ArgumentException("A completion outcome is required.", nameof(outcome));
         if (!HumanTaskOutcomes.IsValid(outcome))
             throw new ArgumentException("The outcome must be Accept, Return or Reject.", nameof(outcome));
+        groups ??= [];
 
         return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {
@@ -288,19 +346,27 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
             string? state;
             int currentRevision;
             string? committedOutcome;
-            bool member;
+            bool member, roleHolder;
+            Guid[] excluded;
             await using (var read = new NpgsqlCommand(
                 """
                 SELECT assignee_id, assignment_role, claimed_by, state, revision, outcome, completed_by,
                        EXISTS (SELECT 1 FROM access.application_memberships
-                               WHERE application_id = $1 AND user_id = $2)
-                FROM workflows.human_tasks
-                WHERE application_id = $1 AND id = $3
+                               WHERE application_id = $1 AND user_id = $2),
+                       excluded_actor_ids,
+                       EXISTS (SELECT 1 FROM access.role_grants g
+                               WHERE g.application_id = task.application_id
+                                 AND g.role_name = task.assignment_role
+                                 AND ((g.grantee_type = 'user' AND g.grantee = $2::text)
+                                   OR (g.grantee_type = 'group' AND g.grantee = ANY($4))))
+                FROM workflows.human_tasks task
+                WHERE task.application_id = $1 AND task.id = $3
                 """, conn))
             {
                 read.Parameters.AddWithValue(applicationId);
                 read.Parameters.AddWithValue(actorId);
                 read.Parameters.AddWithValue(taskId);
+                read.Parameters.AddWithValue(groups.ToArray());
                 await using var row = await read.ExecuteReaderAsync(cancellationToken);
                 if (!await row.ReadAsync(cancellationToken))
                     return new HumanTaskCompletion(TaskCompletionStatus.NotFound, 0);
@@ -312,6 +378,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
                 committedOutcome = row.IsDBNull(5) ? null : row.GetString(5);
                 completedBy = row.IsDBNull(6) ? null : row.GetGuid(6);
                 member = row.GetBoolean(7);
+                excluded = (Guid[])row.GetValue(8);
+                roleHolder = row.GetBoolean(9);
             }
 
             if (!member)
@@ -322,6 +390,15 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
                 return completedBy == actorId
                     ? new HumanTaskCompletion(TaskCompletionStatus.Completed, currentRevision, committedOutcome)
                     : new HumanTaskCompletion(TaskCompletionStatus.Denied, currentRevision);
+            // ADR-0049: the rule binds on completion as well as claim, on every path. The
+            // attempt is kept in the task history even though no state changes. The claimer
+            // is checked too, so an exclusion present on the row cannot slip through when a
+            // caller supplies no directory groups.
+            if (IsExcludedActor(excluded, actorId, assignee, claimedBy, roleHolder))
+            {
+                await RecordRefusalAsync(conn, applicationId, taskId, actorId, cancellationToken);
+                return new HumanTaskCompletion(TaskCompletionStatus.Excluded, currentRevision);
+            }
             var eligible = assignmentRole is null
                 ? assignee == actorId && state == "Pending"
                 : claimedBy == actorId && state == "Claimed";
@@ -335,6 +412,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
                     SET state = 'Completed', revision = revision + 1, outcome = $4,
                         completed_by = $2, completed_at = now()
                     WHERE task.application_id = $1 AND task.id = $3 AND task.revision = $5
+                      AND NOT ($2 = ANY(task.excluded_actor_ids))
                       AND ((task.assignment_role IS NULL AND task.assignee_id = $2 AND task.state = 'Pending')
                         OR (task.assignment_role IS NOT NULL AND task.claimed_by = $2 AND task.state = 'Claimed'))
                       AND EXISTS (SELECT 1 FROM access.application_memberships
@@ -401,15 +479,24 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
                         SELECT id, application_id, name, revision, state, assignment_rule,
                                assignee_id, assignment_role, claimed_by
                         FROM workflows.human_tasks task
-                        WHERE (task.assignment_role IS NULL AND task.assignee_id = $1 AND task.state = 'Pending')
-                           OR (task.assignment_role IS NOT NULL AND (
-                                (task.state = 'Queued' AND EXISTS (
-                                    SELECT 1 FROM access.role_grants g
-                                    WHERE g.application_id = task.application_id
-                                      AND g.role_name = task.assignment_role
-                                      AND ((g.grantee_type = 'user' AND g.grantee = $1::text)
-                                        OR (g.grantee_type = 'group' AND g.grantee = ANY($2)))))
-                             OR (task.state = 'Claimed' AND task.claimed_by = $1)))
+                        WHERE (task.assignment_role IS NULL AND task.assignee_id = $1
+                               AND task.state = 'Pending'
+                               AND NOT ($1 = ANY(task.excluded_actor_ids)))
+                           OR (task.assignment_role IS NOT NULL
+                               AND NOT ($1 = ANY(task.excluded_actor_ids))
+                               AND ((task.state = 'Queued' AND EXISTS (
+                                        SELECT 1 FROM access.role_grants g
+                                        WHERE g.application_id = task.application_id
+                                          AND g.role_name = task.assignment_role
+                                          AND ((g.grantee_type = 'user' AND g.grantee = $1::text)
+                                            OR (g.grantee_type = 'group' AND g.grantee = ANY($2)))))
+                                 OR (task.state = 'Claimed' AND task.claimed_by = $1)))
+                           OR (task.state = 'Escalated' AND task.escalation_role IS NOT NULL AND EXISTS (
+                                SELECT 1 FROM access.role_grants g
+                                WHERE g.application_id = task.application_id
+                                  AND g.role_name = task.escalation_role
+                                  AND ((g.grantee_type = 'user' AND g.grantee = $1::text)
+                                    OR (g.grantee_type = 'group' AND g.grantee = ANY($2)))))
                         ORDER BY task.id
                         """, conn);
                     cmd.Parameters.AddWithValue(actorId);
@@ -432,31 +519,160 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
 
     private enum TaskActionKind { Claim, Release }
 
+    // The exclusion is meaningful only for someone who could otherwise act on this task:
+    // its named assignee, its claimer, or a holder of its Assignment Role. A random member
+    // is denied as usual and does not learn the rule.
+    private static bool IsExcludedActor(Guid[] excludedActors, Guid actorId, Guid? assigneeId,
+        Guid? claimedById, bool roleHolder) =>
+        excludedActors.Contains(actorId) && (assigneeId == actorId || claimedById == actorId || roleHolder);
+
     private static async Task<HumanTaskActionResult> ReadFailureAsync(NpgsqlConnection conn,
-        Guid applicationId, Guid taskId, Guid actorId, int revision, TaskActionKind kind,
-        CancellationToken cancellationToken)
+        Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups, int revision,
+        TaskActionKind kind, CancellationToken cancellationToken)
     {
-        await using var read = new NpgsqlCommand(
+        string state;
+        int currentRevision;
+        Guid? claimedBy, assignee;
+        bool roleHolder;
+        Guid[] excluded;
+        string? assignmentRole, escalationRole;
+        await using (var read = new NpgsqlCommand(
             """
-            SELECT state, revision, claimed_by FROM workflows.human_tasks
-            WHERE application_id = $1 AND id = $2
-            """, conn);
-        read.Parameters.AddWithValue(applicationId);
-        read.Parameters.AddWithValue(taskId);
-        await using var row = await read.ExecuteReaderAsync(cancellationToken);
-        if (!await row.ReadAsync(cancellationToken))
-            return new HumanTaskActionResult(TaskActionStatus.NotFound, 0);
-        var state = row.GetString(0);
-        var currentRevision = row.GetInt32(1);
-        var claimedBy = row.IsDBNull(2) ? (Guid?)null : row.GetGuid(2);
+            SELECT state, revision, claimed_by, excluded_actor_ids, assignee_id,
+                   EXISTS (SELECT 1 FROM access.role_grants g
+                           WHERE g.application_id = task.application_id
+                             AND g.role_name = task.assignment_role
+                             AND ((g.grantee_type = 'user' AND g.grantee = $3::text)
+                               OR (g.grantee_type = 'group' AND g.grantee = ANY($4)))),
+                   assignment_role, escalation_role
+            FROM workflows.human_tasks task
+            WHERE task.application_id = $1 AND task.id = $2
+            """, conn))
+        {
+            read.Parameters.AddWithValue(applicationId);
+            read.Parameters.AddWithValue(taskId);
+            read.Parameters.AddWithValue(actorId.ToString());
+            read.Parameters.AddWithValue(groups.ToArray());
+            await using var row = await read.ExecuteReaderAsync(cancellationToken);
+            if (!await row.ReadAsync(cancellationToken))
+                return new HumanTaskActionResult(TaskActionStatus.NotFound, 0);
+            state = row.GetString(0);
+            currentRevision = row.GetInt32(1);
+            claimedBy = row.IsDBNull(2) ? null : row.GetGuid(2);
+            excluded = (Guid[])row.GetValue(3);
+            assignee = row.IsDBNull(4) ? null : row.GetGuid(4);
+            roleHolder = row.GetBoolean(5);
+            assignmentRole = row.IsDBNull(6) ? null : row.GetString(6);
+            escalationRole = row.IsDBNull(7) ? null : row.GetString(7);
+        }
 
         if (kind == TaskActionKind.Claim && state == "Claimed" && claimedBy == actorId)
             return new HumanTaskActionResult(TaskActionStatus.Applied, currentRevision);
+        // An excluded person who would otherwise be eligible gets the distinct-actor
+        // refusal and it is kept in the task history on every path (ADR-0049).
+        if (kind == TaskActionKind.Claim && state != "Completed"
+            && IsExcludedActor(excluded, actorId, assignee, claimedBy, roleHolder))
+        {
+            await RecordRefusalAsync(conn, applicationId, taskId, actorId, cancellationToken);
+            // Eligibility can shrink after creation (a holder loses Membership or the
+            // role). The excluded holder's attempt is the moment to notice that nobody
+            // else can act, and escalate rather than leave the task hidden (ADR-0049).
+            if (state == "Queued" && assignmentRole is not null && escalationRole is not null
+                && !await RoleHasKnownEligibleHolderAsync(conn, applicationId, assignmentRole, excluded,
+                    cancellationToken))
+            {
+                var escalatedRevision = await EscalateTaskAsync(conn, applicationId, taskId,
+                    cancellationToken);
+                return new HumanTaskActionResult(TaskActionStatus.Excluded,
+                    escalatedRevision ?? currentRevision);
+            }
+            return new HumanTaskActionResult(TaskActionStatus.Excluded, currentRevision);
+        }
         if (kind == TaskActionKind.Claim && state != "Queued")
             return new HumanTaskActionResult(TaskActionStatus.Denied, currentRevision);
         return currentRevision != revision
             ? new HumanTaskActionResult(TaskActionStatus.StaleRevision, currentRevision)
             : new HumanTaskActionResult(TaskActionStatus.Denied, currentRevision);
+    }
+
+    // The people who already acted on the configured earlier steps of this Workflow
+    // Instance. Completed Human Tasks are the platform's record of who acted on a step;
+    // any outcome counts, because the person did act.
+    private static async Task<Guid[]> ActorsOfEarlierStepsAsync(NpgsqlConnection conn, Guid applicationId,
+        string workflowInstanceId, string[] activityIds, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT COALESCE(array_agg(DISTINCT completed_by), '{}'::uuid[])
+            FROM workflows.human_tasks
+            WHERE application_id = $1 AND workflow_instance_id = $2
+              AND activity_id = ANY($3) AND state = 'Completed' AND completed_by IS NOT NULL
+            """, conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(workflowInstanceId);
+        cmd.Parameters.AddWithValue(activityIds);
+        return (Guid[])(await cmd.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    // A role still has a possible actor unless every known holder is excluded. Group
+    // grants stay eligible here because directory membership is not stored in the
+    // platform; their holders are checked at claim time instead.
+    private static async Task<bool> RoleHasKnownEligibleHolderAsync(NpgsqlConnection conn, Guid applicationId,
+        string role, Guid[] excludedActors, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT EXISTS (SELECT 1 FROM access.role_grants g
+                           WHERE g.application_id = $1 AND g.role_name = $2
+                             AND g.grantee_type = 'group')
+                OR EXISTS (SELECT 1 FROM access.role_grants g
+                           JOIN access.application_memberships m
+                             ON m.application_id = g.application_id AND m.user_id::text = g.grantee
+                           WHERE g.application_id = $1 AND g.role_name = $2
+                             AND g.grantee_type = 'user'
+                             AND NOT (g.grantee = ANY($3)))
+            """, conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(role);
+        cmd.Parameters.AddWithValue(excludedActors.Select(id => id.ToString()).ToArray());
+        return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    private static async Task<int?> EscalateTaskAsync(NpgsqlConnection conn, Guid applicationId, Guid taskId,
+        CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            WITH escalated AS (
+                UPDATE workflows.human_tasks
+                SET state = 'Escalated', revision = revision + 1
+                WHERE application_id = $1 AND id = $2 AND state = 'Queued'
+                RETURNING application_id, id, revision, escalation_role
+            ), logged AS (
+                INSERT INTO workflows.human_task_events
+                    (application_id, human_task_id, event, to_role)
+                SELECT application_id, id, 'escalated', escalation_role FROM escalated
+                RETURNING 1
+            )
+            SELECT revision FROM escalated
+            """, conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(taskId);
+        return await cmd.ExecuteScalarAsync(cancellationToken) is int revision ? revision : null;
+    }
+
+    private static async Task RecordRefusalAsync(NpgsqlConnection conn, Guid applicationId, Guid taskId,
+        Guid actorId, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            INSERT INTO workflows.human_task_events (application_id, human_task_id, event, actor_id)
+            VALUES ($1, $2, 'refused', $3)
+            """, conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(taskId);
+        cmd.Parameters.AddWithValue(actorId);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private string ConnectionString() => resolved ??= connectionString();

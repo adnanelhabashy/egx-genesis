@@ -23,6 +23,17 @@ public sealed class HumanTaskActivity : Activity
     /// resolver such as 'requesters-manager' (#166). Defaults from the target's kind.</summary>
     public Input<string> AssignmentRule { get; set; } = default!;
 
+    /// <summary>The Distinct-Actor Rule (ADR-0049): comma- or semicolon-separated ids of
+    /// earlier Human Task steps in this Workflow whose actors must not act on this one.
+    /// The Creator picks the steps in Elsa Studio; the server resolves who acted on them
+    /// and snapshots the result at creation.</summary>
+    public Input<string> DistinctFrom { get; set; } = default!;
+
+    /// <summary>The Application Role that receives the task when the Distinct-Actor Rule
+    /// leaves nobody eligible (ADR-0034, ADR-0049). Required when DistinctFrom is set, so
+    /// a stranded task is never hidden in silence.</summary>
+    public Input<string> EscalationRole { get; set; } = default!;
+
     protected override async ValueTask ExecuteAsync(ActivityExecutionContext context)
     {
         // The Application is a Workflow input on the first execution, but Elsa does not carry
@@ -55,10 +66,16 @@ public sealed class HumanTaskActivity : Activity
         var rule = AssignmentRule is null ? null : context.Get(AssignmentRule);
         if (string.IsNullOrWhiteSpace(rule))
             rule = role is null ? "user" : "role";
+        var distinctFrom = ParseActivityIds(DistinctFrom is null ? null : context.Get(DistinctFrom));
+        var escalationRole = EscalationRole is null ? null : context.Get(EscalationRole);
+        escalationRole = string.IsNullOrWhiteSpace(escalationRole) ? null : escalationRole.Trim();
+        if (distinctFrom.Length > 0 && escalationRole is null)
+            throw new InvalidOperationException(
+                "A Human Task with the Distinct-Actor Rule needs an EscalationRole.");
 
         var taskId = await context.GetRequiredService<IWorkflows>().OpenTask(applicationId, resolvedAssignee,
             role, rule, name, context.WorkflowExecutionContext.Id, context.NodeId, context.Id,
-            context.CancellationToken);
+            distinctFrom, escalationRole, context.CancellationToken);
         context.CreateBookmark(new CreateBookmarkArgs
         {
             BookmarkName = taskId.ToString(),
@@ -67,6 +84,15 @@ public sealed class HumanTaskActivity : Activity
             AutoBurn = true,
         });
     }
+
+    // The Studio property is a single text input, so the Creator lists the earlier
+    // Activity ids separated by commas or semicolons.
+    private static string[] ParseActivityIds(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? []
+            : value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
 
     // The worker resumes the bookmark with ["Outcome"] = Accept | Return | Reject; completing
     // the Activity with it is what lets the Flowchart follow the matching port.
