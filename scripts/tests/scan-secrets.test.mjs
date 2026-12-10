@@ -1,7 +1,7 @@
 // The committed-secret gate of scripts/scan-secrets.sh (issue #193).
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -9,14 +9,34 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../scan-secrets.sh", import.meta.url));
 
-function scan(files) {
+function git(source, ...args) {
+  execFileSync("git", ["-c", "user.name=EGX Tests", "-c", "user.email=tests@example.test",
+    "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-C", source, ...args]);
+}
+
+function commit(source) {
+  git(source, "add", "--all");
+  git(source, "commit", "--quiet", "-m", "Update scanner fixture");
+}
+
+function scan(files, removeBeforeScan = false) {
   const source = mkdtempSync(join(tmpdir(), "egx-secret-"));
-  for (const [name, content] of Object.entries(files)) {
-    const file = join(source, name);
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, content);
+  try {
+    git(source, "init", "--quiet");
+    for (const [name, content] of Object.entries(files)) {
+      const file = join(source, name);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, content);
+    }
+    commit(source);
+    if (removeBeforeScan) {
+      git(source, "rm", "--quiet", ...Object.keys(files));
+      commit(source);
+    }
+    return spawnSync(script, ["--source", source], { encoding: "utf8" });
+  } finally {
+    rmSync(source, { recursive: true, force: true });
   }
-  return spawnSync(script, ["--source", source], { encoding: "utf8" });
 }
 
 // Assembled at run time so the committed fixture itself is not a secret-like
@@ -48,7 +68,7 @@ test("a password-like value fails", () => {
 test("the throwaway development realm values pass", () => {
   const result = scan({
     "docker/keycloak/egx-genesis-realm.json": `{
-      "secret": "dev-only-${fakeKey}",
+      "secret": "bff-dev-only-secret",
       "credentials": [{ "type": "password", "value": "amira-dev-only" }]
     }`,
   });
@@ -60,4 +80,10 @@ test("a real secret in a development file still fails", () => {
     "docker/keycloak/egx-genesis-realm.json": `{"secret": "${fakeKey}"}`,
   });
   assert.equal(result.status, 1);
+});
+
+test("a credential removed in a later commit still fails", () => {
+  const result = scan({ "appsettings.json": `{"Password": "${fakeKey}"}` }, true);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /generic-api-key/);
 });

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Secret scan (issue #193, ADR-0039). Fails when a credential is committed.
-# GitHub Actions runs the working-tree scan on every pull request and push;
+# GitHub Actions scans the checked-out commit and its ancestry on every pull request and push;
 # GitLab CI reuses this script after the move (#112).
 #
-#   scripts/scan-secrets.sh             scan the working tree
-#   scripts/scan-secrets.sh --history   one-off scan of every commit (full clone)
+#   scripts/scan-secrets.sh             scan commits reachable from HEAD
+#   scripts/scan-secrets.sh --history   scan every ref (full clone)
 #
 # The pinned gitleaks release is downloaded once into the user cache and
 # verified by SHA-256. Set GITLEAKS_BIN to use a mirrored binary instead (the
@@ -16,7 +16,7 @@ gitleaks_version=8.30.1
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/egx-genesis/gitleaks/v$gitleaks_version"
 
 usage() {
-  echo "usage: scripts/scan-secrets.sh [--history] [--source <dir>]" >&2
+  echo "usage: scripts/scan-secrets.sh [--history] [--source <repository>]" >&2
 }
 
 history=false
@@ -42,8 +42,8 @@ sha256() {
   fi
 }
 
-install_gitleaks() {
-  local os arch asset expected
+install_gitleaks() (
+  local os arch asset expected staging
   os=$(uname -s | tr '[:upper:]' '[:lower:]')
   case "$(uname -m)" in
     x86_64|amd64) arch=x64 ;;
@@ -61,34 +61,40 @@ install_gitleaks() {
   asset="gitleaks_${gitleaks_version}_${os}_${arch}.tar.gz"
 
   mkdir -p "$cache"
-  if [[ ! -x "$cache/gitleaks" ]]; then
-    echo "scan-secrets: downloading gitleaks v$gitleaks_version" >&2
-    curl -fsSL --retry 5 --retry-all-errors -o "$cache/$asset" \
-      "https://github.com/gitleaks/gitleaks/releases/download/v$gitleaks_version/$asset"
-    if [[ "$(sha256 "$cache/$asset")" != "$expected" ]]; then
-      echo "scan-secrets: SHA-256 mismatch for $asset" >&2
-      rm -f "$cache/$asset"
-      exit 2
-    fi
-    tar -xzf "$cache/$asset" -C "$cache" gitleaks
-    rm -f "$cache/$asset"
+  staging=$(mktemp -d "$cache/install.XXXXXX")
+  trap 'rm -rf "$staging"' EXIT
+
+  echo "scan-secrets: downloading gitleaks v$gitleaks_version" >&2
+  curl -fsSL --retry 5 --retry-all-errors -o "$staging/$asset" \
+    "https://github.com/gitleaks/gitleaks/releases/download/v$gitleaks_version/$asset"
+  if [[ "$(sha256 "$staging/$asset")" != "$expected" ]]; then
+    echo "scan-secrets: SHA-256 mismatch for $asset" >&2
+    exit 2
   fi
-  gitleaks="$cache/gitleaks"
-}
+  tar -xzf "$staging/$asset" -C "$staging" gitleaks
+  mv -f "$staging/gitleaks" "$cache/gitleaks"
+)
 
 if [[ -n "${GITLEAKS_BIN:-}" ]]; then
   gitleaks=$GITLEAKS_BIN
   [[ -x "$gitleaks" ]] || { echo "scan-secrets: GITLEAKS_BIN is not executable: $gitleaks" >&2; exit 2; }
 else
-  install_gitleaks
+  gitleaks="$cache/gitleaks"
+  if [[ ! -x "$gitleaks" ]]; then
+    install_gitleaks
+  fi
 fi
 
-if $history; then
-  if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then
-    echo "scan-secrets: --history needs the full history; run 'git fetch --unshallow' first" >&2
-    exit 2
-  fi
-  "$gitleaks" git . --config .gitleaks.toml --log-opts="--all" --no-banner --redact --verbose
-else
-  "$gitleaks" dir "$source_dir" --config .gitleaks.toml --no-banner --redact --verbose
+shallow=$(git -C "$source_dir" rev-parse --is-shallow-repository)
+if [[ "$shallow" == "true" ]]; then
+  echo "scan-secrets: a full clone is required; run 'git fetch --unshallow' first" >&2
+  exit 2
 fi
+
+log_opts=HEAD
+if $history; then
+  log_opts=--all
+fi
+
+"$gitleaks" git "$source_dir" --config .gitleaks.toml \
+  --log-opts="--diff-merges=first-parent $log_opts" --no-banner --redact --verbose

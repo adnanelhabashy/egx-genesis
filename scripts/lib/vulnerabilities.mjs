@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 
 const failOn = new Set(["high", "critical"]);
+const severities = new Set(["info", "low", "moderate", ...failOn]);
 const [, , kind, file] = process.argv;
 
 if (!["dotnet", "npm"].includes(kind) || !file) {
@@ -22,9 +23,20 @@ function readReport() {
   }
 }
 
+function invalidReport(message) {
+  console.error(`${kind}: ${message}`);
+  process.exit(2);
+}
+
 function dotnetFindings(report) {
+  if (report.version !== 1 || !Array.isArray(report.projects) || report.projects.length === 0) {
+    invalidReport("expected a NuGet package report containing projects");
+  }
+  if (report.problems?.length) {
+    invalidReport(`incomplete audit: ${report.problems.map((problem) => problem.text).join("; ")}`);
+  }
   const findings = [];
-  for (const project of report.projects ?? []) {
+  for (const project of report.projects) {
     for (const framework of project.frameworks ?? []) {
       for (const group of ["topLevelPackages", "transitivePackages"]) {
         for (const pkg of framework[group] ?? []) {
@@ -45,7 +57,12 @@ function dotnetFindings(report) {
 }
 
 function npmFindings(report) {
-  return Object.entries(report.vulnerabilities ?? {}).map(([name, vulnerability]) => ({
+  const { vulnerabilities } = report;
+  if (report.auditReportVersion !== 2 || !vulnerabilities || typeof vulnerabilities !== "object" ||
+      Array.isArray(vulnerabilities) || !Number.isInteger(report.metadata?.vulnerabilities?.total)) {
+    invalidReport("expected an npm audit report containing vulnerability results");
+  }
+  return Object.entries(vulnerabilities).map(([name, vulnerability]) => ({
     package: name,
     version: vulnerability.range,
     severity: String(vulnerability.severity ?? "").toLowerCase(),
@@ -55,12 +72,17 @@ function npmFindings(report) {
 }
 
 const report = readReport();
+if (!report || typeof report !== "object" || Array.isArray(report)) {
+  invalidReport("expected a JSON audit report object");
+}
 if (report.error) {
-  console.error(`${kind}: the audit did not run: ${report.error.summary ?? JSON.stringify(report.error)}`);
-  process.exit(2);
+  invalidReport(`the audit did not run: ${report.error.summary ?? JSON.stringify(report.error)}`);
 }
 
 const findings = kind === "dotnet" ? dotnetFindings(report) : npmFindings(report);
+if (findings.some(({ severity }) => !severities.has(severity))) {
+  invalidReport("audit report contains an unknown vulnerability severity");
+}
 const failing = findings.filter((finding) => failOn.has(finding.severity));
 
 for (const finding of findings) {

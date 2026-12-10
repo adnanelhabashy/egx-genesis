@@ -10,11 +10,17 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 echo "scan-dependencies: restoring .NET packages"
-dotnet restore src/EgxGenesis.slnx --nologo --verbosity quiet
+dotnet restore src/EgxGenesis.slnx --nologo --verbosity quiet -warnaserror:NU1900,NU1905
 dotnet list src/EgxGenesis.slnx package --vulnerable --include-transitive --no-restore --format json > "$work/dotnet.json"
 node scripts/lib/vulnerabilities.mjs dotnet "$work/dotnet.json"
 
 echo "scan-dependencies: auditing npm packages"
-# npm exits non-zero when it finds anything; the JSON report is still written.
-npm audit --prefix web --json > "$work/npm.json" || true
+# npm writes JSON even when it exits 1 for a high or critical finding.
+npm_status=0
+npm audit --prefix web --json --package-lock-only --include=dev --include=optional --include=peer \
+  --audit-level=high > "$work/npm.json" || npm_status=$?
 node scripts/lib/vulnerabilities.mjs npm "$work/npm.json"
+if [[ "$npm_status" -ne 0 ]]; then
+  echo "scan-dependencies: npm audit failed with exit code $npm_status" >&2
+  exit 2
+fi

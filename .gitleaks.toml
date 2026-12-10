@@ -2,8 +2,7 @@ title = "EGX Genesis"
 
 # Secret scanning for development CI (issue #193, ADR-0039). The default rules
 # apply; the additions cover the Telerik assets of ADR-0051, which must never be
-# committed. Throwaway development-realm and test values are allowed, not paths:
-# a real credential inside a dev file is still reported.
+# committed. Exceptions match specific demonstration values in known files.
 
 [extend]
 useDefault = true
@@ -28,22 +27,26 @@ description = "Telerik licence key file (ADR-0051); it must never be committed"
 path = '''(?i)(?:^|/)telerik-license\.txt$'''
 
 [[allowlists]]
-description = "Build output and installed packages are not source"
+description = "Documented idempotency-key example in the original specification"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^enterprise-low-code-platform-specification-v0\.3\.md$''']
+regexes = ["^8d8d6a11-0c02-4fc7-b9a1-1ab9b760c852$"]
+
+[[allowlists]]
+description = "Known throwaway development-realm and test values"
+condition = "AND"
+targetRules = ["generic-api-key"]
 paths = [
-  '''(?:^|/)(?:bin|obj|node_modules)/''',
-  '''(?:^|/)web/dist/''',
-  '''(?:^|/)(?:TestResults|coverage)/''',
+  '''^compose\.yml$''',
+  '''^docker/(?:keycloak|postgres)/''',
+  '''^src/(?:EgxGenesis\.Api\.Tests/|EgxGenesis\.(?:Api|StudioHost)/appsettings\.Development\.json$)''',
+  '''^scripts/two-host-smoke\.sh$''',
+  '''^docs/(?:dev-setup\.md|research/dynamic-api-dispatcher\.md)$''',
 ]
-
-[[allowlists]]
-description = "Documented idempotency-key examples in the specification are not credentials"
-regexTarget = "line"
 regexes = [
-  '''Idempotency-Key:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
-]
-
-[[allowlists]]
-description = "Throwaway development-realm and test values (ADR-0039); production credentials never enter GitHub"
-regexes = [
-  '''(?i)[a-z0-9_.-]*dev-only[a-z0-9_.-]*''',
+  "^bff-dev-only-secret$",
+  "^internal-dev-only-token$",
+  "^(?:admin|amira|sara|elsa-studio|egx)-dev-only$",
+  "^egx-(?:access|applications|audit|audit-reader|p7|p8|records|workflows)-dev-only$",
 ]

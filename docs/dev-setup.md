@@ -44,7 +44,7 @@ From the repository root (in WSL, or in any terminal whose `docker` points at th
 docker compose up -d        # PostgreSQL on 5432, Keycloak admin console on http://localhost:8080
 scripts/build.sh            # build the .NET solution and the web app
 scripts/test.sh             # fast suite (PostgreSQL and Keycloak for the login tests; skips the Phase 0 spikes)
-scripts/scan-secrets.sh     # no committed credentials; CI also runs it (downloads the pinned gitleaks once)
+scripts/scan-secrets.sh     # scan the current branch's commits for credentials (requires a full clone)
 scripts/scan-dependencies.sh # no high or critical dependency vulnerabilities
 ```
 
@@ -58,13 +58,16 @@ credentials in the repository (ADR-0039).
 
 ### Secret and dependency scans (issue #193)
 
-`scripts/scan-secrets.sh` runs gitleaks over the working tree; CI runs it on every pull request
-and push, and its tests use the same rules. `--history` scans every commit of a full clone. The
-allowlist in `.gitleaks.toml` covers the throwaway development realm and test values only, so a
-real credential in a development file still fails. One-off history scan: 2026-12-10, 79 commits,
-clean. `scripts/scan-dependencies.sh` fails on high or critical findings from
-`dotnet list package --vulnerable --include-transitive` and `npm audit`; moderate and low findings
-are listed but do not fail.
+`scripts/scan-secrets.sh` runs gitleaks on commits reachable from `HEAD`, including merge commits.
+The security workflow runs it on all pull requests and pushes. Use a full clone and pass
+`--history` to scan all available refs. On 2026-12-10, the review checkout's 87 reachable commits
+across all refs scanned clean. The exceptions in `.gitleaks.toml` are limited to known demonstration
+values and their expected files.
+
+`scripts/scan-dependencies.sh` checks the .NET solution and web lockfile for known vulnerabilities,
+including transitive dependencies. High or critical findings and incomplete audits fail the job.
+The fast test suite covers both scanners. EGX GitLab runners can set `GITLEAKS_BIN` to the pinned
+mirror binary and configure NuGet and npm sources that provide vulnerability data.
 
 ### Recovering from a stale login-test realm (issue #195)
 

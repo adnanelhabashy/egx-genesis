@@ -24,23 +24,6 @@ jobs:
         run: npm exec --prefix web --no -- playwright install-deps chromium
       - run: scripts/test.sh ${{ github.event_name == 'push' && '--all' || '' }}
 
-  # Issue #193: no committed credentials, no high or critical dependency vulnerabilities (ADR-0039).
-  security-scans:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: scripts/scan-secrets.sh
-      - run: node --test scripts/tests/*.test.mjs
-      - run: scripts/scan-dependencies.sh
-
   # Issue #69: the real Studio and Runtime bundles, with the network blocked (AC1, AC2, AC4).
   formio-bundles:
     runs-on: ubuntu-latest
