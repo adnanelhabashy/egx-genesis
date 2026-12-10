@@ -44,6 +44,8 @@ From the repository root (in WSL, or in any terminal whose `docker` points at th
 docker compose up -d        # PostgreSQL on 5432, Keycloak admin console on http://localhost:8080
 scripts/build.sh            # build the .NET solution and the web app
 scripts/test.sh             # fast suite (PostgreSQL and Keycloak for the login tests; skips the Phase 0 spikes)
+scripts/scan-secrets.sh     # no committed credentials; CI also runs it (downloads the pinned gitleaks once)
+scripts/scan-dependencies.sh # no high or critical dependency vulnerabilities
 ```
 
 The RLS isolation (P6), Elsa completion (P1) and two-host cluster (P3) proofs use PostgreSQL.
@@ -53,6 +55,16 @@ installs the locked web dependencies. The tests use the throwaway Compose creden
 The credentials in `compose.yml` are throwaway local-development defaults. Override them with a
 local `.env` file (git-ignored) if you need different ones. Never put real EGX hostnames or
 credentials in the repository (ADR-0039).
+
+### Secret and dependency scans (issue #193)
+
+`scripts/scan-secrets.sh` runs gitleaks over the working tree; CI runs it on every pull request
+and push, and its tests use the same rules. `--history` scans every commit of a full clone. The
+allowlist in `.gitleaks.toml` covers the throwaway development realm and test values only, so a
+real credential in a development file still fails. One-off history scan: 2026-12-10, 79 commits,
+clean. `scripts/scan-dependencies.sh` fails on high or critical findings from
+`dotnet list package --vulnerable --include-transitive` and `npm audit`; moderate and low findings
+are listed but do not fail.
 
 ### Recovering from a stale login-test realm (issue #195)
 

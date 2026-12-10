@@ -173,6 +173,7 @@ and CC0-1.0. Some upstream declarations need clarification from package text:
 | Syft | 1.57.2 | Apache-2.0 | GitHub releases → Harbor | SBOMs |
 | Grype | 0.122.1 | Apache-2.0 | GitHub releases → Harbor | Vulnerability scanning, mirrored DB |
 | Trivy | 0.77.0 | Apache-2.0 | GitHub releases → Harbor | Scanner; internal mirror only (Mar 2026 compromise) |
+| gitleaks | 8.30.1 | MIT | GitHub releases → internal mirror; GitHub CI downloads the pinned release (SHA-256 verified in the script), GitLab sets `GITLEAKS_BIN` to the mirror | CI secret scanning and the one-off history scan (#193) |
 | OpenTelemetry Collector | 0.166.0 | Apache-2.0 | GitHub releases → Harbor | Telemetry ingest |
 | Prometheus | 3.16.0 | Apache-2.0 | prometheus.io → Harbor | Metrics |
 | Grafana / Loki / Tempo | 13.3.2 / 3.7.8 / 3.1.0 | AGPLv3 — exception 1 in ADR-0046, unmodified, staff-only; legal sign-off = issue #36 | grafana.com → Harbor | Dashboards, logs, traces |

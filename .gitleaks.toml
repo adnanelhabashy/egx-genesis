@@ -1,0 +1,49 @@
+title = "EGX Genesis"
+
+# Secret scanning for development CI (issue #193, ADR-0039). The default rules
+# apply; the additions cover the Telerik assets of ADR-0051, which must never be
+# committed. Throwaway development-realm and test values are allowed, not paths:
+# a real credential inside a dev file is still reported.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "telerik-licence-key"
+description = "Telerik licence key or deployment key (ADR-0051) must live in secrets, not the repository"
+regex = '''(?i)telerik[^\n\]()]{0,40}?(?:licen[cs]e|reporting)[^\n\]()]{0,20}?(?:key|token|secret)?["']?\s*[:=]\s*["']?([A-Za-z0-9+/=_.\-]{20,})'''
+secretGroup = 1
+keywords = ["telerik"]
+
+[[rules]]
+id = "telerik-register-key"
+description = "Telerik licence key passed to TelerikLicensing.Register (ADR-0051)"
+regex = '''TelerikLicensing\.Register\(\s*"([^"]{20,})"\s*\)'''
+secretGroup = 1
+keywords = ["TelerikLicensing"]
+
+[[rules]]
+id = "telerik-licence-file"
+description = "Telerik licence key file (ADR-0051); it must never be committed"
+path = '''(?i)(?:^|/)telerik-license\.txt$'''
+
+[[allowlists]]
+description = "Build output and installed packages are not source"
+paths = [
+  '''(?:^|/)(?:bin|obj|node_modules)/''',
+  '''(?:^|/)web/dist/''',
+  '''(?:^|/)(?:TestResults|coverage)/''',
+]
+
+[[allowlists]]
+description = "Documented idempotency-key examples in the specification are not credentials"
+regexTarget = "line"
+regexes = [
+  '''Idempotency-Key:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
+]
+
+[[allowlists]]
+description = "Throwaway development-realm and test values (ADR-0039); production credentials never enter GitHub"
+regexes = [
+  '''(?i)[a-z0-9_.-]*dev-only[a-z0-9_.-]*''',
+]
