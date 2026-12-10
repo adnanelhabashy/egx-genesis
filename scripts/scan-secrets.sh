@@ -62,7 +62,7 @@ install_gitleaks() {
 
   mkdir -p "$cache"
   if [[ ! -x "$cache/gitleaks" ]]; then
-    echo "scan-secrets: downloading gitleaks v$gitleaks_version"
+    echo "scan-secrets: downloading gitleaks v$gitleaks_version" >&2
     curl -fsSL --retry 5 --retry-all-errors -o "$cache/$asset" \
       "https://github.com/gitleaks/gitleaks/releases/download/v$gitleaks_version/$asset"
     if [[ "$(sha256 "$cache/$asset")" != "$expected" ]]; then
@@ -73,14 +73,14 @@ install_gitleaks() {
     tar -xzf "$cache/$asset" -C "$cache" gitleaks
     rm -f "$cache/$asset"
   fi
-  printf '%s\n' "$cache/gitleaks"
+  gitleaks="$cache/gitleaks"
 }
 
 if [[ -n "${GITLEAKS_BIN:-}" ]]; then
   gitleaks=$GITLEAKS_BIN
   [[ -x "$gitleaks" ]] || { echo "scan-secrets: GITLEAKS_BIN is not executable: $gitleaks" >&2; exit 2; }
 else
-  gitleaks=$(install_gitleaks)
+  install_gitleaks
 fi
 
 if $history; then
