@@ -7,8 +7,7 @@ using System.Text.Json.Nodes;
 namespace EgxGenesis.Api.Tests.Bff;
 
 /// <summary>
-/// Imports the development realm definition under a unique test name, clearing what a killed
-/// test run left behind, and removes its own realm on teardown.
+/// Imports the development realm definition under a unique test name and removes it on teardown.
 /// </summary>
 public sealed class KeycloakRealm
 {
@@ -16,9 +15,8 @@ public sealed class KeycloakRealm
     private const string BaseUrl = "http://127.0.0.1:8080";
     private const string AdminUsername = "admin";
     private const string AdminPassword = "admin-dev-only";
-    private const string RealmPrefix = "egx-bff-test-";
 
-    private string RealmName { get; } = $"{RealmPrefix}{Guid.NewGuid():N}";
+    private string RealmName { get; } = $"egx-bff-test-{Guid.NewGuid():N}";
     public const string ClientId = "bff";
     public const string ClientSecret = "bff-dev-only-secret";
     public const string Username = "amira.hassan";
@@ -32,7 +30,6 @@ public sealed class KeycloakRealm
         using var http = new HttpClient();
 
         var adminToken = await AdminTokenAsync(http);
-        await DeleteStaleRealmsAsync(http, adminToken);
         var realm = JsonNode.Parse(await File.ReadAllTextAsync("egx-genesis-realm.json"))!.AsObject();
         realm["realm"] = RealmName;
         // Dev user ids make the local Membership seed deterministic; Keycloak ids are global,
@@ -225,30 +222,6 @@ public sealed class KeycloakRealm
         var adminToken = await AdminTokenAsync(http);
         await SendAsync(http, HttpMethod.Delete, $"{BaseUrl}/admin/realms/{RealmName}", adminToken,
             allowNotFound: true);
-    }
-
-    /// <summary>
-    /// Deletes every <c>egx-bff-test-*</c> realm already present. Teardown handles a run that
-    /// finishes; a run killed mid-way leaves its realm, and Keycloak ids are global, so stale
-    /// copies can make the dev realm import fail at Keycloak's next start (issue #195).
-    /// </summary>
-    private static async Task DeleteStaleRealmsAsync(HttpClient http, string adminToken)
-    {
-        using var response = await http.SendAsync(new HttpRequestMessage(
-            HttpMethod.Get, $"{BaseUrl}/admin/realms")
-        {
-            Headers = { Authorization = new("Bearer", adminToken) },
-        });
-        response.EnsureSuccessStatusCode();
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        foreach (var realm in document.RootElement.EnumerateArray())
-        {
-            var name = realm.GetProperty("realm").GetString();
-            if (name is null || !name.StartsWith(RealmPrefix, StringComparison.Ordinal))
-                continue;
-            await SendAsync(http, HttpMethod.Delete, $"{BaseUrl}/admin/realms/{Uri.EscapeDataString(name)}",
-                adminToken, allowNotFound: true);
-        }
     }
 
     private static async Task<string> AdminTokenAsync(HttpClient http)

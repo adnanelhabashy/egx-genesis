@@ -1,35 +1,42 @@
-using System.Net;
+using System.Text.Json;
 
 namespace EgxGenesis.Api.Tests.Bff;
 
 /// <summary>
-/// Issue #195: a killed test run leaves its disposable <c>egx-bff-test-*</c> realm behind in the
-/// dev Keycloak. Keycloak user ids are global, so such leftovers can break the next dev realm
-/// import (duplicate key on <c>USER_ENTITY</c>). Every new realm sweeps the leftovers first.
-/// In the Postgres collection so no other Keycloak fixture is running while the sweep deletes.
+/// Issue #195: a disposable realm can outlive a killed test run. Its user IDs must leave the
+/// development realm's fixed IDs available for the next import.
 /// </summary>
 [Collection("Postgres")]
 public sealed class KeycloakRealmTests
 {
     [Fact]
-    public async Task A_new_realm_removes_what_an_interrupted_run_left_behind()
+    public async Task Disposable_realms_can_coexist_without_using_dev_user_ids()
     {
-        // Stand in for a killed test process: create the realm and never delete it.
-        var abandoned = new KeycloakRealm();
-        await abandoned.InitializeAsync();
+        using var definition = JsonDocument.Parse(await File.ReadAllTextAsync("egx-genesis-realm.json"));
+        var users = definition.RootElement.GetProperty("users").EnumerateArray()
+            .ToDictionary(user => user.GetProperty("username").GetString()!, user => user.GetProperty("id").GetGuid());
+        var devIds = users.Values.ToHashSet();
 
-        var fresh = new KeycloakRealm();
+        var first = new KeycloakRealm();
+        var second = new KeycloakRealm();
         try
         {
-            await fresh.InitializeAsync();
+            await first.InitializeAsync();
+            // The first realm stays present, just as it would after an interrupted run.
+            await second.InitializeAsync();
 
-            using var http = new HttpClient();
-            using var probe = await http.GetAsync($"{abandoned.Authority}/.well-known/openid-configuration");
-            Assert.Equal(HttpStatusCode.NotFound, probe.StatusCode);
+            foreach (var username in users.Keys)
+            {
+                var firstId = await first.GetUserIdAsync(username);
+                var secondId = await second.GetUserIdAsync(username);
+                Assert.DoesNotContain(firstId, devIds);
+                Assert.DoesNotContain(secondId, devIds);
+                Assert.NotEqual(firstId, secondId);
+            }
         }
         finally
         {
-            await fresh.DeleteAsync();
+            await Task.WhenAll(first.DeleteAsync(), second.DeleteAsync());
         }
     }
 }
