@@ -20,3 +20,4 @@ else
   dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName!~.Spikes."
 fi
 npm test --prefix web
+node --test scripts/tests/*.test.mjs

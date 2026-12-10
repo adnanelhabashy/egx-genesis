@@ -1,0 +1,52 @@
+title = "EGX Genesis"
+
+# Secret scanning for development CI (issue #193, ADR-0039). The default rules
+# apply; the additions cover the Telerik assets of ADR-0051, which must never be
+# committed. Exceptions match specific demonstration values in known files.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "telerik-licence-key"
+description = "Telerik licence key or deployment key (ADR-0051) must live in secrets, not the repository"
+regex = '''(?i)telerik[^\n\]()]{0,40}?(?:licen[cs]e|reporting)[^\n\]()]{0,20}?(?:key|token|secret)?["']?\s*[:=]\s*["']?([A-Za-z0-9+/=_.\-]{20,})'''
+secretGroup = 1
+keywords = ["telerik"]
+
+[[rules]]
+id = "telerik-register-key"
+description = "Telerik licence key passed to TelerikLicensing.Register (ADR-0051)"
+regex = '''TelerikLicensing\.Register\(\s*"([^"]{20,})"\s*\)'''
+secretGroup = 1
+keywords = ["TelerikLicensing"]
+
+[[rules]]
+id = "telerik-licence-file"
+description = "Telerik licence key file (ADR-0051); it must never be committed"
+path = '''(?i)(?:^|/)telerik-license\.txt$'''
+
+[[allowlists]]
+description = "Documented idempotency-key example in the original specification"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^enterprise-low-code-platform-specification-v0\.3\.md$''']
+regexes = ["^8d8d6a11-0c02-4fc7-b9a1-1ab9b760c852$"]
+
+[[allowlists]]
+description = "Known throwaway development-realm and test values"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = [
+  '''^compose\.yml$''',
+  '''^docker/(?:keycloak|postgres)/''',
+  '''^src/(?:EgxGenesis\.Api\.Tests/|EgxGenesis\.(?:Api|StudioHost)/appsettings\.Development\.json$)''',
+  '''^scripts/two-host-smoke\.sh$''',
+  '''^docs/(?:dev-setup\.md|research/dynamic-api-dispatcher\.md)$''',
+]
+regexes = [
+  "^bff-dev-only-secret$",
+  "^internal-dev-only-token$",
+  "^(?:admin|amira|sara|elsa-studio|egx)-dev-only$",
+  "^egx-(?:access|applications|audit|audit-reader|p7|p8|records|workflows)-dev-only$",
+]
