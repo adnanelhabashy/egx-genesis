@@ -54,6 +54,28 @@ The credentials in `compose.yml` are throwaway local-development defaults. Overr
 local `.env` file (git-ignored) if you need different ones. Never put real EGX hostnames or
 credentials in the repository (ADR-0039).
 
+### Recovering from a stale login-test realm (issue #195)
+
+The login and Studio tests import throwaway realms named `egx-bff-test-*` and delete them on
+teardown; each new test run also removes whatever a killed run left behind. A realm left by an
+older test run can still block the dev realm import at Keycloak's next start: Keycloak user ids
+are global, and those copies carried `egx-genesis`'s fixed user ids. Keycloak then refuses to
+start with `duplicate key value violates unique constraint "constraint_fb"` on `USER_ENTITY`.
+
+If Keycloak is healthy, delete the leftover `egx-bff-test-*` realms in the admin console
+(`admin` / `admin-dev-only`) and restart it with `docker compose restart keycloak`. If it will
+not start, reset the throwaway Keycloak database; the platform database and its seeds are
+untouched:
+
+```bash
+docker compose stop keycloak
+docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 \
+  -c "DROP DATABASE keycloak WITH (FORCE);" -c "CREATE DATABASE keycloak;"
+docker compose up -d --wait keycloak
+```
+
+Keycloak re-imports `egx-genesis` on that boot.
+
 ### Logging in on an Application subdomain (issue #57)
 
 Keycloak imports the throwaway realm `egx-genesis` on first boot (user `amira.hassan`,
