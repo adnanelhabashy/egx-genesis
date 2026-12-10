@@ -55,7 +55,7 @@ The plan audit of 2026-12-09 added the screens, links between features and manag
 | #175 Data Model designer (*new*, needs #171) | M | #180 Arabic/English screens, accessibility CI (*new*; before the screens) | M |
 | #199 Rules parity follow-ups from #71 (*new*) | M | #166 Requester's manager assignment | M |
 | #74 Pinning and Admin bulk actions (needs #171, #73) | M | #70 Server-side Form validation | L |
-| #182 History screens (*new*, needs B's #177, #179) | M | #72 Evaluate Rule Activity (#71 done, ready to start) | S |
+| #182 History screens (*new*, needs B's #177, #179) | M | #72 Evaluate Rule Activity (needs A's #171 and B's #173) | S |
 | #75 Internal Disclosure flow (last: integration and browser proof) | M | #176 Human Task step: Form, record, outcomes (*new*, needs A's #171, #172) | L |
 | | | #177 Task Inbox page (*new*, needs #176) | L |
 | | | #178 Entry Points: Form and schedule (*new*, needs A's #171, #172, #174 and #176) | L |
@@ -127,7 +127,7 @@ The plan audit of 2026-12-09 added the screens, links between features and manag
 Merged on 2026-12-09: #144, #189, #170, #169 (closes #68), #197 (closes #71), #198. Only `main` is left.
 
 - **#197 (Lane A, Rules):** the reviewer added commit 8063c94 before merge. A calculation with an empty or hidden input now gives an empty result instead of blocking the Form (null guard in the editor, a calculated value from the browser is never kept). The author should read it; see the PR comment.
-- **#176 (Lane B):** new comment. Human Task completion must pass its Form to `IRecords.CreateAsync(..., formContent)`, or hidden and calculated fields go unchecked on that path.
+- **#176 (Lane B):** when a Human Task completes, update the existing Business Record through `Records` (#172). Use the task's pinned Form Version to apply its Rules on the server before saving the update.
 - **#199 (Lane A, *new*):** Rules follow-ups that #71 left open: overflow parity, one shared effects corpus for browser and server, stable error codes, date and duration arithmetic, a Publish warning when a Rule hides a field the Data Model requires. Needs triage.
 - **Triage first:** #190, #77, #176 (security criteria); then the rest of the plan-audit issues.
 - **Decisions:** #187 (load targets), #188 (archiving an Application), #194 (privacy sign-off), #196 (MFA, before #76), #73 (before #74), #157 (before #158).
