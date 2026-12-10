@@ -63,8 +63,9 @@ user IDs. That can block the import with `duplicate key value violates unique co
 "constraint_fb"` on `USER_ENTITY`.
 
 When Keycloak is healthy and no login or Studio tests are running, delete any leftover
-`egx-bff-test-*` realms in the local admin console. If Keycloak cannot start, the following
-commands reset the local Keycloak database, including any custom realms, users, and clients:
+`egx-bff-test-*` realms in the local admin console. If Keycloak cannot start, reset its local
+database with the commands below. This removes any custom realms, users, and clients in that
+database.
 
 ```bash
 docker compose stop keycloak &&
