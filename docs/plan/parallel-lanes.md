@@ -7,13 +7,24 @@ Two developers work in parallel. GitHub labels `lane:a` and `lane:b` are the sou
 
 Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is balanced, so neither lane waits long at a phase boundary.
 
+## Start now (2026-12-11)
+
+Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues are `ready-for-agent`. These Phase 2 issues have no open blocker:
+
+| Lane | First | Also free |
+|---|---|---|
+| A | #190, then #221 (start of the critical path) | #184, #199 |
+| B | #151, then #173 | #166, #70 |
+
+Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
+
 ## How to work
 
 1. Take the **next open row in your lane's table, top to bottom**, whose blockers are all closed. Tables are ordered by blockers, so issue numbers don't give the order (the 2026-12-09 audit issues #171+ come before older ones).
 2. If your next issue is blocked by the other lane, take your next unblocked one, or help the other lane with the blocker.
 3. Issues marked **both** are done together.
 4. **Security fixes go first in any phase:** #190 (deny anonymous by default), and the security criteria in #77 (Partner scoping of Human Tasks), #176 (no default Accept), #87 (idempotency scoped to the caller) and #192 (end sessions when access ends).
-5. An issue labelled `needs-triage` waits for the owner's confirmation; don't start it.
+5. Start only issues labelled `ready-for-agent`. A new issue without that label waits for the owner.
 6. **Trackers are not work items.** Take the children and close the tracker when the last one merges: #78 (#242, #243); #88 (#244, #245); #92 (#246, #247); #103 (#203, #204, #205); #108 (#224, #225, #226); #109 (#227, #228, #229); #110 (#206, #207, #208, #230, #231, #232); #158 (#233, #234, #235); #164 (#236, #237, #238); #171 (#209, #210, #211, #212, #213); #179 (#214, #215, #216, #217, #218, #219); #182 (#239, #240, #241).
 7. "needs" in a table lists blockers in the same phase. The full list is at the top of each issue.
 
@@ -39,7 +50,7 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 | ~~#58 Tamper-evident audit~~ | M | ~~#59 Applications and Membership (needs A's #56, #58)~~ | M |
 | ~~#60 Permissions in Access~~ | L | ~~#61 Publish and Rollback~~ | L |
 
-## Phase 2: Core workflow (A 44 · B 32)
+## Phase 2: Core workflow (A 44 · B 32) — current
 
 Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #71, #193, #195.
 
@@ -178,10 +189,10 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 | P5 #47 Rule parity | [rule-evaluator-parity](../research/rule-evaluator-parity.md) | real code: `src/EgxGenesis.Rules/`, `web/src/rules/`, `RuleConformanceTests.cs` | #71, #72 (build on it, nothing to delete) |
 | P6 #42 RLS isolation | [rls-isolation](../research/rls-isolation.md) | `src/EgxGenesis.Api.Tests/RlsIsolationTests.cs` | **#56**, #60 |
 | P7 #48 Migration planner | [migration-planner](../research/migration-planner.md) | `MigrationPlanner*.cs` | #98, **#99**, #100 |
-| P8 #49 Dynamic API | [dynamic-api-dispatcher](../research/dynamic-api-dispatcher.md) | `DynamicApi*.cs` | **#86**, #87, #88, #96 |
-| P9 #50 UI libraries | [ui-rtl-phase0](../research/ui-rtl-phase0.md) (report viewer blocked on Telerik licence, #116/#118) | `UiRtl/`, `Excel/`, `web/src/ui-rtl/` | **#101**, #102–#104, #118 |
+| P8 #49 Dynamic API | [dynamic-api-dispatcher](../research/dynamic-api-dispatcher.md) | `DynamicApi*.cs` | **#86**, #87, #96, #244, #245 |
+| P9 #50 UI libraries | [ui-rtl-phase0](../research/ui-rtl-phase0.md) (report viewer moves to #118; EGX owns the Telerik licence, ADR-0051) | `UiRtl/`, `Excel/`, `web/src/ui-rtl/` | **#101**, #102, #104, #118, #203–#205 |
 | P10 #51 Attachments | [attachment-scanning](../research/attachment-scanning.md) | `Attachments/` | **#79** |
-| #53 Thin Disclosure slice | [disclosure-slice](../research/disclosure-slice.md) | `Disclosure/` | **#75**, #178, #87 |
+| #53 Thin Disclosure slice | [disclosure-slice](../research/disclosure-slice.md) | `Disclosure/` | **#75**, #87, #178 |
 | #52 Licences | [dependency-licence-audit](../research/dependency-licence-audit.md), [register](../dependency-register.md) | — | every issue that adds a dependency |
 
 
