@@ -62,13 +62,13 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #71, #190
 | #221 Database migrations | L | #173 Platform Activities in Elsa Studio | S |
 | #220 One transaction across modules, audit included (needs #221) | L | #166 Requester's manager assignment | M |
 | #209 Definition tables and Drafts (needs #221) | L | #70 Server-side Form validation | L |
-| #172 Records: read one, update with revision (needs #220, #221) | M | #180 Arabic/English screens, accessibility CI (needs #221) | M |
-| #210 Manifest v2, one atomic Publish (needs #209, #220) | L | #72 Evaluate Rule Activity (needs #173, #209, #210) | S |
-| #174 Application Roles and permissions (needs #209, #210, #220, #221) | L | #176 Human Task step: Form, record, outcomes (needs #70, #172, #173, #210, #220, #221) | L |
-| #181 Audit in the action's transaction (needs #220) | M | #214 Studio shell and Drafts (needs #180, #209, #210) | L |
-| #175 Data Model designer (needs #209) | M | #215 Admin area in the Runtime (needs #166, #174, #180, #209) | L |
-| #211 Runtime reads Definitions by key (needs #210) | L | #177 Task Inbox page (needs #176, #180, #221) | L |
-| #184 Field types: date, date-time, decimal | M | #178 Entry Points: Form and schedule (needs #172, #174, #176, #177, #209, #210, #221) | L |
+| #210 Manifest v2, one atomic Publish (needs #209, #220) | L | #180 Arabic/English screens, accessibility CI (needs #221) | M |
+| #172 Records: read one, update with revision (needs #210, #220, #221) | M | #72 Evaluate Rule Activity (needs #173, #209, #210) | S |
+| #174 Application Roles and permissions (needs #209, #210, #220, #221) | L | #176 Human Task step: Form, record, outcomes (needs #70, #166, #172, #173, #210, #220, #221) | L |
+| #181 Audit in the action's transaction (needs #210, #220) | M | #214 Studio shell and Drafts (needs #180, #209, #210) | L |
+| #175 Data Model designer (needs #209) | M | #177 Task Inbox page (needs #176, #180, #221) | L |
+| #211 Runtime reads Definitions by key (needs #210) | L | #215 Admin area in the Runtime (needs #166, #174, #177, #180, #209) | L |
+| #184 Field types: date, date-time, decimal | M | #178 Entry Points: Form and schedule (needs #166, #172, #174, #176, #177, #209, #210, #221) | L |
 | #213 Additive-only model changes at Publish (needs #210) | M | #216 Review screen (needs #210, #212, #214) | M |
 | #212 Rollback across every kind (needs #210, #211) | M | #217 Releases and Rollback screen (needs #181, #212, #215) | M |
 | #74 Pinning and Admin bulk actions (needs #178, #210, #221) | M | #249 Read Record and Update Record Activities (needs #172, #173, #176, #178) | M |
@@ -100,16 +100,16 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #71, #190
 | #86 First published Endpoint | L | #186 Telemetry (can start any time) | M |
 | #87 Idempotency (needs #86) | M | #246 Data Sources, Secret References and the first OpenBao | M |
 | #244 Token store, creation, list and revoke (needs #86) | M | #247 Egress guard for every outbound call (needs #246) | M |
-| #245 Token status cache, Keycloak listener and the 5-minute bound (needs #244) | M | #93 Data Operations (Oracle, PostgreSQL) (needs #246) | L |
-| #89 Service Identities (needs #86) | M | #94 REST, SQL Server, SMTP Connectors (needs #93, #246) | M |
+| #245 Token status cache, Keycloak listener and the 5-minute bound (needs #244) | M | #93 Data Operations (Oracle, PostgreSQL) (needs #246, #247) | L |
+| #89 Service Identities (needs #86) | M | #94 REST, SQL Server, SMTP Connectors (needs #93, #246, #247) | M |
 | #91 Asynchronous Endpoints (needs #86, #87, #244) | M | #95 Retries and Incidents (needs #93, #94) | L |
-| #90 Step Endpoints (needs #86, #87, #244) | L | #96 Partner Endpoint gateway (needs #86, #90, #244) | M |
+| #90 Step Endpoints (needs #86, #87, #89, #244) | L | #96 Partner Endpoint gateway (needs #86, #89, #90, #244) | M |
 |  |  | #233 Lookup Definition and Publish rules (needs #93) | M |
 |  |  | #234 Options route, cache and outage behaviour (needs #96, #233) | M |
 |  |  | #235 Lookup renderer and server-side value check (needs #233, #234) | M |
 |  |  | #159 Dependent Lookups (needs #233, #234, #235) | M |
-|  |  | #160 Type-ahead Lookups (needs #233) | M |
-|  |  | #97 API and integration demo (needs #87, #90, #93, #94, #95, #244) | S |
+|  |  | #160 Type-ahead Lookups (needs #159, #233, #234, #235) | M |
+|  |  | #97 API and integration demo (needs #87, #90, #93, #94, #95, #244, #245) | S |
 
 ## Phase 5: Builders and data (A 20 · B 20)
 
@@ -137,7 +137,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #71, #190
 | #191 Retention and cleanup jobs | M | #232 Scanner signature mirror and the off-platform audit copy (needs #208) | M |
 | #228 pgBackRest, PITR and encrypted backups | L |  |  |
 | #227 Patroni failover and host reconnection (needs #228) | L |  |  |
-| #229 SeaweedFS, Keycloak and OpenBao backup drills (needs #208, #228, #230) | M |  |  |
+| #229 SeaweedFS, Keycloak and OpenBao backup drills (needs #111, #208, #227, #228, #230, #231) | M |  |  |
 | #188 Archive an Application | M |  |  |
 
 **Both:** #248 install test and production from empty servers, #112 move to GitLab, #114 pen test and runbooks, #115 pilot go-live (the last issue: its body lists the proof for every acceptance criterion AC-01 to AC-20).
