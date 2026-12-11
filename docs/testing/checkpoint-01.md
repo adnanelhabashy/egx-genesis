@@ -9,7 +9,7 @@ Open a **new private window** for this part, and do not log in.
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
 | A1 | Open https://hr.dev.localhost:5235/api/tasks | Error **401** | ☐ |
-| A2 | Open https://hr.dev.localhost:5235/some-page-that-does-not-exist | Error **401** (before #190 it was 404) | ☐ |
+| A2 | Open https://hr.dev.localhost:5235/api/design/applications/hr/draft | Error **401** | ☐ |
 | A3 | Open https://hr.dev.localhost:5235/healthz | `{"status":"ok"}` (this one is public on purpose) | ☐ |
 | A4 | Open https://hr.dev.localhost:5235/runtime.html | "Sign in to use this Application." | ☐ |
 | A5 | Open https://hr.dev.localhost:5237/workflows/definitions | The login page, not the Studio | ☐ |
@@ -41,11 +41,14 @@ Close the private window.
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
 | D1 | As Amira, open https://hr.dev.localhost:5237/workflows/definitions | The Workflow list | ☐ |
-| D2 | Press **Create workflow**, give it a name, press OK | The designer opens | ☐ |
+| D2 | Press **Create workflow**, type a Name, press **Ok** | The designer opens | ☐ |
+| D2b | On the left open **Console**, drag **Write Line** onto the dotted area, press the save icon at the top | "Workflow saved" | ☐ |
 | D3 | Open https://hr.dev.localhost:5237/workflows/definitions again | Your Workflow is in the list | ☐ |
 | D4 | Open https://procurement.dev.localhost:5237/workflows/definitions | Error **403**, access denied | ☐ |
 
 ## Known limits: do not report these
+
+- An address that does not exist answers 404 Not Found, not 401. That is intended (#190).
 
 - **Submit** on the published Form saves nothing yet (#178).
 - Form labels are right to left and the component list is Arabic, even in English (#180).
