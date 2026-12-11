@@ -1,0 +1,80 @@
+# Checkpoint 8: after #107 (end of Phase 5)
+
+> **Draft, not yet run.** Written from the issues before the screens exist. When #107 merges, we walk every step in a browser, correct the button names and messages, and remove this note.
+
+About 60 minutes. First do "Start the system" in the [README](README.md). Section F needs the Telerik package mirror and licence configured (#118 says how; never in the repository). This checkpoint covers #98 to #106, #117, #118, #183 and #203 to #205. The point: a new Application with a table, a Grid, a Dashboard and a Report, built and published **in the browser, with no software release**.
+
+**Users:** Amira (Creator), Sara (Admin and Reviewer), a Reviewer, and Mona Said (a user with a smaller role).
+
+## A. Data: Managed Tables and references (#98, #183, #99)
+
+| # | Do this | You should see | Pass? |
+|---|---|---|---|
+| A1 | As Amira, open the Builders demo Application in the Studio; make an Entity with Storage Mode **Managed Table** and fields; Save Draft; the Reviewer publishes | Published | ☐ |
+| A2 | Make an Entity Examiner (name) and add to Disclosure a reference field "examiner" to Examiner.name; publish | Published | ☐ |
+| A3 | In the Runtime Form, type in the examiner picker, choose one and submit | Saved; reopening shows the name, not an id | ☐ |
+| A4 | As a Partner user, pick another Partner's Examiner | "not available"; no id shown | ☐ |
+| A5 | Rename a field (retire the old one, add a new one copied from it); publish | Old records still show their value; the old field is not offered in the Form builder | ☐ |
+
+## B. Grids (#101, #102)
+
+| # | Do this | You should see | Pass? |
+|---|---|---|---|
+| B1 | Open a Page with a Grid, in Arabic | Arabic headers, right-to-left columns, rows page by page | ☐ |
+| B2 | Sort by a column; search an Arabic name with a different alef | Sorted; the name matches | ☐ |
+| B3 | Group by a column | Group rows with totals for all rows, not only this page | ☐ |
+| B4 | Export CSV and XLSX | Files with only the fields your role may read; the XLSX is right to left | ☐ |
+| B5 | Save a record whose note is `=HYPERLINK("https://evil.test")`; export; open the file | The note is plain text, not a link | ☐ |
+| B6 | Export with more than 10,000 rows and no filter | "Export is limited to 10 000 rows"; no file | ☐ |
+
+## C. Pages and Dashboards (#203, #204, #205, #104)
+
+| # | Do this | You should see | Pass? |
+|---|---|---|---|
+| C1 | In the Studio, open the Page editor | The palette on the right in Arabic; preview widths switch | ☐ |
+| C2 | Move a Component with the keyboard only | It moves | ☐ |
+| C3 | Break heading order (for example an h3 under an h1) | Save is off and says why | ☐ |
+| C4 | Look for a way to add HTML, CSS or a script | None exists | ☐ |
+| C5 | Add a KPI card and a chart; publish; open the Page in the Runtime from the menu | The card value; the chart in Arabic, axis on the right | ☐ |
+| C6 | Press **Refresh** on the card | Only that card updates | ☐ |
+| C7 | As a user without the Page's role | No menu link; its address gives 404 | ☐ |
+
+## D. Themes, menu and domains (#105, #106)
+
+| # | Do this | You should see | Pass? |
+|---|---|---|---|
+| D1 | Open the Theme editor; upload a PNG logo; change palette, font and mode; choose the top bar layout; publish | Saved; contrast ratios shown, all at AA or better | ☐ |
+| D2 | Open https://<slug>.dev.localhost:5235/ | Goes to the landing page, with the new logo, colours and font; Forms use them too | ☐ |
+| D3 | Try an SVG logo | Rejected | ☐ |
+| D4 | As Sara, open the Domains screen; add a test domain (README has one for this machine) | Listed with its certificate reference | ☐ |
+| D5 | Open the custom domain after logging in on the normal address | Logged in through SSO, no password asked | ☐ |
+| D6 | Add the same domain again; then remove it | "Already taken"; after removal it no longer serves the Application | ☐ |
+
+## E. Storage switch and Reporting Views (#100, #117)
+
+| # | Do this | You should see | Pass? |
+|---|---|---|---|
+| E1 | As the Reviewer, approve the switch of a Record Store Entity to Managed Table; as Sara, start it | States move: Backfilling, DualWrite, then Cut over | ☐ |
+| E2 | Open the records before and after | The same records | ☐ |
+| E3 | Try to switch back | Not offered | ☐ |
+| E4 | As a user with the Reporting View's role, open /api/reporting/views/<key> | Only the fields that role may read | ☐ |
+| E5 | As a user without the role | 403 | ☐ |
+
+## F. Telerik reports and the full demo (#118, #107)
+
+| # | Do this | You should see | Pass? |
+|---|---|---|---|
+| F1 | As Amira, open the Report designer | It loads with no outside request; the layout saves | ☐ |
+| F2 | Publish Release 1; open /pages/landing on the builders-demo host | Grid, KPI, chart and the Telerik Report | ☐ |
+| F3 | Export the Report as PDF and Excel; switch Arabic and English | Downloads; direction follows the language | ☐ |
+| F4 | Block the internet and reload | Still renders | ☐ |
+| F5 | As Mona, open the same Page | The Grid without the status column; a Report her role may not run gives 404 | ☐ |
+| F6 | As Amira, add an optional field, publish Release 2, then roll back to Release 1 | Old records still show; only Releases 1 and 2 exist | ☐ |
+
+## Known limits: do not report these
+
+- Production servers, backups and failover come in Phase 6 (checkpoint 9).
+
+## If a step fails
+
+Send the step number (for example "B5") and a screenshot.

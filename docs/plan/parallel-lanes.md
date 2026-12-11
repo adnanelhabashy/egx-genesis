@@ -27,6 +27,37 @@ Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then o
 5. Start only issues labelled `ready-for-agent`. A new issue without that label waits for the owner.
 6. **Trackers are not work items.** Take the children and close the tracker when the last one merges: #78 (#242, #243); #88 (#244, #245); #92 (#246, #247); #103 (#203, #204, #205); #108 (#224, #225, #226); #109 (#227, #228, #229); #110 (#206, #207, #208, #230, #231, #232); #158 (#233, #234, #235); #164 (#236, #237, #238); #171 (#209, #210, #211, #212, #213); #179 (#214, #215, #216, #217, #218, #219); #182 (#239, #240, #241).
 7. "needs" in a table lists blockers in the same phase. The full list is at the top of each issue.
+8. **Test checkpoints.** When the last issue of a checkpoint (table below) merges, stop starting new issues until the checkpoint passes: run `scripts/test.sh --all`, walk every step of the draft `docs/testing/checkpoint-NN.md` in a browser on `main` with `scripts/try-it.sh`, correct the draft to what the screens really show and mark it "Run and checked" in `docs/testing/README.md`, and fix any failure first. The owner then runs the same document.
+9. **Shared machine.** Never run `docker compose up` from a second worktree, and never `scripts/smoke.sh` while others test: both recreate the shared containers. Use `--no-recreate`, as `scripts/test.sh` and `scripts/try-it.sh` do.
+
+## Test checkpoints
+
+The owner tests the running system every few issues, so nothing waits until the end. Each checkpoint comes when a group of issues gives something new to see in the browser. How to start the system and the test users are in [`docs/testing/README.md`](../testing/README.md).
+
+| # | After | You can test | Status |
+|---|---|---|---|
+| 1 | #190 | Login, Form Studio, Publish, Elsa Studio, no access without login | [done](../testing/checkpoint-01.md) |
+| 2 | #177, #178 | Start a Form, the Human Task in the Task Inbox, complete it, the Business Record changes | [draft](../testing/checkpoint-02.md) |
+| 3 | #214, #215, #216, #217 | Studio shell and Drafts, Admin area, Review screen, Releases and Rollback | [draft](../testing/checkpoint-03.md) |
+| 4 | #75 | Phase 2 end: the Internal Disclosure flow end to end in the browser | [draft](../testing/checkpoint-04.md) |
+| 5 | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | [draft](../testing/checkpoint-05.md) |
+| 6 | #85 | Phase 3 end: the Partner Disclosure flow | [draft](../testing/checkpoint-06.md) |
+| 7 | #97 | Phase 4 end: Endpoints, tokens, Data Operations, Incidents (API and integration demo) | [draft](../testing/checkpoint-07.md) |
+| 8 | #107 | Phase 5 end: Managed Tables, Grids, Pages, Dashboards, Themes, reports (builders demo) | [draft](../testing/checkpoint-08.md) |
+| 9 | #248 | Phase 6 end: install and production from empty servers | [draft](../testing/checkpoint-09.md) |
+| 10 | #165, #236, #237, #238 | Phase 7: plugins | [draft](../testing/checkpoint-10.md) |
+
+## Gap review (2026-12-11)
+
+After #190 showed gaps that its issue text did not name, every remaining issue was reviewed against the code and its blockers, and the fixes were written into the issues (Phases 2–3 by Kimi with real tries; Phases 4–7 by DeepSeek, then checked against the code by Kimi: 584 gaps kept, 16 dropped). Typical gaps: a test the change breaks, a database role without a grant, a blocker not listed, an "X or Y" left undecided. The recurring traps are now in [`docs/agents/executor-guide.md`](../agents/executor-guide.md).
+
+Dependency decisions from the review:
+
+- #166 before #176; #176 extends #166's `OpenTask` call with the Form, record and outcomes.
+- #89 before #90; the "a Service Identity cannot act on a Step Endpoint" check moved from #89 to #90.
+- #95 does not wait for #188: Incident actions continue on an archived Application, because running instances finish (ADR-0055).
+- Moved between issues: #74's 409 withdraw branch to #80, #216's notification to #82, #218's archive step to #188.
+- About 40 issues gained a blocker; the "needs" columns below follow the live issues.
 
 ## Phase 0: Technical validation (A 14 · B 15) — done
 
@@ -62,13 +93,13 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #71, #190
 | #221 Database migrations | L | #173 Platform Activities in Elsa Studio | S |
 | #220 One transaction across modules, audit included (needs #221) | L | #166 Requester's manager assignment | M |
 | #209 Definition tables and Drafts (needs #221) | L | #70 Server-side Form validation | L |
-| #172 Records: read one, update with revision (needs #220, #221) | M | #180 Arabic/English screens, accessibility CI (needs #221) | M |
-| #210 Manifest v2, one atomic Publish (needs #209, #220) | L | #72 Evaluate Rule Activity (needs #173, #209, #210) | S |
-| #174 Application Roles and permissions (needs #209, #210, #220, #221) | L | #176 Human Task step: Form, record, outcomes (needs #70, #172, #173, #210, #220, #221) | L |
-| #181 Audit in the action's transaction (needs #220) | M | #214 Studio shell and Drafts (needs #180, #209, #210) | L |
-| #175 Data Model designer (needs #209) | M | #215 Admin area in the Runtime (needs #166, #174, #180, #209) | L |
-| #211 Runtime reads Definitions by key (needs #210) | L | #177 Task Inbox page (needs #176, #180, #221) | L |
-| #184 Field types: date, date-time, decimal | M | #178 Entry Points: Form and schedule (needs #172, #174, #176, #177, #209, #210, #221) | L |
+| #210 Manifest v2, one atomic Publish (needs #209, #220) | L | #180 Arabic/English screens, accessibility CI (needs #221) | M |
+| #172 Records: read one, update with revision (needs #210, #220, #221) | M | #72 Evaluate Rule Activity (needs #173, #209, #210) | S |
+| #174 Application Roles and permissions (needs #209, #210, #220, #221) | L | #176 Human Task step: Form, record, outcomes (needs #70, #166, #172, #173, #210, #220, #221) | L |
+| #181 Audit in the action's transaction (needs #210, #220) | M | #214 Studio shell and Drafts (needs #180, #209, #210) | L |
+| #175 Data Model designer (needs #209) | M | #177 Task Inbox page (needs #176, #180, #221) | L |
+| #211 Runtime reads Definitions by key (needs #210) | L | #215 Admin area in the Runtime (needs #166, #174, #177, #180, #209) | L |
+| #184 Field types: date, date-time, decimal | M | #178 Entry Points: Form and schedule (needs #166, #172, #174, #176, #177, #209, #210, #221) | L |
 | #213 Additive-only model changes at Publish (needs #210) | M | #216 Review screen (needs #210, #212, #214) | M |
 | #212 Rollback across every kind (needs #210, #211) | M | #217 Releases and Rollback screen (needs #181, #212, #215) | M |
 | #74 Pinning and Admin bulk actions (needs #178, #210, #221) | M | #249 Read Record and Update Record Activities (needs #172, #173, #176, #178) | M |
@@ -100,16 +131,16 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #71, #190
 | #86 First published Endpoint | L | #186 Telemetry (can start any time) | M |
 | #87 Idempotency (needs #86) | M | #246 Data Sources, Secret References and the first OpenBao | M |
 | #244 Token store, creation, list and revoke (needs #86) | M | #247 Egress guard for every outbound call (needs #246) | M |
-| #245 Token status cache, Keycloak listener and the 5-minute bound (needs #244) | M | #93 Data Operations (Oracle, PostgreSQL) (needs #246) | L |
-| #89 Service Identities (needs #86) | M | #94 REST, SQL Server, SMTP Connectors (needs #93, #246) | M |
+| #245 Token status cache, Keycloak listener and the 5-minute bound (needs #244) | M | #93 Data Operations (Oracle, PostgreSQL) (needs #246, #247) | L |
+| #89 Service Identities (needs #86) | M | #94 REST, SQL Server, SMTP Connectors (needs #93, #246, #247) | M |
 | #91 Asynchronous Endpoints (needs #86, #87, #244) | M | #95 Retries and Incidents (needs #93, #94) | L |
-| #90 Step Endpoints (needs #86, #87, #244) | L | #96 Partner Endpoint gateway (needs #86, #90, #244) | M |
+| #90 Step Endpoints (needs #86, #87, #89, #244) | L | #96 Partner Endpoint gateway (needs #86, #89, #90, #244) | M |
 |  |  | #233 Lookup Definition and Publish rules (needs #93) | M |
 |  |  | #234 Options route, cache and outage behaviour (needs #96, #233) | M |
 |  |  | #235 Lookup renderer and server-side value check (needs #233, #234) | M |
 |  |  | #159 Dependent Lookups (needs #233, #234, #235) | M |
-|  |  | #160 Type-ahead Lookups (needs #233) | M |
-|  |  | #97 API and integration demo (needs #87, #90, #93, #94, #95, #244) | S |
+|  |  | #160 Type-ahead Lookups (needs #159, #233, #234, #235) | M |
+|  |  | #97 API and integration demo (needs #87, #90, #93, #94, #95, #244, #245) | S |
 
 ## Phase 5: Builders and data (A 20 · B 20)
 
@@ -137,7 +168,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #71, #190
 | #191 Retention and cleanup jobs | M | #232 Scanner signature mirror and the off-platform audit copy (needs #208) | M |
 | #228 pgBackRest, PITR and encrypted backups | L |  |  |
 | #227 Patroni failover and host reconnection (needs #228) | L |  |  |
-| #229 SeaweedFS, Keycloak and OpenBao backup drills (needs #208, #228, #230) | M |  |  |
+| #229 SeaweedFS, Keycloak and OpenBao backup drills (needs #111, #208, #227, #228, #230, #231) | M |  |  |
 | #188 Archive an Application | M |  |  |
 
 **Both:** #248 install test and production from empty servers, #112 move to GitLab, #114 pen test and runbooks, #115 pilot go-live (the last issue: its body lists the proof for every acceptance criterion AC-01 to AC-20).
