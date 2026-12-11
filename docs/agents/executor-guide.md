@@ -1,0 +1,38 @@
+# Executor guide
+
+Read this once. Then follow the issue, not the repository.
+
+1. `git fetch origin && git switch -c <issue>-<short-slug> origin/main`. Work in that worktree.
+2. For every id on the issue's **Blocked by** line, confirm its GitHub issue is closed (`gh issue view <id>`). Any open blocker: stop and comment.
+3. Open only the files under **Open these files** plus what the compiler points to.
+4. Run the issue's **First failing test**. See it fail for the reason the issue names. If it fails for another reason, fix that first.
+5. Write the smallest code that makes that test pass. Run only the issue's filter, never the whole suite.
+6. Commit. Repeat step 4 for the next numbered step.
+7. The **Tests to write** table is the agreed list of seams. Add a test only if a step has none.
+8. Two failed attempts at the same failure: use skill `diagnosing-bugs`; still failing, stop and comment on the issue with the exact error.
+9. Before the PR: the issue's filter, `scripts/test.sh` once, skill `code-review`. PR title ends `(fixes #N)`.
+10. CI green. Never merge, never push to `main`, never weaken or delete a test to pass.
+
+## Skills
+
+Matt skills load by name through the skill tool: `implement`, `tdd`, `code-review`, `codebase-design`, `diagnosing-bugs`, `prototype`, `domain-modeling`, `research`.
+
+An ECC skill is the file `~/.claude/skills/<name>/SKILL.md`; an ECC reviewer is `~/.claude/agents/<name>.md` or, if absent, the newest `~/.claude/plugins/**/agents/<name>.md`. Read the file and apply it to your own diff. If this agent has the skill or agent by name, call it instead. If the file does not exist, go on without it.
+
+The issue and `AGENTS.md` win over any skill. Example: no 80% coverage target; the issue's test table is the agreement.
+
+## Traps
+
+- Use `127.0.0.1`, never `localhost`, in compose, tests and health checks (`deploy/compose.yml`).
+- Every app-owned table has `application_id`, `ENABLE`/`FORCE ROW LEVEL SECURITY` and a grants block (`docker/postgres/shared-tables.sql`).
+- A new migration is the next free number under `docker/postgres/migrations/`; no role, database, extension, schema or `SET ROLE` statement (#221).
+- Every query goes through `ApplicationScope.RunAsync` (`src/EgxGenesis.Persistence/ApplicationScope.cs`).
+- Errors are Problem Details; copy `Results.ValidationProblem` in `src/EgxGenesis.Api/RecordsEndpoints.cs` or the 403 JSON in `src/EgxGenesis.Api/TaskInboxEndpoints.cs`.
+- CSRF applies to cookie routes (`src/EgxGenesis.Api/Auth/CsrfMiddleware.cs`); the dispatcher accepts bearer only.
+- The API has no Elsa engine; only the worker registers `AddWorkflowEngine` (`src/EgxGenesis.Worker/WorkerHost.cs`). The API reserves rows.
+- The audit row commits in the same transaction as the action (#220); never a second connection.
+- Every screen and message is Arabic and English (`web/src/i18n/strings.ts`, #180).
+- A new package needs a row in `docs/dependency-register.md` with version and licence.
+- CI runs only the Node tests that are named: add a new `scripts/tests/*.test.mjs` file to `scripts/test.sh` and `.github/workflows/ci.yml`.
+- A slow test is marked `[Trait("Suite","All")]`; the fast filter excludes it (`scripts/test.sh`, #151).
+- No secret, token or real hostname in git; `scripts/scan-secrets.sh` runs in CI.

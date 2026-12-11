@@ -19,3 +19,7 @@ This partially reverses ADR-0019 and ADR-0010: a disclosure system must be reach
 - A penetration test of the External Runtime is required before go-live.
 - Partner Users of External Applications see only their own Partner's records (ADR-0022) and only their own Human Tasks.
 - The cross-application Task Inbox on the platform domain is not exposed externally; Partner Users use the Task Inbox inside the External Application's own domain.
+
+## Amendment (2026-12-11)
+
+Partner Users require MFA in every environment; the realm flow enforces it at login and the gateway refuses a session without it. The same MFA rule applies to Admin, Reviewer and Creator per the ADR-0015 amendment. EGX staff may use the internet path only when their role is explicitly allowed on the Application; the default is refuse.

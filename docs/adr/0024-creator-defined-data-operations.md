@@ -29,3 +29,7 @@ REST, Oracle, SQL Server, PostgreSQL and SMTP (for notifications). SOAP, Kafka/m
 ## Consequences
 
 The account behind a Data Source is the real safety limit: read-only Data Sources must use database accounts that cannot write. Write operations against external systems follow the idempotency rules (no automatic retry of non-idempotent writes).
+
+## Amendment (2026-12-11)
+
+Lookups are read-only Data Operations exposed as Form options. An External Lookup is allowed only when the Data Operation is marked `external`, is rate-limited per user and cached for 5 minutes for display; submit always re-checks the value against the source and fails closed on an outage. The chosen label is snapshotted into the Submission. Using an Entity as a Lookup source is post-MVP. Dependent Lookups pass their parent value as a normal typed input.

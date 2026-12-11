@@ -16,3 +16,7 @@ Task Queues and Escalation (ADR-0034) still cover team absence; delegation cover
 ## Consequences
 
 Tasks already assigned before the delegation starts stay with the original assignee unless explicitly reassigned (ADR-0016).
+
+## Amendment (2026-12-11)
+
+For the Distinct-Actor Rule a delegated step counts for both the delegate and the delegator: the excluded-actor set of later steps contains both. Delegation narrows the possible actors; it never lets one person act twice on the same Disclosure.

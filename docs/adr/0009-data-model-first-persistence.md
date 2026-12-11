@@ -26,3 +26,9 @@ The schema migration pipeline (diff, approval, migration identity, expand-and-co
 ## Research
 
 - [schema-migrations](../research/schema-migrations.md)
+
+## Amendment (2026-12-11)
+
+A write is validated against the Data Model Version pinned by the asking Release, not against the Version stored on the record. Only the submitted fields are validated, plus the required rules of that Version. The result is merged into the stored values: fields written by a newer Version are kept, and the stored `data_model_version` never goes down. An instance pinned to v1 can therefore update a record last written under v2 without dropping v2 fields.
+
+Relationships are reference fields (many-to-one) only. A Reference points at one Business Record; there is no delete, and a reference to a hidden or missing record is shown as `not available`, never as a raw id. Child lists (one-to-many) are post-MVP. The `Records` interface validates that both ends belong to the same Application and that the caller may read the target.

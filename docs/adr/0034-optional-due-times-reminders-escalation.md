@@ -15,3 +15,7 @@ All three are off unless the Creator enables them, and every value is configurab
 ## Consequences
 
 Timers and SLA escalation move from Future to MVP. Whether Disclosures carry a regulatory deadline the platform should display (e.g. "within 24 hours of the event") is still unknown and is an open fact (architecture spec §11).
+
+## Amendment (2026-12-11)
+
+Reminders and escalation use the platform's own `workflows.human_task_timers` table and worker, not Elsa Timer or Delay. They notify or reassign only; they never advance a Workflow, because Elsa alone advances Workflows (ADR-0002).

@@ -11,3 +11,7 @@ Background Workflows and internal integrations have no person behind them; borro
 ## Considered Options
 
 - No service identities, every call as a person: fragile (the starter may have left) and falsifies the audit.
+
+## Amendment (2026-12-11)
+
+A Service Identity is bound to exactly one Partner, or holds an explicit, audited `cross_partner` grant on its `service_grants` row. With neither, every Partner-scoped policy denies. A cross-Partner call writes `partner.cross_access`. "Never issued to Partners" means a Partner cannot hold or create a Service Identity; it does not mean an internal service cannot act for a Partner.

@@ -42,6 +42,7 @@ Every change must hold these. They come from the spec and ADRs; breaking one nee
 - Work is tracked as GitHub issues; one branch and one PR per issue, and the PR references its issue.
 - Never commit to `main`. Every change — code, docs, tooling — goes on its own branch and reaches `main` only through a PR, reviewed by a human.
 - A PR is not finished until its CI checks are green. Watch the run, read the failing job's logs, fix the cause on the branch and push again; a local pass on one machine is not proof.
+- Building an issue: read `docs/agents/executor-guide.md` once, then follow the issue.
 - Build in the phase order of the architecture spec §6, starting with the Phase 0 tests (§7).
 - Before starting an issue, read its **Phase 0 reference** (in the issue, and the table in `docs/plan/parallel-lanes.md`): the result doc and the spike code. Reuse the proven pattern and the recorded findings; don't re-invent them and don't copy spike code as-is (its `shortcut:` comments mark known limits). The PR that replaces a spike deletes that spike's code and keeps the result doc. Findings that affect other open issues go into those issues.
 - Tests: while iterating, run only your issue's tests (`dotnet test src/EgxGenesis.Api.Tests --filter "FullyQualifiedName~<YourClass>"`); run `scripts/test.sh` (fast suite, no Phase 0 spikes) once before the PR. CI runs the fast suite on PRs and `scripts/test.sh --all` on main. Keep new tests fast: share fixtures per class, avoid fixed sleeps, and never depend on test order.

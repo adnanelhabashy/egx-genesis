@@ -30,3 +30,7 @@ choice changes. Details: [dependency-licence-audit](../research/dependency-licen
 ## Research
 
 - [infra-licensing](../research/infra-licensing.md)
+
+## Amendment (2026-12-11)
+
+Observability is OpenTelemetry Collector plus VictoriaMetrics, VictoriaLogs, Jaeger, vmalert and Alertmanager (all Apache-2.0), with vmui dashboards. Grafana, Loki and Tempo are not used, so Exception 1 is closed. The choices for storage, secrets, HA, gateway and registry are unchanged.
