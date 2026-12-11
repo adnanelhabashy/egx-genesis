@@ -7,14 +7,14 @@ cd "$(dirname "$0")/.."
 
 if [[ "${1:-}" == "--all" ]]; then
   # The spikes need Keycloak (P2, ADR-0014), ClamAV (P10, ADR-0028) and a browser (P2, P4, P9).
-  docker compose up -d --wait postgres keycloak clamav
+  docker compose up -d --wait --no-recreate postgres keycloak clamav
   npm exec --prefix web --no -- playwright install --only-shell chromium
   npm run build --prefix web
   node --test web/tests/offline-browser-check.mjs web/tests/formio-bundles.mjs
   dotnet test src/EgxGenesis.slnx
 else
   # The fast suite includes Keycloak login tests and the real Elsa Studio Chromium proof (#65).
-  docker compose up -d --wait postgres keycloak
+  docker compose up -d --wait --no-recreate postgres keycloak
   npm exec --prefix web --no -- playwright install --only-shell chromium
   # Spikes are frozen Phase 0 proofs kept for reference (docs/plan/parallel-lanes.md).
   dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName!~.Spikes."

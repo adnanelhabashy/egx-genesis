@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Run the whole system on this machine for manual testing (docs/testing/).
+#   scripts/try-it.sh          start; Ctrl+C stops it
+#   scripts/try-it.sh --reset  start with an empty test database
+# It uses its own database, egx_genesis_try, so the automated tests never touch your test data.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$(pwd)
+db=egx_genesis_try
+psql() { docker compose exec -T postgres psql -U "${POSTGRES_USER:-egx}" -v ON_ERROR_STOP=1 -q "$@"; }
+
+for port in 5235 5237; do
+  if curl -ks -o /dev/null --max-time 2 "https://127.0.0.1:$port/"; then
+    echo "Port $port is already in use. Close the program that uses it, then start again." >&2
+    exit 1
+  fi
+done
+
+echo "1/4 Database and login server"
+docker compose up -d --wait --no-recreate postgres keycloak
+if [[ "${1:-}" == "--reset" ]]; then
+  psql -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)"
+fi
+if [[ -z "$(psql -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname = '$db'")" ]]; then
+  psql -d postgres -c "CREATE DATABASE $db"
+fi
+for file in module-schemas bff-sessions shared-tables audit dev-seeds; do
+  psql -d "$db" < "docker/postgres/$file.sql" > /dev/null
+done
+
+echo "2/4 Build"
+[[ -d web/node_modules ]] || npm ci --prefix web
+npm run build --prefix web > /dev/null
+dotnet build src/EgxGenesis.slnx -v quiet -nologo
+
+export ASPNETCORE_ENVIRONMENT=Development
+for module in Access Applications Records Workflows Audit; do
+  low=$(echo "$module" | tr '[:upper:]' '[:lower:]')
+  export "${module}__ConnectionString=Host=127.0.0.1;Port=5432;Username=egx_$low;Password=egx-$low-dev-only;Database=$db"
+done
+export Platform__InternalToken=internal-dev-only-token Platform__WorkerUrl=http://127.0.0.1:5238
+
+echo "3/4 Workflow tables"
+dll() { echo "$root/src/EgxGenesis.$1/bin/Debug/net10.0/EgxGenesis.$1.dll"; }
+logs="$root/out/try-it"
+mkdir -p "$logs"
+dotnet "$(dll Worker)" migrate-workflows --Workflows:RuntimeRole=egx_workflows \
+  "--Workflows:ConnectionString=Host=127.0.0.1;Port=5432;Username=${POSTGRES_USER:-egx};Password=${POSTGRES_PASSWORD:-egx-dev-only};Database=$db" \
+  > "$logs/migrate.log" 2>&1 || { tail -20 "$logs/migrate.log" >&2; exit 1; }
+
+echo "4/4 Start"
+pids=()
+trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
+start() { # name, extra arguments
+  (cd "src/EgxGenesis.$1" && exec dotnet "$(dll "$1")" "${@:2}") > "$logs/$1.log" 2>&1 &
+  pids+=($!)
+}
+start Worker --Workflows:ListenUrl=http://127.0.0.1:5238
+start StudioHost
+start Api --urls https://127.0.0.1:5235
+for check in https://127.0.0.1:5235 https://127.0.0.1:5237 http://127.0.0.1:5238; do
+  for attempt in $(seq 60); do
+    curl -kfs -o /dev/null --max-time 2 "$check/healthz" && break
+    if [[ $attempt == 60 ]]; then echo "$check did not start. Read the logs in $logs" >&2; exit 1; fi
+    sleep 1
+  done
+done
+
+cat <<TEXT
+
+Ready.
+  Application:  https://hr.dev.localhost:5235/
+  Form Studio:  https://hr.dev.localhost:5235/studio.html?application=hr
+  Elsa Studio:  https://hr.dev.localhost:5237/workflows/definitions
+  Logs:         $logs
+Press Ctrl+C to stop.
+TEXT
+wait
