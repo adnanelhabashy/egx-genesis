@@ -7,11 +7,20 @@ You test the running system every few issues, so nothing waits until the end.
 3. You get one short document here: how to start, what to click, what you should see.
 4. If a step fails, it is fixed before the next group starts.
 
-| Checkpoint | After | You can test |
-|---|---|---|
-| [1](checkpoint-01.md) | #190 | Login, Form Studio, Publish, Elsa Studio, no access without login |
+| Checkpoint | After | You can test | Guide |
+|---|---|---|---|
+| [1](checkpoint-01.md) | #190 | Login, Form Studio, Publish, Elsa Studio, no access without login | Run and checked |
+| [2](checkpoint-02.md) | #177, #178 | Start a Form, the Human Task in the Task Inbox, complete it, the Business Record changes | Draft, not yet run |
+| [3](checkpoint-03.md) | #214, #215, #216, #217 | Studio shell and Drafts, Admin area, Review screen, Releases and Rollback | Draft, not yet run |
+| [4](checkpoint-04.md) | #75 | Phase 2 end: the Internal Disclosure flow end to end in the browser | Draft, not yet run |
+| [5](checkpoint-05.md) | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | Draft, not yet run |
+| [6](checkpoint-06.md) | #85 | Phase 3 end: the Partner Disclosure flow | Draft, not yet run |
+| [7](checkpoint-07.md) | #97 | Phase 4 end: Endpoints, tokens, Data Operations, Incidents (API and integration demo) | Draft, not yet run |
+| [8](checkpoint-08.md) | #107 | Phase 5 end: Managed Tables, Grids, Pages, Dashboards, Themes, reports (builders demo) | Draft, not yet run |
+| [9](checkpoint-09.md) | #248 | Phase 6 end: install and production from empty servers | Draft, not yet run |
+| [10](checkpoint-10.md) | #165, #236, #237, #238 | Phase 7: plugins | Draft, not yet run |
 
-The planned checkpoints 2 to 10 are in [`docs/plan/parallel-lanes.md`](../plan/parallel-lanes.md#test-checkpoints). A row is added here when its document is written. Some early Phase 2 issues change only the database, so a checkpoint comes when there is something to see.
+A draft guide is written from the issues before the screens exist. When its issues merge, we walk every step in a browser, correct it, and mark it "Run and checked". Some early Phase 2 issues change only the database, so a checkpoint comes when there is something to see.
 
 ## Start the system
 

@@ -27,7 +27,7 @@ Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then o
 5. Start only issues labelled `ready-for-agent`. A new issue without that label waits for the owner.
 6. **Trackers are not work items.** Take the children and close the tracker when the last one merges: #78 (#242, #243); #88 (#244, #245); #92 (#246, #247); #103 (#203, #204, #205); #108 (#224, #225, #226); #109 (#227, #228, #229); #110 (#206, #207, #208, #230, #231, #232); #158 (#233, #234, #235); #164 (#236, #237, #238); #171 (#209, #210, #211, #212, #213); #179 (#214, #215, #216, #217, #218, #219); #182 (#239, #240, #241).
 7. "needs" in a table lists blockers in the same phase. The full list is at the top of each issue.
-8. **Test checkpoints.** When the last issue of a checkpoint (table below) merges, stop starting new issues until the checkpoint passes: run `scripts/test.sh --all`, write `docs/testing/checkpoint-NN.md` (how to start, what to click, what you should see, known limits), walk every step in a browser on `main` with `scripts/try-it.sh`, and fix any failure first. The owner then runs the same document.
+8. **Test checkpoints.** When the last issue of a checkpoint (table below) merges, stop starting new issues until the checkpoint passes: run `scripts/test.sh --all`, walk every step of the draft `docs/testing/checkpoint-NN.md` in a browser on `main` with `scripts/try-it.sh`, correct the draft to what the screens really show and mark it "Run and checked" in `docs/testing/README.md`, and fix any failure first. The owner then runs the same document.
 9. **Shared machine.** Never run `docker compose up` from a second worktree, and never `scripts/smoke.sh` while others test: both recreate the shared containers. Use `--no-recreate`, as `scripts/test.sh` and `scripts/try-it.sh` do.
 
 ## Test checkpoints
@@ -37,15 +37,15 @@ The owner tests the running system every few issues, so nothing waits until the 
 | # | After | You can test | Status |
 |---|---|---|---|
 | 1 | #190 | Login, Form Studio, Publish, Elsa Studio, no access without login | [done](../testing/checkpoint-01.md) |
-| 2 | #177, #178 | Start a Form, the Human Task in the Task Inbox, complete it, the Business Record changes | next |
-| 3 | #214, #215, #216, #217 | Studio shell and Drafts, Admin area, Review screen, Releases and Rollback | |
-| 4 | #75 | Phase 2 end: the Internal Disclosure flow end to end in the browser | |
-| 5 | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | |
-| 6 | #85 | Phase 3 end: the Partner Disclosure flow | |
-| 7 | #97 | Phase 4 end: Endpoints, tokens, Data Operations, Incidents (API and integration demo) | |
-| 8 | #107 | Phase 5 end: Managed Tables, Grids, Pages, Dashboards, Themes, reports (builders demo) | |
-| 9 | #248 | Phase 6 end: install and production from empty servers | |
-| 10 | #165, #236, #237, #238 | Phase 7: plugins | |
+| 2 | #177, #178 | Start a Form, the Human Task in the Task Inbox, complete it, the Business Record changes | [draft](../testing/checkpoint-02.md) |
+| 3 | #214, #215, #216, #217 | Studio shell and Drafts, Admin area, Review screen, Releases and Rollback | [draft](../testing/checkpoint-03.md) |
+| 4 | #75 | Phase 2 end: the Internal Disclosure flow end to end in the browser | [draft](../testing/checkpoint-04.md) |
+| 5 | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | [draft](../testing/checkpoint-05.md) |
+| 6 | #85 | Phase 3 end: the Partner Disclosure flow | [draft](../testing/checkpoint-06.md) |
+| 7 | #97 | Phase 4 end: Endpoints, tokens, Data Operations, Incidents (API and integration demo) | [draft](../testing/checkpoint-07.md) |
+| 8 | #107 | Phase 5 end: Managed Tables, Grids, Pages, Dashboards, Themes, reports (builders demo) | [draft](../testing/checkpoint-08.md) |
+| 9 | #248 | Phase 6 end: install and production from empty servers | [draft](../testing/checkpoint-09.md) |
+| 10 | #165, #236, #237, #238 | Phase 7: plugins | [draft](../testing/checkpoint-10.md) |
 
 ## Gap review (2026-12-11)
 
