@@ -26,7 +26,7 @@ internal static class WorkflowRefresh
             else
                 await engine.RefreshDefinitionsAsync(body.ApplicationId, context.RequestAborted);
             return Results.NoContent();
-        });
+        }).AllowAnonymous(); // #190 allowlist: the X-Internal-Token check above is the guard (ADR-0045).
     }
 }
 

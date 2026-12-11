@@ -28,5 +28,5 @@ internal static class WorkflowReleaseEndpoints
             {
                 return Results.BadRequest(new { error = "invalid_workflow", errors = new[] { exception.Message } });
             }
-        });
+        }).AllowAnonymous(); // #190 allowlist: the X-Internal-Token check above is the guard (ADR-0045).
 }

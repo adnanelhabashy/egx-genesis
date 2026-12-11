@@ -23,9 +23,12 @@ using FastEndpoints;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.ApplicationModels;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -97,7 +100,11 @@ public static class StudioHostFactory
 
         builder.Services.AddRazorComponents()
             .AddInteractiveServerComponents(circuits => circuits.RootComponents.RegisterCustomElsaStudioElements());
-        builder.Services.AddControllers().AddApplicationPart(typeof(AuthenticationController).Assembly);
+        builder.Services.AddControllers(options =>
+            // #190 allowlist: Elsa's login action is the OIDC challenge entry point; without this
+            // the fallback policy would 401 the very route the challenge redirects the browser to.
+            options.Conventions.Add(new AllowAnonymousLoginConvention()))
+            .AddApplicationPart(typeof(AuthenticationController).Assembly);
         builder.Services.AddOpenIdConnectAuth(oidc =>
         {
             oidc.Authority = options.RealmUrl;
@@ -128,6 +135,9 @@ public static class StudioHostFactory
 
         builder.Services.PostConfigureApplicationCookie();
         builder.Services.AddSingleton<IClaimsTransformation, StudioPermissionClaims>();
+        // Deny by default (#190), before the DesignRoles policy below: an endpoint that forgets
+        // its policy requires the Studio cookie session instead of serving anonymously.
+        builder.Services.AddPlatformAuthorization();
         builder.Services.AddAuthorization(authorization => authorization.AddPolicy(DesignRolesPolicy, policy =>
             policy.AddAuthenticationSchemes(CookieAuthenticationDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser()
@@ -183,9 +193,12 @@ public static class StudioHostFactory
         app.UseAntiforgery();
 
         app.MapGet("/_framework/blazor.web.js", () => Results.Stream(
-            typeof(StudioHostFactory).Assembly.GetManifestResourceStream("BlazorWebScript")!, "text/javascript"));
-        app.MapGet("/denied", () => Results.StatusCode(StatusCodes.Status403Forbidden));
-        app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
+            typeof(StudioHostFactory).Assembly.GetManifestResourceStream("BlazorWebScript")!, "text/javascript"))
+            .AllowAnonymous(); // #190 allowlist: the script loads before the session cookie exists.
+        app.MapGet("/denied", () => Results.StatusCode(StatusCodes.Status403Forbidden))
+            .AllowAnonymous(); // #190 allowlist: the 403 landing page must render for anyone.
+        app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }))
+            .AllowAnonymous(); // #190 allowlist: health probes carry no credentials.
         app.MapControllers();
         app.MapWorkflowReleaseEndpoints(options.InternalToken);
 
@@ -219,3 +232,21 @@ file static class CookieConfiguration
             cookie.AccessDeniedPath = "/denied";
         });
 }
+
+/// <summary>Adds <see cref="AllowAnonymousMarker"/> to Elsa's login action, which ships in a
+/// referenced package (#190). See the registration site in <see cref="StudioHostFactory"/>.</summary>
+internal sealed class AllowAnonymousLoginConvention : IActionModelConvention
+{
+    public void Apply(ActionModel action)
+    {
+        if (action.Controller.ControllerType == typeof(AuthenticationController)
+            && string.Equals(action.ActionName, nameof(AuthenticationController.Login), StringComparison.Ordinal))
+            // Controller endpoint metadata includes action filters; the marker carries
+            // IAllowAnonymous, which is what the authorization middleware looks for.
+            action.Filters.Add(new AllowAnonymousMarker());
+    }
+}
+
+/// <summary>A filter whose only job is to be <see cref="IAllowAnonymous"/> endpoint metadata for
+/// the library's login action (Elsa's own AllowAnonymousFilter is not an <see cref="IAllowAnonymous"/>).</summary>
+internal sealed class AllowAnonymousMarker : IFilterMetadata, IAllowAnonymous;

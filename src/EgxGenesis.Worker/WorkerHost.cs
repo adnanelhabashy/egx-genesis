@@ -58,7 +58,8 @@ public static class WorkerHost
             app.MapGet("/healthz", async (IWorkflowEngine engine, CancellationToken cancellationToken) =>
                 await engine.IsReadyAsync(cancellationToken)
                     ? Results.Ok()
-                    : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
+                    : Results.StatusCode(StatusCodes.Status503ServiceUnavailable))
+                .AllowAnonymous(); // #190 allowlist: health probes carry no credentials.
         }
         return app;
     }
