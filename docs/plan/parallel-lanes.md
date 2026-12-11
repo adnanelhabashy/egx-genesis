@@ -27,6 +27,37 @@ Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then o
 5. Start only issues labelled `ready-for-agent`. A new issue without that label waits for the owner.
 6. **Trackers are not work items.** Take the children and close the tracker when the last one merges: #78 (#242, #243); #88 (#244, #245); #92 (#246, #247); #103 (#203, #204, #205); #108 (#224, #225, #226); #109 (#227, #228, #229); #110 (#206, #207, #208, #230, #231, #232); #158 (#233, #234, #235); #164 (#236, #237, #238); #171 (#209, #210, #211, #212, #213); #179 (#214, #215, #216, #217, #218, #219); #182 (#239, #240, #241).
 7. "needs" in a table lists blockers in the same phase. The full list is at the top of each issue.
+8. **Test checkpoints.** When the last issue of a checkpoint (table below) merges, stop starting new issues until the checkpoint passes: run `scripts/test.sh --all`, write `docs/testing/checkpoint-NN.md` (how to start, what to click, what you should see, known limits), walk every step in a browser on `main` with `scripts/try-it.sh`, and fix any failure first. The owner then runs the same document.
+9. **Shared machine.** Never run `docker compose up` from a second worktree, and never `scripts/smoke.sh` while others test: both recreate the shared containers. Use `--no-recreate`, as `scripts/test.sh` and `scripts/try-it.sh` do.
+
+## Test checkpoints
+
+The owner tests the running system every few issues, so nothing waits until the end. Each checkpoint comes when a group of issues gives something new to see in the browser. How to start the system and the test users are in [`docs/testing/README.md`](../testing/README.md).
+
+| # | After | You can test | Status |
+|---|---|---|---|
+| 1 | #190 | Login, Form Studio, Publish, Elsa Studio, no access without login | [done](../testing/checkpoint-01.md) |
+| 2 | #177, #178 | Start a Form, the Human Task in the Task Inbox, complete it, the Business Record changes | next |
+| 3 | #214, #215, #216, #217 | Studio shell and Drafts, Admin area, Review screen, Releases and Rollback | |
+| 4 | #75 | Phase 2 end: the Internal Disclosure flow end to end in the browser | |
+| 5 | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | |
+| 6 | #85 | Phase 3 end: the Partner Disclosure flow | |
+| 7 | #97 | Phase 4 end: Endpoints, tokens, Data Operations, Incidents (API and integration demo) | |
+| 8 | #107 | Phase 5 end: Managed Tables, Grids, Pages, Dashboards, Themes, reports (builders demo) | |
+| 9 | #248 | Phase 6 end: install and production from empty servers | |
+| 10 | #165, #236, #237, #238 | Phase 7: plugins | |
+
+## Gap review (2026-12-11)
+
+After #190 showed gaps that its issue text did not name, every remaining issue was reviewed against the code and its blockers, and the fixes were written into the issues (Phases 2–3 by Kimi with real tries; Phases 4–7 by DeepSeek, then checked against the code by Kimi: 584 gaps kept, 16 dropped). Typical gaps: a test the change breaks, a database role without a grant, a blocker not listed, an "X or Y" left undecided. The recurring traps are now in [`docs/agents/executor-guide.md`](../agents/executor-guide.md).
+
+Dependency decisions from the review:
+
+- #166 before #176; #176 extends #166's `OpenTask` call with the Form, record and outcomes.
+- #89 before #90; the "a Service Identity cannot act on a Step Endpoint" check moved from #89 to #90.
+- #95 does not wait for #188: Incident actions continue on an archived Application, because running instances finish (ADR-0055).
+- Moved between issues: #74's 409 withdraw branch to #80, #216's notification to #82, #218's archive step to #188.
+- About 40 issues gained a blocker; the "needs" columns below follow the live issues.
 
 ## Phase 0: Technical validation (A 14 · B 15) — done
 

@@ -11,7 +11,7 @@ You test the running system every few issues, so nothing waits until the end.
 |---|---|---|
 | [1](checkpoint-01.md) | #190 | Login, Form Studio, Publish, Elsa Studio, no access without login |
 
-The next rows are added when their issues are done. Some early Phase 2 issues change only the database, so a checkpoint comes when there is something to see.
+The planned checkpoints 2 to 10 are in [`docs/plan/parallel-lanes.md`](../plan/parallel-lanes.md#test-checkpoints). A row is added here when its document is written. Some early Phase 2 issues change only the database, so a checkpoint comes when there is something to see.
 
 ## Start the system
 
