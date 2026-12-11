@@ -161,7 +161,7 @@ public static class ReleaseEndpoints
             var failure = await ConfirmLocalAsync(body.ApplicationId, body.ReleaseNo, applications, cache, refresh,
                 context.RequestAborted);
             return failure is null ? Results.NoContent() : Results.StatusCode(StatusCodes.Status502BadGateway);
-        });
+        }).AllowAnonymous(); // #190 allowlist: the X-Internal-Token check above is the guard (ADR-0045).
 
         return app;
     }

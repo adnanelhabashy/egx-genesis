@@ -90,6 +90,8 @@ builder.Services.AddSingleton(sp =>
 // The Api is the BFF (ADR-0025): OIDC to Keycloak (ADR-0014), cookie session backed by the
 // Access module's server-side store, so the browser holds only a host-only session cookie.
 builder.Services.AddBffAuthentication(builder.Configuration);
+// Deny by default (#190): an endpoint that forgets its policy answers 401, not 200.
+builder.Services.AddPlatformAuthorization();
 builder.Services.AddAuthorization(options => options.AddPolicy(AdminEndpoints.PlatformAdminPolicy, policy =>
     policy.AddAuthenticationSchemes(Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationDefaults.AuthenticationScheme)
         .RequireAuthenticatedUser()
@@ -125,7 +127,7 @@ app.MapRecordsEndpoints();
 app.MapFormEndpoints();
 app.MapTaskInboxEndpoints();
 app.MapRazorPages();
-app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
+app.MapGet("/healthz", () => Results.Ok(new { status = "ok" })).AllowAnonymous(); // #190 allowlist: health probes carry no credentials
 
 app.Run();
 

@@ -36,7 +36,7 @@ public static class BffEndpoints
                 person.Manager,
                 applicationSlug = ApplicationHost.SlugOf(context),
             });
-        });
+        }).AllowAnonymous(); // #190 allowlist: the handler answers its own 401 JSON contract.
 
         app.MapGet("/bff/login", (string? returnUrl) =>
         {
@@ -46,7 +46,7 @@ public static class BffEndpoints
 
             return Results.Challenge(new AuthenticationProperties { RedirectUri = returnUrl },
                 [BffAuthentication.OidcScheme]);
-        });
+        }).AllowAnonymous(); // #190 allowlist: this IS the sign-in entry point; the fallback would loop it.
 
         // The SPA reads the request token from JSON and echoes it in the header.
         app.MapGet("/bff/csrf", (HttpContext context) =>
