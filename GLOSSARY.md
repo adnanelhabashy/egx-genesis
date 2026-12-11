@@ -14,6 +14,10 @@ _Avoid_: EGX Forge, Enterprise Low-Code Platform, the factory
 An independently scoped business system built on the platform (e.g. Procurement, HR), owning its own Definitions, roles and data.
 _Avoid_: App (in formal text), tenant, project, module
 
+**Archived Application**:
+An Application made read-only by an Admin; no new starts or edits, running instances finish, the slug stays reserved.
+_Avoid_: deleted, disabled, retired
+
 **External Application**:
 An Application whose Runtime is published to the internet for Partner Users.
 _Avoid_: Public app, portal (as a type)
@@ -72,6 +76,10 @@ _Avoid_: Trigger (unqualified)
 **Human Task**:
 A durable unit of work assigned to people, on which a Workflow Instance waits.
 _Avoid_: Job, ticket, work item
+
+**Cancelled Human Task**:
+A Human Task closed by an instance cancel, with one event and one audit row naming the reason; it can no longer be claimed or completed.
+_Avoid_: closed, withdrawn (withdrawal is the requester's pre-Submission action)
 
 **Assignment**:
 The binding of a Human Task to a user, group or rule-resolved set of users.
@@ -244,6 +252,14 @@ _Avoid_: Connection string, integration (as a noun for the connection)
 **Data Operation**:
 A specific approved query, command or API call on a Data Source, with typed inputs and outputs.
 _Avoid_: Query (unqualified), raw SQL
+
+**Lookup**:
+A read-only Data Operation that supplies the options of a Form field, with a stored key and a displayed label.
+_Avoid_: dropdown source, data source (that's the Admin-registered connection)
+
+**Dependent Lookup**:
+A Lookup whose options are filtered by one or more parent Form values, passed as typed inputs; a parent change clears invalid children.
+_Avoid_: cascading dropdown (in formal text)
 
 **Connector**:
 The developer-built adapter type that Data Sources are created from: REST, Oracle, SQL Server, PostgreSQL and SMTP in the MVP.

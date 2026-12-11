@@ -40,3 +40,7 @@ If EGX legal refuses the AGPL exception, the free fallback for observability is 
 
 - Allow paid components where they are best in class: rejected by the owner.
 - Pin the last free version of libraries that went commercial: no security fixes after support ends; allowed only as a short stop-gap.
+
+## Amendment (2026-12-11)
+
+Two recorded exceptions: `Oracle.ManagedDataAccess.Core` for the Oracle Data Source (free of charge, not open source; ADR-0024 requires Oracle and no open-source driver exists), and Telerik Reporting per ADR-0051. The load tool is Gatling OSS (Apache-2.0); k6 is AGPL and is not used.

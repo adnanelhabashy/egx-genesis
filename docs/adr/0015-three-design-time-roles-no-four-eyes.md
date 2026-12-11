@@ -18,3 +18,7 @@ Admin power covers building, publishing and administration, not Business Records
 ## Consequences
 
 Who receives Reviewer and Admin is the real control, so those grants should be few and audited. Every Publish is audited with the acting user.
+
+## Amendment (2026-12-11)
+
+Admin, Reviewer and Creator accounts require MFA in every environment except a developer's own machine, through Keycloak (OTP or WebAuthn; AD-level MFA is accepted when EGX provides it). The most sensitive actions — an Admin granting themselves an Application Role, and Publish, Rollback or package import in production — require a re-login (step-up) no older than 5 minutes. This narrows the original "control comes from role assignment only" for the highest-risk accounts; it does not add a four-eyes rule.

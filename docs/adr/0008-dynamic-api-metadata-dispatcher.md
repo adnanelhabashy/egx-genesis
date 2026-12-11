@@ -25,3 +25,7 @@ Application Endpoints (including Step Endpoints, ADR-0030) are served under one 
 ## Research
 
 - [runtime-endpoints](../research/runtime-endpoints.md)
+
+## Amendment (2026-12-11)
+
+An async Endpoint re-checks the caller when its Execution runs: the worker rebuilds the principal from `caller_kind`/`caller_id`, resolves Application Roles and Partner, and runs under the caller's `partner_mode`/`partner_id`, never `internal`. A caller who lost the role ends the Execution as `Failed(forbidden)`. Background work never gains more rights than the person who asked for it.

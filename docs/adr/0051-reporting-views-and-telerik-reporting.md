@@ -21,3 +21,7 @@ Creators design reports in the Studio (dev and test only, ADR-0035); reports are
 - Telerik reading the database directly: bypasses field permissions, Partner scoping and audit.
 - FastReport Open Source (MIT): the free alternative, kept as the fallback if the licence check fails.
 - Reports after the pilot: rejected by the owner; reporting is in Phase 5.
+
+## Amendment (2026-12-11)
+
+EGX confirmed that its Telerik licence covers the platform. The FastReport fallback is removed from the issues; the renewal date is recorded in the repository's licence note, not in code. Before go-live, the licence text is checked for Partner User access to the report viewer; if it excludes them, the viewer is internal-only and that is recorded in the ADR.
