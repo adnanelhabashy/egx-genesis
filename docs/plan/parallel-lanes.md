@@ -13,7 +13,9 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 2. If your next issue is blocked by the other lane, take your next unblocked one, or help the other lane with the blocker.
 3. Issues marked **both** are done together.
 4. **Security fixes go first in any phase:** #190 (deny anonymous by default), and the security criteria in #77 (Partner scoping of Human Tasks), #176 (no default Accept), #87 (idempotency scoped to the caller) and #192 (end sessions when access ends).
-5. Rows marked *new* came from the plan audit of 2026-12-09 and stay `needs-triage` until the owner confirms them.
+5. An issue labelled `needs-triage` waits for the owner's confirmation; don't start it.
+6. **#171, #179, #103 and #110 are trackers.** Take their children (#209–#213, #214–#219, #203–#205, #206–#208); close the tracker when the last child merges.
+7. "needs" in a table lists blockers in the same phase, and decisions. The full list is at the top of each issue.
 
 ## Phase 0: Technical validation (A 14 · B 15) — done
 
@@ -37,29 +39,33 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 | ~~#58 Tamper-evident audit~~ | M | ~~#59 Applications and Membership (needs A's #56, #58)~~ | M |
 | ~~#60 Permissions in Access~~ | L | ~~#61 Publish and Rollback~~ | L |
 
-## Phase 2: Core workflow (A 36 · B 39)
+## Phase 2: Core workflow (A 39 · B 30)
 
-The plan audit of 2026-12-09 added the screens, links between features and management APIs the ADRs assume. Done rows stay for the record.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #71, #193, #195.
+
+**Critical path:** #221 → #220 → #210 (after #209) → #174 → #176/#178 → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| ~~#63 Record Store Entities~~ (done) | L | ~~#64 Elsa on two hosts~~ (done) | M |
-| ~~#69 Form.io builder and renderer~~ (done) | L | ~~#65 Elsa Studio in dev/test~~ (done) | M |
-| ~~#71 Rules~~ (done, PR #197) | XL | ~~#66 First Human Task~~ (done) | L |
-| #190 Deny anonymous by default (*new*, bug, first) | S | ~~#67 Task Queues and outcomes~~ (done) | M |
-| #172 Records: read one, update with revision (*new*) | M | ~~#68 Distinct-Actor Rule~~ (done, PR #169) | M |
-| #184 Field types: date, date-time, decimal (*new*) | M | #195 Login tests leave Keycloak realms behind (*new*, bug) | S |
-| #181 Audit in the action's transaction (*new*) | M | #193 CI secret scanning and vulnerability checks (*new*) | M |
-| #171 Release manifest pins every Definition by key (*new*; blocks most below) | XL | #151 Speed up the two-host worker tests | M |
-| #174 Application Roles and permissions (*new*, needs #171) | L | #173 Platform Activities in Elsa Studio (*new*) | S |
-| #175 Data Model designer (*new*, needs #171) | M | #180 Arabic/English screens, accessibility CI (*new*; before the screens) | M |
-| #199 Rules parity follow-ups from #71 (*new*) | M | #166 Requester's manager assignment | M |
-| #74 Pinning and Admin bulk actions (needs #171, #73) | M | #70 Server-side Form validation | L |
-| #182 History screens (*new*, needs B's #177, #179) | M | #72 Evaluate Rule Activity (needs A's #171 and B's #173) | S |
-| #75 Internal Disclosure flow (last: integration and browser proof) | M | #176 Human Task step: Form, record, outcomes (*new*, needs A's #171, #172) | L |
-| | | #177 Task Inbox page (*new*, needs #176) | L |
-| | | #178 Entry Points: Form and schedule (*new*, needs A's #171, #172, #174 and #176) | L |
-| | | #179 Studio shell and Admin screens (*new*, needs A's #171) | XL |
+| #190 Deny anonymous by default (bug, first) | S | #151 Speed up the two-host tests (first) | M |
+| #221 Database migrations | M | #173 Platform Activities in Elsa Studio | S |
+| #220 One transaction across modules, audit included (ADR first) (needs #221) | M | #166 Requester's manager assignment | M |
+| #209 Definition tables and Drafts (needs #221) | L | #70 Server-side Form validation | L |
+| #172 Records: read one, update with revision (needs #220, #221) | M | #180 Arabic/English screens, accessibility CI (needs #221) | M |
+| #210 Manifest v2, one atomic Publish (needs #209, #220) | L | #72 Evaluate Rule Activity (needs #173, #209, #210) | S |
+| #174 Application Roles and permissions (needs #209, #210, #220, #221) | L | #176 Human Task step: Form, record, outcomes (needs #70, #172, #173, #210, #220, #221) | L |
+| #181 Audit in the action's transaction (needs #220) | M | #214 Studio shell and Drafts (needs #180, #209, #210) | L |
+| #175 Data Model designer (needs #209) | M | #215 Admin area in the Runtime (needs #166, #174, #180, #209) | L |
+| #211 Runtime reads Definitions by key (needs #210) | L | #177 Task Inbox page (needs #176, #180, #221) | L |
+| #184 Field types: date, date-time, decimal | M | #178 Entry Points: Form and schedule (needs #172, #174, #176, #209, #210, #221) | L |
+| #213 Additive-only model changes at Publish (needs #210) | M | #216 Review screen (needs #210, #212, #214) | M |
+| #212 Rollback across every kind (needs #210, #211) | M | #217 Releases and Rollback screen (needs #181, #212) | M |
+| #74 Pinning and Admin bulk actions (needs #73, #178, #210, #221) | M |  |  |
+| #199 Rules parity follow-ups | M |  |  |
+| #218 Keycloak redirect URI per Application (needs #215) | S |  |  |
+| #219 Production build guard (needs #214, #215) | S |  |  |
+| #182 History and audit search (needs #177, #215) | M |  |  |
+| #75 Internal Disclosure flow (last: browser proof) (needs #70, #74, #172, #174, #175, #176, #177, #178, #180, #182, #184, #209, #210, #211, #214, #215, #216, #218) | M |  |  |
 
 **Both:** #73 decision on cancelling instances (before #74).
 
@@ -67,70 +73,74 @@ The plan audit of 2026-12-09 added the screens, links between features and manag
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| #76 External Applications | M | #79 Attachments | L |
-| #77 Partners and Partner Owner scoping | L | #80 Submission Points and Receipts | M |
-| #78 Partner Administrators | M | #82 Notifications | M |
-| #81 Localised Text | M | #83 Due Times, Reminders, Escalation | M |
-| #185 Security headers and CSP (*new*, before #76) | M | #84 Delegation | M |
-| #192 End sessions when access ends (*new*, before #76) | M | | |
-| #85 Partner Disclosure flow | M | | |
+| #185 Security headers and CSP | M | #79 Attachments (needs #77) | L |
+| #192 End sessions when access ends | M | #82 Notifications | M |
+| #77 Partners and Partner Owner scoping | L | #84 Delegation | M |
+| #81 Localised Text | M | #80 Submission Points and Receipts (needs #79) | M |
+| #76 External Applications (needs #185, #192, #196) | M | #83 Due Times, Reminders, Escalation (needs #82) | M |
+| #78 Partner Administrators (needs #77, #82, #192) | M |  |  |
+| #85 Partner Disclosure flow (needs #76, #77, #78, #79, #80, #81) | M |  |  |
 
-## Phase 4: Integration and API (A 15 · B 23)
+## Phase 4: Integration and API (A 15 · B 22)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| #86 First published Endpoint | L | #92 Data Sources and Secret References | M |
-| #87 Idempotency | M | #93 Data Operations (Oracle, PostgreSQL) | L |
-| #88 Personal API Tokens | L | #94 REST, SQL Server, SMTP Connectors | M |
-| #89 Service Identities | M | #95 Retries and Incidents | L |
-| #90 Step Endpoints | L | #96 Partner Endpoint gateway (needs A's #90) | M |
-| #91 Asynchronous Endpoints | M | #186 Telemetry from the platform code (*new*; can start earlier) | M |
-| | | #158 Form Lookups (needs #157, #93) | L |
-| | | #159 Dependent Lookups (needs #158) | M |
-| | | #160 Type-ahead Lookups (needs #158) | M |
-| | | #97 API and integration demo | M |
+| #86 First published Endpoint | L | #186 Telemetry (can start any time) | M |
+| #87 Idempotency (needs #86) | M | #92 Data Sources and Secret References | M |
+| #88 Personal API Tokens (needs #86) | L | #93 Data Operations (Oracle, PostgreSQL) (needs #92) | L |
+| #89 Service Identities (needs #86) | M | #94 REST, SQL Server, SMTP Connectors (needs #38, #92, #93) | M |
+| #91 Asynchronous Endpoints (needs #86, #87) | M | #95 Retries and Incidents (needs #93, #94) | L |
+| #90 Step Endpoints (needs #86, #87, #88) | L | #96 Partner Endpoint gateway (needs #86, #88, #90) | M |
+|  |  | #158 Form Lookups (needs #93, #157) | L |
+|  |  | #159 Dependent Lookups (needs #158) | M |
+|  |  | #160 Type-ahead Lookups (needs #158) | M |
+|  |  | #97 API and integration demo (needs #87, #88, #90, #93, #94, #95) | S |
 
 **Both:** #157 decision on Form Lookups (amends ADR-0024; before #158).
 
-## Phase 5: Builders and data (A 20 · B 16)
+## Phase 5: Builders and data (A 20 · B 20)
+
+#116 (Telerik licence) blocks #118, then #107, then go-live. ADR-0051's fallback is FastReport Open Source.
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| #98 Managed Table Entities | L | #101 Grids | L |
-| #99 Migration planner | L | #102 Grid grouping and export | M |
-| #100 Storage Mode switch | L | #103 Page builder | XL |
-| #106 Custom domains | M | #104 Dashboards | M |
-| #117 Reporting Views | L | #105 Themes and Layout Templates | M |
-| #118 Telerik reports (needs B's #103) | L | #107 Builders demo | M |
-| #183 Relationships between Entities (*new*, decision first) | L | | |
+| #183 Relationships between Entities (decision first) | L | #203 Page schema and Component registry | L |
+| #98 Managed Table Entities | L | #101 Grids (needs #98) | L |
+| #99 Migration planner (needs #98) | L | #204 Page editor (Puck) (needs #203) | L |
+| #117 Reporting Views (needs #98) | L | #205 Published Pages in the Runtime (needs #203, #204) | L |
+| #106 Custom domains | M | #102 Grid grouping and export (needs #101) | M |
+| #100 Storage Mode switch (needs #98, #99) | L | #105 Themes and Layout Templates (needs #205) | M |
+| #118 Telerik reports (needs #116, #117, #204) | L | #104 Dashboards (needs #101, #203, #205) | M |
+|  |  | #107 Builders demo (needs #98, #101, #102, #104, #105, #116, #118, #204, #205) | M |
 
-## Phase 6: Production readiness (A 8 · B 8)
+## Phase 6: Production readiness (A 9 · B 13)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| #108 Application Packages | L | #109 PostgreSQL HA and backups | L |
-| #111 Outage Notice | S | #110 Infrastructure baseline | L |
-| #191 Retention and cleanup jobs (*new*, periods from #35) | M | | |
-| #113 Keycloak upgrade routine | M | #187 Performance and load test (*new*, targets from the owner) | M |
+| #222 Keycloak realm per environment | S | #206 Harbor and pinned images | M |
+| #108 Application Packages (needs #222) | L | #109 PostgreSQL HA and backups | L |
+| #111 Outage Notice (needs #34) | S | #207 Observability and alerts (needs #36, #206) | L |
+| #113 Keycloak upgrade routine (needs #196, #222) | M | #208 Production hardening (needs #40, #206) | L |
+| #191 Retention and cleanup jobs (needs #35) | M | #187 Performance and load test | M |
 
-**Both:** #112 move to GitLab, #114 pen test and runbooks, #115 pilot go-live.
+**Both:** #112 move to GitLab, #114 pen test and runbooks, #115 pilot go-live (the last issue: its body lists the proof for every acceptance criterion AC-01 to AC-20).
 
 ## Phase 7: Plugins, post-MVP (A 3 · B 6)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| #162 ADR: Plugins | S | #163 Code plugins: manifest, registry, per-Application enablement (needs #162) | L |
-| #165 Content plugins: install an Application template (needs #162, #108) | M | #164 Code plugins: Connector, Rule function, Form component (needs #163) | L |
+| #162 ADR: Plugins | S | #163 Code plugins: registry (needs #162) | L |
+| #165 Content plugins (needs #162, #163) | M | #164 Code plugins: contributions (needs #163) | L |
 
-## Waiting for review or a decision
+## Waiting for a decision
 
-Merged on 2026-12-09: #144, #189, #170, #169 (closes #68), #197 (closes #71), #198. Only `main` is left.
+Every open issue now has the same short shape: Goal, Start here (files, first failing test, fast loop), steps with a check each, a test table with a time budget, and Done when. Anything marked *proposed* is not decided.
 
-- **#197 (Lane A, Rules):** the reviewer added commit 8063c94 before merge. A calculation with an empty or hidden input now gives an empty result instead of blocking the Form (null guard in the editor, a calculated value from the browser is never kept). The author should read it; see the PR comment.
-- **#176 (Lane B):** when a Human Task completes, update the existing Business Record through `Records` (#172). Use the task's pinned Form Version to apply its Rules on the server before saving the update.
-- **#199 (Lane A, *new*):** Rules follow-ups that #71 left open: overflow parity, one shared effects corpus for browser and server, stable error codes, date and duration arithmetic, a Publish warning when a Rule hides a field the Data Model requires. Needs triage.
-- **Triage first:** #190, #77, #176 (security criteria); then the rest of the plan-audit issues.
-- **Decisions:** #187 (load targets), #188 (archiving an Application), #194 (privacy sign-off), #196 (MFA, before #76), #73 (before #74), #157 (before #158).
+- **#197 (merged):** its author should read commit 8063c94; a calculation with an empty or hidden input now gives an empty result.
+- **Triage first:** #190, #221, #220, #209, #210; then the other `needs-triage` issues.
+- **#220:** its ADR must be accepted before code merges; it chooses how one transaction spans module database roles.
+- **#172:** which Data Model Version governs a write when the record was created under an older one.
+- **Decisions:** #73 (before #74), #196 (MFA, before #76), #157 (before #158), #183 (relationships), #187 (load targets), #188 (archiving an Application), #194 (privacy sign-off).
 
 ## Spike references (reuse, don't re-invent)
 
@@ -157,7 +167,7 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 ## People tasks (chase, not code)
 
 - Lane A owner: sign-offs #32–#37, Telerik licence #116.
-- Both: confirm the plan-audit issues (#171–#186, #190–#193, #195, #199, swap `needs-triage` for `ready-for-agent`); decide #187 (load targets) and #188 (archiving an Application); get the privacy sign-off #194; decide MFA for privileged accounts #196 (before #76).
+- Owner: triage and the decisions listed above.
 - Lane B owner: facts #38 (SOAP/queues, before #94), #39 (deadline rule, before #83), #40 (ICAP, before #110).
 
-**Total weight (MVP, Phases 0–6):** Lane A 117 · Lane B 122. Lane B is heavier since the Lookup issues (#158–#160) were added; move one of them to lane A if that matters. Phase 7 (post-MVP) adds A 3 · B 6.
+**Open weight (MVP, Phases 2–6, one lane only):** Lane A 98 · Lane B 96. Shared issues and decisions are extra. Phase 7 (post-MVP) adds A 3 · B 6.
