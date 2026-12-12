@@ -424,6 +424,30 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         }
         var (newRevision, storedVersion) = row;
 
+        // ADR-0023 / ADR-0053: the audit row commits in the same transaction, naming only
+        // the fields whose values changed — never their values.
+        var changed = merged.Where(pair => !JsonNode.DeepEquals(stored[pair.Key], pair.Value))
+            .Select(pair => pair.Key).ToArray();
+        await using (var timeout = new NpgsqlCommand("SET LOCAL lock_timeout = '2s'", conn, transaction))
+            await timeout.ExecuteNonQueryAsync(cancellationToken);
+        await using (var audit = new NpgsqlCommand(
+            "SELECT audit.append($1, $2, $3::jsonb)", conn, transaction))
+        {
+            audit.Parameters.AddWithValue("record.updated");
+            audit.Parameters.AddWithValue(actorId.ToString());
+            audit.Parameters.AddWithValue(JsonSerializer.Serialize(new
+            {
+                application = applicationId,
+                entity,
+                recordId = id,
+                fromRevision = revision,
+                toRevision = newRevision,
+                fields = changed,
+                path = "api",
+            }));
+            await audit.ExecuteScalarAsync(cancellationToken);
+        }
+
         var record = new BusinessRecord(id, storedVersion, merged, newRevision);
         return new RecordWriteResult(RecordOutcome.Ok, id, storedVersion, Record: record);
     }

@@ -287,6 +287,46 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         Assert.True(problem.GetProperty("errors").TryGetProperty("bogus", out _));
     }
 
+    [Fact]
+    public async Task Update_audit_names_fields_only()
+    {
+        var (clerk, partner, entity) = await SeedAsync(publishLegacyModel: false);
+        using var _clerk = clerk; using var _partner = partner;
+        await PublishDataModelReleaseAsync(entity);
+        var clerkSub = await SubOfAsync(KeycloakRealm.Username);
+        var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
+
+        using var created = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 500, reason = "fees" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = JsonDocument.Parse(await created.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetGuid();
+        var url = new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}/{id}");
+
+        // "amount" is resubmitted unchanged; only "reason" changes.
+        using var updated = await SendAsync(clerk, HttpMethod.Put, url,
+            new { revision = 1, data = new { amount = 500, reason = "dues" } });
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+
+        var row = await AdminQuerySingleAsync(
+            """
+            SELECT actor, details::text FROM audit.audit_records
+            WHERE event_type = 'record.updated' AND details->>'recordId' = $1
+            """,
+            reader => (Actor: reader.GetString(0), Details: reader.GetString(1)), id.ToString());
+        Assert.Equal(clerkSub.ToString(), row.Actor);
+        using var document = JsonDocument.Parse(row.Details);
+        var details = document.RootElement;
+        Assert.Equal(hr.ToString(), details.GetProperty("application").GetString());
+        Assert.Equal(entity, details.GetProperty("entity").GetString());
+        Assert.Equal(id.ToString(), details.GetProperty("recordId").GetString());
+        Assert.Equal(1, details.GetProperty("fromRevision").GetInt32());
+        Assert.Equal(2, details.GetProperty("toRevision").GetInt32());
+        Assert.Equal("reason", details.GetProperty("fields").EnumerateArray().Single().GetString());
+        Assert.Equal("api", details.GetProperty("path").GetString());
+        Assert.DoesNotContain("dues", row.Details);
+        Assert.DoesNotContain("500", row.Details);
+    }
+
     private async Task PublishDataModelReleaseAsync(string entity)
     {
         var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
@@ -339,5 +379,16 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         await using var cmd = new NpgsqlCommand(sql, conn);
         foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
         return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private static async Task<T> AdminQuerySingleAsync<T>(string sql, Func<NpgsqlDataReader, T> read, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        return read(reader);
     }
 }
