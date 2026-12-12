@@ -186,7 +186,7 @@ public sealed class EndpointAuthorizationInternalRoutesTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        await ModuleSchemas.ApplyAsync("shared-tables.sql");
+        await EgxGenesis.Worker.MigrationRunner.ApplyAsync(PostgresTestSettings.DeployConnectionString);
         await WorkerHost.MigrateWorkflowsAsync(
             [$"--Workflows:ConnectionString={PostgresTestSettings.AdminConnectionString}", "--Workflows:RuntimeRole=egx_workflows"]);
 

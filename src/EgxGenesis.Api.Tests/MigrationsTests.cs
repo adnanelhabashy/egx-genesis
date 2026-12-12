@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using EgxGenesis.Worker;
 
 namespace EgxGenesis.Api.Tests;
@@ -36,6 +37,18 @@ public sealed class MigrationsTests
 
         Assert.Contains("001_forbidden.sql", error.Message);
         Assert.Contains(statement, error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void No_literal_passwords()
+    {
+        var literal = new Regex(@"PASSWORD\s+'[^']+'", RegexOptions.CultureInvariant);
+        var offenders = new[] { "bootstrap.sql", "dev-seeds.sql" }
+            .Concat(Directory.EnumerateFiles("migrations", "*.sql"))
+            .Where(path => literal.IsMatch(File.ReadAllText(path)))
+            .ToArray();
+
+        Assert.Empty(offenders);
     }
 
     [Fact]

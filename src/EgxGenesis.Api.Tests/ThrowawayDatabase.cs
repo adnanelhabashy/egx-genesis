@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Npgsql;
 
 namespace EgxGenesis.Api.Tests;
@@ -35,7 +34,7 @@ internal sealed class ThrowawayDatabase : IAsyncDisposable
 
         try
         {
-            await db.BootstrapAsync();
+            await PostgresBootstrap.ApplyAsync(db.name);
             return db;
         }
         catch
@@ -64,45 +63,5 @@ internal sealed class ThrowawayDatabase : IAsyncDisposable
             await terminate.ExecuteNonQueryAsync();
         await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS {name} WITH (FORCE)", admin);
         await drop.ExecuteNonQueryAsync();
-    }
-
-    private async Task BootstrapAsync()
-    {
-        var start = new ProcessStartInfo("docker")
-        {
-            RedirectStandardInput = true,
-            RedirectStandardError = true,
-            RedirectStandardOutput = true,
-        };
-        start.ArgumentList.Add("compose");
-        start.ArgumentList.Add("exec");
-        start.ArgumentList.Add("-T");
-        start.ArgumentList.Add("postgres");
-        start.ArgumentList.Add("psql");
-        start.ArgumentList.Add("-U");
-        start.ArgumentList.Add("egx");
-        start.ArgumentList.Add("-d");
-        start.ArgumentList.Add(name);
-        start.ArgumentList.Add("-v");
-        start.ArgumentList.Add("ON_ERROR_STOP=1");
-        foreach (var module in ModuleSchemaFixture.Modules)
-        {
-            start.ArgumentList.Add("-v");
-            start.ArgumentList.Add($"{module}_verifier=egx-{module}-dev-only");
-        }
-        foreach (var role in new[] { "deploy", "app", "ddl", "reporting", "audit_reader" })
-        {
-            start.ArgumentList.Add("-v");
-            start.ArgumentList.Add($"{role}_verifier=egx-{role.Replace('_', '-')}-dev-only");
-        }
-        start.ArgumentList.Add("-f");
-        start.ArgumentList.Add("-");
-
-        using var process = Process.Start(start)!;
-        var errors = process.StandardError.ReadToEndAsync();
-        await process.StandardInput.WriteAsync(await File.ReadAllTextAsync("bootstrap.sql"));
-        process.StandardInput.Close();
-        await process.WaitForExitAsync();
-        Assert.True(process.ExitCode == 0, await errors);
     }
 }

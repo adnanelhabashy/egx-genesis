@@ -20,7 +20,7 @@ public interface IAudit
 }
 
 // Appends to the hash-chained audit.audit_records as the insert-only egx_audit role
-// (docker/postgres/audit.sql). The connection string is read lazily so composing the
+// (docker/postgres/migrations/003_audit.sql). The connection string is read lazily so composing the
 // host never requires database configuration.
 internal sealed class AuditModule(Func<string> connectionString) : IAudit
 {

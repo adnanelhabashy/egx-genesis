@@ -1,9 +1,8 @@
 using EgxGenesis.Api.Tests;
 using Npgsql;
 
-// Applies the per-module schemas (#55) and the shared tables with their RLS policies
-// (ADR-0005, issue #56) to the real PostgreSQL from compose.yml. Both scripts are
-// idempotent, so re-runs are safe.
+// Applies the versioned migrations (ADR-0005, issue #56, #221) to the real PostgreSQL from
+// compose.yml. The migration runner is idempotent, so re-runs are safe.
 public sealed class SharedTablesFixture : IAsyncLifetime
 {
     public static readonly string[] Modules =
@@ -11,7 +10,7 @@ public sealed class SharedTablesFixture : IAsyncLifetime
 
     public static string ConnectionStringFor(string module) => ModuleSchemaFixture.ConnectionStringFor(module);
 
-    public Task InitializeAsync() => ModuleSchemas.ApplyAsync("shared-tables.sql", "bff-sessions.sql");
+    public Task InitializeAsync() => EgxGenesis.Worker.MigrationRunner.ApplyAsync(PostgresTestSettings.DeployConnectionString);
 
     public Task DisposeAsync() => Task.CompletedTask;
 
