@@ -1,4 +1,6 @@
 using EgxGenesis.Api.Tests;
+using EgxGenesis.Modules.Audit;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 public sealed class AuditTransactionFixture : IAsyncLifetime
@@ -115,5 +117,151 @@ public sealed class AuditTransactionTests(AuditTransactionFixture db) : IClassFi
                 grantees.Add(reader.GetString(0));
 
         Assert.Equal(AppendingRoles.Order(), grantees.Order());
+    }
+
+    [Fact]
+    public async Task Append_invisible_before_commit()
+    {
+        await using var conn = new NpgsqlConnection(db.AppConnectionString);
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using (var role = new NpgsqlCommand("SET LOCAL ROLE egx_records", conn, tx))
+            await role.ExecuteNonQueryAsync();
+
+        var seq = await Audit(db.ConnectionStringFor("app")).RecordAsync(
+            conn, tx, new AuditEvent("task.completed", "user-1", Details(("application", "hr"))));
+        Assert.True(seq > 0);
+
+        Assert.Equal(1L, await ScalarAsync<long>(conn, tx,
+            """
+            SELECT count(*) FROM pg_locks
+            WHERE locktype = 'advisory' AND classid = 0 AND objid = 580001
+              AND granted AND pid = pg_backend_pid()
+            """));
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE seq = $1", seq));
+
+        await tx.CommitAsync();
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE seq = $1", seq));
+    }
+
+    [Fact]
+    public async Task Occurred_at_follows_the_lock()
+    {
+        await using var conn = new NpgsqlConnection(db.AppConnectionString);
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using (var role = new NpgsqlCommand("SET LOCAL ROLE egx_workflows", conn, tx))
+            await role.ExecuteNonQueryAsync();
+        await using (var delay = new NpgsqlCommand("SELECT pg_sleep(0.05)", conn, tx))
+            await delay.ExecuteNonQueryAsync();
+
+        var before = await ScalarAsync<DateTime>(conn, tx, "SELECT clock_timestamp()");
+        var txStartedAt = await ScalarAsync<DateTime>(conn, tx, "SELECT now()");
+        var seq = await Audit(db.ConnectionStringFor("app")).RecordAsync(
+            conn, tx, new AuditEvent("task.resumed", "user-2", Details(("application", "hr"))));
+        await tx.CommitAsync();
+
+        var occurredAt = await AdminScalarAsync<DateTime>(
+            "SELECT occurred_at FROM audit.audit_records WHERE seq = $1", seq);
+        Assert.True(occurredAt >= before, $"occurred_at {occurredAt:o} precedes lock acquisition {before:o}");
+        Assert.True(occurredAt > txStartedAt);
+        Assert.Empty(await AuditChainVerifier.VerifyAsync(db.ReaderConnectionString));
+    }
+
+    [Fact]
+    public async Task Failed_action_rolls_back_the_append()
+    {
+        await using var isolated = new AuditTransactionFixture();
+        await isolated.InitializeAsync();
+        var applicationId = Guid.NewGuid();
+        var recordId = Guid.NewGuid();
+        await using (var admin = new NpgsqlConnection(isolated.AdminConnectionString))
+        {
+            await admin.OpenAsync();
+            await using var seed = new NpgsqlCommand(
+                "INSERT INTO records.business_records (id, application_id, data) VALUES ($1, $2, '{}'::jsonb)",
+                admin);
+            seed.Parameters.AddWithValue(recordId);
+            seed.Parameters.AddWithValue(applicationId);
+            await seed.ExecuteNonQueryAsync();
+        }
+
+        await using (var conn = new NpgsqlConnection(isolated.AppConnectionString))
+        {
+            await conn.OpenAsync();
+            await using var tx = await conn.BeginTransactionAsync();
+            await using (var scope = new NpgsqlCommand("SELECT set_config('app.application_id', $1, true)", conn, tx))
+            {
+                scope.Parameters.AddWithValue(applicationId.ToString());
+                await scope.ExecuteNonQueryAsync();
+            }
+            await using (var role = new NpgsqlCommand("SET LOCAL ROLE egx_records", conn, tx))
+                await role.ExecuteNonQueryAsync();
+
+            var seq = await Audit(isolated.ConnectionStringFor("app")).RecordAsync(
+                conn, tx, new AuditEvent("record.updated", "user-1", Details(("application", "hr"))));
+            var duplicate = await Assert.ThrowsAsync<PostgresException>(() => InsertDuplicateAsync());
+            Assert.Equal(PostgresErrorCodes.UniqueViolation, duplicate.SqlState);
+            await tx.RollbackAsync();
+            Assert.Equal(0L, await CountInAsync(isolated, "SELECT count(*) FROM audit.audit_records WHERE seq = $1", seq));
+
+            async Task InsertDuplicateAsync()
+            {
+                await using var insert = new NpgsqlCommand(
+                    "INSERT INTO records.business_records (id, application_id, data) VALUES ($1, $2, '{}'::jsonb)",
+                    conn, tx);
+                insert.Parameters.AddWithValue(recordId);
+                insert.Parameters.AddWithValue(applicationId);
+                await insert.ExecuteNonQueryAsync();
+            }
+        }
+
+        Assert.Equal(1L, await CountInAsync(isolated, "SELECT count(*) FROM records.business_records WHERE id = $1", recordId));
+    }
+
+    private static IAudit Audit(string connectionString) => new ServiceCollection()
+        .AddAuditModule(_ => connectionString)
+        .BuildServiceProvider()
+        .GetRequiredService<IAudit>();
+
+    private static IReadOnlyDictionary<string, string?> Details(params (string Key, string Value)[] pairs) =>
+        pairs.ToDictionary(pair => pair.Key, pair => (string?)pair.Value);
+
+    private static async Task<T> ScalarAsync<T>(NpgsqlConnection conn, NpgsqlTransaction tx, string sql)
+    {
+        await using var cmd = new NpgsqlCommand(sql, conn, tx);
+        return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private static async Task<long> CountInAsync(AuditTransactionFixture fixture, string sql, object id)
+    {
+        await using var conn = new NpgsqlConnection(fixture.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue(id);
+        return (long)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private async Task<T> AdminScalarAsync<T>(string sql, params object[] parameters)
+    {
+        await using var conn = new NpgsqlConnection(db.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var parameter in parameters) cmd.Parameters.AddWithValue(parameter);
+        return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private async Task<List<T>> AdminQueryAsync<T>(string sql, Func<NpgsqlDataReader, T> read, params object[] parameters)
+    {
+        await using var conn = new NpgsqlConnection(db.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var parameter in parameters) cmd.Parameters.AddWithValue(parameter);
+        var rows = new List<T>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) rows.Add(read(reader));
+        return rows;
     }
 }
