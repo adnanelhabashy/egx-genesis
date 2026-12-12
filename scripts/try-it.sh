@@ -18,6 +18,9 @@ done
 
 echo "1/4 Database and login server"
 docker compose up -d --wait --no-recreate postgres keycloak
+# Keycloak imports the realm only on first boot; converge the directory client and manager on re-runs (#270).
+directory_secret=egx-directory-dev-only
+manager_id=$(DIRECTORY_CLIENT_SECRET="$directory_secret" node scripts/lib/ensure-dev-directory.mjs)
 if [[ "${1:-}" == "--reset" ]]; then
   psql -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)"
 fi
@@ -40,6 +43,8 @@ for module in Access Applications Records Workflows Audit; do
   low=$(echo "$module" | tr '[:upper:]' '[:lower:]')
   export "${module}__ConnectionString=Host=127.0.0.1;Port=5432;Username=egx_$low;Password=egx-$low-dev-only;Database=$db"
 done
+export Applications__AppConnectionString="Host=127.0.0.1;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=$db"
+export Directory__KeycloakAdminUrl=http://127.0.0.1:8080 Directory__Realm=egx-genesis
 export Platform__InternalToken=internal-dev-only-token Platform__WorkerUrl=http://127.0.0.1:5238
 
 echo "3/4 Workflow tables"
@@ -52,12 +57,14 @@ dotnet "$(dll Worker)" migrate --Workflows:RuntimeRole=egx_workflows \
   "--Workflows:ConnectionString=Host=127.0.0.1;Port=5432;Username=${POSTGRES_USER:-egx};Password=${POSTGRES_PASSWORD:-egx-dev-only};Database=$db" \
   > "$logs/migrate.log" 2>&1 || { tail -20 "$logs/migrate.log" >&2; exit 1; }
 psql -d "$db" < docker/postgres/dev-seeds.sql > /dev/null
+psql -d "$db" -c "INSERT INTO access.application_memberships (application_id, user_id) SELECT id, '$manager_id' FROM applications.applications WHERE slug = 'hr' ON CONFLICT DO NOTHING" > /dev/null
 
 echo "4/4 Start"
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 start() { # name, extra arguments
-  (cd "src/EgxGenesis.$1" && exec dotnet "$(dll "$1")" "${@:2}") > "$logs/$1.log" 2>&1 &
+  # bash rejects '-' in export names; env passes Secrets__directory-client-secret to .NET (#166).
+  (cd "src/EgxGenesis.$1" && exec env "Secrets__directory-client-secret=$directory_secret" dotnet "$(dll "$1")" "${@:2}") > "$logs/$1.log" 2>&1 &
   pids+=($!)
 }
 start Worker --Workflows:ListenUrl=http://127.0.0.1:5238
