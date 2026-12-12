@@ -6,9 +6,9 @@ using Microsoft.AspNetCore.Authorization;
 namespace EgxGenesis.Api;
 
 /// <summary>
-/// The Runtime's Form surface (ADR-0003, issue #69): the active Release's Form.io schema,
-/// scoped to the Application the request arrived on (ADR-0020). Forms are rendered from
-/// metadata; submissions go through Records with the Form binding (AC3, after #63).
+/// The Runtime's Form surface (ADR-0003, issue #69): the active Release's Form.io schema by
+/// stable key, scoped to the Application the request arrived on (ADR-0020, #211). Forms are
+/// rendered from metadata; submissions go through Records with the Form binding (AC3, after #63).
 /// </summary>
 public static class FormEndpoints
 {
@@ -17,7 +17,7 @@ public static class FormEndpoints
         var sessionRequired = new AuthorizationPolicyBuilder(CookieAuthenticationDefaults.AuthenticationScheme)
             .RequireAuthenticatedUser().Build();
 
-        app.MapGet("/api/forms/active", async (HttpContext context,
+        app.MapGet("/api/runtime/forms/{key}", async (string key, HttpContext context,
             IApplications applications, IAccess access) =>
         {
             if (ApplicationHost.SlugOf(context) is not { } slug)
@@ -29,14 +29,21 @@ public static class FormEndpoints
                 return Results.NotFound(new { error = "unknown_application" });
 
             // shortcut: Membership stands in for runtime access until Application Roles reach
-            // the Runtime (#76/#77); tighten to the role's Form permission then.
+            // the Runtime (#76/#77); tighten to the role's Form permission then (#174).
             if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, _ => true))
                 return Results.Forbid();
 
-            var content = await applications.GetActiveReleaseContentAsync(application.Id, context.RequestAborted);
-            return content is null
-                ? Results.NotFound(new { error = "no_form", message = "The Application has no active Release." })
-                : Results.Ok(new { content });
+            var form = await applications.GetActiveDefinitionAsync(application.Id, DefinitionKind.Form, key,
+                context.RequestAborted);
+            return form is null
+                ? Results.NotFound(new { error = "form_not_found" })
+                : Results.Ok(new
+                {
+                    kind = form.Kind.ToString(),
+                    key = form.Key,
+                    version = form.Version,
+                    content = form.Content,
+                });
         }).RequireAuthorization(sessionRequired);
 
         return app;

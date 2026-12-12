@@ -721,11 +721,11 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
             JsonDocument.Parse(await loaded.Content.ReadAsStringAsync())
                 .RootElement.GetProperty("content").GetString()!)));
 
-        // The Runtime serves the active Release's Form on the Application subdomain.
-        var runtimeUrl = new Uri(memberOrigin, "/api/forms/active");
+        // The Runtime serves the active Release's Form by key on the Application subdomain.
+        var runtimeUrl = new Uri(memberOrigin, "/api/runtime/forms/main");
         using var beforePublish = await member.GetAsync(runtimeUrl);
         Assert.Equal(HttpStatusCode.NotFound, beforePublish.StatusCode);
-        Assert.Equal("no_form", JsonDocument.Parse(await beforePublish.Content.ReadAsStringAsync())
+        Assert.Equal("form_not_found", JsonDocument.Parse(await beforePublish.Content.ReadAsStringAsync())
             .RootElement.GetProperty("error").GetString());
 
         using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
@@ -742,7 +742,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
 
         // The platform domain has no Application to serve a Form for.
-        using var platformForm = await admin.GetAsync(new Uri(PlatformOrigin, "/api/forms/active"));
+        using var platformForm = await admin.GetAsync(new Uri(PlatformOrigin, "/api/runtime/forms/main"));
         Assert.Equal(HttpStatusCode.BadRequest, platformForm.StatusCode);
 
         // A member of nothing is denied on another Application (deny by default).
@@ -752,7 +752,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         await LoginAsync(member, otherOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         using var otherDraft = await member.GetAsync(DesignUrl(otherOrigin, otherSlug, "draft"));
         Assert.Equal(HttpStatusCode.Forbidden, otherDraft.StatusCode);
-        using var otherForm = await member.GetAsync(new Uri(otherOrigin, "/api/forms/active"));
+        using var otherForm = await member.GetAsync(new Uri(otherOrigin, "/api/runtime/forms/main"));
         Assert.Equal(HttpStatusCode.Forbidden, otherForm.StatusCode);
     }
 
