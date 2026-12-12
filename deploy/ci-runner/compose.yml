@@ -1,0 +1,61 @@
+# Self-hosted GitHub Actions runners on a developer PC (saves the private repo's CI minutes).
+# Start, stop and status: scripts/ci-runner.sh. Each runner has its own Docker engine (dind),
+# so CI jobs never see or recreate the shared dev containers (Compose project egx-genesis).
+# The runner shares its engine's network, so 127.0.0.1 in a job reaches the job's published
+# ports, and the same /_work and /tmp paths, so Compose bind mounts resolve.
+name: egx-ci-runner
+
+x-engine: &engine
+  image: docker:dind
+  privileged: true
+  restart: unless-stopped
+  environment:
+    DOCKER_TLS_CERTDIR: ""
+
+x-runner: &runner
+  image: myoung34/github-runner:ubuntu-noble
+  restart: unless-stopped
+  environment: &runner-env
+    REPO_URL: https://github.com/adnanelhabashy/egx-genesis
+    RUNNER_SCOPE: repo
+    ACCESS_TOKEN: ${ACCESS_TOKEN:?run scripts/ci-runner.sh start}
+    # Jobs run PR code: remove the owner's token from the job environment.
+    UNSET_CONFIG_VARS: "true"
+    LABELS: egx-local
+    RUNNER_WORKDIR: /_work
+    DOCKER_HOST: tcp://127.0.0.1:2375
+    # Every job starts with an empty engine, like a GitHub-hosted runner.
+    ACTIONS_RUNNER_HOOK_JOB_STARTED: /hooks/job-started.sh
+
+services:
+  engine-1:
+    <<: *engine
+    volumes: [engine-1:/var/lib/docker, work-1:/_work, tmp-1:/tmp]
+  runner-1:
+    <<: *runner
+    network_mode: service:engine-1
+    environment:
+      <<: *runner-env
+      RUNNER_NAME: egx-local-1
+    volumes: [work-1:/_work, tmp-1:/tmp, ./job-started.sh:/hooks/job-started.sh:ro]
+    depends_on: [engine-1]
+
+  engine-2:
+    <<: *engine
+    volumes: [engine-2:/var/lib/docker, work-2:/_work, tmp-2:/tmp]
+  runner-2:
+    <<: *runner
+    network_mode: service:engine-2
+    environment:
+      <<: *runner-env
+      RUNNER_NAME: egx-local-2
+    volumes: [work-2:/_work, tmp-2:/tmp, ./job-started.sh:/hooks/job-started.sh:ro]
+    depends_on: [engine-2]
+
+volumes:
+  engine-1:
+  engine-2:
+  work-1:
+  work-2:
+  tmp-1:
+  tmp-2:
