@@ -118,6 +118,18 @@ public sealed class AuditTransactionTests(AuditTransactionFixture db) : IClassFi
                 grantees.Add(reader.GetString(0));
 
         Assert.Equal(AppendingRoles.Order(), grantees.Order());
+
+        await using var definition = new NpgsqlCommand(
+            """
+            SELECT pg_get_userbyid(p.proowner), p.prosecdef, p.proconfig::text
+            FROM pg_proc p
+            WHERE p.oid = 'audit.append(text,text,jsonb)'::regprocedure
+            """, conn);
+        await using var defReader = await definition.ExecuteReaderAsync();
+        Assert.True(await defReader.ReadAsync());
+        Assert.Equal("egx_migrator", defReader.GetString(0));
+        Assert.True(defReader.GetBoolean(1));
+        Assert.Contains("search_path=pg_catalog", defReader.GetString(2));
     }
 
     [Fact]
@@ -252,17 +264,5 @@ public sealed class AuditTransactionTests(AuditTransactionFixture db) : IClassFi
         await using var cmd = new NpgsqlCommand(sql, conn);
         foreach (var parameter in parameters) cmd.Parameters.AddWithValue(parameter);
         return (T)(await cmd.ExecuteScalarAsync())!;
-    }
-
-    private async Task<List<T>> AdminQueryAsync<T>(string sql, Func<NpgsqlDataReader, T> read, params object[] parameters)
-    {
-        await using var conn = new NpgsqlConnection(db.AdminConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = new NpgsqlCommand(sql, conn);
-        foreach (var parameter in parameters) cmd.Parameters.AddWithValue(parameter);
-        var rows = new List<T>();
-        await using var reader = await cmd.ExecuteReaderAsync();
-        while (await reader.ReadAsync()) rows.Add(read(reader));
-        return rows;
     }
 }
