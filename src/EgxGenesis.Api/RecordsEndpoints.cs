@@ -1,5 +1,4 @@
 using System.Text.Json;
-using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
@@ -9,13 +8,12 @@ using Microsoft.AspNetCore.Authorization;
 namespace EgxGenesis.Api;
 
 /// <summary>
-/// Record Store Entities through Records (ADR-0009, ADR-0047, issue #63). Design time: a
-/// Reviewer (or the Admin, ADR-0015) publishes an Entity as an immutable Data Model Version.
-/// Runtime, on the Application's own subdomain (ADR-0020): Business Records are created and
-/// queried through <see cref="IRecords"/> — the only path to Business Records — which
-/// validates against the Version and applies field permissions. Constraint violations come
-/// back as RFC 9457 validation problems; unwritable fields are rejected; unreadable fields
-/// never leave the server.
+/// Record Store Entities through Records (ADR-0009, ADR-0047, issue #63). Runtime, on the
+/// Application's own subdomain (ADR-0020): Business Records are created and queried through
+/// <see cref="IRecords"/> — the only path to Business Records — which validates against the
+/// active Release's pinned Data Model Version and applies field permissions. Constraint
+/// violations come back as RFC 9457 validation problems; unwritable fields are rejected;
+/// unreadable fields never leave the server. Publishing a Data Model is a Release Publish.
 /// </summary>
 public static class RecordsEndpoints
 {
@@ -23,44 +21,6 @@ public static class RecordsEndpoints
     {
         var sessionRequired = new AuthorizationPolicyBuilder(CookieAuthenticationDefaults.AuthenticationScheme)
             .RequireAuthenticatedUser().Build();
-
-        // POST, not PUT: every call appends the next immutable Version (ADR-0009), so the
-        // operation is deliberately not idempotent.
-        app.MapPost("/api/design/applications/{slug}/entities/{entity}",
-            async (string slug, string entity, JsonElement body, HttpContext context,
-                IApplications applications, IAccess access, IRecords records) =>
-            {
-                if (ActorAuthorization.ActorId(context) is not { } actorId)
-                    return Results.Forbid();
-                var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
-                if (application is null)
-                    return Results.NotFound(new { error = "unknown_application" });
-                // Publishing a Data Model Version is a publish act: Reviewer or Admin (ADR-0015).
-                if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
-                    return Results.Forbid();
-
-                int version;
-                try
-                {
-                    version = await records.PublishDataModelAsync(
-                        application.Id, actorId, entity, body.GetRawText(), context.RequestAborted);
-                }
-                catch (ArgumentException ex)
-                {
-                    return Results.BadRequest(new { error = "invalid_data_model", message = ex.Message });
-                }
-
-                // ADR-0023 / ADR-0015: publishing a Data Model Version is audited.
-                await BffEndpoints.RecordAuditAsync(context, context.User, "data_model.published",
-                    new Dictionary<string, string?>
-                    {
-                        ["application"] = application.Slug,
-                        ["entity"] = entity,
-                        ["version"] = version.ToString(),
-                    });
-                return Results.Ok(new { entity, version });
-            })
-            .RequireAuthorization(sessionRequired);
 
         app.MapPost("/api/records/{entity}",
             async (string entity, JsonElement body, HttpContext context,

@@ -110,6 +110,76 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
             .RootElement.GetProperty("dataModelVersion").GetInt32());
     }
 
+    [Fact]
+    public async Task V1_record_under_v2()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var adminSub = await SubOfAsync(AdminUsername);
+        await applications.SaveDraftAsync(applicationId, adminSub, DefinitionKind.DataModel, "Disclosure",
+            """
+            {"fields":[
+              {"name":"amount","type":"number","required":true},
+              {"name":"reason","type":"string"}
+            ]}
+            """, 0);
+        using var first = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        var origin = new Uri($"https://{slug}.{BffLoginFixture.PlatformDomain}");
+        await fixture.Realm.AllowOriginAsync(origin);
+        using var clerk = fixture.CreateBrowser();
+        await LoginAsync(clerk, origin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        var clerkSub = await SubOfAsync(KeycloakRealm.Username);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantMembershipAsync(applicationId, clerkSub, creator: false, reviewer: false);
+        await access.DefineRoleAsync(applicationId, "clerk");
+        await access.GrantPermissionAsync(applicationId, "clerk", "create", "Disclosure");
+        await access.GrantPermissionAsync(applicationId, "clerk", "read", "Disclosure");
+        foreach (var field in new[] { "amount", "reason", "notes" })
+        {
+            await access.GrantPermissionAsync(applicationId, "clerk", "write", "Disclosure", field);
+            await access.GrantPermissionAsync(applicationId, "clerk", "read", "Disclosure", field);
+        }
+        await access.GrantRoleToUserAsync(applicationId, "clerk", clerkSub);
+
+        var recordUrl = new Uri(origin, "/api/records/Disclosure");
+        using var v1 = await SendAsync(clerk, HttpMethod.Post, recordUrl, new { amount = 1, reason = "first" });
+        Assert.Equal(HttpStatusCode.Created, v1.StatusCode);
+
+        // ADR-0018: Version 2 only adds an optional field; the v1 record keeps its Version.
+        await applications.SaveDraftAsync(applicationId, adminSub, DefinitionKind.DataModel, "Disclosure",
+            """
+            {"fields":[
+              {"name":"amount","type":"number","required":true},
+              {"name":"reason","type":"string"},
+              {"name":"notes","type":"string"}
+            ]}
+            """, 1);
+        using var second = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        using var v2 = await SendAsync(clerk, HttpMethod.Post, recordUrl,
+            new { amount = 2, reason = "second", notes = "later" });
+        Assert.Equal(HttpStatusCode.Created, v2.StatusCode);
+        Assert.Equal(2, JsonDocument.Parse(await v2.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("dataModelVersion").GetInt32());
+
+        using var queried = await clerk.GetAsync(recordUrl);
+        Assert.Equal(HttpStatusCode.OK, queried.StatusCode);
+        var records = JsonDocument.Parse(await queried.Content.ReadAsStringAsync())
+            .RootElement.EnumerateArray().ToList();
+        Assert.Equal(2, records.Count);
+        var underV1 = Assert.Single(records, record => record.GetProperty("dataModelVersion").GetInt32() == 1);
+        var data = underV1.GetProperty("data");
+        Assert.Equal(1m, data.GetProperty("amount").GetDecimal());
+        Assert.Equal("first", data.GetProperty("reason").GetString());
+        Assert.False(data.TryGetProperty("notes", out _));
+        Assert.Single(records, record => record.GetProperty("dataModelVersion").GetInt32() == 2);
+    }
+
     private static Uri DesignUrl(string slug, string operation) =>
         new(PlatformOrigin, $"/api/design/applications/{slug}/{operation}");
 

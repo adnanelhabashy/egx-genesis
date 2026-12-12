@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -42,15 +43,16 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
 
         // Unique per test: the hr Application is shared, and nothing here may collide.
         var entity = "Disc" + Guid.NewGuid().ToString("N")[..8];
-        using var published = await SendAsync(admin, HttpMethod.Post,
-            new Uri(PlatformOrigin, $"/api/design/applications/hr/entities/{entity}"),
-            JsonDocument.Parse(DisclosureModel).RootElement);
-        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
-        Assert.Equal(1, JsonDocument.Parse(await published.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("version").GetInt32());
-
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
         var access = fixture.Factory.Services.GetRequiredService<IAccess>();
         var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
+        var adminSub = await SubOfAsync(AdminUsername);
+
+        // #211: a Data Model reaches the Runtime only as Release Publish pins it.
+        await applications.SaveDraftAsync(hr, adminSub, DefinitionKind.DataModel, entity, DisclosureModel, 0);
+        using var published = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, "/api/design/applications/hr/publish"));
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
 
         var clerk = fixture.CreateBrowser();
         await LoginAsync(clerk, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
@@ -172,26 +174,43 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         using var admin = fixture.CreateBrowser();
         await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
 
-        // A Creator-only member cannot publish a Data Model Version (ADR-0015).
+        // A Creator-only member cannot Publish a Data Model Version (ADR-0015).
         using var creator = fixture.CreateBrowser();
         await LoginAsync(creator, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         var creatorSub = await SubOfAsync(KeycloakRealm.Username);
         var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
         var access = fixture.Factory.Services.GetRequiredService<IAccess>();
         await access.GrantMembershipAsync(hr, creatorSub, creator: true, reviewer: false);
-        using var denied = await SendAsync(creator, HttpMethod.Post,
-            new Uri(BffLoginFixture.HrOrigin, $"/api/design/applications/hr/entities/Disc{Guid.NewGuid():N}"),
-            JsonDocument.Parse(DisclosureModel).RootElement);
-        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
 
-        // An invalid Data Model is rejected and nothing is stored.
+        // An invalid Data Model is rejected when the Draft is saved, and nothing is stored.
         var entity = "Disc" + Guid.NewGuid().ToString("N")[..8];
-        using var invalid = await SendAsync(admin, HttpMethod.Post,
-            new Uri(PlatformOrigin, $"/api/design/applications/hr/entities/{entity}"),
-            JsonDocument.Parse("""{"fields": [{"name": "x"}]}""").RootElement);
+        using var invalid = await SendAsync(creator, HttpMethod.Put,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/design/applications/hr/definitions/DataModel/{entity}"),
+            new { content = """{"fields": [{"name": "x"}]}""", expectedRevision = 0 });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         Assert.Equal(0L, await AdminScalarAsync<long>(
             $"SELECT count(*) FROM records.data_model_versions WHERE entity = '{entity}'"));
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            $"SELECT count(*) FROM applications.definition_versions WHERE key = '{entity}'"));
+
+        // The Draft saves, but its Publish is a Reviewer's act.
+        using var saved = await SendAsync(creator, HttpMethod.Put,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/design/applications/hr/definitions/DataModel/{entity}"),
+            new { content = DisclosureModel, expectedRevision = 0 });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        using var denied = await SendAsync(creator, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, "/api/design/applications/hr/publish"));
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            $"SELECT count(*) FROM records.data_model_versions WHERE entity = '{entity}'"));
+
+        // A Reviewer's Publish pins Version 1 into records.data_model_versions.
+        using var published = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, "/api/design/applications/hr/publish"));
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            $"SELECT count(*) FROM records.data_model_versions WHERE application_id = '{hr}' " +
+            $"AND entity = '{entity}' AND version = 1"));
     }
 
     private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)

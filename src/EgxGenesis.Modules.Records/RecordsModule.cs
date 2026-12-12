@@ -9,16 +9,11 @@ using Npgsql;
 namespace EgxGenesis.Modules.Records;
 
 // Records is the only module allowed to touch Business Records (ADR-0001, ADR-0047).
-// Issue #63: every write is validated server-side against the Entity's latest published
-// Data Model Version (ADR-0009, ADR-0017) and every path applies the actor's field
+// Issue #63, #211: every write is validated server-side against the Data Model Version the
+// active Release pins (ADR-0009, ADR-0017) and every path applies the actor's field
 // permissions — unreadable fields are stripped, unwritable fields are rejected.
 public interface IRecords
 {
-    /// <summary>Publishes the next immutable Data Model Version of the Entity and returns
-    /// its number. An invalid definition is rejected before anything is stored.</summary>
-    Task<int> PublishDataModelAsync(Guid applicationId, Guid actorId, string entity, string definition,
-        CancellationToken cancellationToken = default);
-
     /// <summary>Appends an Entity's Data Model Version inside the caller's Publish transaction
     /// under the same Definition Version number (#210).</summary>
     Task SaveDataModelVersionAsync(Guid applicationId, Guid actorId, string entity, int version,
@@ -79,32 +74,6 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     private string? resolved;
 
     private string ConnectionString() => resolved ??= connectionString();
-
-    public async Task<int> PublishDataModelAsync(Guid applicationId, Guid actorId, string entity,
-        string definition, CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(entity))
-            throw new ArgumentException("An Entity needs a name.", nameof(entity));
-        DataModelDefinition.Parse(definition); // an invalid Data Model never reaches the store
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
-        {
-            // shortcut: two concurrent publishes race on the primary key and one fails
-            // loudly, never corrupt — lock the Entity's latest row if that ever matters.
-            await using var cmd = new NpgsqlCommand(
-                """
-                INSERT INTO records.data_model_versions (application_id, entity, version, definition, published_by)
-                SELECT $1, $2, coalesce(max(version), 0) + 1, $3::jsonb, $4
-                FROM records.data_model_versions WHERE application_id = $1 AND entity = $2
-                RETURNING version
-                """,
-                conn);
-            cmd.Parameters.AddWithValue(applicationId);
-            cmd.Parameters.AddWithValue(entity);
-            cmd.Parameters.AddWithValue(definition);
-            cmd.Parameters.AddWithValue(actorId);
-            return (int)(await cmd.ExecuteScalarAsync(cancellationToken))!;
-        });
-    }
 
     public async Task SaveDataModelVersionAsync(Guid applicationId, Guid actorId, string entity, int version,
         string definition, ApplicationTransaction transaction, CancellationToken cancellationToken = default)
