@@ -3,6 +3,7 @@ import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import DataModelDesigner from './DataModelDesigner'
+import JsonDefinitionEditor from './JsonDefinitionEditor'
 import StudioApp from './StudioApp'
 
 export interface StudioShellProps {
@@ -81,6 +82,7 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
   const [route, setRoute] = useState<Route>(() => readRoute(location.pathname, initialSlug))
   const [applications, setApplications] = useState<ApplicationEntry[]>([])
   const [definitions, setDefinitions] = useState<DefinitionEntry[] | null>(null)
+  const [listVersion, setListVersion] = useState(0)
   const [notice, setNotice] = useState<Notice | null>(null)
 
   useEffect(() => {
@@ -126,7 +128,7 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
       })
       .catch(() => { if (active) setNotice({ key: 'studio.loadFailed' }) })
     return () => { active = false }
-  }, [route.slug])
+  }, [route.slug, listVersion])
 
   function navigate(href: string) {
     history.pushState(null, '', href)
@@ -163,7 +165,11 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
               <StudioApp key={`${route.slug}/${route.key}`} application={route.slug} definitionKey={route.key} />
             ) : route.kind === 'DataModel' ? (
               <DataModelDesigner application={route.slug} entity={route.key} />
-            ) : null}
+            ) : (
+              <JsonDefinitionEditor key={`${route.slug}/${route.kind}/${route.key}`}
+                application={route.slug} kind={route.kind} definitionKey={route.key}
+                onSaved={() => setListVersion((version) => version + 1)} />
+            )}
           </>
         ) : (
           <>
