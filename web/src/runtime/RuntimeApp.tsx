@@ -1,6 +1,6 @@
-// The Runtime's Form screen (ADR-0003, ADR-0025): the active Release's Form, scoped to the
-// Application subdomain the Browser is on (ADR-0020). Submissions go through Records with
-// the Form binding (AC3, after #63).
+// The Runtime's Form screen (ADR-0003, ADR-0025): the active Release's Form by stable key
+// (#211), scoped to the Application subdomain the Browser is on (ADR-0020). Submissions go
+// through Records with the Form binding (AC3, after #63).
 import { useEffect, useState } from 'react'
 import FormRenderer from '../forms/FormRenderer'
 import { isFormSchema, type FormSchema } from '../forms/schema'
@@ -15,7 +15,9 @@ function readContent(body: unknown): string | undefined {
     && typeof body.content === 'string' ? body.content : undefined
 }
 
-export default function RuntimeApp() {
+type RuntimeAppProps = { formKey: string }
+
+export default function RuntimeApp({ formKey }: RuntimeAppProps) {
   const { t } = useLocale()
   const notFound = location.pathname !== '/' && location.pathname !== '/runtime.html'
   const [form, setForm] = useState<FormSchema | null>(null)
@@ -26,7 +28,9 @@ export default function RuntimeApp() {
     if (notFound) return
     let active = true
     void (async () => {
-      const response = await fetch('/api/forms/active', { credentials: 'same-origin' })
+      const response = await fetch(`/api/runtime/forms/${encodeURIComponent(formKey)}`, {
+        credentials: 'same-origin',
+      })
       if (!active) return
       if (response.status === 401) {
         setMessage({ key: 'runtime.signIn' })
@@ -57,7 +61,7 @@ export default function RuntimeApp() {
       if (active) setMessage({ key: 'runtime.loadFailed' })
     })
     return () => { active = false }
-  }, [notFound])
+  }, [notFound, formKey])
 
   return (
     <main className="egx-page">

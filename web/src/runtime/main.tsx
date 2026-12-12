@@ -4,6 +4,7 @@ import RuntimeApp from './RuntimeApp'
 
 createRoot(document.getElementById('root')!).render(
   <LocaleProvider>
-    <RuntimeApp />
+    {/* shortcut: the Start section's Entry Point picks the Form key once #178 lands. */}
+    <RuntimeApp formKey="main" />
   </LocaleProvider>,
 )
