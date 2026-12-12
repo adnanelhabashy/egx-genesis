@@ -99,10 +99,10 @@ test("the Runtime bundle renders the active Form offline and holds noeval", asyn
       contentType: "application/json",
       body: JSON.stringify({ language: "ar" }),
     }));
-    await page.route("**/api/forms/active", (route) => route.fulfill({
+    await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ content: JSON.stringify(schema) }),
+      body: JSON.stringify({ kind: "Form", key: "main", version: 1, content: JSON.stringify(schema) }),
     }));
     await page.route("**/bff/csrf", (route) => route.fulfill({
       status: 200,
@@ -187,10 +187,10 @@ test("the Runtime applies visibility, conditional required and calculations Rule
       contentType: "application/json",
       body: JSON.stringify({ language: "ar" }),
     }));
-    await page.route("**/api/forms/active", (route) => route.fulfill({
+    await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ content: JSON.stringify(schema) }),
+      body: JSON.stringify({ kind: "Form", key: "main", version: 1, content: JSON.stringify(schema) }),
     }));
     await page.route("**/bff/csrf", (route) => route.fulfill({
       status: 200,
@@ -268,10 +268,10 @@ test("the Runtime shows RFC 9457 field errors from Records", async () => {
       contentType: "application/json",
       body: JSON.stringify({ language: "ar" }),
     }));
-    await page.route("**/api/forms/active", (route) => route.fulfill({
+    await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ content: JSON.stringify(schema) }),
+      body: JSON.stringify({ kind: "Form", key: "main", version: 1, content: JSON.stringify(schema) }),
     }));
     await page.route("**/bff/csrf", (route) => route.fulfill({
       status: 200,

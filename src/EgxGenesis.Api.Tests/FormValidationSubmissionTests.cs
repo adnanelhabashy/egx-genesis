@@ -3,6 +3,7 @@ using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
+using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EgxGenesis.Api.Tests;
@@ -46,6 +47,15 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
         var provider = services.BuildServiceProvider();
         records = provider.GetRequiredService<IRecords>();
         applications = provider.GetRequiredService<IApplications>();
+    }
+
+    // #211: Release Publish writes each pinned Data Model at its Definition version.
+    private async Task SaveModelAsync(string entity, int version, string definition)
+    {
+        await using var scope = await ApplicationScope.BeginAsync(
+            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", AppA, null);
+        await records.SaveDataModelVersionAsync(AppA, UserU, entity, version, definition, scope);
+        await scope.Transaction.CommitAsync();
     }
 
     private async Task SeedClerkAsync(Guid app, Guid user)
@@ -95,10 +105,10 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     {
         await db.ResetDataAsync();
         await SeedClerkAsync(AppA, UserU);
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await SaveModelAsync("Disclosure", 1, DisclosureModel);
         const string form = """{"entity":"Disclosure","components":[{"type":"textfield","key":"reason","validate":{"maxLength":3}}]}""";
 
-        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
             """{"amount": 5, "reason": "abcd"}""", formContent: form);
 
         Assert.Equal(RecordOutcome.Invalid, result.Outcome);
@@ -110,11 +120,11 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     public async Task Crafted_request_without_create_permission_is_denied_before_form_validation()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await SaveModelAsync("Disclosure", 1, DisclosureModel);
         await access.GrantMembershipAsync(AppA, UserU, creator: false, reviewer: false);
         const string form = """{"entity":"Disclosure","components":[{"type":"textfield","key":"reason","validate":{"maxLength":3}}]}""";
 
-        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
             """{"amount": 5, "reason": "abcd"}""", formContent: form);
 
         Assert.Equal(RecordOutcome.Denied, result.Outcome);
@@ -159,7 +169,7 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     public async Task Looser_form_fails_publish(string fieldDefinition, string component, string expectedError)
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", $$"""{"fields":[{{fieldDefinition}}]}""");
+        await SaveModelAsync("Disclosure", 1, $$"""{"fields":[{{fieldDefinition}}]}""");
         var actor = Guid.NewGuid();
         await applications.SaveDraftAsync(AppA, actor, DefinitionKind.Form, "main",
             $$"""{"entity":"Disclosure","components":[{{component}}]}""", 0);
@@ -175,7 +185,7 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     public async Task Stricter_form_publishes()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", """
+        await SaveModelAsync("Disclosure", 1, """
             {"fields":[
               {"name":"reason","type":"string","required":true,"minLength":2,"maxLength":10},
               {"name":"amount","type":"number","min":0,"max":1000},
@@ -219,7 +229,7 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     public async Task Format_is_enforced(string payload, string? field, string? rule)
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", """
+        await SaveModelAsync("Disclosure", 1, """
             {"fields":[
               {"name":"email","type":"string","required":true,"format":"email"},
               {"name":"website","type":"string","format":"url"},
@@ -232,7 +242,7 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
 
         // A permissive Form cannot remove the Data Model's format check.
         const string form = """{"entity":"Disclosure","components":[{"type":"textfield","key":"email"}]}""";
-        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", payload, formContent: form);
+        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1, payload, formContent: form);
 
         if (field is null)
         {
@@ -252,7 +262,7 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     public async Task Invalid_format_definitions_are_rejected(string fieldDefinition)
     {
         await db.ResetDataAsync();
-        await Assert.ThrowsAsync<ArgumentException>(() => records.PublishDataModelAsync(
-            AppA, UserU, "Disclosure", $$"""{"fields":[{{fieldDefinition}}]}"""));
+        await Assert.ThrowsAsync<ArgumentException>(() => SaveModelAsync(
+            "Disclosure", 1, $$"""{"fields":[{{fieldDefinition}}]}"""));
     }
 }

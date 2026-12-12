@@ -47,10 +47,10 @@ test("a11y_baseline", async (t) => {
           contentType: "application/json",
           body: JSON.stringify({ language: locale }),
         }));
-        await page.route("**/api/forms/active", (route) => route.fulfill({
+        await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
           status: 200,
           contentType: "application/json",
-          body: JSON.stringify({ content: JSON.stringify(schema) }),
+          body: JSON.stringify({ kind: "Form", key: "main", version: 1, content: JSON.stringify(schema) }),
         }));
         await page.route("**/api/design/applications", (route) => route.fulfill({
           status: 200,

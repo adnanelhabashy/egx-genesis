@@ -1,5 +1,6 @@
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Records;
+using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -44,6 +45,16 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         records = services.BuildServiceProvider().GetRequiredService<IRecords>();
     }
 
+    // #211: Release Publish writes each pinned Data Model at its Definition version; the
+    // module-level tests seed exactly those rows.
+    private async Task SaveModelAsync(Guid app, string entity, int version, string definition)
+    {
+        await using var scope = await ApplicationScope.BeginAsync(
+            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", app, null);
+        await records.SaveDataModelVersionAsync(app, UserU, entity, version, definition, scope);
+        await scope.Transaction.CommitAsync();
+    }
+
     // A clerk who may create Disclosures and write every field except examinerNotes —
     // the ADR-0047 example: entity-level create never opens a field.
     private async Task SeedClerkAsync(Guid app, Guid user)
@@ -73,14 +84,12 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         $"SELECT count(*) FROM records.business_records WHERE application_id = '{app}'");
 
     [Fact]
-    public async Task Publish_appends_immutable_versions_and_rejects_invalid_definitions()
+    public async Task SaveDataModelVersion_writes_immutable_versions_and_rejects_invalid_definitions()
     {
         await db.ResetDataAsync();
-        var v1 = await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
-        var v2 = await records.PublishDataModelAsync(AppA, UserU, "Disclosure",
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 2,
             """{"fields": [{"name": "amount", "type": "number", "required": true}]}""");
-        Assert.Equal(1, v1);
-        Assert.Equal(2, v2);
 
         // A newer Version never rewrites an older one (ADR-0009); the grant-level proof
         // that no UPDATE/DELETE can touch a Version lives in SharedTableIsolationTests.
@@ -92,11 +101,11 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         Assert.Equal(1, stored[0].Version);
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            records.PublishDataModelAsync(AppA, UserU, "Disclosure", "not json"));
+            SaveModelAsync(AppA, "Disclosure", 3, "not json"));
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            records.PublishDataModelAsync(AppA, UserU, "Disclosure", """{"fields": [{"name": "x"}]}"""));
+            SaveModelAsync(AppA, "Disclosure", 3, """{"fields": [{"name": "x"}]}"""));
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            records.PublishDataModelAsync(AppA, UserU, "Disclosure",
+            SaveModelAsync(AppA, "Disclosure", 3,
                 """{"fields": [{"name": "x", "type": "string"}, {"name": "x", "type": "number"}]}"""));
         // Any constraint that would be stored but not enforced is rejected too.
         foreach (var unenforced in new[]
@@ -109,7 +118,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
             """{"fields": [{"name": "x", "type": "number", "format": "email"}]}""",
         })
             await Assert.ThrowsAsync<ArgumentException>(() =>
-                records.PublishDataModelAsync(AppA, UserU, "Disclosure", unenforced));
+                SaveModelAsync(AppA, "Disclosure", 3, unenforced));
     }
 
     [Fact]
@@ -121,9 +130,9 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         // missing Data Model Version is what answers.
         await access.GrantPermissionAsync(AppA, "clerk", "read", "Disclosure");
 
-        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", """{"amount": 5}""");
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1, """{"amount": 5}""");
         Assert.Equal(RecordOutcome.UnknownEntity, created.Outcome);
-        var queried = await records.QueryAsync(AppA, UserU, NoGroups, "Disclosure");
+        var queried = await records.QueryAsync(AppA, UserU, NoGroups, "Disclosure", 1);
         Assert.Equal(RecordOutcome.UnknownEntity, queried.Outcome);
     }
 
@@ -142,10 +151,10 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public async Task Create_violating_the_version_is_invalid_and_stores_nothing(string payload, string field)
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
         await SeedClerkAsync(AppA, UserU);
 
-        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", payload);
+        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1, payload);
 
         Assert.Equal(RecordOutcome.Invalid, result.Outcome);
         Assert.Contains(result.Errors!, error => error.Field == field);
@@ -156,10 +165,10 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public async Task Create_without_entity_create_permission_is_denied()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
         await SeedReaderAsync(AppA, UserU, "amount"); // read only, no create
 
-        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
             """{"amount": 5, "reason": "ok"}""");
 
         Assert.Equal(RecordOutcome.Denied, result.Outcome);
@@ -170,10 +179,10 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public async Task Create_writing_an_unwritable_field_is_rejected_whole()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
         await SeedClerkAsync(AppA, UserU);
 
-        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
             """{"amount": 5, "reason": "ok", "examinerNotes": "sneaky"}""");
 
         Assert.Equal(RecordOutcome.Denied, result.Outcome);
@@ -185,10 +194,10 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public async Task Create_stamps_the_version_it_validated_against()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
         await SeedClerkAsync(AppA, UserU);
 
-        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
             """{"amount": 500, "reason": "ok"}""");
         Assert.Equal(RecordOutcome.Ok, created.Outcome);
         Assert.NotNull(created.Id);
@@ -197,9 +206,9 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
             $"SELECT data_model_version FROM records.business_records WHERE id = '{created.Id}'"));
 
         // A stricter Version 2 governs new writes; the stored record keeps its Version.
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure",
+        await SaveModelAsync(AppA, "Disclosure", 2,
             """{"fields": [{"name": "amount", "type": "number", "required": true, "max": 100}]}""");
-        var tooBig = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", """{"amount": 500}""");
+        var tooBig = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 2, """{"amount": 500}""");
         Assert.Equal(RecordOutcome.Invalid, tooBig.Outcome);
         Assert.Equal(1, await db.AdminQuerySingleAsync<int>(
             $"SELECT data_model_version FROM records.business_records WHERE id = '{created.Id}'"));
@@ -209,13 +218,13 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public async Task Form_rules_filter_the_bound_entity_only()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", """
+        await SaveModelAsync(AppA, "Disclosure", 1, """
             {"fields": [
               {"name": "kind", "type": "string"},
               {"name": "amount", "type": "number"}
             ]}
             """);
-        await records.PublishDataModelAsync(AppA, UserU, "Other", """
+        await SaveModelAsync(AppA, "Other", 1, """
             {"fields": [{"name": "amount", "type": "number"}]}
             """);
         await SeedClerkAsync(AppA, UserU);
@@ -241,7 +250,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
             }
             """;
 
-        var disclosure = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+        var disclosure = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
             """{"kind": "clerk", "amount": 5}""", form);
         Assert.Equal(RecordOutcome.Ok, disclosure.Outcome);
         var disclosureData = await db.AdminQuerySingleAsync<string>(
@@ -249,7 +258,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         Assert.DoesNotContain("amount", disclosureData);
 
         // The same active Form must never filter another Entity's payload.
-        var other = await records.CreateAsync(AppA, UserU, NoGroups, "Other",
+        var other = await records.CreateAsync(AppA, UserU, NoGroups, "Other", 1,
             """{"amount": 5}""", form);
         Assert.Equal(RecordOutcome.Ok, other.Outcome);
         var otherData = await db.AdminQuerySingleAsync<string>(
@@ -261,18 +270,18 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public async Task Query_strips_fields_the_actor_cannot_read()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
         var clerk = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
         await SeedClerkAsync(AppA, clerk);
         await access.GrantPermissionAsync(AppA, "clerk", "write", "Disclosure", "examinerNotes");
-        var created = await records.CreateAsync(AppA, clerk, NoGroups, "Disclosure",
+        var created = await records.CreateAsync(AppA, clerk, NoGroups, "Disclosure", 1,
             """{"amount": 500, "reason": "fees", "examinerNotes": "check twice"}""");
         Assert.Equal(RecordOutcome.Ok, created.Outcome);
 
         // The ADR-0047 example: the partner reads amount only; examinerNotes cannot leak.
         var partner = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
         await SeedReaderAsync(AppA, partner, "amount");
-        var forPartner = await records.QueryAsync(AppA, partner, NoGroups, "Disclosure");
+        var forPartner = await records.QueryAsync(AppA, partner, NoGroups, "Disclosure", 1);
         var record = Assert.Single(forPartner.Records!);
         Assert.Equal(created.Id, record.Id);
         Assert.Equal(1, record.DataModelVersion);
@@ -284,7 +293,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         // per-Application, so reusing "partner-user" would inherit amount).
         var bare = Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee");
         await SeedReaderWithRoleAsync(AppA, bare, "auditor");
-        var forBare = await records.QueryAsync(AppA, bare, NoGroups, "Disclosure");
+        var forBare = await records.QueryAsync(AppA, bare, NoGroups, "Disclosure", 1);
         Assert.Empty(Assert.Single(forBare.Records!).Data);
     }
 
@@ -292,10 +301,10 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public async Task Query_without_entity_read_is_denied()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
         await SeedClerkAsync(AppA, UserU); // create and write, but no read
 
-        var result = await records.QueryAsync(AppA, UserU, NoGroups, "Disclosure");
+        var result = await records.QueryAsync(AppA, UserU, NoGroups, "Disclosure", 1);
 
         Assert.Equal(RecordOutcome.Denied, result.Outcome);
         Assert.Null(result.Records);
@@ -305,8 +314,8 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public async Task V1_step_on_v2_record_keeps_v2_fields()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", """
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 2, """
             {"fields": [
               {"name": "amount", "type": "number", "required": true, "min": 0},
               {"name": "reason", "type": "string", "required": true, "maxLength": 50},
@@ -316,7 +325,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         await SeedClerkAsync(AppA, UserU);
         await access.GrantPermissionAsync(AppA, "clerk", "write", "Disclosure", "category");
 
-        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 2,
             """{"amount": 500, "reason": "twenty characters!", "category": "tax"}""");
         Assert.Equal(RecordOutcome.Ok, created.Outcome);
         Assert.Equal(2, created.DataModelVersion);
@@ -341,14 +350,14 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public async Task V2_step_adds_a_v2_field()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
         await SeedClerkAsync(AppA, UserU);
         await access.GrantPermissionAsync(AppA, "clerk", "write", "Disclosure", "category");
-        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
             """{"amount": 500, "reason": "fees"}""");
         Assert.Equal(1, created.DataModelVersion);
 
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", """
+        await SaveModelAsync(AppA, "Disclosure", 2, """
             {"fields": [
               {"name": "amount", "type": "number", "required": true, "min": 0},
               {"name": "reason", "type": "string", "required": true, "maxLength": 10},
@@ -378,11 +387,11 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public async Task Foreign_application_record_is_404()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
-        await records.PublishDataModelAsync(AppB, UserU, "Disclosure", DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SaveModelAsync(AppB, "Disclosure", 1, DisclosureModel);
         await SeedClerkAsync(AppA, UserU);
         await SeedReaderAsync(AppB, UserU, "amount");
-        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
             """{"amount": 500, "reason": "ok"}""");
         Assert.Equal(RecordOutcome.Ok, created.Outcome);
 
@@ -391,7 +400,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         Assert.Null(foreign.Record);
 
         // Reading a Disclosure record through an Other route the caller holds read on is also 404.
-        await records.PublishDataModelAsync(AppA, UserU, "Other", """{"fields": [{"name": "amount", "type": "number"}]}""");
+        await SaveModelAsync(AppA, "Other", 1, """{"fields": [{"name": "amount", "type": "number"}]}""");
         await access.GrantPermissionAsync(AppA, "clerk", "read", "Other");
         var wrongEntity = await records.GetAsync(AppA, UserU, NoGroups, "Other", created.Id.Value);
         Assert.Equal(RecordOutcome.NotFound, wrongEntity.Outcome);
@@ -401,9 +410,9 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public async Task Get_without_entity_read_is_denied()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
         await SeedClerkAsync(AppA, UserU); // create and write, but no read
-        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
             """{"amount": 500, "reason": "ok"}""");
 
         var result = await records.GetAsync(AppA, UserU, NoGroups, "Disclosure", created.Id!.Value);
@@ -416,16 +425,16 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public async Task Records_never_leak_across_applications()
     {
         await db.ResetDataAsync();
-        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
-        await records.PublishDataModelAsync(AppB, UserU, "Disclosure", DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SaveModelAsync(AppB, "Disclosure", 1, DisclosureModel);
         await SeedClerkAsync(AppA, UserU);
         await SeedReaderAsync(AppB, UserU, "amount");
-        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
             """{"amount": 500, "reason": "ok"}""");
         Assert.Equal(RecordOutcome.Ok, created.Outcome);
 
         // Same Entity name, same user, published model in B — and still nothing to see.
-        var inB = await records.QueryAsync(AppB, UserU, NoGroups, "Disclosure");
+        var inB = await records.QueryAsync(AppB, UserU, NoGroups, "Disclosure", 1);
         Assert.Equal(RecordOutcome.Ok, inB.Outcome);
         Assert.Empty(inB.Records!);
     }

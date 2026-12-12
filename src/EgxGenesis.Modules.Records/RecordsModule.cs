@@ -9,32 +9,29 @@ using Npgsql;
 namespace EgxGenesis.Modules.Records;
 
 // Records is the only module allowed to touch Business Records (ADR-0001, ADR-0047).
-// Issue #63: every write is validated server-side against the Entity's latest published
-// Data Model Version (ADR-0009, ADR-0017) and every path applies the actor's field
+// Issue #63, #211: every write is validated server-side against the Data Model Version the
+// active Release pins (ADR-0009, ADR-0017) and every path applies the actor's field
 // permissions — unreadable fields are stripped, unwritable fields are rejected.
 public interface IRecords
 {
-    /// <summary>Publishes the next immutable Data Model Version of the Entity and returns
-    /// its number. An invalid definition is rejected before anything is stored.</summary>
-    Task<int> PublishDataModelAsync(Guid applicationId, Guid actorId, string entity, string definition,
-        CancellationToken cancellationToken = default);
-
     /// <summary>Appends an Entity's Data Model Version inside the caller's Publish transaction
     /// under the same Definition Version number (#210).</summary>
     Task SaveDataModelVersionAsync(Guid applicationId, Guid actorId, string entity, int version,
         string definition, ApplicationTransaction transaction, CancellationToken cancellationToken = default);
 
-    /// <summary>Creates a Business Record validated against the Entity's latest Data Model
-    /// Version; the stored record names the Version it was validated against (ADR-0009).</summary>
+    /// <summary>Creates a Business Record validated against the Data Model Version the caller
+    /// resolved from the active Release (#211); the stored record names that Version (ADR-0009).</summary>
     /// <param name="formContent">The active Release's Form when the write came through a
     /// Form (ADR-0007): Records re-runs its Rules to drop hidden fields, recompute
     /// calculations and enforce conditional required. Null for non-Form paths.</param>
     Task<RecordWriteResult> CreateAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
-        string entity, string data, string? formContent = null, CancellationToken cancellationToken = default);
+        string entity, int dataModelVersion, string data, string? formContent = null,
+        CancellationToken cancellationToken = default);
 
-    /// <summary>The Entity's Business Records with unreadable fields stripped (ADR-0047).</summary>
+    /// <summary>The Entity's Business Records with unreadable fields stripped (ADR-0047),
+    /// under the Data Model Version the caller resolved from the active Release (#211).</summary>
     Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
-        string entity, CancellationToken cancellationToken = default);
+        string entity, int dataModelVersion, CancellationToken cancellationToken = default);
 
     /// <summary>One Business Record of the Entity with unreadable fields stripped (ADR-0047).</summary>
     Task<RecordReadResult> GetAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
@@ -98,32 +95,6 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
     private string ConnectionString() => resolved ??= connectionString();
 
-    public async Task<int> PublishDataModelAsync(Guid applicationId, Guid actorId, string entity,
-        string definition, CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(entity))
-            throw new ArgumentException("An Entity needs a name.", nameof(entity));
-        DataModelDefinition.Parse(definition); // an invalid Data Model never reaches the store
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
-        {
-            // shortcut: two concurrent publishes race on the primary key and one fails
-            // loudly, never corrupt — lock the Entity's latest row if that ever matters.
-            await using var cmd = new NpgsqlCommand(
-                """
-                INSERT INTO records.data_model_versions (application_id, entity, version, definition, published_by)
-                SELECT $1, $2, coalesce(max(version), 0) + 1, $3::jsonb, $4
-                FROM records.data_model_versions WHERE application_id = $1 AND entity = $2
-                RETURNING version
-                """,
-                conn);
-            cmd.Parameters.AddWithValue(applicationId);
-            cmd.Parameters.AddWithValue(entity);
-            cmd.Parameters.AddWithValue(definition);
-            cmd.Parameters.AddWithValue(actorId);
-            return (int)(await cmd.ExecuteScalarAsync(cancellationToken))!;
-        });
-    }
-
     public async Task SaveDataModelVersionAsync(Guid applicationId, Guid actorId, string entity, int version,
         string definition, ApplicationTransaction transaction, CancellationToken cancellationToken = default)
     {
@@ -145,8 +116,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     }
 
     public async Task<RecordWriteResult> CreateAsync(Guid applicationId, Guid actorId,
-        IReadOnlyCollection<string> groups, string entity, string data, string? formContent = null,
-        CancellationToken cancellationToken = default)
+        IReadOnlyCollection<string> groups, string entity, int dataModelVersion, string data,
+        string? formContent = null, CancellationToken cancellationToken = default)
     {
         JsonElement payload;
         try
@@ -167,8 +138,9 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
         return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {
-            var model = await LatestVersionAsync(conn, applicationId, entity, cancellationToken);
-            if (model is null)
+            var fields = await VersionFieldsAsync(conn, applicationId, entity, dataModelVersion,
+                cancellationToken);
+            if (fields is null)
                 return new RecordWriteResult(RecordOutcome.UnknownEntity);
 
             // ADR-0007: a Form submission is re-evaluated here. Hidden fields were cleared
@@ -195,14 +167,14 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             // write grant, and one unwritable field rejects the whole record.
             var unwritable = new List<string>();
             foreach (var property in payload.EnumerateObject())
-                if (model.Value.Fields.Any(field => field.Name == property.Name)
+                if (fields.Any(field => field.Name == property.Name)
                     && !await access.CanAsync(applicationId, actorId, groups, "write",
                         $"{entity}.{property.Name}", cancellationToken))
                     unwritable.Add(property.Name);
             if (unwritable.Count > 0)
                 return new RecordWriteResult(RecordOutcome.Denied, UnwritableFields: unwritable);
 
-            var errors = Validate(model.Value.Fields, payload);
+            var errors = Validate(fields, payload);
             if (errors.Count > 0)
                 return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
 
@@ -216,31 +188,32 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             cmd.Parameters.AddWithValue(id);
             cmd.Parameters.AddWithValue(applicationId);
             cmd.Parameters.AddWithValue(entity);
-            cmd.Parameters.AddWithValue(model.Value.Version);
+            cmd.Parameters.AddWithValue(dataModelVersion);
             cmd.Parameters.AddWithValue(payload.GetRawText());
             await cmd.ExecuteNonQueryAsync(cancellationToken);
-            return new RecordWriteResult(RecordOutcome.Ok, id, model.Value.Version);
+            return new RecordWriteResult(RecordOutcome.Ok, id, dataModelVersion);
         });
     }
 
     public async Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId,
-        IReadOnlyCollection<string> groups, string entity, CancellationToken cancellationToken = default)
+        IReadOnlyCollection<string> groups, string entity, int dataModelVersion,
+        CancellationToken cancellationToken = default)
     {
         if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
             return new RecordQueryResult(RecordOutcome.Denied);
 
         return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {
-            var model = await LatestVersionAsync(conn, applicationId, entity, cancellationToken);
-            if (model is null)
+            var fields = await VersionFieldsAsync(conn, applicationId, entity, dataModelVersion,
+                cancellationToken);
+            if (fields is null)
                 return new RecordQueryResult(RecordOutcome.UnknownEntity);
 
-            // ADR-0047: a field the actor holds no read grant for never leaves Records —
-            // including fields only older Versions defined.
+            // ADR-0047: a field the actor holds no read grant for never leaves Records.
             // shortcut: one permission round trip per model field; batch CanAsync when a
             // wide Entity makes it measurable.
             var visible = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var field in model.Value.Fields)
+            foreach (var field in fields)
                 if (await access.CanAsync(applicationId, actorId, groups, "read",
                         $"{entity}.{field.Name}", cancellationToken))
                     visible.Add(field.Name);
@@ -466,8 +439,27 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             return definitions;
         });
 
-    // The latest published Data Model Version of the Entity (issue #63 assumption: "the
-    // Version" is the newest; Release-pinned Data Models arrive with Definition keys).
+    // The exact Data Model Version the active Release pins (#211): never the newest row.
+    private static async Task<IReadOnlyList<DataModelField>?> VersionFieldsAsync(
+        NpgsqlConnection conn, Guid applicationId, string entity, int version, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT definition FROM records.data_model_versions
+            WHERE application_id = $1 AND entity = $2 AND version = $3
+            """,
+            conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(entity);
+        cmd.Parameters.AddWithValue(version);
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? DataModelDefinition.Parse(reader.GetString(0))
+            : null;
+    }
+
+    // The newest stored Data Model Version, for the Publish-time Form binding check only
+    // (GetFieldDefinitionsAsync, #63): no Runtime path resolves "latest" (#211).
     private static async Task<(int Version, IReadOnlyList<DataModelField> Fields)?> LatestVersionAsync(
         NpgsqlConnection conn, Guid applicationId, string entity, CancellationToken cancellationToken)
     {

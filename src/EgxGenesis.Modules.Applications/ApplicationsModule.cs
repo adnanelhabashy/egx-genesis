@@ -67,9 +67,6 @@ public interface IApplications
     Task<IReadOnlyList<WorkflowReleasePin>> GetActiveReleaseWorkflowsAsync(Guid applicationId,
         CancellationToken cancellationToken = default);
 
-    /// <summary>The active Release's content (the Runtime's Form), or null before Publish.</summary>
-    Task<string?> GetActiveReleaseContentAsync(Guid applicationId, CancellationToken cancellationToken = default);
-
     /// <summary>Every Definition Version of one kind pinned by the active Release (#210).</summary>
     Task<IReadOnlyList<ActiveDefinition>> GetActiveDefinitionsAsync(Guid applicationId,
         DefinitionKind kind, CancellationToken cancellationToken = default);
@@ -394,10 +391,6 @@ internal sealed class ApplicationsModule(
             cmd.Parameters.AddWithValue(releaseNo);
             return await cmd.ExecuteNonQueryAsync(cancellationToken) == 1;
         });
-
-    public async Task<string?> GetActiveReleaseContentAsync(Guid applicationId,
-        CancellationToken cancellationToken = default) =>
-        (await GetActiveDefinitionAsync(applicationId, DefinitionKind.Form, "main", cancellationToken))?.Content;
 
     public Task<IReadOnlyList<ActiveDefinition>> GetActiveDefinitionsAsync(Guid applicationId,
         DefinitionKind kind, CancellationToken cancellationToken = default) =>

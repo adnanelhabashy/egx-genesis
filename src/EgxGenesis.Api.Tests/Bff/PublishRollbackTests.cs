@@ -77,13 +77,10 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
         var slug = await CreateApplicationAsync(admin);
         var applicationId = await ApplicationIdAsync(slug);
-        using var model = await SendAsync(admin, HttpMethod.Post,
-            new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Good"),
-            new { fields = new[] { new { name = "name", type = "string" } } });
-        Assert.Equal(HttpStatusCode.OK, model.StatusCode);
-
         var apps = fixture.Factory.Services.GetRequiredService<IApplications>();
         var actor = await SubOfAsync(AdminUsername);
+        await apps.SaveDraftAsync(applicationId, actor, DefinitionKind.DataModel, "Good",
+            """{"fields":[{"name":"name","type":"string"}]}""", 0);
         await apps.SaveDraftAsync(applicationId, actor, DefinitionKind.Form, "good", FormSchema("good"), 0);
         await apps.SaveDraftAsync(applicationId, actor, DefinitionKind.Form, "bad",
             """{"components":[{"type":"textfield","key":"name","logic":[{"==":[1,1]}]}]}""", 0);
@@ -167,8 +164,6 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var active = await apps.GetActiveDefinitionAsync(applicationId, DefinitionKind.Form, "main");
         Assert.Equal(2, active!.Version);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(FormSchema("v2")), JsonNode.Parse(active.Content)));
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(FormSchema("v2")),
-            JsonNode.Parse((await apps.GetActiveReleaseContentAsync(applicationId))!)));
 
         var old = await apps.GetReleaseDefinitionAsync(applicationId, 1, DefinitionKind.Form, "main");
         Assert.Equal(1, old!.Version);
@@ -616,18 +611,13 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var slug = await CreateApplicationAsync(admin);
         var applicationId = await ApplicationIdAsync(slug);
 
-        using var model = await SendAsync(admin, HttpMethod.Post,
-            new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Disclosure"),
-            new
-            {
-                fields = new object[]
-                {
-                    new { name = "kind", type = "string", required = true },
-                    new { name = "amount", type = "number" },
-                    new { name = "reason", type = "string" },
-                },
-            });
-        Assert.Equal(HttpStatusCode.OK, model.StatusCode);
+        await PublishModelAsync(admin, slug, applicationId, "Disclosure", """
+            {"fields":[
+              {"name":"kind","type":"string","required":true},
+              {"name":"amount","type":"number"},
+              {"name":"reason","type":"string"}
+            ]}
+            """);
 
         const string ruleForm = """
             {"display":"form","entity":"Disclosure","components":[
@@ -689,7 +679,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal("invalid_form", body.GetProperty("error").GetString());
         Assert.Contains(body.GetProperty("errors").EnumerateArray().Select(error => error.GetString()!),
             error => error.Contains("evaluator disagreement"));
-        Assert.Equal(1, await ActiveReleaseAsync(applicationId));
+        Assert.Equal(2, await ActiveReleaseAsync(applicationId));
     }
 
     [Fact]
@@ -721,11 +711,11 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
             JsonDocument.Parse(await loaded.Content.ReadAsStringAsync())
                 .RootElement.GetProperty("content").GetString()!)));
 
-        // The Runtime serves the active Release's Form on the Application subdomain.
-        var runtimeUrl = new Uri(memberOrigin, "/api/forms/active");
+        // The Runtime serves the active Release's Form by key on the Application subdomain.
+        var runtimeUrl = new Uri(memberOrigin, "/api/runtime/forms/main");
         using var beforePublish = await member.GetAsync(runtimeUrl);
         Assert.Equal(HttpStatusCode.NotFound, beforePublish.StatusCode);
-        Assert.Equal("no_form", JsonDocument.Parse(await beforePublish.Content.ReadAsStringAsync())
+        Assert.Equal("form_not_found", JsonDocument.Parse(await beforePublish.Content.ReadAsStringAsync())
             .RootElement.GetProperty("error").GetString());
 
         using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
@@ -742,7 +732,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
 
         // The platform domain has no Application to serve a Form for.
-        using var platformForm = await admin.GetAsync(new Uri(PlatformOrigin, "/api/forms/active"));
+        using var platformForm = await admin.GetAsync(new Uri(PlatformOrigin, "/api/runtime/forms/main"));
         Assert.Equal(HttpStatusCode.BadRequest, platformForm.StatusCode);
 
         // A member of nothing is denied on another Application (deny by default).
@@ -752,7 +742,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         await LoginAsync(member, otherOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         using var otherDraft = await member.GetAsync(DesignUrl(otherOrigin, otherSlug, "draft"));
         Assert.Equal(HttpStatusCode.Forbidden, otherDraft.StatusCode);
-        using var otherForm = await member.GetAsync(new Uri(otherOrigin, "/api/forms/active"));
+        using var otherForm = await member.GetAsync(new Uri(otherOrigin, "/api/runtime/forms/main"));
         Assert.Equal(HttpStatusCode.Forbidden, otherForm.StatusCode);
     }
 
@@ -764,18 +754,13 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var slug = await CreateApplicationAsync(admin);
         var applicationId = await ApplicationIdAsync(slug);
 
-        // The Entity exists only after a Data Model Version is published (#63).
-        using var model = await SendAsync(admin, HttpMethod.Post,
-            new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Disclosure"),
-            new
-            {
-                fields = new object[]
-                {
-                    new { name = "amount", type = "number", required = true },
-                    new { name = "reason", type = "string" },
-                },
-            });
-        Assert.Equal(HttpStatusCode.OK, model.StatusCode);
+        // The Entity exists only after a Data Model Version is published (#63, #211).
+        await PublishModelAsync(admin, slug, applicationId, "Disclosure", """
+            {"fields":[
+              {"name":"amount","type":"number","required":true},
+              {"name":"reason","type":"string"}
+            ]}
+            """);
 
         async Task<HttpResponseMessage> DraftAndPublishAsync(string content)
         {
@@ -840,6 +825,18 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(1L, await AdminScalarAsync<long>(
             "SELECT count(*) FROM records.business_records WHERE application_id = $1 AND entity = 'Disclosure'",
             applicationId));
+    }
+
+    // #211: a Data Model reaches the Runtime only through Release Publish, and Form Publish
+    // validation reads the published row — so the model gets its own Release first.
+    private async Task PublishModelAsync(HttpClient admin, string slug, Guid applicationId,
+        string entity, string content)
+    {
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var actor = await SubOfAsync(AdminUsername);
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.DataModel, entity, content, 0);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
     }
 
     private static ActiveReleaseCache CacheOf(WebApplicationFactory<Program> host) =>

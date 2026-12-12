@@ -1,5 +1,5 @@
 using System.Text.Json;
-using EgxGenesis.Api.Auth;
+using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
@@ -9,13 +9,12 @@ using Microsoft.AspNetCore.Authorization;
 namespace EgxGenesis.Api;
 
 /// <summary>
-/// Record Store Entities through Records (ADR-0009, ADR-0047, issue #63). Design time: a
-/// Reviewer (or the Admin, ADR-0015) publishes an Entity as an immutable Data Model Version.
-/// Runtime, on the Application's own subdomain (ADR-0020): Business Records are created and
-/// queried through <see cref="IRecords"/> — the only path to Business Records — which
-/// validates against the Version and applies field permissions. Constraint violations come
-/// back as RFC 9457 validation problems; unwritable fields are rejected; unreadable fields
-/// never leave the server.
+/// Record Store Entities through Records (ADR-0009, ADR-0047, issue #63). Runtime, on the
+/// Application's own subdomain (ADR-0020): Business Records are created and queried through
+/// <see cref="IRecords"/> — the only path to Business Records — which validates against the
+/// active Release's pinned Data Model Version and applies field permissions. Constraint
+/// violations come back as RFC 9457 validation problems; unwritable fields are rejected;
+/// unreadable fields never leave the server. Publishing a Data Model is a Release Publish.
 /// </summary>
 public static class RecordsEndpoints
 {
@@ -23,44 +22,6 @@ public static class RecordsEndpoints
     {
         var sessionRequired = new AuthorizationPolicyBuilder(CookieAuthenticationDefaults.AuthenticationScheme)
             .RequireAuthenticatedUser().Build();
-
-        // POST, not PUT: every call appends the next immutable Version (ADR-0009), so the
-        // operation is deliberately not idempotent.
-        app.MapPost("/api/design/applications/{slug}/entities/{entity}",
-            async (string slug, string entity, JsonElement body, HttpContext context,
-                IApplications applications, IAccess access, IRecords records) =>
-            {
-                if (ActorAuthorization.ActorId(context) is not { } actorId)
-                    return Results.Forbid();
-                var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
-                if (application is null)
-                    return Results.NotFound(new { error = "unknown_application" });
-                // Publishing a Data Model Version is a publish act: Reviewer or Admin (ADR-0015).
-                if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
-                    return Results.Forbid();
-
-                int version;
-                try
-                {
-                    version = await records.PublishDataModelAsync(
-                        application.Id, actorId, entity, body.GetRawText(), context.RequestAborted);
-                }
-                catch (ArgumentException ex)
-                {
-                    return Results.BadRequest(new { error = "invalid_data_model", message = ex.Message });
-                }
-
-                // ADR-0023 / ADR-0015: publishing a Data Model Version is audited.
-                await BffEndpoints.RecordAuditAsync(context, context.User, "data_model.published",
-                    new Dictionary<string, string?>
-                    {
-                        ["application"] = application.Slug,
-                        ["entity"] = entity,
-                        ["version"] = version.ToString(),
-                    });
-                return Results.Ok(new { entity, version });
-            })
-            .RequireAuthorization(sessionRequired);
 
         app.MapPost("/api/records/{entity}",
             async (string entity, JsonElement body, HttpContext context,
@@ -71,11 +32,18 @@ public static class RecordsEndpoints
                 if (ActorAuthorization.ActorId(context) is not { } actorId)
                     return Results.Forbid();
 
+                // ADR-0006/#211: the active Release pins the Data Model Version the write is
+                // validated against; there is no published entity without a Release.
+                var model = await applications.GetActiveDefinitionAsync(application.Id,
+                    DefinitionKind.DataModel, entity, context.RequestAborted);
+                if (model is null)
+                    return Results.NotFound(new { error = "unknown_entity" });
+
                 // ADR-0007: the server re-evaluates the active Release's Rules, so hidden
                 // fields and calculations never rely on the browser.
-                var form = await applications.GetActiveReleaseContentAsync(application.Id, context.RequestAborted);
+                var form = await PinnedFormContentAsync(applications, application.Id, entity, context.RequestAborted);
                 var result = await records.CreateAsync(application.Id, actorId, Groups(context), entity,
-                    body.GetRawText(), form, context.RequestAborted);
+                    model.Version, body.GetRawText(), form, context.RequestAborted);
                 return result.Outcome switch
                 {
                     RecordOutcome.Ok => Results.Created($"/api/records/{entity}/{result.Id}",
@@ -99,8 +67,14 @@ public static class RecordsEndpoints
                 if (ActorAuthorization.ActorId(context) is not { } actorId)
                     return Results.Forbid();
 
+                // ADR-0006/#211: reads use the same Release-pinned Version as writes.
+                var model = await applications.GetActiveDefinitionAsync(application.Id,
+                    DefinitionKind.DataModel, entity, context.RequestAborted);
+                if (model is null)
+                    return Results.NotFound(new { error = "unknown_entity" });
+
                 var result = await records.QueryAsync(application.Id, actorId, Groups(context), entity,
-                    context.RequestAborted);
+                    model.Version, context.RequestAborted);
                 return result.Outcome switch
                 {
                     RecordOutcome.Ok => Results.Ok(result.Records!.Select(record =>
@@ -146,11 +120,14 @@ public static class RecordsEndpoints
                 if (!body.TryGetProperty("data", out var data))
                     return Results.ValidationProblem(new Dictionary<string, string[]> { ["data"] = ["Required object."] });
 
-                var form = await applications.GetActiveReleaseContentAsync(application.Id, context.RequestAborted);
+                // ADR-0006/#211: updates validate against the Release-pinned Version and Form.
                 var model = await applications.GetActiveDefinitionAsync(
                     application.Id, DefinitionKind.DataModel, entity, context.RequestAborted);
+                if (model is null)
+                    return Results.NotFound(new { error = "unknown_entity" });
+                var form = await PinnedFormContentAsync(applications, application.Id, entity, context.RequestAborted);
                 var result = await records.UpdateAsync(application.Id, actorId, Groups(context), entity, id,
-                    revision, data.GetRawText(), model?.Version ?? 0, form, cancellationToken: context.RequestAborted);
+                    revision, data.GetRawText(), model.Version, form, cancellationToken: context.RequestAborted);
                 return result.Outcome switch
                 {
                     RecordOutcome.Ok => Results.Ok(new { revision = result.Record!.Revision }),
@@ -182,6 +159,15 @@ public static class RecordsEndpoints
         var slug = ApplicationHost.SlugOf(context);
         return slug is null ? null : await applications.FindBySlugAsync(slug, context.RequestAborted);
     }
+
+    // ADR-0007/#211: only the active Release's pinned Form bound to this Entity applies;
+    // another Entity's Form must never filter this payload.
+    private static async Task<string?> PinnedFormContentAsync(
+        IApplications applications, Guid applicationId, string entity, CancellationToken cancellationToken) =>
+        (await applications.GetActiveDefinitionsAsync(applicationId, DefinitionKind.Form, cancellationToken))
+        .FirstOrDefault(definition => string.Equals(
+            FormioSchema.Binding(definition.Content).Entity, entity, StringComparison.Ordinal))
+        ?.Content;
 
     private static string[] Groups(HttpContext context) =>
         context.User.FindAll("groups").Select(claim => claim.Value).ToArray();

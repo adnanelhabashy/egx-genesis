@@ -17,7 +17,7 @@ async function expectState(status: number, key: StringKey, path = '/runtime.html
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status })))
 
   for (const locale of ['ar', 'en'] as Locale[]) {
-    render(<LocaleProvider initialLocale={locale}><RuntimeApp /></LocaleProvider>)
+    render(<LocaleProvider initialLocale={locale}><RuntimeApp formKey="main" /></LocaleProvider>)
     expect(await screen.findByText(t(locale, key))).toBeTruthy()
     if (status === 401) {
       expect(screen.getByRole('link', { name: t(locale, 'common.signIn') })).toBeTruthy()
