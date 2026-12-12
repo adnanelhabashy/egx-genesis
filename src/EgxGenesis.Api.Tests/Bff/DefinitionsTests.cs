@@ -122,9 +122,13 @@ public sealed class DefinitionsTests(BffLoginFixture fixture) : IClassFixture<Bf
 
         foreach (var kind in Enum.GetValues<DefinitionKind>())
         {
+            // A Data Model's content is validated on save (#175), so it needs its own shape.
+            var content = kind == DefinitionKind.DataModel
+                ? """{"fields":[{"name":"amount","type":"number"}]}"""
+                : Content;
             var url = DefinitionUrl(PlatformOrigin, slug, kind.ToString(), $"round.trip.{kind}");
             using var saved = await SendAsync(admin, HttpMethod.Put, url,
-                new { content = Content, expectedRevision = 0 });
+                new { content, expectedRevision = 0 });
             Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
             Assert.Equal(1, JsonDocument.Parse(await saved.Content.ReadAsStringAsync())
                 .RootElement.GetProperty("revision").GetInt32());
@@ -133,7 +137,7 @@ public sealed class DefinitionsTests(BffLoginFixture fixture) : IClassFixture<Bf
             Assert.Equal(HttpStatusCode.OK, loaded.StatusCode);
             var draft = JsonDocument.Parse(await loaded.Content.ReadAsStringAsync()).RootElement;
             Assert.Equal(kind.ToString(), draft.GetProperty("kind").GetString());
-            Assert.Equal(Content, draft.GetProperty("content").GetString());
+            Assert.Equal(content, draft.GetProperty("content").GetString());
         }
     }
 
@@ -285,6 +289,57 @@ public sealed class DefinitionsTests(BffLoginFixture fixture) : IClassFixture<Bf
 
         Assert.Equal(0L, await AdminScalarAsync<long>(
             "SELECT count(*) FROM applications.definitions WHERE application_id = $1", applicationId));
+    }
+
+    [Fact]
+    public async Task Data_model_errors_are_keyed_by_field()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var content =
+            """
+            {"fields": [
+              {"name": "amount", "type": "number"},
+              {"name": "reason", "type": "string"},
+              {"name": "examinerNotes", "type": "string", "minLength": "10"}
+            ]}
+            """;
+
+        using var rejected = await SendAsync(admin, HttpMethod.Put,
+            DefinitionUrl(PlatformOrigin, slug, "DataModel", "Disclosure"),
+            new { content, expectedRevision = 0 });
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Equal("application/problem+json", rejected.Content.Headers.ContentType?.MediaType);
+        var problem = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("One or more validation errors occurred.", problem.GetProperty("title").GetString());
+        var message = Assert.Single(problem.GetProperty("errors")
+            .GetProperty("fields[2].minLength").EnumerateArray().Select(value => value.GetString()));
+        Assert.Equal("""Field "examinerNotes": "minLength" must be a whole number.""", message);
+
+        // A rejected Data Model is never stored as the Draft.
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM applications.definitions WHERE application_id = $1",
+            await ApplicationIdAsync(slug)));
+    }
+
+    [Fact]
+    public async Task Business_user_403()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var url = DefinitionUrl(BffLoginFixture.HrOrigin, slug, "DataModel", "Disclosure");
+
+        // Authenticated, but a Business User is neither Creator nor Reviewer (deny by default).
+        using var businessUser = fixture.CreateBrowser();
+        await LoginAsync(businessUser, BffLoginFixture.HrOrigin,
+            KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        using var read = await SendAsync(businessUser, HttpMethod.Get, url);
+        Assert.Equal(HttpStatusCode.Forbidden, read.StatusCode);
+        using var save = await SendAsync(businessUser, HttpMethod.Put, url,
+            new { content = """{"fields":[]}""", expectedRevision = 0 });
+        Assert.Equal(HttpStatusCode.Forbidden, save.StatusCode);
     }
 
     [Fact]

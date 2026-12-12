@@ -2,7 +2,14 @@ using System.Text.Json;
 
 namespace EgxGenesis.Modules.Records;
 
-// Data Model constraints (ADR-0017): type, required, range, length and format on the field.
+/// <summary>One reason a Data Model definition is rejected, keyed by the JSON path the
+/// Creator must fix (RFC 9457 problem details, issue #175).</summary>
+public sealed record DataModelValidationError(string Path, string Message);
+
+/// <summary>
+/// The structural rules of a Data Model definition (ADR-0009, ADR-0017): Records rejects an
+/// invalid definition before storing it, and the Studio marks the field each path names.
+/// </summary>
 public static class DataModelDefinition
 {
     private static readonly string[] FieldTypes = ["string", "number", "integer", "boolean"];
@@ -10,7 +17,28 @@ public static class DataModelDefinition
     // Any other key (e.g. "pattern") would be stored but never enforced.
     private static readonly string[] FieldKeys = ["name", "type", "required", "min", "max", "minLength", "maxLength", "format"];
 
+    /// <summary>The fields of a definition, or ArgumentException with the first
+    /// <see cref="Validate"/> error. Records and Publish read models through this.</summary>
     public static IReadOnlyList<DataModelField> Parse(string definition)
+    {
+        if (Validate(definition).FirstOrDefault() is { } error)
+            throw new ArgumentException(error.Message, nameof(definition));
+
+        using var document = JsonDocument.Parse(definition);
+        var parsed = new List<DataModelField>();
+        foreach (var field in document.RootElement.GetProperty("fields").EnumerateArray())
+            parsed.Add(new DataModelField(field.GetProperty("name").GetString()!,
+                field.GetProperty("type").GetString()!,
+                field.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.True,
+                field.TryGetProperty("min", out var min) ? min.GetDecimal() : null,
+                field.TryGetProperty("max", out var max) ? max.GetDecimal() : null,
+                field.TryGetProperty("minLength", out var minLength) ? minLength.GetInt32() : null,
+                field.TryGetProperty("maxLength", out var maxLength) ? maxLength.GetInt32() : null,
+                field.TryGetProperty("format", out var format) ? format.GetString() : null));
+        return parsed;
+    }
+
+    public static IReadOnlyList<DataModelValidationError> Validate(string definition)
     {
         JsonElement root;
         try
@@ -20,63 +48,72 @@ public static class DataModelDefinition
         }
         catch (JsonException ex)
         {
-            throw new ArgumentException($"The Data Model is not valid JSON: {ex.Message}", nameof(definition));
+            return [new DataModelValidationError("content", $"The Data Model is not valid JSON: {ex.Message}")];
         }
         if (root.ValueKind != JsonValueKind.Object
             || !root.TryGetProperty("fields", out var fields)
             || fields.ValueKind != JsonValueKind.Array)
-            throw new ArgumentException("""A Data Model is an object with a "fields" array.""", nameof(definition));
+            return
+            [
+                new DataModelValidationError("content",
+                    """A Data Model is an object with a "fields" array."""),
+            ];
 
-        var parsed = new List<DataModelField>();
+        var errors = new List<DataModelValidationError>();
         var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var field in fields.EnumerateArray())
+        for (var index = 0; index < fields.GetArrayLength(); index++)
         {
+            var field = fields[index];
+            var path = $"fields[{index}]";
             if (field.ValueKind != JsonValueKind.Object
                 || !field.TryGetProperty("name", out var name)
                 || name.ValueKind != JsonValueKind.String
-                || string.IsNullOrWhiteSpace(name.GetString())
-                || !field.TryGetProperty("type", out var type)
+                || string.IsNullOrWhiteSpace(name.GetString()))
+            {
+                errors.Add(new DataModelValidationError($"{path}.name", """Every field needs a "name"."""));
+                continue;
+            }
+            var fieldName = name.GetString()!;
+            if (!names.Add(fieldName))
+                errors.Add(new DataModelValidationError($"{path}.name", $"""Field "{fieldName}" is defined twice."""));
+            if (!field.TryGetProperty("type", out var type)
                 || type.ValueKind != JsonValueKind.String
                 || type.GetString() is not { } fieldType
                 || !FieldTypes.Contains(fieldType))
-                throw new ArgumentException(
-                    $"""Every field needs a "name" and a "type" of {string.Join(", ", FieldTypes)}.""",
-                    nameof(definition));
-            var fieldName = name.GetString()!;
-            if (!names.Add(fieldName))
-                throw new ArgumentException($"""Field "{fieldName}" is defined twice.""", nameof(definition));
-            // A stored-but-unenforced constraint would lie to the Creator; reject unknown keys.
-            if (field.EnumerateObject().Select(p => p.Name).FirstOrDefault(key => !FieldKeys.Contains(key)) is { } unknown)
-                throw new ArgumentException(
-                    $"""Field "{fieldName}": "{unknown}" constraints are not enforced yet.""", nameof(definition));
-            parsed.Add(new DataModelField(fieldName, fieldType,
-                field.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.True,
-                OptionalDecimal(field, "min", fieldName), OptionalDecimal(field, "max", fieldName),
-                OptionalInt(field, "minLength", fieldName), OptionalInt(field, "maxLength", fieldName),
-                OptionalFormat(field, fieldType, fieldName)));
+            {
+                errors.Add(new DataModelValidationError($"{path}.type",
+                    $"""Every field needs a "type" of {string.Join(", ", FieldTypes)}."""));
+                continue;
+            }
+            if (field.EnumerateObject().Select(property => property.Name)
+                    .FirstOrDefault(key => !FieldKeys.Contains(key)) is { } unknown)
+                errors.Add(new DataModelValidationError($"{path}.{unknown}",
+                    $"""Field "{fieldName}": "{unknown}" constraints are not enforced yet."""));
+            // A constraint that is present must be usable; "10" or 2.5 as a length is rejected, not ignored.
+            if (field.TryGetProperty("min", out var min)
+                && (min.ValueKind != JsonValueKind.Number || !min.TryGetDecimal(out _)))
+                errors.Add(new DataModelValidationError($"{path}.min",
+                    $"""Field "{fieldName}": "min" must be a number."""));
+            if (field.TryGetProperty("max", out var max)
+                && (max.ValueKind != JsonValueKind.Number || !max.TryGetDecimal(out _)))
+                errors.Add(new DataModelValidationError($"{path}.max",
+                    $"""Field "{fieldName}": "max" must be a number."""));
+            if (field.TryGetProperty("minLength", out var minLength)
+                && (minLength.ValueKind != JsonValueKind.Number
+                    || !minLength.TryGetInt32(out var minimum) || minimum < 0))
+                errors.Add(new DataModelValidationError($"{path}.minLength",
+                    $"""Field "{fieldName}": "minLength" must be a whole number."""));
+            if (field.TryGetProperty("maxLength", out var maxLength)
+                && (maxLength.ValueKind != JsonValueKind.Number
+                    || !maxLength.TryGetInt32(out var maximum) || maximum < 0))
+                errors.Add(new DataModelValidationError($"{path}.maxLength",
+                    $"""Field "{fieldName}": "maxLength" must be a whole number."""));
+            if (field.TryGetProperty("format", out var format)
+                && (fieldType != "string" || format.ValueKind != JsonValueKind.String
+                    || format.GetString() is not { } formatName || !StringFormats.Contains(formatName)))
+                errors.Add(new DataModelValidationError($"{path}.format",
+                    $"""Field "{fieldName}": "format" must be one of {string.Join(", ", StringFormats)} on a string field."""));
         }
-        return parsed;
-    }
-
-    // A constraint that is present must be usable; "10" or 2.5 as a length is rejected, not ignored.
-    private static decimal? OptionalDecimal(JsonElement field, string property, string fieldName) =>
-        !field.TryGetProperty(property, out var value) ? null
-        : value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) ? number
-        : throw new ArgumentException($"""Field "{fieldName}": "{property}" must be a number.""", "definition");
-
-    private static int? OptionalInt(JsonElement field, string property, string fieldName) =>
-        !field.TryGetProperty(property, out var value) ? null
-        : value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number >= 0 ? number
-        : throw new ArgumentException($"""Field "{fieldName}": "{property}" must be a whole number.""", "definition");
-
-    private static string? OptionalFormat(JsonElement field, string fieldType, string fieldName)
-    {
-        if (!field.TryGetProperty("format", out var value)) return null;
-        if (fieldType == "string" && value.ValueKind == JsonValueKind.String
-            && value.GetString() is { } format && StringFormats.Contains(format))
-            return format;
-        throw new ArgumentException(
-            $"""Field "{fieldName}": "format" must be one of {string.Join(", ", StringFormats)} on a string field.""",
-            "definition");
+        return errors;
     }
 }
