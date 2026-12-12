@@ -17,7 +17,8 @@ else
   docker compose up -d --wait --no-recreate postgres keycloak
   npm exec --prefix web --no -- playwright install --only-shell chromium
   # Spikes are frozen Phase 0 proofs kept for reference (docs/plan/parallel-lanes.md).
-  dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName!~.Spikes."
+  # Suite=All holds the tests too slow for every pull request, e.g. the two-host crash proof (#151).
+  dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName!~.Spikes.&Suite!=All"
 fi
 npm test --prefix web
 node --test scripts/tests/*.test.mjs

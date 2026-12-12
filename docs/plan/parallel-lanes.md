@@ -14,7 +14,7 @@ Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues
 | Lane | First | Also free |
 |---|---|---|
 | A | #221 (start of the critical path) | #184, #199 |
-| B | #151 | #166, #70 |
+| B | #166 | #70 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -81,15 +81,15 @@ Dependency decisions from the review:
 | ~~#58 Tamper-evident audit~~ | M | ~~#59 Applications and Membership (needs A's #56, #58)~~ | M |
 | ~~#60 Permissions in Access~~ | L | ~~#61 Publish and Rollback~~ | L |
 
-## Phase 2: Core workflow (A 43 · B 31) — current
+## Phase 2: Core workflow (A 43 · B 29) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #71, #173, #190, #193, #195.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #71, #151, #173, #190, #193, #195.
 
 **Critical path:** #221 → #220 → #210 (after #209) → #174 → #176/#178 → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| ~~#190 Deny anonymous by default~~ | S | #151 Speed up the two-host tests (first) | M |
+| ~~#190 Deny anonymous by default~~ | S | ~~#151 Speed up the two-host tests~~ | M |
 | #221 Database migrations | L | ~~#173 Platform Activities in Elsa Studio~~ | S |
 | #220 One transaction across modules, audit included (needs #221) | L | #166 Requester's manager assignment | M |
 | #209 Definition tables and Drafts (needs #221) | L | #70 Server-side Form validation | L |
@@ -232,4 +232,4 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 - Lane A owner: sign-offs #32, #33, #34, #35, #37, #194.
 - Lane B owner: the names listed above.
 
-**Open weight (MVP, Phases 2–6, one lane only):** Lane A 124 · Lane B 105. Shared issues are extra.
+**Open weight (MVP, Phases 2–6, one lane only):** Lane A 124 · Lane B 103. Shared issues are extra.

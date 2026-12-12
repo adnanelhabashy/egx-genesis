@@ -1,24 +1,34 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 
 namespace EgxGenesis.Api.Tests.Workflows;
 
-[Collection("Postgres")]
-public sealed class TwoHostElsaClusterTests : IAsyncLifetime
+public sealed class TwoHostElsaClusterFixture : IAsyncLifetime
 {
-    private readonly TwoHostElsaCluster cluster = new();
+    internal TwoHostElsaCluster Cluster { get; } = new(lockAcquisitionTimeoutSeconds: 1);
 
-    public Task InitializeAsync() => cluster.StartAsync();
-    public Task DisposeAsync() => cluster.DisposeAsync().AsTask();
+    public Task InitializeAsync() => Cluster.StartAsync();
+    public Task DisposeAsync() => Cluster.DisposeAsync().AsTask();
+}
+
+[Collection("Postgres")]
+public sealed class TwoHostElsaClusterTests(TwoHostElsaClusterFixture fixture)
+    : IClassFixture<TwoHostElsaClusterFixture>, IAsyncLifetime
+{
+    public Task InitializeAsync() => fixture.Cluster.ResetDataAsync();
+    public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]
     public async Task Both_workers_honor_the_PostgreSQL_instance_lock_and_execute_the_activity_once()
     {
+        var cluster = fixture.Cluster;
         var instance = (await cluster.HostA.RunAsync("start", nameof(P3WaitingWorkflow)))!;
         var bookmark = (await cluster.HostA.RunAsync("bookmark", instance))!;
 
         // The controller holds the same PostgreSQL advisory lock the distributed client
         // acquires. Direct bookmark runs avoid the separate lock in Elsa's stimulus resumer.
+        var stopwatch = Stopwatch.StartNew();
         await using (await cluster.HoldInstanceLockAsync(instance))
         {
             var replies = await Task.WhenAll(
@@ -33,13 +43,30 @@ public sealed class TwoHostElsaClusterTests : IAsyncLifetime
         await Task.WhenAll(
             cluster.HostA.RunAsync("resume", instance, bookmark),
             cluster.HostB.RunAsync("resume", instance, bookmark));
+        // Elsa retries the 1-second acquisition three more times with jittered backoff
+        // (0.5/1/2 s), so ~6-9.5 s here; the production 10-second timeout takes ~42 s.
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(15), $"Took {stopwatch.Elapsed}.");
         Assert.Equal(TwoHostElsaWorker.WaitActivity, Assert.Single(await cluster.ActivitiesAsync(instance)).Activity);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Quartz_fires_the_trigger_once_with_both_workers_live_or_after_a_crash(bool crashSchedulingWorker)
+    [Fact]
+    public async Task Quartz_fires_the_trigger_once_with_both_workers_live()
+    {
+        await using var cluster = new TwoHostElsaCluster(lockAcquisitionTimeoutSeconds: 1);
+        await cluster.StartAsync();
+        await RunQuartzTriggerAsync(cluster, crashSchedulingWorker: false);
+    }
+
+    [Fact]
+    [Trait("Suite", "All")]
+    public async Task Quartz_fires_the_trigger_once_after_a_crash()
+    {
+        await using var cluster = new TwoHostElsaCluster(lockAcquisitionTimeoutSeconds: 1);
+        await cluster.StartAsync();
+        await RunQuartzTriggerAsync(cluster, crashSchedulingWorker: true);
+    }
+
+    private async Task RunQuartzTriggerAsync(TwoHostElsaCluster cluster, bool crashSchedulingWorker)
     {
         var definition = crashSchedulingWorker ? nameof(P3CrashDelayWorkflow) : nameof(P3DelayWorkflow);
         var instance = (await cluster.HostA.RunAsync("start", definition))!;
@@ -70,7 +97,7 @@ public sealed class TwoHostElsaClusterTests : IAsyncLifetime
     [Fact]
     public async Task Both_workers_offer_timers_with_Elsa_User_Tasks_disabled()
     {
-        foreach (var worker in new[] { cluster.HostA, cluster.HostB })
+        foreach (var worker in new[] { fixture.Cluster.HostA, fixture.Cluster.HostB })
         {
             var activities = JsonSerializer.Deserialize<string[]>((await worker.RunAsync("activities"))!)!;
             Assert.Contains("Elsa.Delay", activities);
@@ -81,6 +108,8 @@ public sealed class TwoHostElsaClusterTests : IAsyncLifetime
     [Fact]
     public async Task A_paused_Workflow_Instance_resumes_after_both_processes_restart()
     {
+        await using var cluster = new TwoHostElsaCluster(lockAcquisitionTimeoutSeconds: 1);
+        await cluster.StartAsync();
         var instance = (await cluster.HostA.RunAsync("start", nameof(P3WaitingWorkflow)))!;
         var bookmark = await cluster.HostA.RunAsync("bookmark", instance);
         var oldWorkers = new[] { cluster.HostA.ProcessId, cluster.HostB.ProcessId };
