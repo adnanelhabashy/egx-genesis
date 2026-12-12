@@ -52,10 +52,34 @@ test("a11y_baseline", async (t) => {
           contentType: "application/json",
           body: JSON.stringify({ content: JSON.stringify(schema) }),
         }));
-        await page.route("**/api/design/applications/disclosure/draft", (route) => route.fulfill({
+        await page.route("**/api/design/applications", (route) => route.fulfill({
           status: 200,
           contentType: "application/json",
-          body: JSON.stringify({ content: JSON.stringify(schema) }),
+          body: JSON.stringify({ applications: [
+            { id: "5eed0000-0000-4000-8000-000000000001", slug: "disclosure", name: "Disclosure", roles: ["creator"] },
+          ] }),
+        }));
+        await page.route("**/api/design/applications/disclosure/definitions", (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ definitions: [
+            { kind: "Form", key: "main", draftRevision: 1, activeVersion: null, differsFromActive: false },
+            { kind: "DataModel", key: "Disclosure", draftRevision: 1, activeVersion: null, differsFromActive: false },
+          ] }),
+        }));
+        await page.route("**/api/design/applications/disclosure/definitions/Form/main", (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ content: JSON.stringify(schema), revision: 1, canEdit: true }),
+        }));
+        await page.route("**/api/design/applications/disclosure/definitions/DataModel/Disclosure", (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            content: JSON.stringify({ fields: [{ name: "amount", type: "number", required: true }] }),
+            revision: 1,
+            canEdit: true,
+          }),
         }));
         try {
           await page.goto(`${origin}${entry.path}`);

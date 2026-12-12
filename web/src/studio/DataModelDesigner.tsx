@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
+import type { StringKey } from '../i18n/strings'
 
 export interface DataModelDesignerProps {
   application: string
@@ -29,6 +30,15 @@ type Status =
   | { kind: 'error'; message: string }
 
 const fieldTypes: FieldType[] = ['string', 'number', 'integer', 'boolean']
+const fieldLabelKeys: Record<string, StringKey> = {
+  name: 'designer.fieldName',
+  type: 'designer.fieldType',
+  required: 'designer.fieldRequired',
+  min: 'designer.fieldMin',
+  max: 'designer.fieldMax',
+  minLength: 'designer.fieldMinLength',
+  maxLength: 'designer.fieldMaxLength',
+}
 
 function text(value: unknown): string {
   return value === undefined || value === null ? '' : String(value)
@@ -111,15 +121,15 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
     setValidation({})
     setNotice('')
     if (response.status === 403) {
-      setStatus({ kind: 'error', message: 'You cannot open this Application.' })
+      setStatus({ kind: 'error', message: t('designer.forbidden') })
       return
     }
     if (response.status === 401) {
-      setStatus({ kind: 'error', message: 'Sign in to build Data Models.' })
+      setStatus({ kind: 'error', message: t('designer.signIn') })
       return
     }
     if (!response.ok && response.status !== 404) {
-      setStatus({ kind: 'error', message: `Could not load the Data Model (${response.status}).` })
+      setStatus({ kind: 'error', message: `${t('designer.loadFailed')} (${response.status}).` })
       return
     }
     const body: unknown = response.status === 404
@@ -129,7 +139,7 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
       && 'content' in body && typeof body.content === 'string' ? body.content : null
     const rows = rowsFrom(content)
     if (rows === null) {
-      setStatus({ kind: 'error', message: 'The Draft is not a Data Model.' })
+      setStatus({ kind: 'error', message: t('designer.invalidDraft') })
       return
     }
     setFields(rows)
@@ -172,11 +182,11 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
         body: JSON.stringify({ content: toDefinition(fields), expectedRevision: revision }),
       })
       if (response.status === 403) {
-        setNotice('You cannot open this Application.')
+        setNotice(t('designer.forbidden'))
         return
       }
       if (response.status === 409) {
-        setNotice('Someone else saved this Data Model. Reload before saving.')
+        setNotice(t('designer.conflict'))
         return
       }
       if (response.status === 400) {
@@ -185,17 +195,17 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
           setValidation(errors)
           return
         }
-        setNotice('Save failed (400).')
+        setNotice(`${t('studio.saveFailed')} (400)`)
         return
       }
       if (!response.ok) {
-        setNotice(`Save failed (${response.status}).`)
+        setNotice(`${t('studio.saveFailed')} (${response.status})`)
         return
       }
       const body: unknown = await response.json()
       if (typeof body === 'object' && body !== null && 'revision' in body && typeof body.revision === 'number')
         setRevision(body.revision)
-      setNotice('Draft saved.')
+      setNotice(t('studio.saved'))
       const name = key.trim()
       if (name !== '') setSaved((keys) => keys.includes(name) ? keys : [...keys, name])
     } finally {
@@ -221,7 +231,7 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
   function constraint(index: number, property: LengthProperty | 'min' | 'max', whole: boolean) {
     return (
       <span>
-        <label htmlFor={`field-${index}-${property}`}>Field {index + 1} {property}</label>
+        <label htmlFor={`field-${index}-${property}`}>{t(fieldLabelKeys[property]).replace('{i}', String(index + 1))}</label>
         <input id={`field-${index}-${property}`} type="number" min={whole ? 0 : undefined} step={whole ? 1 : undefined}
           value={fields[index][property]} disabled={!canEdit}
           aria-invalid={errorFor(index, property) ? true : undefined}
@@ -233,53 +243,53 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
   }
 
   return (
-    <main className="egx-page">
-      <h1>Studio · Data Model designer</h1>
-      <p>{application ? `Application: ${application}` : 'No Application selected.'}</p>
-      <nav aria-label="Data Models">
-        <h2>Data Models</h2>
+    <section className="egx-page">
+      <h2>{t('designer.title')}</h2>
+      <p>{application ? `${t('studio.application')}: ${application}` : t('studio.noApplication')}</p>
+      <nav aria-label={t('designer.nav')}>
+        <h3>{t('designer.nav')}</h3>
         {saved.length === 0
-          ? <p>No Data Models yet.</p>
+          ? <p>{t('designer.empty')}</p>
           : <ul>{saved.map((name) => (
               <li key={name}><button type="button" onClick={() => void load(name)}>{name}</button></li>
             ))}</ul>}
-        {canEdit && <button type="button" onClick={startNew}>New Data Model</button>}
+        {canEdit && <button type="button" onClick={startNew}>{t('designer.new')}</button>}
       </nav>
-      <section>
+      <div>
         <p>
-          <label>Entity name <input value={key} disabled={!canEdit}
+          <label>{t('designer.entityName')} <input value={key} disabled={!canEdit}
             onChange={(event) => setKey(event.target.value)} /></label>
         </p>
         <p>
-          <label>Storage Mode <input value="Record Store" readOnly disabled /></label>
+          <label>{t('designer.storageMode')} <input value={t('designer.recordStore')} readOnly disabled /></label>
         </p>
         <div className="egx-toolbar">
           {canEdit && (
             <button type="button" onClick={() => void save()} disabled={saving || key.trim() === ''}>
-              Save Draft
+              {t('studio.saveDraft')}
             </button>
           )}
           <button type="button" disabled={!canEdit}
             onClick={() => setFields((rows) => [...rows, { name: '', type: 'string', required: false, min: '', max: '', minLength: '', maxLength: '' }])}>
-            Add field
+            {t('designer.addField')}
           </button>
         </div>
         <p role="status" aria-live="polite">{notice}</p>
-        {saving && <p>Saving…</p>}
+        {saving && <p>{t('designer.saving')}</p>}
         {status.kind === 'loading' && <p>{t('common.loading')}</p>}
         {status.kind === 'error' && <p role="alert">{status.message}</p>}
-        {status.kind === 'ready' && !canEdit && <p>Read-only: a Reviewer cannot save.</p>}
+        {status.kind === 'ready' && !canEdit && <p>{t('designer.readOnly')}</p>}
         {validation.content && <p role="alert">{validation.content}</p>}
         {status.kind === 'ready' && (
           <table>
             <thead>
-              <tr><th>Name</th><th>Type</th><th>Required</th><th>Constraints</th></tr>
+              <tr><th>{t('designer.nameColumn')}</th><th>{t('designer.typeColumn')}</th><th>{t('designer.requiredColumn')}</th><th>{t('designer.constraintsColumn')}</th></tr>
             </thead>
             <tbody>
               {fields.map((field, index) => (
                 <tr key={index} data-invalid={Object.keys(validation).some((path) => path.startsWith(`fields[${index}].`)) ? 'true' : undefined}>
                   <td>
-                    <label htmlFor={`field-${index}-name`}>Field {index + 1} name</label>
+                    <label htmlFor={`field-${index}-name`}>{t('designer.fieldName').replace('{i}', String(index + 1))}</label>
                     <input id={`field-${index}-name`} value={field.name} disabled={!canEdit}
                       aria-invalid={errorFor(index, 'name') ? true : undefined}
                       aria-describedby={describedBy(index, 'name')}
@@ -287,7 +297,7 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
                     {errorSpan(index, 'name')}
                   </td>
                   <td>
-                    <label htmlFor={`field-${index}-type`}>Field {index + 1} type</label>
+                    <label htmlFor={`field-${index}-type`}>{t('designer.fieldType').replace('{i}', String(index + 1))}</label>
                     <select id={`field-${index}-type`} value={field.type} disabled={!canEdit}
                       aria-invalid={errorFor(index, 'type') ? true : undefined}
                       aria-describedby={describedBy(index, 'type')}
@@ -297,7 +307,7 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
                     {errorSpan(index, 'type')}
                   </td>
                   <td>
-                    <label htmlFor={`field-${index}-required`}>Field {index + 1} required</label>
+                    <label htmlFor={`field-${index}-required`}>{t('designer.fieldRequired').replace('{i}', String(index + 1))}</label>
                     <input id={`field-${index}-required`} type="checkbox" checked={field.required} disabled={!canEdit}
                       onChange={(event) => update(index, { required: event.target.checked })} />
                   </td>
@@ -314,7 +324,7 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
             </tbody>
           </table>
         )}
-      </section>
-    </main>
+      </div>
+    </section>
   )
 }

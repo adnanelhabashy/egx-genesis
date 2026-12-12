@@ -315,26 +315,45 @@ test("the Studio bundle offers the supported palette, locked down, offline", asy
       body: JSON.stringify({ language: "en" }),
     }));
     const savedBody = new Promise((resolve) => {
-      void page.route("**/api/design/applications/demo/draft", async (route) => {
+      void page.route("**/api/design/applications/demo/definitions/Form/main", async (route) => {
         if (route.request().method() === "PUT") {
           saved = JSON.parse(route.request().postData() ?? "{}");
-          await route.fulfill({ status: 204 });
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({ revision: 2 }),
+          });
           resolve(saved);
           return;
         }
         await route.fulfill({
           status: 200,
           contentType: "application/json",
-          body: JSON.stringify({ content: JSON.stringify(seed) }),
+          body: JSON.stringify({ content: JSON.stringify(seed), revision: 1, canEdit: true }),
         });
       });
     });
+    await page.route("**/api/design/applications", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ applications: [
+        { id: "5eed0000-0000-4000-8000-000000000001", slug: "demo", name: "Demo", roles: ["creator"] },
+      ] }),
+    }));
+    await page.route("**/api/design/applications/demo/definitions", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ definitions: [
+        { kind: "Form", key: "main", draftRevision: 1, activeVersion: null, differsFromActive: false },
+      ] }),
+    }));
     await page.route("**/bff/csrf", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ token: "test-token" }),
     }));
     await page.goto(`${origin}/studio.html?application=demo`);
+    await page.getByRole("link", { name: "Form · main" }).click();
     await page.locator(".component-settings-button-edit").first().waitFor({ state: "attached" });
 
     const offered = await page.locator(".egx-builder [ref='sidebar-component'][data-type]")
