@@ -1,0 +1,120 @@
+using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Workflows;
+using Elsa.Common.Multitenancy;
+using Elsa.Workflows;
+using Elsa.Workflows.UIHints;
+using Elsa.Workflows.UIHints.Dropdown;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace EgxGenesis.Api.Tests;
+
+public class PlatformActivitiesTests
+{
+    [Fact]
+    public void Both_hosts_register_platform_activities()
+    {
+        var runtime = new ServiceCollection();
+        runtime.AddWorkflowEngine(PostgresTestSettings.AdminConnectionString);
+        var design = new ServiceCollection();
+        design.AddWorkflowDesignHost(PostgresTestSettings.AdminConnectionString, _ => { });
+
+        Assert.Contains(runtime, d => d.ServiceType == typeof(PlatformActivitiesRegistered));
+        Assert.Contains(design, d => d.ServiceType == typeof(PlatformActivitiesRegistered));
+    }
+
+    [Fact]
+    public async Task Input_labels_and_role_dropdown()
+    {
+        var applicationA = Guid.NewGuid();
+        var applicationB = Guid.NewGuid();
+        var access = new RoleAccess(new Dictionary<Guid, string[]>
+        {
+            [applicationA] = ["approver", "reviewer"],
+            [applicationB] = ["application-b-role"],
+        });
+        var design = new ServiceCollection();
+        design.AddSingleton<IAccess>(access);
+        design.AddWorkflowDesignHost(PostgresTestSettings.AdminConnectionString, _ => { });
+        await using var services = design.BuildServiceProvider();
+        var registry = services.GetRequiredService<IActivityRegistry>();
+        await registry.RegisterAsync(typeof(HumanTaskActivity));
+
+        var descriptor = registry.Find(typeof(HumanTaskActivity).FullName!);
+
+        Assert.NotNull(descriptor);
+        Assert.Equal("Human Task", descriptor.DisplayName);
+        Assert.Equal("Waits for a person to accept, return, or reject.", descriptor.Description);
+        var inputs = descriptor.Inputs.ToDictionary(input => input.Name);
+        Assert.Equal("Task name", inputs[nameof(HumanTaskActivity.TaskName)].DisplayName);
+        Assert.Equal("Shown in the Task Inbox.", inputs[nameof(HumanTaskActivity.TaskName)].Description);
+        Assert.Equal("Assignee id", inputs[nameof(HumanTaskActivity.AssigneeId)].DisplayName);
+        Assert.Equal("A named Assignment: the user id.", inputs[nameof(HumanTaskActivity.AssigneeId)].Description);
+        Assert.Equal("Assignment role", inputs[nameof(HumanTaskActivity.AssignmentRole)].DisplayName);
+        Assert.Equal("A Task Queue Assignment: the Application Role any holder may claim.",
+            inputs[nameof(HumanTaskActivity.AssignmentRole)].Description);
+        Assert.Equal("Assignment rule", inputs[nameof(HumanTaskActivity.AssignmentRule)].DisplayName);
+        Assert.Equal("'user', 'role', or a resolver such as 'requesters-manager'.",
+            inputs[nameof(HumanTaskActivity.AssignmentRule)].Description);
+        Assert.Equal("Distinct from", inputs[nameof(HumanTaskActivity.DistinctFrom)].DisplayName);
+        Assert.Equal("Comma- or semicolon-separated ids of earlier Human Task steps.",
+            inputs[nameof(HumanTaskActivity.DistinctFrom)].Description);
+        Assert.Equal("Escalation role", inputs[nameof(HumanTaskActivity.EscalationRole)].DisplayName);
+        Assert.Equal("The Application Role that receives the task when nobody is eligible.",
+            inputs[nameof(HumanTaskActivity.EscalationRole)].Description);
+
+        var tenants = services.GetRequiredService<ITenantAccessor>();
+        var optionsResolver = services.GetRequiredService<IPropertyUIHandlerResolver>();
+        foreach (var property in new[] { nameof(HumanTaskActivity.AssignmentRole), nameof(HumanTaskActivity.EscalationRole) })
+        {
+            var input = inputs[property];
+            Assert.Equal(InputUIHints.DropDown, input.UIHint);
+            var initialSpecifications = Assert.IsAssignableFrom<IDictionary<string, object>>(input.UISpecifications);
+            Assert.True((bool)initialSpecifications["Refresh"]);
+            var initialProps = Assert.IsType<DropDownProps>(initialSpecifications[InputUIHints.DropDown]);
+            Assert.Empty(Assert.IsType<SelectList>(initialProps.SelectList).Items);
+
+            foreach (var (applicationId, expectedRoles, excludedRole) in new[]
+                     {
+                         (applicationA, new[] { "approver", "reviewer" }, "application-b-role"),
+                         (applicationB, new[] { "application-b-role" }, "approver"),
+                     })
+            {
+                using var tenant = tenants.PushContext(new Tenant { Id = applicationId.ToString(), Name = applicationId.ToString() });
+                var specifications = await optionsResolver.GetUIPropertiesAsync(input.PropertyInfo!, null);
+                var props = Assert.IsType<DropDownProps>(specifications[InputUIHints.DropDown]);
+                var selectList = Assert.IsType<SelectList>(props.SelectList);
+                Assert.Equal(expectedRoles, selectList.Items.Select(item => item.Value));
+                Assert.DoesNotContain(selectList.Items, item => item.Value == excludedRole);
+            }
+        }
+        Assert.Equal([applicationA, applicationB, applicationA, applicationB], access.RequestedApplications);
+    }
+
+    private sealed class RoleAccess(IReadOnlyDictionary<Guid, string[]> roles) : IAccess
+    {
+        public List<Guid> RequestedApplications { get; } = [];
+
+        public Task<IReadOnlyList<string>> ListRoleNamesAsync(Guid applicationId,
+            CancellationToken cancellationToken = default)
+        {
+            RequestedApplications.Add(applicationId);
+            return Task.FromResult<IReadOnlyList<string>>(roles[applicationId]);
+        }
+
+        public Task<Membership?> GetMembershipAsync(Guid applicationId, Guid actorId,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> CanAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+            string action, string resource, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public string ScopeFilter(Guid actorId, string entity) => throw new NotImplementedException();
+        public Task DefineRoleAsync(Guid applicationId, string roleName,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task GrantRoleToUserAsync(Guid applicationId, string roleName, Guid userId,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task GrantRoleToGroupAsync(Guid applicationId, string roleName, string group,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task GrantPermissionAsync(Guid applicationId, string roleName, string action, string entity,
+            string? field = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task GrantMembershipAsync(Guid applicationId, Guid userId, bool creator, bool reviewer,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    }
+}

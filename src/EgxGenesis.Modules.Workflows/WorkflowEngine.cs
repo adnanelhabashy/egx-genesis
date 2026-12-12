@@ -33,7 +33,7 @@ public static class WorkflowEngineRegistration
             UsePersistentWorkflows(elsa, connection, distributed: true);
             elsa.UseScheduling(scheduling => scheduling.UseQuartzScheduler());
             elsa.UseQuartz(quartz => quartz.UsePostgreSql(connection, useClustering: true));
-            elsa.AddActivity<HumanTaskActivity>();
+            elsa.AddPlatformActivities();
         });
         // The pinned Quartz provider always registers a startup migration. The deployment
         // applies migrations separately so the worker's database role can stay DML-only.
@@ -52,6 +52,7 @@ public static class WorkflowEngineRegistration
         services.AddElsa(elsa =>
         {
             UsePersistentWorkflows(elsa, connection, distributed: false);
+            elsa.AddPlatformActivities();
             configure(elsa);
         });
         services.AddScoped<IWorkflowReleasePublisher, WorkflowReleasePublisher>();

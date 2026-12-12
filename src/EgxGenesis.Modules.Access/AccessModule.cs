@@ -24,6 +24,10 @@ public interface IAccess
 
     string ScopeFilter(Guid actorId, string entity);
 
+    /// <summary>The Application Role names defined in one Application, sorted (GLOSSARY).</summary>
+    Task<IReadOnlyList<string>> ListRoleNamesAsync(Guid applicationId,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Defines an Application Role (GLOSSARY) inside one Application. Idempotent.</summary>
     Task DefineRoleAsync(Guid applicationId, string roleName, CancellationToken cancellationToken = default);
 
@@ -126,6 +130,21 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
         field = resource[(dot + 1)..];
         return entity.Length > 0 && field.Length > 0 && !field.Contains('.');
     }
+
+    public async Task<IReadOnlyList<string>> ListRoleNamesAsync(Guid applicationId,
+        CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync<IReadOnlyList<string>>(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                "SELECT role_name FROM access.application_roles WHERE application_id = $1 ORDER BY role_name",
+                conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            var roles = new List<string>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                roles.Add(reader.GetString(0));
+            return roles;
+        });
 
     public Task DefineRoleAsync(Guid applicationId, string roleName, CancellationToken cancellationToken = default)
         => ExecuteAsync(applicationId, cancellationToken,
