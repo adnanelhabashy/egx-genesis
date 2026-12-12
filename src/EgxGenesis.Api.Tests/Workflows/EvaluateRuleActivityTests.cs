@@ -76,6 +76,11 @@ public sealed class EvaluateRuleActivityTests : IClassFixture<SharedTablesFixtur
             incident => incident.Message.Contains("unknown op: nope", StringComparison.Ordinal));
         // No Result output and no result variable default: the Activity faulted before storing.
         Assert.False(result.WorkflowState.Output.ContainsKey("Result"));
+
+        var (activity, context) = await RunActivityAsync(release.Value, "broken", "{}");
+        Assert.Equal(ActivityStatus.Faulted, context.Status);
+        Assert.Equal("missing_function", context.Get(activity.ErrorCode));
+        Assert.Null(context.GetVariable<object>("result"));
     }
 
     [Fact]
