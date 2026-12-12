@@ -1,14 +1,20 @@
+using System.Text.Json;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Persistence;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace EgxGenesis.Api;
 
 /// <summary>
 /// Platform administration (issue #59, ADR-0015): the Admin — the platform-wide role — creates
-/// Applications and grants Membership with its per-Application design-time roles. Every grant
-/// is written to the tamper-evident audit (ADR-0023), including grants to an Admin themselves:
-/// Admin power covers administration, never Business Records by default.
+/// Applications, grants Membership with its per-Application design-time roles, and grants
+/// Application Roles to users and groups (issue #174). Every grant and revocation is written to
+/// the tamper-evident audit (ADR-0023) inside the same transaction as the write (ADR-0053),
+/// including grants to an Admin themselves: Admin power covers administration, never Business
+/// Records by default.
 /// </summary>
 public static class AdminEndpoints
 {
@@ -50,29 +56,223 @@ public static class AdminEndpoints
                 new { created.Id, created.Slug, created.Name });
         });
 
-        admin.MapPut("/applications/{slug}/memberships/{userId:guid}", async (
-            string slug, Guid userId, GrantMembershipRequest body,
-            HttpContext context, IApplications applications, IAccess access) =>
+        admin.MapGet("/applications/{slug}/roles", async (
+            string slug, HttpContext context, IApplications applications, IAccess access) =>
         {
             var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
             if (application is null)
                 return Results.NotFound(new { error = "unknown_application" });
 
-            await access.GrantMembershipAsync(application.Id, userId, body.Creator, body.Reviewer,
-                context.RequestAborted);
-            // shortcut: grant-then-audit — an audit outage fails this request loudly but cannot
-            // roll the grant back; the transactional outbox (IAudit.Enqueue) closes that gap.
-            await BffEndpoints.RecordAuditAsync(context, context.User, "membership.granted",
-                new Dictionary<string, string?>
+            var roles = await access.ListRolesAsync(application.Id, context.RequestAborted);
+            return Results.Ok(new
+            {
+                roles = roles.Select(role => new
                 {
-                    ["application"] = application.Slug,
-                    ["user"] = userId.ToString(),
-                    ["creator"] = body.Creator.ToString(),
-                    ["reviewer"] = body.Reviewer.ToString(),
-                });
+                    name = role.Name,
+                    permissions = role.Permissions.Select(permission => new
+                    {
+                        action = permission.Action,
+                        entity = permission.Entity,
+                        field = permission.Field,
+                    }),
+                }),
+            });
+        });
+
+        admin.MapPut("/applications/{slug}/roles/{roleName}/grants/{granteeType}/{grantee}", async (
+            string slug, string roleName, string granteeType, string grantee, HttpContext context,
+            IApplications applications, IAccess access) => await ChangeRoleGrantAsync(
+                slug, roleName, granteeType, grantee, grant: true, context, applications, access));
+
+        admin.MapDelete("/applications/{slug}/roles/{roleName}/grants/{granteeType}/{grantee}", async (
+            string slug, string roleName, string granteeType, string grantee, HttpContext context,
+            IApplications applications, IAccess access) => await ChangeRoleGrantAsync(
+                slug, roleName, granteeType, grantee, grant: false, context, applications, access));
+
+        admin.MapGet("/applications/{slug}/memberships", async (
+            string slug, HttpContext context, IApplications applications, IAccess access) =>
+        {
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+
+            var list = await access.ListMembershipsAsync(application.Id, context.RequestAborted);
+            return Results.Ok(new
+            {
+                memberships = list.Memberships.Select(membership => new
+                {
+                    userId = membership.UserId,
+                    creator = membership.Creator,
+                    reviewer = membership.Reviewer,
+                }),
+                groups = list.Groups.Select(membership => new
+                {
+                    group = membership.Group,
+                    creator = membership.Creator,
+                    reviewer = membership.Reviewer,
+                }),
+            });
+        });
+
+        admin.MapPut("/applications/{slug}/memberships/{userId:guid}", async (
+            string slug, Guid userId, GrantMembershipRequest body,
+            HttpContext context, IApplications applications, IAccess access) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+
+            await using var scope = await access.BeginAsync(application.Id, context.RequestAborted);
+            await access.GrantMembershipAsync(scope, application.Id, userId, body.Creator, body.Reviewer,
+                context.RequestAborted);
+            var details = Details(context, application);
+            details["user"] = userId.ToString();
+            details["creator"] = body.Creator.ToString();
+            details["reviewer"] = body.Reviewer.ToString();
+            await AppendAuditAsync(scope, "membership.granted", actorId, details, context.RequestAborted);
+            await scope.Transaction.CommitAsync(context.RequestAborted);
+            return Results.NoContent();
+        });
+
+        admin.MapPut("/applications/{slug}/memberships/groups/{group}", async (
+            string slug, string group, GrantMembershipRequest body,
+            HttpContext context, IApplications applications, IAccess access) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+
+            await using var scope = await access.BeginAsync(application.Id, context.RequestAborted);
+            await access.GrantGroupMembershipAsync(scope, application.Id, group, body.Creator, body.Reviewer,
+                context.RequestAborted);
+            var details = Details(context, application);
+            details["group"] = group;
+            details["creator"] = body.Creator.ToString();
+            details["reviewer"] = body.Reviewer.ToString();
+            await AppendAuditAsync(scope, "membership.granted", actorId, details, context.RequestAborted);
+            await scope.Transaction.CommitAsync(context.RequestAborted);
+            return Results.NoContent();
+        });
+
+        admin.MapDelete("/applications/{slug}/memberships/{userId:guid}", async (
+            string slug, Guid userId, HttpContext context, IApplications applications, IAccess access) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+
+            await using var scope = await access.BeginAsync(application.Id, context.RequestAborted);
+            await access.RemoveMembershipAsync(scope, application.Id, userId, context.RequestAborted);
+            var details = Details(context, application);
+            details["user"] = userId.ToString();
+            await AppendAuditAsync(scope, "membership.revoked", actorId, details, context.RequestAborted);
+            await scope.Transaction.CommitAsync(context.RequestAborted);
+            return Results.NoContent();
+        });
+
+        admin.MapDelete("/applications/{slug}/memberships/groups/{group}", async (
+            string slug, string group, HttpContext context, IApplications applications, IAccess access) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+
+            await using var scope = await access.BeginAsync(application.Id, context.RequestAborted);
+            await access.RevokeGroupMembershipAsync(scope, application.Id, group, context.RequestAborted);
+            var details = Details(context, application);
+            details["group"] = group;
+            await AppendAuditAsync(scope, "membership.revoked", actorId, details, context.RequestAborted);
+            await scope.Transaction.CommitAsync(context.RequestAborted);
             return Results.NoContent();
         });
 
         return app;
+    }
+
+    // PUT and DELETE share one handler: a grant or revocation on an undefined role is 404.
+    private static async Task<IResult> ChangeRoleGrantAsync(string slug, string roleName,
+        string granteeType, string grantee, bool grant, HttpContext context,
+        IApplications applications, IAccess access)
+    {
+        if (ActorAuthorization.ActorId(context) is not { } actorId)
+            return Results.Forbid();
+        if (granteeType is not ("user" or "group"))
+            return Results.BadRequest(new { error = "invalid_assignment" });
+        Guid? userId = null;
+        if (granteeType == "user")
+        {
+            if (!Guid.TryParse(grantee, out var parsed))
+                return Results.BadRequest(new { error = "invalid_assignment" });
+            userId = parsed;
+        }
+
+        var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+        if (application is null)
+            return Results.NotFound(new { error = "unknown_application" });
+
+        await using var scope = await access.BeginAsync(application.Id, context.RequestAborted);
+        var changed = (grant, granteeType) switch
+        {
+            (true, "user") => await access.GrantRoleToUserAsync(scope, application.Id, roleName,
+                userId!.Value, context.RequestAborted),
+            (true, _) => await access.GrantRoleToGroupAsync(scope, application.Id, roleName, grantee,
+                context.RequestAborted),
+            (false, "user") => await access.RevokeRoleFromUserAsync(scope, application.Id, roleName,
+                userId!.Value, context.RequestAborted),
+            _ => await access.RevokeRoleFromGroupAsync(scope, application.Id, roleName, grantee,
+                context.RequestAborted),
+        };
+        if (!changed)
+        {
+            await scope.Transaction.RollbackAsync(context.RequestAborted);
+            return Results.NotFound(new { error = "unknown_role" });
+        }
+
+        var details = Details(context, application);
+        details["role"] = roleName;
+        if (userId is { } id)
+            details["user"] = id.ToString();
+        if (granteeType == "group")
+            details["group"] = grantee;
+        details["selfGranted"] = (userId == actorId).ToString();
+        await AppendAuditAsync(scope, grant ? "role.granted" : "role.revoked", actorId, details,
+            context.RequestAborted);
+        await scope.Transaction.CommitAsync(context.RequestAborted);
+        return Results.NoContent();
+    }
+
+    private static Dictionary<string, string?> Details(HttpContext context, ApplicationInfo application) => new()
+    {
+        ["application"] = application.Id.ToString(),
+        ["application_slug"] = application.Slug,
+        ["username"] = context.User.FindFirst("preferred_username")?.Value,
+    };
+
+    // ADR-0053: the audit row is appended inside the caller's transaction, last before COMMIT.
+    private static async Task AppendAuditAsync(ApplicationTransaction scope, string eventType, Guid actor,
+        IReadOnlyDictionary<string, string?> details, CancellationToken cancellationToken)
+    {
+        scope.SetRole("egx_access");
+        await using (var timeout = new NpgsqlCommand("SET LOCAL lock_timeout = '2s'",
+                         scope.Connection, scope.Transaction))
+            await timeout.ExecuteNonQueryAsync(cancellationToken);
+        await using var cmd = new NpgsqlCommand("SELECT audit.append($1, $2::text, $3::jsonb)",
+            scope.Connection, scope.Transaction);
+        cmd.Parameters.AddWithValue(eventType);
+        cmd.Parameters.AddWithValue(actor.ToString());
+        cmd.Parameters.Add(new NpgsqlParameter
+        {
+            Value = JsonSerializer.Serialize(details),
+            NpgsqlDbType = NpgsqlDbType.Jsonb,
+        });
+        await cmd.ExecuteScalarAsync(cancellationToken);
     }
 }

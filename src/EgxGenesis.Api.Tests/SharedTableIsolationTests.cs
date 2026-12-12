@@ -47,6 +47,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             """],
         ["access.application_memberships", "access",
             "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, gen_random_uuid())"],
+        ["access.group_memberships", "access",
+            "INSERT INTO access.group_memberships (application_id, group_name) VALUES ($1, 'egx-examiners')"],
         ["access.application_roles", "access",
             "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, 'examiner')"],
         ["access.role_grants", "access",

@@ -137,7 +137,9 @@ public sealed class ApplicationsAdminTests(BffLoginFixture fixture) : IClassFixt
         Assert.All(events, e =>
         {
             Assert.Equal(AdminUsername, e.Username);
-            Assert.Equal(slug, e.Application);
+            // Issue #174: the audit names the Application by id, with its slug alongside.
+            Assert.Equal(applicationId.ToString(), e.Application);
+            Assert.Equal(slug, e.ApplicationSlug);
             Assert.Equal(user.ToString(), e.User);
         });
         Assert.Equal(("True", "False"), (events[0].Creator, events[0].Reviewer));
@@ -164,6 +166,8 @@ public sealed class ApplicationsAdminTests(BffLoginFixture fixture) : IClassFixt
         using var created = await SendAdminAsync(browser, HttpMethod.Post,
             new Uri(PlatformOrigin, "/api/admin/applications"), new { slug, name = "Self Grant" });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var applicationId = await AdminScalarAsync<Guid>(
+            "SELECT id FROM applications.applications WHERE slug = $1", slug);
 
         var marker = await AuditSeqMarkerAsync();
         using var selfGrant = await SendAdminAsync(browser, HttpMethod.Put,
@@ -175,7 +179,8 @@ public sealed class ApplicationsAdminTests(BffLoginFixture fixture) : IClassFixt
         var selfGrantEvent = Assert.Single(events);
         Assert.Equal(adminSub.ToString(), selfGrantEvent.Actor);
         Assert.Equal(adminSub.ToString(), selfGrantEvent.User);
-        Assert.Equal(slug, selfGrantEvent.Application);
+        Assert.Equal(applicationId.ToString(), selfGrantEvent.Application);
+        Assert.Equal(slug, selfGrantEvent.ApplicationSlug);
     }
 
     [Fact]
@@ -270,7 +275,7 @@ public sealed class ApplicationsAdminTests(BffLoginFixture fixture) : IClassFixt
 
     private sealed record AuditRow(
         string EventType, string Actor, string? Username, string? Application,
-        string? User, string? Creator, string? Reviewer);
+        string? ApplicationSlug, string? User, string? Creator, string? Reviewer);
 
     private static async Task<List<AuditRow>> AuditEventsAfterAsync(long marker, string eventType)
     {
@@ -279,7 +284,8 @@ public sealed class ApplicationsAdminTests(BffLoginFixture fixture) : IClassFixt
         await using var cmd = new NpgsqlCommand(
             """
             SELECT event_type, actor, details->>'username', details->>'application',
-                   details->>'user', details->>'creator', details->>'reviewer'
+                   details->>'application_slug', details->>'user', details->>'creator',
+                   details->>'reviewer'
             FROM audit.audit_records WHERE seq > $1 AND event_type = $2 ORDER BY seq
             """,
             conn);
@@ -293,7 +299,8 @@ public sealed class ApplicationsAdminTests(BffLoginFixture fixture) : IClassFixt
                 reader.IsDBNull(3) ? null : reader.GetString(3),
                 reader.IsDBNull(4) ? null : reader.GetString(4),
                 reader.IsDBNull(5) ? null : reader.GetString(5),
-                reader.IsDBNull(6) ? null : reader.GetString(6)));
+                reader.IsDBNull(6) ? null : reader.GetString(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7)));
         return rows;
     }
 }

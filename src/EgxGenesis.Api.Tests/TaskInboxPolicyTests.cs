@@ -131,7 +131,8 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
         Assert.Equal("r", policies.Single(p => p.Name == "task_inbox").Cmd);
     }
 
-    private async Task<IReadOnlyList<Guid>> InboxAsync(Guid userId) =>
+    private async Task<IReadOnlyList<Guid>> InboxAsync(Guid userId,
+        IReadOnlyCollection<string>? groups = null) =>
         await ApplicationScope.RunAsync(
             SharedTablesFixture.ConnectionStringFor("workflows"), null, userId,
             async conn =>
@@ -142,7 +143,27 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
                 await using var reader = await cmd.ExecuteReaderAsync();
                 while (await reader.ReadAsync()) rows.Add(reader.GetGuid(0));
                 return (IReadOnlyList<Guid>)rows;
-            });
+            }, groups);
+
+    // Issue #174: a group Membership admits its members to the inbox; the group name reaches
+    // the policy as app.groups, exactly as the "groups" claim does at runtime.
+    [Fact]
+    public async Task Group_membership_in_inbox()
+    {
+        await db.ResetDataAsync();
+        await AddGroupMembershipAsync(AppA, "egx-examiners");
+        await AddTaskAsync(AppA, UserU);
+
+        Assert.Equal([AppA], await InboxAsync(UserU, ["egx-examiners"]));
+        Assert.Empty(await InboxAsync(UserU, ["egx-auditors"]));
+        Assert.Empty(await InboxAsync(UserU));
+    }
+
+    private async Task AddGroupMembershipAsync(Guid applicationId, string group) =>
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null,
+            conn => ExecuteAsync(conn,
+                "INSERT INTO access.group_memberships (application_id, group_name) VALUES ($1, $2)",
+                applicationId, group));
 
     private async Task AddMemberAsync(Guid applicationId, Guid userId) =>
         await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null,

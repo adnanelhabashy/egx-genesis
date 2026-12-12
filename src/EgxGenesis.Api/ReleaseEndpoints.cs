@@ -276,6 +276,11 @@ public static class ReleaseEndpoints
                 // ADR-0017: the unsupported Form stays a Draft; nothing was released.
                 return Results.BadRequest(new { error = "invalid_form", errors = exception.Errors });
             }
+            catch (InvalidPermissionException exception)
+            {
+                // A RolePermissions Definition named an Entity or field the Release lacks (#174).
+                return Results.BadRequest(new { error = "invalid_permission", detail = exception.Detail });
+            }
             catch (InvalidDefinitionException exception)
             {
                 return Results.BadRequest(new { error = "invalid_definition", errors = exception.Errors });

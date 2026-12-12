@@ -25,6 +25,8 @@
     <ProjectReference Include="..\EgxGenesis.Forms\EgxGenesis.Forms.csproj" />
     <!-- The Form binding check reads the Entity's field names through Records (ADR-0001). -->
     <ProjectReference Include="..\EgxGenesis.Modules.Records\EgxGenesis.Modules.Records.csproj" />
+    <!-- Publish materialises RolePermissions Definitions into Access (issue #174). -->
+    <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
   </ItemGroup>
 
 </Project>

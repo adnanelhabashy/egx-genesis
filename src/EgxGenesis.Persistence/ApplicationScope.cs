@@ -13,7 +13,8 @@ public static class ApplicationScope
         string connectionString,
         Guid? applicationId,
         Guid? userId,
-        Func<NpgsqlConnection, Task<T>> work)
+        Func<NpgsqlConnection, Task<T>> work,
+        IReadOnlyCollection<string>? groups = null)
     {
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync();
@@ -26,6 +27,10 @@ public static class ApplicationScope
         {
             await DeclareAsync(conn, "app.user_id", userId.Value);
         }
+        if (groups is not null)
+        {
+            await DeclareGroupsAsync(conn, groups);
+        }
         var result = await work(conn);
         await tx.CommitAsync();
         return result;
@@ -36,7 +41,8 @@ public static class ApplicationScope
         string role,
         Guid? applicationId,
         Guid? userId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyCollection<string>? groups = null)
     {
         ApplicationTransaction.EnsureModuleRole(role);
         var conn = new NpgsqlConnection(connectionString);
@@ -50,6 +56,8 @@ public static class ApplicationScope
                     await DeclareAsync(conn, "app.application_id", applicationId.Value);
                 if (userId is not null)
                     await DeclareAsync(conn, "app.user_id", userId.Value);
+                if (groups is not null)
+                    await DeclareGroupsAsync(conn, groups);
                 var scope = new ApplicationTransaction(conn, tx);
                 scope.SetRole(role);
                 return scope;
@@ -72,6 +80,19 @@ public static class ApplicationScope
         await using var cmd = new NpgsqlCommand("SELECT set_config($1, $2, true)", conn);
         cmd.Parameters.AddWithValue(setting);
         cmd.Parameters.AddWithValue(value.ToString());
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    // PostgreSQL formats the array literal, so group names need no escaping here; policies
+    // read it back as text[] (issue #174).
+    private static async Task DeclareGroupsAsync(NpgsqlConnection conn, IReadOnlyCollection<string> groups)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT set_config('app.groups',
+                (SELECT coalesce(array_agg(g)::text, '{}') FROM unnest($1::text[]) g), true)
+            """, conn);
+        cmd.Parameters.AddWithValue(groups.ToArray());
         await cmd.ExecuteNonQueryAsync();
     }
 }

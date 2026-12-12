@@ -511,15 +511,21 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
         var membership = await ApplicationScope.RunAsync(ConnectionString(), null, actorId, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
-                "SELECT application_id FROM access.application_memberships WHERE user_id = $1 ORDER BY application_id",
+                """
+                SELECT application_id FROM access.application_memberships WHERE user_id = $1
+                UNION
+                SELECT application_id FROM access.group_memberships WHERE group_name = ANY($2)
+                ORDER BY application_id
+                """,
                 conn);
             cmd.Parameters.AddWithValue(actorId);
+            cmd.Parameters.AddWithValue(groups.ToArray());
             var ids = new List<Guid>();
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
                 ids.Add(reader.GetGuid(0));
             return ids;
-        });
+        }, groups);
 
         var tasks = new List<HumanTaskInfo>();
         foreach (var applicationId in membership)
