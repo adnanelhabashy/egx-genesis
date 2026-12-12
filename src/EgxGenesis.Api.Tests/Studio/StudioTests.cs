@@ -317,6 +317,69 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
     }
 
     [Fact]
+    public async Task Studio_offers_and_saves_human_task()
+    {
+        var userId = await fixture.UserIdAsync();
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: false);
+        var creatorToken = await fixture.UserTokenAsync();
+
+        using var descriptors = await fixture.SendApiAsync(fixture.ApplicationA, creatorToken, HttpMethod.Get,
+            "/descriptors/activities");
+        Assert.Equal(HttpStatusCode.OK, descriptors.StatusCode);
+        var descriptorsBody = await descriptors.Content.ReadAsStringAsync();
+        Assert.Contains("EgxGenesis.Modules.Workflows.HumanTaskActivity", descriptorsBody, StringComparison.Ordinal);
+        Assert.Contains("Human Task", descriptorsBody, StringComparison.Ordinal);
+
+        using var saved = await fixture.SendApiAsync(fixture.ApplicationA, creatorToken, HttpMethod.Post,
+            "/workflow-definitions", new
+            {
+                model = new
+                {
+                    name = "Human Task Draft",
+                    toolVersion = "3.7",
+                    root = new
+                    {
+                        type = "Elsa.Flowchart",
+                        version = 1,
+                        activities = new[]
+                        {
+                            new
+                            {
+                                type = "EgxGenesis.Modules.Workflows.HumanTaskActivity",
+                                version = 1,
+                                id = "human-task-1",
+                                taskName = new
+                                {
+                                    typeName = "String",
+                                    expression = new { type = "Literal", value = "Review" },
+                                },
+                            },
+                        },
+                        variables = Array.Empty<object>(),
+                        connections = Array.Empty<object>(),
+                    },
+                },
+                publish = false,
+            });
+        Assert.True(saved.StatusCode == HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+        using var savedDocument = JsonDocument.Parse(await saved.Content.ReadAsStringAsync());
+        var savedDefinition = StudioFixture.Definition(savedDocument);
+        var definitionId = savedDefinition.GetProperty("definitionId").GetString()!;
+        Assert.False(savedDefinition.GetProperty("isPublished").GetBoolean());
+
+        using var read = await fixture.SendApiAsync(fixture.ApplicationA, creatorToken, HttpMethod.Get,
+            $"/workflow-definitions/{definitionId}");
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        var readBody = await read.Content.ReadAsStringAsync();
+        Assert.Contains("Review", readBody, StringComparison.Ordinal);
+        using var readDocument = JsonDocument.Parse(readBody);
+        Assert.False(StudioFixture.Definition(readDocument).GetProperty("isPublished").GetBoolean());
+
+        using var published = await fixture.PublishInternalAsync(fixture.ApplicationA, "studio-test-internal");
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task Creator_builds_and_saves_a_draft_in_the_real_studio_ui()
     {
         var userId = await fixture.UserIdAsync();
