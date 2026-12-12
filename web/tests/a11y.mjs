@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { chromium } from "playwright/test";
+import { withDistServer, withOfflineBrowser, offlineReport } from "./offline-browser.mjs";
+import { pages } from "./pages.mjs";
+
+const require = createRequire(import.meta.url);
+const schema = {
+  display: "form",
+  entity: "Disclosure",
+  components: [
+    { type: "textfield", key: "name", label: "Name", input: true },
+    { type: "button", key: "submit", label: "Submit", action: "submit" },
+  ],
+};
+
+async function axeViolations(page) {
+  await page.addScriptTag({ path: require.resolve("axe-core/axe.min.js") });
+  const result = await page.evaluate(async () => window.axe.run(document, {
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
+  }));
+  return result.violations;
+}
+
+function isBaselined(baseline, pageName, violation) {
+  return violation.nodes.length > 0 && violation.nodes.every((node) =>
+    baseline.some((entry) => entry.page === pageName && entry.id === violation.id
+      && node.target.some((selector) => selector.startsWith(entry.targetPrefix))));
+}
+
+test("a11y_baseline", async (t) => {
+  const baseline = JSON.parse(await readFile(new URL("./a11y-baseline.json", import.meta.url), "utf8"));
+  await withDistServer(async (origin) => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+
+    for (const locale of ["ar", "en"]) {
+      for (const entry of pages) {
+        const offline = offlineReport();
+        const page = await browser.newPage({ locale: locale === "ar" ? "ar-EG" : "en-US" });
+        page.setDefaultTimeout(20_000);
+        page.on("pageerror", (error) => offline.pageErrors.push(error.message));
+        await page.route("**/bff/preferences", (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ language: locale }),
+        }));
+        await page.route("**/api/forms/active", (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ content: JSON.stringify(schema) }),
+        }));
+        await page.route("**/api/design/applications/disclosure/draft", (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ content: JSON.stringify(schema) }),
+        }));
+        try {
+          await page.goto(`${origin}${entry.path}`);
+          await page.waitForLoadState("networkidle");
+          const violations = await axeViolations(page);
+          const unexpected = violations.filter((violation) => !isBaselined(baseline, entry.name, violation));
+          assert.deepEqual(unexpected, [], `${entry.name} (${locale}): ${JSON.stringify(unexpected)}`);
+          assert.deepEqual(offline.pageErrors, []);
+        } finally {
+          await page.close();
+        }
+      }
+    }
+  });
+});
+
+test("a11y_detects_violation", async () => {
+  const baseline = JSON.parse(await readFile(new URL("./a11y-baseline.json", import.meta.url), "utf8"));
+  await withDistServer(async (origin) => {
+    const offline = offlineReport();
+    await withOfflineBrowser(origin, offline, async (page) => {
+      await page.goto(`${origin}/runtime.html`);
+      await page.setContent("<!doctype html><html lang='en'><head><title>Fixture</title></head><body><main><input type='text'></main></body></html>");
+      const violations = await axeViolations(page);
+      const unlabelled = violations.filter((violation) => violation.id === "label");
+      assert.equal(unlabelled.length, 1, "axe must report the unlabelled input");
+      assert.equal(isBaselined(baseline, "fixture", unlabelled[0]), false);
+    });
+  });
+});

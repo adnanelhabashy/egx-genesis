@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { extname, join, normalize } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright/test";
 
@@ -71,6 +72,39 @@ export async function withOfflineBrowser(allowedOrigin, offline, run) {
     } finally {
       await new Promise((resolve) => proxy.close(resolve));
     }
+  }
+}
+
+export async function withDistServer(run) {
+  const dist = fileURLToPath(new URL("../dist/", import.meta.url));
+  const contentTypes = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".svg": "image/svg+xml",
+  };
+  const server = createServer(async (request, response) => {
+    const pathname = new URL(request.url, "http://127.0.0.1").pathname;
+    // Like the nginx bundle (try_files): extensionless SPA routes fall back to the entry document.
+    const target = extname(pathname) ? pathname : "/runtime.html";
+    try {
+      const body = await readFile(join(dist, normalize(target).replace(/^[/\\]+/, "")));
+      response.writeHead(200, { "Content-Type": contentTypes[extname(target)] ?? "application/octet-stream" });
+      response.end(body);
+    } catch {
+      response.writeHead(404).end();
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    return await run(`http://127.0.0.1:${server.address().port}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
   }
 }
 

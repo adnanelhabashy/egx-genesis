@@ -11,7 +11,7 @@ if [[ "$mode" == "--all" ]]; then
   docker compose up -d --wait --no-recreate postgres keycloak clamav
   npm exec --prefix web --no -- playwright install --only-shell chromium
   npm run build --prefix web
-  node --test web/tests/offline-browser-check.mjs web/tests/formio-bundles.mjs
+  node --test web/tests/offline-browser-check.mjs web/tests/formio-bundles.mjs web/tests/language-switch.mjs web/tests/a11y.mjs
 else
   # The fast suite includes Keycloak login tests and the real Elsa Studio Chromium proof (#65).
   docker compose up -d --wait --no-recreate postgres keycloak

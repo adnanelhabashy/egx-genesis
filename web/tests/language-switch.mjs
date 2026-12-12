@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chromium, expect } from "playwright/test";
+import { withDistServer } from "./offline-browser.mjs";
+
+const schema = {
+  display: "form",
+  entity: "Disclosure",
+  components: [
+    { type: "textfield", key: "name", label: "Name", input: true },
+    { type: "button", key: "submit", label: "Submit", action: "submit" },
+  ],
+};
+
+test("Language_switch_keeps_state", async (t) => {
+  await withDistServer(async (origin) => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+
+    await t.test("Runtime keeps unsaved input and URL without reload", async () => {
+      const page = await browser.newPage({ locale: "en-US" });
+      const savedLanguages = [];
+      await page.route("**/bff/preferences", (route) => {
+        if (route.request().method() === "PUT") {
+          savedLanguages.push(JSON.parse(route.request().postData() ?? "{}").language);
+          return route.fulfill({ status: 204 });
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ language: "en" }),
+        });
+      });
+      await page.route("**/bff/csrf", (route) => route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ token: "test-token" }),
+      }));
+      await page.route("**/api/forms/active", (route) => route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ content: JSON.stringify(schema) }),
+      }));
+
+      await page.goto(`${origin}/runtime.html`);
+      await page.locator(".egx-renderer input").first().waitFor();
+      await expect(page.locator("html")).toHaveAttribute("lang", "en");
+      await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
+      await page.locator(".egx-renderer input").first().fill("Unsaved disclosure");
+
+      await page.getByLabel("Language").selectOption("ar");
+      await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+      await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+      await expect(page.locator(".form-area")).toHaveAttribute("dir", "rtl");
+      await expect(page.locator(".form-area")).toHaveAttribute("lang", "ar");
+      await expect(page.locator(".egx-renderer input").first()).toHaveValue("Unsaved disclosure");
+      assert.equal(new URL(page.url()).pathname, "/runtime.html");
+      assert.deepEqual(savedLanguages, ["ar"]);
+
+      await page.getByLabel("اللغة").selectOption("en");
+      await expect(page.locator("html")).toHaveAttribute("lang", "en");
+      await expect(page.locator(".egx-renderer input").first()).toHaveValue("Unsaved disclosure");
+      assert.deepEqual(savedLanguages, ["ar", "en"]);
+      await page.close();
+    });
+
+    await t.test("Studio keeps unsaved Entity and URL without reload", async () => {
+      const page = await browser.newPage({ locale: "en-US" });
+      await page.route("**/bff/preferences", (route) => route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ language: "en" }),
+      }));
+      await page.route("**/api/design/applications/disclosure/draft", (route) => route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ content: JSON.stringify(schema) }),
+      }));
+
+      await page.goto(`${origin}/studio.html?application=disclosure`);
+      await page.locator(".egx-builder").waitFor();
+      await page.getByLabel("Entity").fill("DraftEntity");
+
+      await page.getByLabel("Language").selectOption("ar");
+      await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+      await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+      await expect(page.locator(".form-area")).toHaveAttribute("dir", "rtl");
+      await expect(page.getByRole("button", { name: "حفظ المسودة" })).toBeVisible();
+      await expect(page.getByLabel("الكيان")).toHaveValue("DraftEntity");
+      assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, "/studio.html?application=disclosure");
+      await page.close();
+    });
+  });
+});
