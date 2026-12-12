@@ -110,6 +110,22 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
     }
 
     [Fact]
+    public async Task Get_by_id_strips_unreadable_fields()
+    {
+        var (clerk, partner, entity) = await SeedAsync();
+        using var _clerk = clerk; using var _partner = partner;
+        using var created = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 500, reason = "fees" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var read = await partner.GetAsync(new Uri(BffLoginFixture.HrOrigin, created.Headers.Location!));
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        var root = JsonDocument.Parse(await read.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(1, root.GetProperty("revision").GetInt32());
+        Assert.True(root.GetProperty("data").TryGetProperty("amount", out _));
+        Assert.False(root.GetProperty("data").TryGetProperty("reason", out _));
+    }
+
+    [Fact]
     public async Task Constraint_violations_return_rfc9457_validation_problems()
     {
         var (clerk, partner, entity) = await SeedAsync();

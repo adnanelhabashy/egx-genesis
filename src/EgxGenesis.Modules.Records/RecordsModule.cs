@@ -36,6 +36,10 @@ public interface IRecords
     Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
         string entity, CancellationToken cancellationToken = default);
 
+    /// <summary>One Business Record of the Entity with unreadable fields stripped (ADR-0047).</summary>
+    Task<RecordReadResult> GetAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+        string entity, Guid id, CancellationToken cancellationToken = default);
+
     /// <summary>The field definitions of the Entity's latest published Data Model Version,
     /// or null when the Entity has none (the Form Publish binding check, issue #69, #70).</summary>
     Task<IReadOnlyList<DataModelField>?> GetFieldDefinitionsAsync(
@@ -55,6 +59,8 @@ public enum RecordOutcome
     Denied,
     /// <summary>The payload violates the Data Model Version's constraints.</summary>
     Invalid,
+    /// <summary>No record with that id exists in this Application for the Entity.</summary>
+    NotFound,
 }
 
 public sealed record RecordError(string Field, string Message);
@@ -66,7 +72,9 @@ public sealed record RecordWriteResult(
     IReadOnlyList<RecordError>? Errors = null,
     IReadOnlyList<string>? UnwritableFields = null);
 
-public sealed record BusinessRecord(Guid Id, int DataModelVersion, JsonObject Data);
+public sealed record BusinessRecord(Guid Id, int DataModelVersion, JsonObject Data, int Revision);
+
+public sealed record RecordReadResult(RecordOutcome Outcome, BusinessRecord? Record = null);
 
 public sealed record RecordQueryResult(RecordOutcome Outcome, IReadOnlyList<BusinessRecord>? Records = null);
 
@@ -230,7 +238,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             // shortcut: unpaged; the Grid ticket adds paging and filter pushdown.
             await using var cmd = new NpgsqlCommand(
                 """
-                SELECT id, data_model_version, data FROM records.business_records
+                SELECT id, data_model_version, data, revision FROM records.business_records
                 WHERE application_id = $1 AND entity = $2
                 """,
                 conn);
@@ -244,9 +252,40 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 foreach (var (key, value) in data.ToList())
                     if (visible.Contains(key))
                         stripped[key] = value?.DeepClone();
-                records.Add(new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped));
+                records.Add(new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped, reader.GetInt32(3)));
             }
             return new RecordQueryResult(RecordOutcome.Ok, records);
+        });
+    }
+
+    public async Task<RecordReadResult> GetAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, Guid id, CancellationToken cancellationToken = default)
+    {
+        if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
+            return new RecordReadResult(RecordOutcome.Denied);
+
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT id, data_model_version, data, revision FROM records.business_records
+                WHERE id = $1 AND entity = $2
+                """,
+                conn);
+            cmd.Parameters.AddWithValue(id);
+            cmd.Parameters.AddWithValue(entity);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+                return new RecordReadResult(RecordOutcome.NotFound);
+
+            var data = JsonNode.Parse(reader.GetString(2))!.AsObject();
+            var stripped = new JsonObject();
+            foreach (var (key, value) in data.ToList())
+                if (await access.CanAsync(applicationId, actorId, groups, "read",
+                        $"{entity}.{key}", cancellationToken))
+                    stripped[key] = value?.DeepClone();
+            var record = new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped, reader.GetInt32(3));
+            return new RecordReadResult(RecordOutcome.Ok, record);
         });
     }
 

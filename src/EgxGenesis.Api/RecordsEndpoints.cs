@@ -111,6 +111,26 @@ public static class RecordsEndpoints
             })
             .RequireAuthorization(sessionRequired);
 
+        app.MapGet("/api/records/{entity}/{id:guid}",
+            async (string entity, Guid id, HttpContext context, IApplications applications, IRecords records) =>
+            {
+                if (await RuntimeApplicationAsync(context, applications) is not { } application)
+                    return Results.NotFound(new { error = "not_an_application_host" });
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
+                    return Results.Forbid();
+
+                var result = await records.GetAsync(application.Id, actorId, Groups(context), entity, id,
+                    context.RequestAborted);
+                return result.Outcome switch
+                {
+                    RecordOutcome.Ok when result.Record is { } record => Results.Ok(
+                        new { id = record.Id, entity, data = record.Data, revision = record.Revision, dataModelVersion = record.DataModelVersion }),
+                    RecordOutcome.NotFound => Results.NotFound(new { error = "record_not_found" }),
+                    _ => Results.Forbid(),
+                };
+            })
+            .RequireAuthorization(sessionRequired);
+
         return app;
     }
 

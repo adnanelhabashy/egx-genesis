@@ -302,6 +302,44 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     }
 
     [Fact]
+    public async Task Foreign_application_record_is_404()
+    {
+        await db.ResetDataAsync();
+        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await records.PublishDataModelAsync(AppB, UserU, "Disclosure", DisclosureModel);
+        await SeedClerkAsync(AppA, UserU);
+        await SeedReaderAsync(AppB, UserU, "amount");
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+            """{"amount": 500, "reason": "ok"}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+
+        var foreign = await records.GetAsync(AppB, UserU, NoGroups, "Disclosure", created.Id!.Value);
+        Assert.Equal(RecordOutcome.NotFound, foreign.Outcome);
+        Assert.Null(foreign.Record);
+
+        // Reading a Disclosure record through an Other route the caller holds read on is also 404.
+        await records.PublishDataModelAsync(AppA, UserU, "Other", """{"fields": [{"name": "amount", "type": "number"}]}""");
+        await access.GrantPermissionAsync(AppA, "clerk", "read", "Other");
+        var wrongEntity = await records.GetAsync(AppA, UserU, NoGroups, "Other", created.Id.Value);
+        Assert.Equal(RecordOutcome.NotFound, wrongEntity.Outcome);
+    }
+
+    [Fact]
+    public async Task Get_without_entity_read_is_denied()
+    {
+        await db.ResetDataAsync();
+        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await SeedClerkAsync(AppA, UserU); // create and write, but no read
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+            """{"amount": 500, "reason": "ok"}""");
+
+        var result = await records.GetAsync(AppA, UserU, NoGroups, "Disclosure", created.Id!.Value);
+
+        Assert.Equal(RecordOutcome.Denied, result.Outcome);
+        Assert.Null(result.Record);
+    }
+
+    [Fact]
     public async Task Records_never_leak_across_applications()
     {
         await db.ResetDataAsync();
