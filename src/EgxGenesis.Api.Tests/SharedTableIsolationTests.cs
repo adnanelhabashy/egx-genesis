@@ -228,7 +228,47 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
 
         var covered = Tables.Select(t => (string)t[0]).ToHashSet();
         covered.Add("access.bff_sessions");
+        covered.Add("access.user_preferences");
         Assert.Equal(covered.Order(), rows.Select(r => r.Table).Order());
+    }
+
+    [Fact]
+    public async Task UserPreferences_RequireAUserScope()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        await using var source = NpgsqlDataSource.Create(SharedTablesFixture.ConnectionStringFor("access"));
+        var preferences = new PostgresUserPreferencesStore(source);
+        try
+        {
+            await preferences.SetLanguageAsync(first, "ar");
+            await preferences.SetLanguageAsync(second, "en");
+
+            await using var connection = await source.OpenConnectionAsync();
+            Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM access.user_preferences"));
+            Assert.Equal(0, await ExecuteAsync(connection, "DELETE FROM access.user_preferences"));
+
+            await using var transaction = await connection.BeginTransactionAsync();
+            await ExecuteAsync(connection, "SELECT set_config('app.user_id', $1, true)", second.ToString());
+            Assert.Equal("en", await ScalarAsync<string>(connection, "SELECT language FROM access.user_preferences"));
+            Assert.Equal(0, await ExecuteAsync(connection, "UPDATE access.user_preferences SET language = 'en' WHERE user_id = $1", first));
+            await transaction.CommitAsync();
+            Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM access.user_preferences"));
+        }
+        finally
+        {
+            await preferences.SetLanguageAsync(first, "en");
+            await preferences.SetLanguageAsync(second, "en");
+            await using var connection = await source.OpenConnectionAsync();
+            await using var transaction = await connection.BeginTransactionAsync();
+            await ExecuteAsync(connection, "SELECT set_config('app.user_id', $1, true)", first.ToString());
+            await ExecuteAsync(connection, "DELETE FROM access.user_preferences WHERE user_id = $1", first);
+            await transaction.CommitAsync();
+            await using var secondTx = await connection.BeginTransactionAsync();
+            await ExecuteAsync(connection, "SELECT set_config('app.user_id', $1, true)", second.ToString());
+            await ExecuteAsync(connection, "DELETE FROM access.user_preferences WHERE user_id = $1", second);
+            await secondTx.CommitAsync();
+        }
     }
 
     [Fact]
