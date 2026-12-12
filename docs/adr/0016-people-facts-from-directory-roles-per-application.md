@@ -52,3 +52,34 @@ imported under a disposable name by the login tests):
    session and confirm the new value. Check that the existing session keeps its snapshot.
 
 [Keycloak LDAP and Active Directory guide](https://www.keycloak.org/docs/26.8.0/server_admin/#_ldap)
+
+## Phase 2 result: resolving "the requester's manager" (issue #166)
+
+The Human Task Activity resolves the raw AD `manager` claim (the distinguished name, kept on
+the Workflow Instance as `RequesterManagerDn` next to `RequesterId`) **when the task is
+created**, through a Keycloak Admin API service account, and stores the resolved user id on
+the task. A later directory change therefore never moves an existing task; reassigning one
+stays the explicit, audited `ReassignTask` action.
+
+- **Service account.** Client `egx-directory` in the Application's realm, confidential with
+  service accounts enabled. Its only role is the `realm-management` client role
+  `view-users`; its secret is the Secret Reference `directory-client-secret` (never a value
+  in a definition, bundle or log). `Directory:KeycloakAdminUrl` and `Directory:Realm` locate
+  the realm; the lookup reads only the user endpoints.
+- **Keycloak 26.8.2 audience check.** The Admin API accepts a service-account token only if
+  the client carries the built-in `kc-admin-api` client scope (the upgrade grants it to
+  `admin-cli` and the console, not to custom clients). The directory client must be
+  provisioned with it as a default client scope; without it every admin call answers 401.
+- **User search.** Keycloak 26's `q=` parameter searches user **attributes**, so in a realm
+  whose users carry the `manager` attribute it matches all of them. The CN lookup uses
+  `search=` (username, first/last name, email) with `max=2`: exactly one result resolves the
+  DN, zero or several do not.
+- **Unresolved is visible.** No DN, an unknown DN, a manager without Membership, a manager
+  equal to the requester, or an unreachable directory (connection refused, timeout, 5xx)
+  never assigns the task to the requester. With an Escalation Role the task starts
+  `Escalated` in that Application Role's queue with no assignee and an `assignment_unresolved`
+  history event; without one the Activity faults and #95 surfaces the Incident.
+
+**Decision (issue #166):** department-manager and directory-group assignment are **not** in
+the MVP. The requester's manager plus Task Queues cover assignment routing; adding either
+rule later is another resolver on the same stored-Assignment columns.

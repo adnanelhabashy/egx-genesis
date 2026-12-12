@@ -9,6 +9,7 @@ using EgxGenesis.Modules.Integrations;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Rules;
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Persistence;
 using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -50,6 +51,11 @@ builder.Services
     .AddEndpointsModule()
     .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
         ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
+
+// Secrets arrive by reference (#166, shared with #78) and the directory service account
+// resolves a manager DN to a Keycloak user during a Human Task that needs one.
+builder.Services.AddSingleton<ISecretStore, ConfigurationSecretStore>();
+builder.Services.AddDirectory(builder.Configuration);
 
 // Host refresh (ADR-0045, issue #61): Publish calls every peer host's internal refresh
 // Endpoint and each host tracks the active Releases it has confirmed, reloading them from

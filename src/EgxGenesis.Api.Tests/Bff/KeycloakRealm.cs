@@ -12,12 +12,17 @@ namespace EgxGenesis.Api.Tests.Bff;
 public sealed class KeycloakRealm
 {
     // Throwaway local-development values from compose.yml.
-    private const string BaseUrl = "http://127.0.0.1:8080";
+    public const string BaseUrl = "http://127.0.0.1:8080";
     private const string AdminUsername = "admin";
     private const string AdminPassword = "admin-dev-only";
 
-    private string RealmName { get; } = $"egx-bff-test-{Guid.NewGuid():N}";
+    public string RealmName { get; } = $"egx-bff-test-{Guid.NewGuid():N}";
     public const string ClientId = "bff";
+    public const string DirectoryClientId = "egx-directory";
+
+    /// <summary>The secret <see cref="EnsureDirectoryClientAsync"/> gave the disposable
+    /// realm's directory client, for a <c>ConfigurationSecretStore</c> in tests.</summary>
+    public string? DirectoryClientSecret { get; private set; }
     public const string ClientSecret = "bff-dev-only-secret";
     public const string Username = "amira.hassan";
     public const string UserPassword = "amira-dev-only";
@@ -177,6 +182,161 @@ public sealed class KeycloakRealm
             }));
         using var document = JsonDocument.Parse(await response.EnsureSuccessStatusCode().Content.ReadAsStringAsync());
         return document.RootElement.GetProperty("access_token").GetString()!;
+    }
+
+    /// <summary>Creates a user in the disposable realm; the realm's removal deletes it too.
+    /// <paramref name="name"/> is split into first and last name for the directory display name.</summary>
+    public async Task<Guid> CreateUserAsync(string username, string name)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var space = name.IndexOf(' ');
+        var payload = new
+        {
+            username,
+            enabled = true,
+            firstName = space < 0 ? name : name[..space],
+            lastName = space < 0 ? "" : name[(space + 1)..],
+        };
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Post, $"{BaseUrl}/admin/realms/{RealmName}/users")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+            Content = JsonContent.Create(payload),
+        });
+        response.EnsureSuccessStatusCode();
+        var location = response.Headers.Location
+            ?? throw new HttpRequestException($"Keycloak created {username} without a Location header.");
+        return Guid.Parse(location.Segments[^1]);
+    }
+
+    /// <summary>
+    /// Creates the directory service account in the disposable realm (#166): confidential
+    /// client <c>egx-directory</c> with service accounts enabled and only the
+    /// <c>realm-management</c> <c>view-users</c> role. Returns the client secret so a test
+    /// can hand it to the config-backed secret store.
+    /// </summary>
+    public async Task<string> EnsureDirectoryClientAsync()
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var secret = Guid.NewGuid().ToString("N");
+        var client = new JsonObject
+        {
+            ["clientId"] = DirectoryClientId,
+            ["secret"] = secret,
+            ["publicClient"] = false,
+            ["serviceAccountsEnabled"] = true,
+            ["standardFlowEnabled"] = false,
+            ["implicitFlowEnabled"] = false,
+            ["directAccessGrantsEnabled"] = false,
+            ["protocol"] = "openid-connect",
+        };
+        await SendAsync(http, HttpMethod.Post, $"{BaseUrl}/admin/realms/{RealmName}/clients", adminToken,
+            content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
+
+        var created = await FindClientAsync(http, adminToken, DirectoryClientId);
+        var realmManagement = await FindClientAsync(http, adminToken, "realm-management");
+        var serviceAccount = await ServiceAccountIdAsync(http, adminToken, created["id"]!.GetValue<string>());
+        var viewUsers = await ClientRoleAsync(http, adminToken,
+            realmManagement["id"]!.GetValue<string>(), "view-users");
+        await SendAsync(http, HttpMethod.Post,
+            $"{BaseUrl}/admin/realms/{RealmName}/users/{serviceAccount}/role-mappings/clients/{realmManagement["id"]!.GetValue<string>()}",
+            adminToken, content: JsonContent.Create(new[] { viewUsers }));
+
+        // Keycloak 26.8.2 accepts an Admin API token only from a client with the built-in
+        // kc-admin-api client scope (the audience check); the upgrade gives it to admin-cli
+        // and the console only.
+        var scope = await ClientScopeIdAsync(http, adminToken, "kc-admin-api");
+        await SendAsync(http, HttpMethod.Put,
+            $"{BaseUrl}/admin/realms/{RealmName}/clients/{created["id"]}/default-client-scopes/{scope}",
+            adminToken);
+
+        // Least privilege: the service account keeps only the role assigned above, not the
+        // realm's end-user default roles.
+        var realmRoles = await RealmRoleMappingsAsync(http, adminToken, serviceAccount);
+        if (realmRoles.Length > 0)
+            await SendAsync(http, HttpMethod.Delete,
+                $"{BaseUrl}/admin/realms/{RealmName}/users/{serviceAccount}/role-mappings/realm",
+                adminToken, content: JsonContent.Create(realmRoles));
+
+        DirectoryClientSecret = secret;
+        return secret;
+    }
+
+    /// <summary>Every realm and client role granted to the directory client's service account.</summary>
+    public async Task<IReadOnlyList<string>> ServiceAccountRoleNamesAsync()
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var client = await FindClientAsync(http, adminToken, DirectoryClientId);
+        var serviceAccount = await ServiceAccountIdAsync(http, adminToken, client["id"]!.GetValue<string>());
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/{serviceAccount}/role-mappings")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var names = new List<string>();
+        if (document.RootElement.TryGetProperty("realmMappings", out var realmMappings))
+            names.AddRange(realmMappings.EnumerateArray().Select(role => role.GetProperty("name").GetString()!));
+        if (document.RootElement.TryGetProperty("clientMappings", out var clientMappings))
+            foreach (var mapping in clientMappings.EnumerateObject())
+                names.AddRange(mapping.Value.GetProperty("mappings").EnumerateArray()
+                    .Select(role => role.GetProperty("name").GetString()!));
+        return names;
+    }
+
+    private async Task<string> ServiceAccountIdAsync(HttpClient http, string adminToken, string clientId)
+    {
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/clients/{clientId}/service-account-user")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.GetProperty("id").GetString()
+            ?? throw new InvalidOperationException("The service account has no id.");
+    }
+
+    private async Task<JsonObject> ClientRoleAsync(HttpClient http, string adminToken, string clientId, string role)
+    {
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/clients/{clientId}/roles/{role}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+    }
+
+    private async Task<string> ClientScopeIdAsync(HttpClient http, string adminToken, string name)
+    {
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/client-scopes")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.EnumerateArray()
+            .Single(scope => scope.GetProperty("name").GetString() == name)
+            .GetProperty("id").GetString()
+            ?? throw new InvalidOperationException($"The client scope {name} has no id.");
+    }
+
+    private async Task<JsonObject[]> RealmRoleMappingsAsync(HttpClient http, string adminToken, string userId)
+    {
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}/role-mappings/realm")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsArray()
+            .Select(role => role!.AsObject()).ToArray();
     }
 
     public async Task<Guid> GetUserIdAsync(string username)

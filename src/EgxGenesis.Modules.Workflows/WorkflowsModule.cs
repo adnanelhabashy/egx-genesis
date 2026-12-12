@@ -45,6 +45,15 @@ public interface IWorkflows
         IReadOnlyCollection<string>? distinctFromActivityIds = null, string? escalationRole = null,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Stores a Human Task whose Assignment could not be resolved — no manager, an
+    /// unknown DN, a manager without Membership, or a failed directory call (#166). It starts
+    /// <c>Escalated</c> in its Escalation Application Role queue, with no assignee, and its
+    /// history records <c>assignment_unresolved</c>, so the outcome is visible, never silent.
+    /// Replaying the same Activity updates the stored task instead of creating a second one.</summary>
+    Task<Guid> OpenUnresolvedTask(Guid applicationId, string escalationRole, string name,
+        string workflowInstanceId, string activityId, string activityInstanceId,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Queued task: one eligible holder of its Application Role wins the claim.
     /// The authorization and the state change are the same SQL statement (#67). A holder
     /// the Distinct-Actor Rule excludes is refused and the attempt is kept (#68).</summary>
@@ -150,6 +159,50 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
             cmd.Parameters.AddWithValue(state);
             cmd.Parameters.AddWithValue(excluded);
             cmd.Parameters.AddWithValue(escalationRole is null ? DBNull.Value : escalationRole);
+            return (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+        });
+    }
+
+    public async Task<Guid> OpenUnresolvedTask(Guid applicationId, string escalationRole, string name,
+        string workflowInstanceId, string activityId, string activityInstanceId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(escalationRole) || string.IsNullOrWhiteSpace(name)
+            || string.IsNullOrWhiteSpace(workflowInstanceId) || string.IsNullOrWhiteSpace(activityId))
+            throw new ArgumentException(
+                "The escalation Application Role, name, Workflow Instance and Activity are required.");
+
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            // A task nobody can act on is never hidden: it sits in its Escalation Application
+            // Role queue with no assignee, and its history says why. The row is replayed like
+            // OpenTask's when the Activity runs again after a crash before Elsa's bookmark.
+            await using var cmd = new NpgsqlCommand(
+                """
+                WITH upsert AS (
+                    INSERT INTO workflows.human_tasks
+                        (id, application_id, assignee_id, assignment_role, assignment_rule, name,
+                         workflow_instance_id, activity_id, activity_instance_id, state, escalation_role)
+                    VALUES ($1, $2, NULL, $3, 'requesters-manager', $4, $5, $6, $7, 'Escalated', $3)
+                    ON CONFLICT (application_id, workflow_instance_id, activity_id)
+                        WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
+                    DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id
+                    RETURNING application_id, id, (xmax = 0) AS inserted
+                ), logged AS (
+                    INSERT INTO workflows.human_task_events
+                        (application_id, human_task_id, event, to_role)
+                    SELECT application_id, id, 'assignment_unresolved', $3 FROM upsert WHERE inserted
+                    RETURNING 1
+                )
+                SELECT id FROM upsert
+                """, conn);
+            cmd.Parameters.AddWithValue(Guid.NewGuid());
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(escalationRole.Trim());
+            cmd.Parameters.AddWithValue(name);
+            cmd.Parameters.AddWithValue(workflowInstanceId);
+            cmd.Parameters.AddWithValue(activityId);
+            cmd.Parameters.AddWithValue(activityInstanceId);
             return (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
         });
     }

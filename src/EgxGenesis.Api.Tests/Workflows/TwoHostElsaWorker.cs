@@ -417,6 +417,12 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         return id;
     }
 
+    public Task<Guid> OpenUnresolvedTask(Guid applicationId, string escalationRole, string name,
+        string workflowInstanceId, string activityId, string activityInstanceId,
+        CancellationToken cancellationToken = default) =>
+        inner.OpenUnresolvedTask(applicationId, escalationRole, name, workflowInstanceId, activityId,
+            activityInstanceId, cancellationToken);
+
     public Task<HumanTaskActionResult> ClaimTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, CancellationToken cancellationToken = default) =>
         inner.ClaimTask(applicationId, taskId, actorId, groups, revision, cancellationToken);

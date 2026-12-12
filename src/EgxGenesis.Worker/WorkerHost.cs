@@ -6,6 +6,7 @@ using EgxGenesis.Modules.Integrations;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Rules;
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Persistence;
 
 namespace EgxGenesis.Worker;
 
@@ -54,6 +55,9 @@ public static class WorkerHost
             .AddEndpointsModule()
             .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
                 ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
+        // #166: resolve "the requester's manager" during a Human Task. Secrets by reference.
+        builder.Services.AddSingleton<ISecretStore, ConfigurationSecretStore>();
+        builder.Services.AddDirectory(builder.Configuration);
         builder.Services.AddHostedService<Worker>();
         builder.Services.AddHostedService<AuditJobs>();
         var connection = builder.Configuration["Workflows:ConnectionString"];
