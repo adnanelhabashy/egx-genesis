@@ -212,6 +212,35 @@ public class FormRulesTests
         Assert.Contains(FormRules.Validate(cycle), error => error.Contains("calculation cycle"));
     }
 
+    [Theory]
+    // One past System.Decimal.MaxValue, then a 31-digit 1e30 written out plainly.
+    [InlineData("79228162514264337593543950336")]
+    [InlineData("1000000000000000000000000000000")]
+    public void Publish_rejects_a_decimal_literal_outside_the_server_range(string literal)
+    {
+        var form = """
+            {
+              "display": "form",
+              "components": [{"type": "select", "key": "kind"}],
+              "rules": [
+                {"key": "kind-is-huge", "kind": "visibility", "target": "kind",
+                 "expression": {"op": "eq", "args": [
+                   {"field": "kind"}, {"lit": {"t": "decimal", "v": "__LITERAL__"}}
+                 ]},
+                 "tests": [{"name": "any", "data": {},
+                            "expect": {"value": {"t": "bool", "v": false}}}]}
+              ]
+            }
+            """.Replace("__LITERAL__", literal);
+
+        // decimal.js accepts the literal; System.Decimal cannot, so Publish must refuse the
+        // Rule here instead of shipping one whose browser result has no server counterpart
+        // (issue #269).
+        var error = Assert.Single(FormRules.Validate(form));
+        Assert.StartsWith("rules[0].expression", error);
+        Assert.Contains("decimal value must be a plain decimal string", error);
+    }
+
     [Fact]
     public void A_malformed_rule_set_fails_closed()
     {

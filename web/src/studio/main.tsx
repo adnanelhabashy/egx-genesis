@@ -1,9 +1,11 @@
 import { createRoot } from 'react-dom/client'
 import { LocaleProvider } from '../i18n/LocaleProvider'
-import StudioApp from './StudioApp'
+import StudioShell from './StudioShell'
+
+const initialSlug = new URLSearchParams(location.search).get('application') ?? undefined
 
 createRoot(document.getElementById('root')!).render(
   <LocaleProvider>
-    <StudioApp />
+    <StudioShell initialSlug={initialSlug} />
   </LocaleProvider>,
 )

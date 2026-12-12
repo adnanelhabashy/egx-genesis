@@ -40,13 +40,8 @@ public static class RecordsEndpoints
                     return Results.NotFound(new { error = "unknown_entity" });
 
                 // ADR-0007: the server re-evaluates the active Release's Rules, so hidden
-                // fields and calculations never rely on the browser. Only the pinned Form
-                // bound to this Entity applies; another Entity's Form never filters it.
-                var form = (await applications.GetActiveDefinitionsAsync(application.Id,
-                        DefinitionKind.Form, context.RequestAborted))
-                    .FirstOrDefault(definition => string.Equals(
-                        FormioSchema.Binding(definition.Content).Entity, entity, StringComparison.Ordinal))
-                    ?.Content;
+                // fields and calculations never rely on the browser.
+                var form = await PinnedFormContentAsync(applications, application.Id, entity, context.RequestAborted);
                 var result = await records.CreateAsync(application.Id, actorId, Groups(context), entity,
                     model.Version, body.GetRawText(), form, context.RequestAborted);
                 return result.Outcome switch
@@ -90,6 +85,68 @@ public static class RecordsEndpoints
             })
             .RequireAuthorization(sessionRequired);
 
+        app.MapGet("/api/records/{entity}/{id:guid}",
+            async (string entity, Guid id, HttpContext context, IApplications applications, IRecords records) =>
+            {
+                if (await RuntimeApplicationAsync(context, applications) is not { } application)
+                    return Results.NotFound(new { error = "not_an_application_host" });
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
+                    return Results.Forbid();
+
+                var result = await records.GetAsync(application.Id, actorId, Groups(context), entity, id,
+                    context.RequestAborted);
+                return result.Outcome switch
+                {
+                    RecordOutcome.Ok when result.Record is { } record => Results.Ok(
+                        new { id = record.Id, entity, data = record.Data, revision = record.Revision, dataModelVersion = record.DataModelVersion }),
+                    RecordOutcome.NotFound => Results.NotFound(new { error = "record_not_found" }),
+                    _ => Results.Forbid(),
+                };
+            })
+            .RequireAuthorization(sessionRequired);
+
+        app.MapPut("/api/records/{entity}/{id:guid}",
+            async (string entity, Guid id, JsonElement body, HttpContext context,
+                IApplications applications, IRecords records) =>
+            {
+                if (await RuntimeApplicationAsync(context, applications) is not { } application)
+                    return Results.NotFound(new { error = "not_an_application_host" });
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
+                    return Results.Forbid();
+                if (!body.TryGetProperty("revision", out var revisionElement)
+                    || revisionElement.ValueKind != JsonValueKind.Number
+                    || !revisionElement.TryGetInt32(out var revision))
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["revision"] = ["Required integer."] });
+                if (!body.TryGetProperty("data", out var data))
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["data"] = ["Required object."] });
+
+                // ADR-0006/#211: updates validate against the Release-pinned Version and Form.
+                var model = await applications.GetActiveDefinitionAsync(
+                    application.Id, DefinitionKind.DataModel, entity, context.RequestAborted);
+                if (model is null)
+                    return Results.NotFound(new { error = "unknown_entity" });
+                var form = await PinnedFormContentAsync(applications, application.Id, entity, context.RequestAborted);
+                var result = await records.UpdateAsync(application.Id, actorId, Groups(context), entity, id,
+                    revision, data.GetRawText(), model.Version, form, cancellationToken: context.RequestAborted);
+                return result.Outcome switch
+                {
+                    RecordOutcome.Ok => Results.Ok(new { revision = result.Record!.Revision }),
+                    RecordOutcome.UnknownEntity => Results.NotFound(new { error = "unknown_entity" }),
+                    RecordOutcome.NotFound => Results.NotFound(new { error = "record_not_found" }),
+                    RecordOutcome.StaleRevision => Results.Json(
+                        new { title = "stale_revision", status = 409, error = "stale_revision", currentRevision = result.CurrentRevision },
+                        contentType: "application/problem+json", statusCode: StatusCodes.Status409Conflict),
+                    RecordOutcome.Denied when result.UnwritableFields is { Count: > 0 } fields => Results.Json(
+                        new { title = "unwritable_fields", status = 403, error = "unwritable_fields", fields },
+                        contentType: "application/problem+json", statusCode: StatusCodes.Status403Forbidden),
+                    RecordOutcome.Denied => Results.Forbid(),
+                    _ => Results.ValidationProblem(result.Errors!
+                        .GroupBy(error => error.Field)
+                        .ToDictionary(group => group.Key, group => group.Select(e => e.Message).ToArray())),
+                };
+            })
+            .RequireAuthorization(sessionRequired);
+
         return app;
     }
 
@@ -102,6 +159,15 @@ public static class RecordsEndpoints
         var slug = ApplicationHost.SlugOf(context);
         return slug is null ? null : await applications.FindBySlugAsync(slug, context.RequestAborted);
     }
+
+    // ADR-0007/#211: only the active Release's pinned Form bound to this Entity applies;
+    // another Entity's Form must never filter this payload.
+    private static async Task<string?> PinnedFormContentAsync(
+        IApplications applications, Guid applicationId, string entity, CancellationToken cancellationToken) =>
+        (await applications.GetActiveDefinitionsAsync(applicationId, DefinitionKind.Form, cancellationToken))
+        .FirstOrDefault(definition => string.Equals(
+            FormioSchema.Binding(definition.Content).Entity, entity, StringComparison.Ordinal))
+        ?.Content;
 
     private static string[] Groups(HttpContext context) =>
         context.User.FindAll("groups").Select(claim => claim.Value).ToArray();

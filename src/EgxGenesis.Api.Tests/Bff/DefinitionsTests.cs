@@ -23,6 +23,61 @@ public sealed class DefinitionsTests(BffLoginFixture fixture) : IClassFixture<Bf
     private const string Content = """{"display":"form","components":[]}""";
 
     [Fact]
+    public async Task Application_picker_hides_other_applications()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var alpha = NewSlug();
+        var zulu = NewSlug();
+        using var createdAlpha = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, "/api/admin/applications"), new { slug = alpha, name = "Alpha Picker" });
+        Assert.Equal(HttpStatusCode.Created, createdAlpha.StatusCode);
+        using var createdZulu = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, "/api/admin/applications"), new { slug = zulu, name = "Zulu Picker" });
+        Assert.Equal(HttpStatusCode.Created, createdZulu.StatusCode);
+
+        // No Membership anywhere: an empty list, never an error.
+        using var member = fixture.CreateBrowser();
+        await LoginAsync(member, PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        await AdminExecuteAsync(
+            "DELETE FROM access.application_memberships WHERE user_id = $1", await SubOfAsync(KeycloakRealm.Username));
+        using var empty = await SendAsync(member, HttpMethod.Get, new Uri(PlatformOrigin, "/api/design/applications"));
+        Assert.Equal(HttpStatusCode.OK, empty.StatusCode);
+        Assert.Empty(JsonDocument.Parse(await empty.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("applications").EnumerateArray());
+
+        // Creator on Zulu, Reviewer on Alpha: only those two, ordered by name, with their roles.
+        await GrantMembershipAsync(admin, zulu, await SubOfAsync(KeycloakRealm.Username), creator: true, reviewer: false);
+        await GrantMembershipAsync(admin, alpha, await SubOfAsync(KeycloakRealm.Username), creator: false, reviewer: true);
+        using var listed = await SendAsync(member, HttpMethod.Get, new Uri(PlatformOrigin, "/api/design/applications"));
+        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+        var applications = JsonDocument.Parse(await listed.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("applications").EnumerateArray()
+            .Where(app => app.GetProperty("slug").GetString() is var slug && (slug == alpha || slug == zulu))
+            .ToList();
+        Assert.Equal(2, applications.Count);
+        Assert.DoesNotContain(applications, app => app.GetProperty("slug").GetString() == "procurement");
+        Assert.Equal("Alpha Picker", applications[0].GetProperty("name").GetString());
+        Assert.Equal("reviewer", Assert.Single(applications[0].GetProperty("roles").EnumerateArray()).GetString());
+        Assert.Equal("Zulu Picker", applications[1].GetProperty("name").GetString());
+        Assert.Equal("creator", Assert.Single(applications[1].GetProperty("roles").EnumerateArray()).GetString());
+
+        // Platform Admin sees every Application as admin.
+        using var all = await SendAsync(admin, HttpMethod.Get, new Uri(PlatformOrigin, "/api/design/applications"));
+        Assert.Equal(HttpStatusCode.OK, all.StatusCode);
+        var adminApps = JsonDocument.Parse(await all.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("applications").EnumerateArray().ToList();
+        Assert.True(adminApps.Count >= 4);
+        Assert.All(adminApps, app =>
+            Assert.Equal("admin", Assert.Single(app.GetProperty("roles").EnumerateArray()).GetString()));
+
+        // Anonymous callers are refused.
+        using var anonymous = fixture.CreateBrowser();
+        using var unauthenticated = await anonymous.GetAsync(new Uri(PlatformOrigin, "/api/design/applications"));
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+    }
+
+    [Fact]
     public async Task Second_stale_save_is_409()
     {
         using var admin = fixture.CreateBrowser();

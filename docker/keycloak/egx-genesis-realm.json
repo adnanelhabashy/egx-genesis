@@ -138,6 +138,19 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "egx-directory",
+      "name": "EGX Genesis Directory lookup (ADR-0016)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "egx-directory-dev-only",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": ["kc-admin-api"]
     }
   ],
   "users": [
@@ -181,6 +194,22 @@
         "department": ["Platform Operations"],
         "manager": ["CN=Omar Fahmy,OU=Platform,DC=egx,DC=local"]
       }
+    },
+    {
+      "id": "5eed0000-0000-4000-8000-000000000103",
+      "username": "ahmed.mahmoud",
+      "enabled": true,
+      "firstName": "Ahmed",
+      "lastName": "Mahmoud",
+      "email": "ahmed.mahmoud@egx.example",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "ahmed-dev-only",
+          "temporary": false
+        }
+      ]
     }
   ]
 }

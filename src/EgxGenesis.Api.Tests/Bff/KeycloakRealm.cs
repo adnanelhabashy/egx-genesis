@@ -232,10 +232,26 @@ public sealed class KeycloakRealm
             ["directAccessGrantsEnabled"] = false,
             ["protocol"] = "openid-connect",
         };
-        await SendAsync(http, HttpMethod.Post, $"{BaseUrl}/admin/realms/{RealmName}/clients", adminToken,
-            content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
+        // The dev realm import may already define the client; converge it to this realm's secret.
+        using var existing = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/clients?clientId={DirectoryClientId}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        existing.EnsureSuccessStatusCode();
+        var alreadyImported = JsonNode.Parse(await existing.Content.ReadAsStringAsync())!.AsArray().Count > 0;
+        if (!alreadyImported)
+            await SendAsync(http, HttpMethod.Post, $"{BaseUrl}/admin/realms/{RealmName}/clients", adminToken,
+                content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
 
         var created = await FindClientAsync(http, adminToken, DirectoryClientId);
+        if (alreadyImported)
+        {
+            client["id"] = created["id"]!.GetValue<string>();
+            await SendAsync(http, HttpMethod.Put,
+                $"{BaseUrl}/admin/realms/{RealmName}/clients/{created["id"]}", adminToken,
+                content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
+        }
         var realmManagement = await FindClientAsync(http, adminToken, "realm-management");
         var serviceAccount = await ServiceAccountIdAsync(http, adminToken, created["id"]!.GetValue<string>());
         var viewUsers = await ClientRoleAsync(http, adminToken,

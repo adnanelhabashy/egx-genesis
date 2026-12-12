@@ -311,6 +311,117 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     }
 
     [Fact]
+    public async Task V1_step_on_v2_record_keeps_v2_fields()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SaveModelAsync(AppA, "Disclosure", 2, """
+            {"fields": [
+              {"name": "amount", "type": "number", "required": true, "min": 0},
+              {"name": "reason", "type": "string", "required": true, "maxLength": 50},
+              {"name": "category", "type": "string", "required": true}
+            ]}
+            """);
+        await SeedClerkAsync(AppA, UserU);
+        await access.GrantPermissionAsync(AppA, "clerk", "write", "Disclosure", "category");
+
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 2,
+            """{"amount": 500, "reason": "twenty characters!", "category": "tax"}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+        Assert.Equal(2, created.DataModelVersion);
+
+        // A step pinned to v1 updates amount only: v1 does not know "category" or the 20-char
+        // reason, so neither may fail validation, and the stored Version must not regress.
+        var updated = await records.UpdateAsync(AppA, UserU, NoGroups, "Disclosure", created.Id!.Value,
+            revision: 1, """{"amount": 750}""", dataModelVersion: 1);
+
+        Assert.Equal(RecordOutcome.Ok, updated.Outcome);
+        var record = updated.Record!;
+        Assert.Equal(2, record.Revision);
+        Assert.Equal(2, record.DataModelVersion);
+        Assert.Equal(750m, record.Data["amount"]!.GetValue<decimal>());
+        Assert.Equal("twenty characters!", record.Data["reason"]!.GetValue<string>());
+        Assert.Equal("tax", record.Data["category"]!.GetValue<string>());
+        Assert.Equal(2, await db.AdminQuerySingleAsync<int>(
+            $"SELECT data_model_version FROM records.business_records WHERE id = '{created.Id}'"));
+    }
+
+    [Fact]
+    public async Task V2_step_adds_a_v2_field()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SeedClerkAsync(AppA, UserU);
+        await access.GrantPermissionAsync(AppA, "clerk", "write", "Disclosure", "category");
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"amount": 500, "reason": "fees"}""");
+        Assert.Equal(1, created.DataModelVersion);
+
+        await SaveModelAsync(AppA, "Disclosure", 2, """
+            {"fields": [
+              {"name": "amount", "type": "number", "required": true, "min": 0},
+              {"name": "reason", "type": "string", "required": true, "maxLength": 10},
+              {"name": "category", "type": "string", "required": true}
+            ]}
+            """);
+
+        // Under v2 the merged result is missing the newly required "category": rejected.
+        var missing = await records.UpdateAsync(AppA, UserU, NoGroups, "Disclosure", created.Id!.Value,
+            revision: 1, """{"amount": 600}""", dataModelVersion: 2);
+        Assert.Equal(RecordOutcome.Invalid, missing.Outcome);
+        Assert.Contains(missing.Errors!, error => error.Field == "category");
+
+        var updated = await records.UpdateAsync(AppA, UserU, NoGroups, "Disclosure", created.Id!.Value,
+            revision: 1, """{"category": "tax"}""", dataModelVersion: 2);
+
+        Assert.Equal(RecordOutcome.Ok, updated.Outcome);
+        var record = updated.Record!;
+        Assert.Equal(2, record.Revision);
+        Assert.Equal(2, record.DataModelVersion);
+        Assert.Equal(500m, record.Data["amount"]!.GetValue<decimal>());
+        Assert.Equal("fees", record.Data["reason"]!.GetValue<string>());
+        Assert.Equal("tax", record.Data["category"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Foreign_application_record_is_404()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SaveModelAsync(AppB, "Disclosure", 1, DisclosureModel);
+        await SeedClerkAsync(AppA, UserU);
+        await SeedReaderAsync(AppB, UserU, "amount");
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"amount": 500, "reason": "ok"}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+
+        var foreign = await records.GetAsync(AppB, UserU, NoGroups, "Disclosure", created.Id!.Value);
+        Assert.Equal(RecordOutcome.NotFound, foreign.Outcome);
+        Assert.Null(foreign.Record);
+
+        // Reading a Disclosure record through an Other route the caller holds read on is also 404.
+        await SaveModelAsync(AppA, "Other", 1, """{"fields": [{"name": "amount", "type": "number"}]}""");
+        await access.GrantPermissionAsync(AppA, "clerk", "read", "Other");
+        var wrongEntity = await records.GetAsync(AppA, UserU, NoGroups, "Other", created.Id.Value);
+        Assert.Equal(RecordOutcome.NotFound, wrongEntity.Outcome);
+    }
+
+    [Fact]
+    public async Task Get_without_entity_read_is_denied()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SeedClerkAsync(AppA, UserU); // create and write, but no read
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"amount": 500, "reason": "ok"}""");
+
+        var result = await records.GetAsync(AppA, UserU, NoGroups, "Disclosure", created.Id!.Value);
+
+        Assert.Equal(RecordOutcome.Denied, result.Outcome);
+        Assert.Null(result.Record);
+    }
+
+    [Fact]
     public async Task Records_never_leak_across_applications()
     {
         await db.ResetDataAsync();

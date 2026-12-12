@@ -37,3 +37,4 @@ fi
 npm test --prefix web
 node --test web/tests/formio-offline.mjs
 node --test scripts/tests/*.test.mjs
+bash scripts/tests/studio-route.sh
