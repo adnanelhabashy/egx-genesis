@@ -74,8 +74,10 @@ The same command then grants the Workflows runtime role (`Workflows__RuntimeRole
 `egx_workflows`) DML on the migrated Elsa and Quartz objects, so no manual GRANT step follows a
 migration.
 
-Both workers use PostgreSQL advisory locks and share the Quartz cluster. Set `PLATFORM_HOSTS`
-to every peer API's private address before starting each production host. Each API forwards
+Both workers use PostgreSQL advisory locks and share the Quartz cluster.
+`Workflows:LockAcquisitionTimeoutSeconds` (default 10) bounds each wait for a Workflow Instance's
+lock; the two-host tests set it to 1. Set `PLATFORM_HOSTS` to every peer API's private address
+before starting each production host. Each API forwards
 Release refresh to its own worker over the private Compose network and waits for confirmation.
 The worker also checks the active Releases in PostgreSQL every 30 seconds.
 

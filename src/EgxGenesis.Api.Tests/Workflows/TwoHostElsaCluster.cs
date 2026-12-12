@@ -13,7 +13,7 @@ using Npgsql;
 namespace EgxGenesis.Api.Tests.Workflows;
 
 internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, bool emptyPeerToken = false,
-    string? resumePollInterval = null)
+    string? resumePollInterval = null, int lockAcquisitionTimeoutSeconds = 10)
     : IAsyncDisposable
 {
     private readonly string databaseName = $"egx_p3_{Guid.NewGuid():N}";
@@ -82,9 +82,9 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
 
         // Start one at a time, as in a rolling deployment.
         hostA = await ClusterHost.StartAsync("host-a", runtimeConnection, InternalToken, applicationsConnection,
-            resumePollInterval);
+            resumePollInterval, lockAcquisitionTimeoutSeconds);
         hostB = await ClusterHost.StartAsync("host-b", runtimeConnection, emptyPeerToken ? "" : InternalToken,
-            applicationsConnection, resumePollInterval);
+            applicationsConnection, resumePollInterval, lockAcquisitionTimeoutSeconds);
         Assert.NotEqual(HostA.SchedulerId, HostB.SchedulerId);
         await Eventually.WaitAsync(async () =>
         {
@@ -223,6 +223,14 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         return versionId;
     }
 
+    /// <summary>Empties the cluster's own tables between tests; xunit does not guarantee order.</summary>
+    public Task ResetDataAsync() => ExecuteAsync("""
+        truncate workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks,
+                 access.application_memberships, access.role_grants, access.role_permissions,
+                 access.application_roles, applications.drafts, applications.releases,
+                 p3_activity_log, p3_trigger_log
+        """);
+
     public Task AddMembershipAsync(Guid applicationId, Guid actorId) => ExecuteAsync(
         "insert into access.application_memberships (application_id, user_id) values (@application, @actor)",
         ("application", applicationId), ("actor", actorId));
@@ -356,7 +364,7 @@ internal sealed class ClusterHost : IAsyncDisposable
     }
 
     public static async Task<ClusterHost> StartAsync(string name, string connection, string internalToken,
-        string? applicationsConnection, string? resumePollInterval = null)
+        string? applicationsConnection, string? resumePollInterval = null, int lockAcquisitionTimeoutSeconds = 10)
     {
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
@@ -368,6 +376,8 @@ internal sealed class ClusterHost : IAsyncDisposable
         start.ArgumentList.Add(typeof(TwoHostElsaWorker).Assembly.Location);
         start.ArgumentList.Add(name);
         start.Environment[TwoHostElsaWorker.ConnectionVariable] = connection;
+        start.Environment["Workflows__LockAcquisitionTimeoutSeconds"] =
+            lockAcquisitionTimeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (resumePollInterval is not null)
             start.Environment["EGX_TEST_RESUME_INTERVAL"] = resumePollInterval;
 

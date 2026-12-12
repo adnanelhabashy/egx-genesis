@@ -24,13 +24,14 @@ namespace EgxGenesis.Modules.Workflows;
 
 public static class WorkflowEngineRegistration
 {
-    public static void AddWorkflowEngine(this IServiceCollection services, string connection)
+    public static void AddWorkflowEngine(this IServiceCollection services, string connection,
+        TimeSpan? lockAcquisitionTimeout = null)
     {
         // Human Tasks belong to the platform (ADR-0013). Elsa's User Tasks feature is never registered.
         services.AddElsa(elsa =>
         {
             elsa.UseTenants();
-            UsePersistentWorkflows(elsa, connection, distributed: true);
+            UsePersistentWorkflows(elsa, connection, distributed: true, lockAcquisitionTimeout);
             elsa.UseScheduling(scheduling => scheduling.UseQuartzScheduler());
             elsa.UseQuartz(quartz => quartz.UsePostgreSql(connection, useClustering: true));
             elsa.AddPlatformActivities();
@@ -58,7 +59,8 @@ public static class WorkflowEngineRegistration
         services.AddScoped<IWorkflowReleasePublisher, WorkflowReleasePublisher>();
     }
 
-    private static void UsePersistentWorkflows(IModule elsa, string connection, bool distributed)
+    private static void UsePersistentWorkflows(IModule elsa, string connection, bool distributed,
+        TimeSpan? lockAcquisitionTimeout = null)
     {
         elsa.UseWorkflowManagement(management =>
             {
@@ -80,7 +82,8 @@ public static class WorkflowEngineRegistration
                 {
                     runtime.UseDistributedRuntime();
                     runtime.DistributedLockProvider = _ => new PostgresDistributedSynchronizationProvider(connection);
-                    runtime.DistributedLockingOptions = options => options.LockAcquisitionTimeout = TimeSpan.FromSeconds(10);
+                    runtime.DistributedLockingOptions = options =>
+                        options.LockAcquisitionTimeout = lockAcquisitionTimeout ?? TimeSpan.FromSeconds(10);
                 }
             });
     }

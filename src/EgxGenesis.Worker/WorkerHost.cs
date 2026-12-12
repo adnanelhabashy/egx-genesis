@@ -45,7 +45,12 @@ public static class WorkerHost
         var connection = builder.Configuration["Workflows:ConnectionString"];
         if (!string.IsNullOrWhiteSpace(connection))
         {
-            builder.Services.AddWorkflowEngine(connection);
+            // Lock contention is waited out on every Workflow Instance; tests shorten it.
+            var lockTimeoutSeconds = int.TryParse(
+                builder.Configuration["Workflows:LockAcquisitionTimeoutSeconds"], out var seconds)
+                ? seconds
+                : 10;
+            builder.Services.AddWorkflowEngine(connection, TimeSpan.FromSeconds(lockTimeoutSeconds));
             builder.Services.AddHostedService<WorkflowReleaseSync>();
             builder.Services.AddHostedService<HumanTaskResumeWorker>();
         }
