@@ -18,6 +18,7 @@ internal static class StudioPermissions
     [
         ReadDefinitions,
         "read:activity-descriptors",
+        "read:activity-descriptors-options",
         "read:commit-strategies",
         "read:expression-descriptors",
         "read:incident-strategies",

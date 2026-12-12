@@ -330,6 +330,16 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
         Assert.Contains("EgxGenesis.Modules.Workflows.HumanTaskActivity", descriptorsBody, StringComparison.Ordinal);
         Assert.Contains("Human Task", descriptorsBody, StringComparison.Ordinal);
 
+        await fixture.Access.DefineRoleAsync(fixture.ApplicationA.Id, "approver");
+        await fixture.Access.DefineRoleAsync(fixture.ApplicationB.Id, "application-b-role");
+        using var options = await fixture.SendApiAsync(fixture.ApplicationA, creatorToken, HttpMethod.Post,
+            "/descriptors/activities/EgxGenesis.Modules.Workflows.HumanTaskActivity/options/AssignmentRole",
+            new { context = new { } });
+        Assert.True(options.StatusCode == HttpStatusCode.OK, await options.Content.ReadAsStringAsync());
+        var optionsBody = await options.Content.ReadAsStringAsync();
+        Assert.Contains("approver", optionsBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("application-b-role", optionsBody, StringComparison.Ordinal);
+
         using var saved = await fixture.SendApiAsync(fixture.ApplicationA, creatorToken, HttpMethod.Post,
             "/workflow-definitions", new
             {

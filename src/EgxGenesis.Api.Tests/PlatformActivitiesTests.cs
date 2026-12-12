@@ -36,8 +36,6 @@ public class PlatformActivitiesTests
         design.AddSingleton<IAccess>(access);
         design.AddWorkflowDesignHost(PostgresTestSettings.AdminConnectionString, _ => { });
         await using var services = design.BuildServiceProvider();
-        var tenants = services.GetRequiredService<ITenantAccessor>();
-        using var tenant = tenants.PushContext(new Tenant { Id = applicationA.ToString(), Name = "Application A" });
         var registry = services.GetRequiredService<IActivityRegistry>();
         await registry.RegisterAsync(typeof(HumanTaskActivity));
 
@@ -64,17 +62,32 @@ public class PlatformActivitiesTests
         Assert.Equal("The Application Role that receives the task when nobody is eligible.",
             inputs[nameof(HumanTaskActivity.EscalationRole)].Description);
 
+        var tenants = services.GetRequiredService<ITenantAccessor>();
+        var optionsResolver = services.GetRequiredService<IPropertyUIHandlerResolver>();
         foreach (var property in new[] { nameof(HumanTaskActivity.AssignmentRole), nameof(HumanTaskActivity.EscalationRole) })
         {
             var input = inputs[property];
             Assert.Equal(InputUIHints.DropDown, input.UIHint);
-            var specifications = Assert.IsAssignableFrom<IDictionary<string, object>>(input.UISpecifications);
-            var props = Assert.IsType<DropDownProps>(specifications[InputUIHints.DropDown]);
-            var selectList = Assert.IsType<SelectList>(props.SelectList);
-            Assert.Equal(["approver", "reviewer"], selectList.Items.Select(item => item.Value));
-            Assert.DoesNotContain(selectList.Items, item => item.Value == "application-b-role");
+            var initialSpecifications = Assert.IsAssignableFrom<IDictionary<string, object>>(input.UISpecifications);
+            Assert.True((bool)initialSpecifications["Refresh"]);
+            var initialProps = Assert.IsType<DropDownProps>(initialSpecifications[InputUIHints.DropDown]);
+            Assert.Empty(Assert.IsType<SelectList>(initialProps.SelectList).Items);
+
+            foreach (var (applicationId, expectedRoles, excludedRole) in new[]
+                     {
+                         (applicationA, new[] { "approver", "reviewer" }, "application-b-role"),
+                         (applicationB, new[] { "application-b-role" }, "approver"),
+                     })
+            {
+                using var tenant = tenants.PushContext(new Tenant { Id = applicationId.ToString(), Name = applicationId.ToString() });
+                var specifications = await optionsResolver.GetUIPropertiesAsync(input.PropertyInfo!, null);
+                var props = Assert.IsType<DropDownProps>(specifications[InputUIHints.DropDown]);
+                var selectList = Assert.IsType<SelectList>(props.SelectList);
+                Assert.Equal(expectedRoles, selectList.Items.Select(item => item.Value));
+                Assert.DoesNotContain(selectList.Items, item => item.Value == excludedRole);
+            }
         }
-        Assert.Equal([applicationA, applicationA], access.RequestedApplications);
+        Assert.Equal([applicationA, applicationB, applicationA, applicationB], access.RequestedApplications);
     }
 
     private sealed class RoleAccess(IReadOnlyDictionary<Guid, string[]> roles) : IAccess

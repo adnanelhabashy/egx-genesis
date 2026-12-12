@@ -7,6 +7,8 @@ namespace EgxGenesis.Modules.Workflows;
 
 public sealed class RoleOptionsProvider(IAccess access, ITenantAccessor tenants) : DropDownOptionsProviderBase
 {
+    protected override bool RefreshOnChange => true;
+
     public Task<IReadOnlyList<string>> GetRolesAsync(Guid applicationId,
         CancellationToken cancellationToken = default) =>
         access.ListRoleNamesAsync(applicationId, cancellationToken);
