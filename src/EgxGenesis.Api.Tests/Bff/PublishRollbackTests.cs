@@ -1,11 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using EgxGenesis.Api;
 using EgxGenesis.Api.Tests.Workflows;
 using Microsoft.AspNetCore.TestHost;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Records;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -44,8 +46,9 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         using var saved = await SendAsync(creator, HttpMethod.Put, DesignUrl(BffLoginFixture.HrOrigin, slug, "draft"),
             new { content = v1 });
         Assert.Equal(HttpStatusCode.NoContent, saved.StatusCode);
-        Assert.Equal(v1, await AdminScalarAsync<string>(
-            "SELECT content FROM applications.drafts WHERE application_id = $1", applicationId));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(v1), JsonNode.Parse(await AdminScalarAsync<string>(
+            "SELECT draft_content::text FROM applications.definitions WHERE application_id = $1 AND kind = 'Form' AND key = 'main'",
+            applicationId))));
 
         // ...but cannot Publish: 403, and no Release exists.
         using var denied = await SendAsync(creator, HttpMethod.Post,
@@ -65,6 +68,154 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         using var notMember = await SendAsync(creator, HttpMethod.Put,
             DesignUrl(BffLoginFixture.HrOrigin, otherSlug, "draft"), new { content = "x" });
         Assert.Equal(HttpStatusCode.Forbidden, notMember.StatusCode);
+    }
+
+    [Fact]
+    public async Task One_invalid_definition_activates_nothing()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        using var model = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Good"),
+            new { fields = new[] { new { name = "name", type = "string" } } });
+        Assert.Equal(HttpStatusCode.OK, model.StatusCode);
+
+        var apps = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var actor = await SubOfAsync(AdminUsername);
+        await apps.SaveDraftAsync(applicationId, actor, DefinitionKind.Form, "good", FormSchema("good"), 0);
+        await apps.SaveDraftAsync(applicationId, actor, DefinitionKind.Form, "bad",
+            """{"components":[{"type":"textfield","key":"name","logic":[{"==":[1,1]}]}]}""", 0);
+
+        var marker = await AuditSeqMarkerAsync();
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.BadRequest, published.StatusCode);
+        var body = JsonDocument.Parse(await published.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("invalid_form", body.GetProperty("error").GetString());
+        Assert.Contains(body.GetProperty("errors").EnumerateArray().Select(error => error.GetString()!),
+            error => error.StartsWith("Form/bad:", StringComparison.Ordinal) && error.Contains("logic"));
+        Assert.Null(await apps.GetActiveReleaseNoAsync(applicationId));
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM applications.definition_versions WHERE application_id = $1", applicationId));
+        Assert.Empty(await AuditEventsAfterAsync(marker, "release.published"));
+    }
+
+    [Fact]
+    public async Task Publish_pins_model()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var adminSub = await SubOfAsync(AdminUsername);
+        var apps = fixture.Factory.Services.GetRequiredService<IApplications>();
+
+        await apps.SaveDraftAsync(applicationId, adminSub, DefinitionKind.DataModel, "Disclosure",
+            """{"fields":[{"name":"amount","type":"number","required":true}]}""", 0);
+        var marker = await AuditSeqMarkerAsync();
+        using var first = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM records.data_model_versions WHERE application_id = $1 AND entity = 'Disclosure' AND version = 1",
+            applicationId));
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM applications.definition_versions WHERE application_id = $1 AND kind = 'DataModel' AND key = 'Disclosure' AND version = 1",
+            applicationId));
+        var audit = Assert.Single(await AuditEventsAfterAsync(marker, "release.published"));
+        Assert.Equal(adminSub.ToString(), audit.Actor);
+        Assert.Equal(AdminUsername, audit.Username);
+        Assert.Equal(applicationId.ToString(), audit.Application);
+        Assert.Equal(slug, audit.ApplicationSlug);
+        Assert.Equal("1", audit.Release);
+
+        // A newer Data Model Draft goes live only through Publish and pins its own Version.
+        var v1Model = await apps.GetActiveDefinitionAsync(applicationId, DefinitionKind.DataModel, "Disclosure");
+        Assert.Equal(1, v1Model!.Version);
+        await apps.SaveDraftAsync(applicationId, adminSub, DefinitionKind.DataModel, "Disclosure",
+            """{"fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string"}]}""", 1);
+        Assert.Equal(1, (await apps.GetActiveDefinitionAsync(applicationId, DefinitionKind.DataModel, "Disclosure"))!.Version);
+
+        using var second = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(2, (await apps.GetActiveDefinitionAsync(applicationId, DefinitionKind.DataModel, "Disclosure"))!.Version);
+
+        // Rollback groundwork: re-activating Release 1 resolves Data Model Version 1 again.
+        Assert.True(await apps.RollbackAsync(applicationId, 1));
+        Assert.Equal(1, (await apps.GetActiveDefinitionAsync(applicationId, DefinitionKind.DataModel, "Disclosure"))!.Version);
+    }
+
+    [Fact]
+    public async Task Old_version_resolves()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var adminSub = await SubOfAsync(AdminUsername);
+        var apps = fixture.Factory.Services.GetRequiredService<IApplications>();
+
+        await apps.SaveDraftAsync(applicationId, adminSub, DefinitionKind.Form, "main", FormSchema("v1"), 0);
+        using var first = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        await apps.SaveDraftAsync(applicationId, adminSub, DefinitionKind.Form, "main", FormSchema("v2"), 1);
+        using var second = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+
+        var active = await apps.GetActiveDefinitionAsync(applicationId, DefinitionKind.Form, "main");
+        Assert.Equal(2, active!.Version);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(FormSchema("v2")), JsonNode.Parse(active.Content)));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(FormSchema("v2")),
+            JsonNode.Parse((await apps.GetActiveReleaseContentAsync(applicationId))!)));
+
+        var old = await apps.GetReleaseDefinitionAsync(applicationId, 1, DefinitionKind.Form, "main");
+        Assert.Equal(1, old!.Version);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(FormSchema("v1")), JsonNode.Parse(old.Content)));
+        Assert.Equal(2L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM applications.definition_versions WHERE application_id = $1 AND kind = 'Form' AND key = 'main'",
+            applicationId));
+    }
+
+    [Fact]
+    public async Task Duplicate_release_number_is_409()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var adminSub = await SubOfAsync(AdminUsername);
+        var apps = fixture.Factory.Services.GetRequiredService<IApplications>();
+        await apps.SaveDraftAsync(applicationId, adminSub, DefinitionKind.Form, "main", FormSchema("v1"), 0);
+
+        // An uncommitted Release 1 on a separate connection holds the unique index without
+        // holding the registry row lock, so Publish computes 1 and hits 23505 when it commits.
+        await using var blocker = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await blocker.OpenAsync();
+        await using var blockerTx = await blocker.BeginTransactionAsync();
+        await using (var insert = new NpgsqlCommand(
+            """
+            INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
+            VALUES ($1, 1, '{"schemaVersion":2,"definitions":[],"workflows":[]}'::jsonb, $2)
+            """, blocker, blockerTx))
+        {
+            insert.Parameters.AddWithValue(applicationId);
+            insert.Parameters.AddWithValue(adminSub);
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var publishTask = SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"), null, cts.Token);
+        await Eventually.WaitAsync(async () => await AdminScalarAsync<long>(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'transactionid' AND NOT granted") > 0,
+            "Publish to wait on the uncommitted Release number");
+        await blockerTx.CommitAsync(cts.Token);
+
+        using var published = await publishTask;
+        Assert.Equal(HttpStatusCode.Conflict, published.StatusCode);
+        Assert.Equal("duplicate_release_number",
+            JsonDocument.Parse(await published.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
     }
 
     [Fact]
@@ -99,13 +250,13 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
         // The Release pins the Draft's content and is active; the publish is audited (ADR-0023).
         var release = await ReleaseAsync(applicationId, 1);
-        Assert.Equal(v1, release.Content);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(v1), JsonNode.Parse(release.Content)));
         Assert.Equal(reviewerSub, release.PublishedBy);
         Assert.Equal(1, await ActiveReleaseAsync(applicationId));
         var publishedEvent = Assert.Single(await AuditEventsAfterAsync(marker, "release.published"));
         Assert.Equal(reviewerSub.ToString(), publishedEvent.Actor);
         Assert.Equal(KeycloakRealm.Username, publishedEvent.Username);
-        Assert.Equal(slug, publishedEvent.Application);
+        Assert.Equal(slug, publishedEvent.ApplicationSlug);
         Assert.Equal("1", publishedEvent.Release);
 
         // A newer Release never rewrites an older one (ADR-0006); the grant-level proof that
@@ -119,8 +270,8 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(HttpStatusCode.OK, published2.StatusCode);
 
         Assert.Equal(2, await ActiveReleaseAsync(applicationId));
-        Assert.Equal(v1, (await ReleaseAsync(applicationId, 1)).Content);
-        Assert.Equal(v2, (await ReleaseAsync(applicationId, 2)).Content);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(v1), JsonNode.Parse((await ReleaseAsync(applicationId, 1)).Content)));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(v2), JsonNode.Parse((await ReleaseAsync(applicationId, 2)).Content)));
     }
 
     [Fact]
@@ -147,8 +298,8 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         // The 30-second safety net: a Release activated elsewhere is picked up by the next
         // pass (here triggered directly; the timer wiring is the framework's).
         var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
-        await applications.SaveDraftAsync(applicationId, Guid.NewGuid(), FormSchema("v2"));
-        Assert.Equal(2, await applications.PublishAsync(applicationId, Guid.NewGuid()));
+        await applications.SaveDraftAsync(applicationId, Guid.NewGuid(), DefinitionKind.Form, "main", FormSchema("v2"), 1);
+        Assert.Equal(2, await PublishAsync(applications, applicationId));
         Assert.Equal(1, CacheOf(downHost).Get(applicationId)); // not yet
         await downHost.Services.GetRequiredService<ActiveReleaseSync>().SyncOnceAsync(default);
         Assert.Equal(2, CacheOf(downHost).Get(applicationId));
@@ -232,8 +383,8 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
         var application = (await applications.CreateAsync(NewSlug(), "Workflow Release"))!;
         var actor = Guid.NewGuid();
-        await applications.SaveDraftAsync(application.Id, actor, FormSchema("v1"));
-        Assert.Equal(1, await applications.PublishAsync(application.Id, actor));
+        await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.Form, "main", FormSchema("v1"), 0);
+        Assert.Equal(1, await PublishAsync(applications, application.Id));
 
         await using var cluster = new TwoHostElsaCluster(ModuleSchemaFixture.ConnectionStringFor("applications"));
         await cluster.StartAsync();
@@ -244,8 +395,8 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
             Assert.Equal("P3 waiting", await host.RunAsync("store-name", definition));
 
         var version = await cluster.PublishNewVersionAsync(definition);
-        await applications.SaveDraftAsync(application.Id, actor, FormSchema("v2"));
-        Assert.Equal(2, await applications.PublishAsync(application.Id, actor));
+        await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.Form, "main", FormSchema("v2"), 1);
+        Assert.Equal(2, await PublishAsync(applications, application.Id));
 
         foreach (var host in hosts)
         {
@@ -390,7 +541,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
         var rollbackEvent = Assert.Single(await AuditEventsAfterAsync(marker, "release.rolled_back"));
         Assert.False(string.IsNullOrWhiteSpace(rollbackEvent.Actor));
-        Assert.Equal(slug, rollbackEvent.Application);
+        Assert.Equal(slug, rollbackEvent.ApplicationSlug);
         Assert.Equal("1", rollbackEvent.Release);
         Assert.Equal("2", rollbackEvent.Previous);
 
@@ -451,8 +602,9 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(0L, await AdminScalarAsync<long>(
             "SELECT count(*) FROM applications.applications WHERE id = $1 AND active_release IS NOT NULL",
             applicationId));
-        Assert.Equal(unsupported, await AdminScalarAsync<string>(
-            "SELECT content FROM applications.drafts WHERE application_id = $1", applicationId));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(unsupported), JsonNode.Parse(await AdminScalarAsync<string>(
+            "SELECT draft_content::text FROM applications.definitions WHERE application_id = $1 AND kind = 'Form' AND key = 'main'",
+            applicationId))));
         Assert.Empty(await AuditEventsAfterAsync(marker, "release.published"));
     }
 
@@ -565,8 +717,9 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(HttpStatusCode.NoContent, saved.StatusCode);
         using var loaded = await member.GetAsync(DesignUrl(memberOrigin, slug, "draft"));
         Assert.Equal(HttpStatusCode.OK, loaded.StatusCode);
-        Assert.Equal(content, JsonDocument.Parse(await loaded.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("content").GetString());
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(content), JsonNode.Parse(
+            JsonDocument.Parse(await loaded.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("content").GetString()!)));
 
         // The Runtime serves the active Release's Form on the Application subdomain.
         var runtimeUrl = new Uri(memberOrigin, "/api/forms/active");
@@ -579,8 +732,9 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(HttpStatusCode.OK, published.StatusCode);
         using var active = await member.GetAsync(runtimeUrl);
         Assert.Equal(HttpStatusCode.OK, active.StatusCode);
-        Assert.Equal(content, JsonDocument.Parse(await active.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("content").GetString());
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(content), JsonNode.Parse(
+            JsonDocument.Parse(await active.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("content").GetString()!)));
 
         // Anonymous callers are challenged, not served.
         using var anonymous = fixture.CreateBrowser();
@@ -728,18 +882,18 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
     // Cookie-authenticated writes carry the antiforgery pair, like every SPA call.
     private static async Task<HttpResponseMessage> SendAsync(
-        HttpClient browser, HttpMethod method, Uri url, object? body = null)
+        HttpClient browser, HttpMethod method, Uri url, object? body = null, CancellationToken cancellationToken = default)
     {
-        using var csrf = await browser.GetAsync(new Uri(url, "/bff/csrf"));
+        using var csrf = await browser.GetAsync(new Uri(url, "/bff/csrf"), cancellationToken);
         csrf.EnsureSuccessStatusCode();
-        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
+        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync(cancellationToken))
             .RootElement.GetProperty("token").GetString()!;
 
         using var request = new HttpRequestMessage(method, url);
         if (body is not null)
             request.Content = JsonContent.Create(body);
         request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
-        return await browser.SendAsync(request);
+        return await browser.SendAsync(request, cancellationToken);
     }
 
     private static async Task<Guid> ApplicationIdAsync(string slug) =>
@@ -749,21 +903,15 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         await AdminScalarAsync<int>(
             "SELECT active_release FROM applications.applications WHERE id = $1", applicationId);
 
-    private static async Task<(string Content, Guid PublishedBy)> ReleaseAsync(Guid applicationId, int releaseNo)
+    private async Task<(string Content, Guid PublishedBy)> ReleaseAsync(Guid applicationId, int releaseNo)
     {
-        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = new NpgsqlCommand(
-            """
-            SELECT manifest->>'content', published_by FROM applications.releases
-            WHERE application_id = $1 AND release_no = $2
-            """,
-            conn);
-        cmd.Parameters.AddWithValue(applicationId);
-        cmd.Parameters.AddWithValue(releaseNo);
-        await using var reader = await cmd.ExecuteReaderAsync();
-        Assert.True(await reader.ReadAsync(), $"No release {releaseNo} for {applicationId}.");
-        return (reader.GetString(0), reader.GetGuid(1));
+        var apps = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var definition = await apps.GetReleaseDefinitionAsync(applicationId, releaseNo, DefinitionKind.Form, "main");
+        Assert.NotNull(definition);
+        var publishedBy = await AdminScalarAsync<Guid>(
+            "SELECT published_by FROM applications.releases WHERE application_id = $1 AND release_no = $2",
+            applicationId, releaseNo);
+        return (definition.Content, publishedBy);
     }
 
     // The user's stable subject id, as the audit trail recorded it at login.
@@ -788,9 +936,18 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         return (T)(await cmd.ExecuteScalarAsync())!;
     }
 
+    private async Task<int?> PublishAsync(IApplications applications, Guid applicationId)
+    {
+        var actor = Guid.NewGuid();
+        var drafts = await applications.GetChangedDraftsAsync(applicationId);
+        var records = fixture.Factory.Services.GetRequiredService<IRecords>();
+        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(applicationId, drafts, records));
+        return await applications.PublishAsync(applicationId, actor, "test", drafts, []);
+    }
+
     private sealed record AuditRow(
         string EventType, string Actor, string? Username, string? Application,
-        string? Release, string? Previous);
+        string? ApplicationSlug, string? Release, string? Previous);
 
     private static async Task<List<AuditRow>> AuditEventsAfterAsync(long marker, string eventType)
     {
@@ -799,6 +956,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         await using var cmd = new NpgsqlCommand(
             """
             SELECT event_type, actor, details->>'username', details->>'application',
+                   coalesce(details->>'application_slug', details->>'application'),
                    details->>'release', details->>'previous'
             FROM audit.audit_records WHERE seq > $1 AND event_type = $2 ORDER BY seq
             """,
@@ -812,7 +970,8 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
                 reader.IsDBNull(2) ? null : reader.GetString(2),
                 reader.IsDBNull(3) ? null : reader.GetString(3),
                 reader.IsDBNull(4) ? null : reader.GetString(4),
-                reader.IsDBNull(5) ? null : reader.GetString(5)));
+                reader.IsDBNull(5) ? null : reader.GetString(5),
+                reader.IsDBNull(6) ? null : reader.GetString(6)));
         return rows;
     }
 }

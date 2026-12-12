@@ -161,13 +161,13 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
         await db.ResetDataAsync();
         await records.PublishDataModelAsync(AppA, UserU, "Disclosure", $$"""{"fields":[{{fieldDefinition}}]}""");
         var actor = Guid.NewGuid();
-        await applications.SaveDraftAsync(AppA, actor,
-            $$"""{"entity":"Disclosure","components":[{{component}}]}""");
+        await applications.SaveDraftAsync(AppA, actor, DefinitionKind.Form, "main",
+            $$"""{"entity":"Disclosure","components":[{{component}}]}""", 0);
 
         var error = await Assert.ThrowsAsync<InvalidFormSchemaException>(
-            () => applications.PublishAsync(AppA, actor));
+            () => PublishAsync(applications, AppA, actor));
 
-        Assert.Contains(expectedError, error.Errors);
+        Assert.Contains(error.Errors, e => e == $"Form/main: {expectedError}");
         Assert.Null(await applications.GetActiveReleaseNoAsync(AppA));
     }
 
@@ -183,15 +183,30 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
             ]}
             """);
         var actor = Guid.NewGuid();
-        await applications.SaveDraftAsync(AppA, actor, """
+        await applications.SaveDraftAsync(AppA, actor, DefinitionKind.Form, "main", """
             {"entity":"Disclosure","components":[
               {"type":"textfield","key":"reason","validate":{"required":true,"minLength":3,"maxLength":5}},
               {"type":"number","key":"amount","validate":{"min":1,"max":100}},
               {"type":"number","key":"copies","validate":{"integer":true}}
             ]}
-            """);
+            """, 0);
 
-        Assert.Equal(1, await applications.PublishAsync(AppA, actor));
+        Assert.Equal(1, await PublishAsync(applications, AppA, actor));
+    }
+
+    private async Task<int?> PublishAsync(IApplications applications, Guid applicationId, Guid actor)
+    {
+        await using var conn = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var seed = new Npgsql.NpgsqlCommand(
+            "INSERT INTO applications.applications (id, slug, name, active_release) VALUES ($1, 'app-a', 'App A', NULL) ON CONFLICT (id) DO UPDATE SET active_release = NULL",
+            conn);
+        seed.Parameters.AddWithValue(applicationId);
+        await seed.ExecuteNonQueryAsync();
+
+        var drafts = await applications.GetChangedDraftsAsync(applicationId);
+        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(applicationId, drafts, records));
+        return await applications.PublishAsync(applicationId, actor, "test", drafts, []);
     }
 
     [Theory]

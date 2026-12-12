@@ -39,7 +39,9 @@ builder.Services.AddOptions<ForwardedHeadersOptions>()
 
 builder.Services
     .AddApplicationsModule(sp => sp.GetRequiredService<IConfiguration>()["Applications:ConnectionString"]
-        ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application registry, ADR-0020)."))
+        ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application registry, ADR-0020)."),
+        sp => sp.GetRequiredService<IConfiguration>()["Applications:AppConnectionString"]
+            ?? throw new InvalidOperationException("Applications:AppConnectionString is required (egx_app Publish transaction, ADR-0053)."))
     .AddAccessModule(sp => sp.GetRequiredService<IConfiguration>()["Access:ConnectionString"]
         ?? throw new InvalidOperationException("Access:ConnectionString is required (Membership, ADR-0015)."))
     .AddRecordsModule(sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]

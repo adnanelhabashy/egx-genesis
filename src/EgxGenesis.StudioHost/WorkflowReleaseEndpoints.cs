@@ -24,6 +24,10 @@ internal static class WorkflowReleaseEndpoints
             {
                 return Results.Ok(await workflows.PublishAsync(body.ApplicationId, context.RequestAborted));
             }
+            catch (WorkflowTimerTriggerException exception)
+            {
+                return Results.BadRequest(new { error = "workflow_timer_trigger_not_allowed", errors = new[] { exception.Message } });
+            }
             catch (InvalidOperationException exception)
             {
                 return Results.BadRequest(new { error = "invalid_workflow", errors = new[] { exception.Message } });

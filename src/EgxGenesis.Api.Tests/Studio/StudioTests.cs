@@ -199,6 +199,65 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
     }
 
     [Fact]
+    public async Task Scheduled_start_is_rejected()
+    {
+        var userId = await fixture.UserIdAsync();
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: false);
+        var token = await fixture.UserTokenAsync();
+
+        using var valid = await fixture.SaveDraftAsync(fixture.ApplicationA, token, "Unpublished valid");
+        Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
+        using var validDoc = JsonDocument.Parse(await valid.Content.ReadAsStringAsync());
+        var validDefinitionId = StudioFixture.Definition(validDoc).GetProperty("definitionId").GetString()!;
+
+        using var timer = await fixture.SendApiAsync(fixture.ApplicationA, token, HttpMethod.Post,
+            "/workflow-definitions", new
+            {
+                model = new
+                {
+                    name = "Scheduled Draft",
+                    toolVersion = "3.7",
+                    root = new
+                    {
+                        type = "Elsa.Timer",
+                        version = 1,
+                        id = "timer-1",
+                        interval = new { type = "Literal", value = "00:05:00" },
+                    },
+                },
+                publish = false,
+            });
+        Assert.True(timer.StatusCode == HttpStatusCode.OK, await timer.Content.ReadAsStringAsync());
+        using var timerDoc = JsonDocument.Parse(await timer.Content.ReadAsStringAsync());
+        var timerDefinitionId = StudioFixture.Definition(timerDoc).GetProperty("definitionId").GetString()!;
+
+        try
+        {
+            using var published = await fixture.PublishInternalAsync(fixture.ApplicationA, "studio-test-internal");
+            Assert.Equal(HttpStatusCode.BadRequest, published.StatusCode);
+            using var body = JsonDocument.Parse(await published.Content.ReadAsStringAsync());
+            Assert.Equal("workflow_timer_trigger_not_allowed", body.RootElement.GetProperty("error").GetString());
+            Assert.Contains("scheduled starts come from an EntryPoint cron (#178)",
+                body.RootElement.GetProperty("errors")[0].GetString());
+
+            // The rejection happened before any Elsa Version was published, even for the valid Draft.
+            Assert.False(await ScalarAsync<bool>(
+                "SELECT \"IsPublished\" FROM \"Elsa\".\"WorkflowDefinitions\" WHERE \"DefinitionId\" = $1",
+                validDefinitionId));
+        }
+        finally
+        {
+            // ApplicationA is shared across Studio tests; remove the rejected Timer Draft.
+            await using var connection = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+            await connection.OpenAsync();
+            await using var cleanup = new NpgsqlCommand(
+                "DELETE FROM \"Elsa\".\"WorkflowDefinitions\" WHERE \"DefinitionId\" = $1", connection);
+            cleanup.Parameters.AddWithValue(timerDefinitionId);
+            await cleanup.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
     public async Task Studio_users_cannot_publish_or_execute_a_draft()
     {
         var userId = await fixture.UserIdAsync();
