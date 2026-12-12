@@ -8,7 +8,7 @@ permissions:
 jobs:
   # Issue #193: no committed credentials, no high or critical dependency vulnerabilities (ADR-0039).
   security-scans:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
         with:

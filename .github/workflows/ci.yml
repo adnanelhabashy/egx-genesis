@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -19,14 +19,14 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: scripts/build.sh
+      # Browser system libraries: preinstalled on GitHub-hosted runners, not on local ones.
+      - run: npm exec --prefix web --no -- playwright install-deps chromium
       # PRs run the fast suite; main also runs the Phase 0 spikes.
-      - if: github.event_name == 'push'
-        run: npm exec --prefix web --no -- playwright install-deps chromium
       - run: scripts/test.sh ${{ github.event_name == 'push' && '--all' || '' }}
 
   # Issue #69: the real Studio and Runtime bundles, with the network blocked (AC1, AC2, AC4).
   formio-bundles:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -41,14 +41,14 @@ jobs:
       - run: node --test web/tests/formio-offline.mjs
 
   compose-smoke:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
       - run: scripts/smoke.sh
 
   # Two identical hosts behind the load balancer: failover, host-by-host deploy, idempotency.
   two-host-deploy:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
       - run: scripts/two-host-smoke.sh

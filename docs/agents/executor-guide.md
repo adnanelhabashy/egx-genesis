@@ -13,6 +13,14 @@ Read this once. Then follow the issue, not the repository.
 9. Before the PR: the issue's filter, `scripts/test.sh` once, skill `code-review`. PR title ends `(fixes #N)`.
 10. CI green. Never merge, never push to `main`, never weaken or delete a test to pass.
 
+## CI runs on the owner's PC
+
+The repository is private, so GitHub-hosted CI minutes are limited. CI runs on two self-hosted runners on the owner's PC (`deploy/ci-runner/compose.yml`, `scripts/ci-runner.sh`). Each runner has its own Docker engine, so CI never touches the shared dev containers.
+
+- A job that stays **Queued** means the runners are off. Ask the lead; do not re-run it in a loop.
+- Never start, stop or change the runners, and never change `runs-on` or the `CI_RUNS_ON` repository variable.
+- Push only when a step is done and its filter passes locally. Each push runs the whole CI.
+
 ## CodeGraph
 
 CodeGraph is an index of every symbol, caller and file. It answers "where is X", "who calls X" and "what breaks if I change X" in one call. Use it for the whole issue, not only at the start.
@@ -28,6 +36,8 @@ CodeGraph is an index of every symbol, caller and file. It answers "where is X",
 Matt skills load by name through the skill tool: `implement`, `tdd`, `code-review`, `codebase-design`, `diagnosing-bugs`, `prototype`, `domain-modeling`, `research`.
 
 An ECC skill is the file `~/.claude/skills/<name>/SKILL.md`; an ECC reviewer is `~/.claude/agents/<name>.md` or, if absent, the newest `~/.claude/plugins/**/agents/<name>.md`. Read the file and apply it to your own diff. If this agent has the skill or agent by name, call it instead. If the file does not exist, go on without it.
+
+**Always on, for every issue:** skill `ponytail` (level full: the smallest complete change; no abstraction, option or "for later" code the issue does not ask for) and skill `karpathy-guidelines` (state assumptions, make surgical changes, define how each step is verified). Load them by name; if your agent cannot, read `~/.claude/skills/karpathy-guidelines/SKILL.md` and the newest `~/.claude/plugins/cache/ponytail/ponytail/*/skills/ponytail/SKILL.md`. They never cut tests, validation, security or anything the issue asks for.
 
 The issue and `AGENTS.md` win over any skill. Example: no 80% coverage target; the issue's test table is the agreement.
 
