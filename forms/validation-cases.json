@@ -552,6 +552,40 @@
           "required"
         ]
       }
+    },
+    {
+      "name": "maxLength-emoji",
+      "component": {
+        "type": "textfield",
+        "key": "name",
+        "label": "Field",
+        "validate": {
+          "maxLength": 1
+        }
+      },
+      "value": "😀",
+      "expect": {
+        "errors": [
+          "maxLength"
+        ]
+      }
+    },
+    {
+      "name": "maxLength-combining",
+      "component": {
+        "type": "textfield",
+        "key": "name",
+        "label": "Field",
+        "validate": {
+          "maxLength": 1
+        }
+      },
+      "value": "e\u0301",
+      "expect": {
+        "errors": [
+          "maxLength"
+        ]
+      }
     }
   ]
 }
