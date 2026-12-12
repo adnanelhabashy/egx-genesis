@@ -96,14 +96,22 @@ Keycloak re-imports `egx-genesis` on that boot.
 ### Logging in on an Application subdomain (issue #57)
 
 Keycloak imports the throwaway realm `egx-genesis` on first boot (user `amira.hassan`,
-password `amira-dev-only`). PostgreSQL initializes the module schemas and the BFF session
-table on a fresh volume. For an existing local volume, apply the SQL files without resetting it:
+password `amira-dev-only`). PostgreSQL initializes the roles and schemas on a fresh volume
+through `docker/postgres/initdb-bootstrap.sh`, and `scripts/test.sh` applies
+`docker/postgres/bootstrap.sql` before running the tests. Test fixtures apply the numbered
+migrations in `docker/postgres/migrations/` with the same `MigrationRunner` the worker uses.
+For an existing local volume, converge it the same way (no reset needed):
 
 ```bash
-docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/module-schemas.sql
-docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/bff-sessions.sql
-docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/shared-tables.sql
-docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/audit.sql
+for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader; do
+  set -- "$@" -v "${role}_verifier=egx-$(printf '%s' "$role" | tr '_' '-')-dev-only"
+done
+docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 "$@" \
+  -f - < docker/postgres/bootstrap.sql
+dotnet run --project src/EgxGenesis.Worker -- migrate \
+  --Migrations:Directory="$PWD/docker/postgres/migrations" \
+  "--Migrations:ConnectionString=Host=127.0.0.1;Port=5432;Username=egx_deploy;Password=egx-deploy-dev-only;Database=egx_genesis" \
+  "--Workflows:ConnectionString=Host=127.0.0.1;Port=5432;Username=egx;Password=egx-dev-only;Database=egx_genesis"
 docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/dev-seeds.sql
 ```
 
@@ -152,15 +160,17 @@ Creator Membership in the `hr` Application.
 ```bash
 docker compose up -d --wait postgres keycloak
 
-# Apply the current schemas and seed Membership when reusing an existing database volume.
-docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/module-schemas.sql
-docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/shared-tables.sql
+# Bootstrap and apply the versioned migrations, then seed Membership when reusing an existing volume.
+for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader; do
+  set -- "$@" -v "${role}_verifier=egx-$(printf '%s' "$role" | tr '_' '-')-dev-only"
+done
+docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 "$@" \
+  -f - < docker/postgres/bootstrap.sql
+dotnet run --project src/EgxGenesis.Worker -- migrate \
+  --Migrations:Directory="$PWD/docker/postgres/migrations" \
+  "--Migrations:ConnectionString=Host=127.0.0.1;Port=5432;Username=egx_deploy;Password=egx-deploy-dev-only;Database=egx_genesis" \
+  "--Workflows:ConnectionString=Host=127.0.0.1;Port=5432;Username=egx;Password=egx-dev-only;Database=egx_genesis"
 docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 < docker/postgres/dev-seeds.sql
-
-# Create or upgrade Elsa's tables in the shared development database.
-dotnet run --project src/EgxGenesis.Worker -- migrate-workflows \
-  "--Workflows:ConnectionString=Host=127.0.0.1;Port=5432;Username=egx;Password=egx-dev-only;Database=egx_genesis" \
-  --Workflows:RuntimeRole=egx_workflows
 
 dotnet dev-certs https --trust
 dotnet run --project src/EgxGenesis.StudioHost --launch-profile https

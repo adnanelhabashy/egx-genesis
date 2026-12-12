@@ -37,6 +37,8 @@ deployment's secret provider and never committed (ADR-0039).
 | `PLATFORM_DOMAIN`, `ASPNETCORE_ENVIRONMENT` | the platform domain Applications are subdomains of (ADR-0020) |
 | `ACCESS_CONNECTION_STRING`, `APPLICATIONS_CONNECTION_STRING`, `AUDIT_CONNECTION_STRING`, `RECORDS_CONNECTION_STRING` | the corresponding module runtime roles (ADR-0005) |
 | `WORKFLOWS_CONNECTION_STRING` | the Workflows runtime role on the shared PostgreSQL database, using the same database on every host |
+| `MIGRATIONS_CONNECTION_STRING` | the `egx_deploy` login used only by `scripts/deploy.sh`'s one-shot `worker migrate` run (`SET ROLE egx_migrator`) |
+| `MIGRATIONS_WORKFLOWS_CONNECTION_STRING` | optional migration-capable connection for the Elsa and Quartz schemas; defaults to `WORKFLOWS_CONNECTION_STRING` |
 | `PLATFORM_HOSTS`, `PLATFORM_INTERNAL_TOKEN` | the private API addresses for Release refresh and the shared internal credential (ADR-0045) |
 | `AUTH_AUTHORITY`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` | the Keycloak realm and the BFF's confidential client (ADR-0014) |
 | `AUTH_KEYRING_DIR`, `AUTH_KEYRING_CERTIFICATE_PASSWORD` | Data Protection key ring shared by every host, holding `egx-keyring.pfx`. The directory must be writable and the certificate readable by the API's uid 1654 |
@@ -58,21 +60,60 @@ To deploy Studio in a test environment, set `ASPNETCORE_ENVIRONMENT=Test` and
 for every host in the load balancer inventory. The Studio image accepts only `Development` or
 `Test`.
 
-### Preparing the Workflow database
+### Preparing the database: bootstrap and migrations
 
-Before starting workers with a new schema version, run the migration command once with the
-database migration role. Provide `Workflows__ConnectionString` through the secret provider in
-the migration process environment. The migration role needs to own the Elsa and Quartz schema
-objects and be able to create them on the first deployment. The pinned Quartz provider creates
-its EF migration history in the connection's default schema (`public` by default).
+Every environment reaches PostgreSQL the same way: a DBA runs `docker/postgres/bootstrap.sql`
+once per database, and then every schema change goes through numbered SQL files in
+`docker/postgres/migrations/` (`001_…`, `002_…`, ordered by numeric prefix).
+
+**1. One-time DBA bootstrap.** Run `bootstrap.sql` as a database superuser with psql variables
+holding the login passwords or SCRAM-SHA-256 verifiers. The file contains no literal passwords,
+creates the roles if missing, and leaves existing passwords unchanged so re-running it never
+breaks a live login:
 
 ```bash
-dotnet EgxGenesis.Worker.dll migrate-workflows
+psql -h 127.0.0.1 -U egx_admin -d egx_genesis -v ON_ERROR_STOP=1 \
+  -v applications_verifier="$EGX_APPLICATIONS_VERIFIER" \
+  -v access_verifier="$EGX_ACCESS_VERIFIER" \
+  -v records_verifier="$EGX_RECORDS_VERIFIER" \
+  -v workflows_verifier="$EGX_WORKFLOWS_VERIFIER" \
+  -v rules_verifier="$EGX_RULES_VERIFIER" \
+  -v integrations_verifier="$EGX_INTEGRATIONS_VERIFIER" \
+  -v endpoints_verifier="$EGX_ENDPOINTS_VERIFIER" \
+  -v audit_verifier="$EGX_AUDIT_VERIFIER" \
+  -v deploy_verifier="$EGX_DEPLOY_VERIFIER" \
+  -v app_verifier="$EGX_APP_VERIFIER" \
+  -v ddl_verifier="$EGX_DDL_VERIFIER" \
+  -v reporting_verifier="$EGX_REPORTING_VERIFIER" \
+  -v audit_reader_verifier="$EGX_AUDIT_READER_VERIFIER" \
+  -f docker/postgres/bootstrap.sql
 ```
 
-The same command then grants the Workflows runtime role (`Workflows__RuntimeRole`, default
-`egx_workflows`) DML on the migrated Elsa and Quartz objects, so no manual GRANT step follows a
-migration.
+| Role | Purpose |
+|---|---|
+| `egx_migrator` | `NOLOGIN INHERIT`; member of every module role; owns the `platform` and `audit` schemas and every migrated table |
+| `egx_deploy` | `LOGIN NOINHERIT`; member of `egx_migrator` with `INHERIT FALSE, SET TRUE`, so the migration runner must `SET ROLE egx_migrator` |
+| `egx_<module>` | runtime logins (`applications`, `access`, `records`, `workflows`, `rules`, `integrations`, `endpoints`); each reaches only its own schema. `egx_audit` has `INSERT` on `audit.audit_records` only — no `SELECT`, `UPDATE`, `DELETE` or `DROP` |
+| `egx_app` | `LOGIN NOINHERIT`, member of the seven appending module roles with `INHERIT FALSE, SET TRUE` (#220); never a member of `egx_audit` or `egx_migrator` |
+| `egx_ddl` | `LOGIN NOINHERIT NOBYPASSRLS`, owns `reports` (and later `app_*` schemas), has `CREATE` on the database and `USAGE` on `records` |
+| `egx_reporting`, `egx_audit_reader` | read-only reporting login and audit-chain verifier/forwarder login |
+
+**2. Versioned migrations on every deploy.** `scripts/deploy.sh` runs
+`docker compose run --rm --no-deps worker migrate` once on the first host before draining any
+host (expand-then-contract, ADR-0044). The worker opens `Migrations__ConnectionString` as
+`egx_deploy`, takes `pg_advisory_lock(580002)`, and applies any unapplied
+`/app/migrations/*.sql` file in its own transaction while recording its SHA-256 in
+`platform.schema_migrations`. A changed checksum or a forbidden role/database/extension/schema
+statement aborts before anything new runs. Migration files must not contain roles, schemas,
+extensions or `SET ROLE`; those belong in `bootstrap.sql`. Later contract (destructive) changes
+ship only after no host runs the previous version.
+
+The same `migrate` command then runs the Elsa and Quartz EF migrations through
+`Migrations__WorkflowsConnectionString` (or `Workflows__ConnectionString` when unset) and grants
+the Workflows runtime role (`Workflows__RuntimeRole`, default `egx_workflows`) DML on the
+migrated objects. The migration connection needs to own the Elsa and Quartz schema objects and
+be able to create them on the first deployment (including `CREATE` in `public` for Quartz's EF
+history table). To run only the Elsa/Quartz step locally, use `migrate-workflows`.
 
 Both workers use PostgreSQL advisory locks and share the Quartz cluster.
 `Workflows:LockAcquisitionTimeoutSeconds` (default 10) bounds each wait for a Workflow Instance's
