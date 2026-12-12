@@ -77,6 +77,9 @@ public static class DefinitionValidator
                     foreach (var error in await ValidateEvaluateRuleAsync(
                                  applicationId, draft.Content, drafts, applications, cancellationToken))
                         errors.Add($"Workflow/{draft.Key}: {error}");
+                    foreach (var error in await ValidateHumanTasksAsync(
+                                 applicationId, draft.Content, drafts, applications, cancellationToken))
+                        errors.Add($"Workflow/{draft.Key}: {error}");
                     break;
             }
         }
@@ -227,6 +230,185 @@ public static class DefinitionValidator
             return errors;
         }
     }
+
+    // #176: every Human Task pins a Form and an Assignment from this Release, offers at
+    // least one outcome and wires each one; every step it names exists in the same Workflow.
+    private static async Task<IReadOnlyList<string>> ValidateHumanTasksAsync(Guid applicationId,
+        string content, IReadOnlyList<DraftDefinition> drafts, IApplications applications,
+        CancellationToken cancellationToken)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(content);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("root", out var wrapped) && wrapped.ValueKind == JsonValueKind.Object)
+                root = wrapped;
+
+            var humanTasks = new List<JsonElement>();
+            FindHumanTaskActivities(root, humanTasks);
+            if (humanTasks.Count == 0)
+                return [];
+
+            // A referenced key may be a changed Draft of this Publish or the Version the
+            // Release already carries.
+            var forms = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var form in await applications.GetActiveDefinitionsAsync(applicationId,
+                         DefinitionKind.Form, cancellationToken))
+                forms.Add(form.Key);
+            foreach (var form in drafts.Where(draft => draft.Kind == DefinitionKind.Form))
+                forms.Add(form.Key);
+            var roles = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var role in await applications.GetActiveDefinitionsAsync(applicationId,
+                         DefinitionKind.RolePermissions, cancellationToken))
+                roles.Add(role.Key);
+            foreach (var role in drafts.Where(draft => draft.Kind == DefinitionKind.RolePermissions))
+                roles.Add(role.Key);
+
+            var humanTaskIds = humanTasks
+                .Select(task => StringValue(task, "id"))
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => id!)
+                .ToHashSet(StringComparer.Ordinal);
+            var connections = new List<(string ActivityId, string Port)>();
+            CollectConnections(root, connections);
+
+            var errors = new List<string>();
+            foreach (var task in humanTasks)
+            {
+                var id = StringValue(task, "id") ?? "(unnamed)";
+                var outcomes = ArrayValue(task, "allowedOutcomes");
+                if (outcomes.Length == 0)
+                    errors.Add($"Human Task \"{id}\": AllowedOutcomes needs at least one outcome.");
+                foreach (var outcome in outcomes.Where(outcome =>
+                             !connections.Contains((id, outcome))))
+                    errors.Add($"Human Task \"{id}\": Outcome \"{outcome}\" has no connection.");
+
+                var formKey = InputLiteral(task, "formKey");
+                if (string.IsNullOrWhiteSpace(formKey))
+                    errors.Add($"Human Task \"{id}\": FormKey is required.");
+                else if (!forms.Contains(formKey))
+                    errors.Add($"Human Task \"{id}\": Form \"{formKey}\" is not a Form Definition in this Release.");
+
+                var assignee = InputLiteral(task, "assigneeId");
+                var assignmentRole = InputLiteral(task, "assignmentRole");
+                var rule = InputLiteral(task, "assignmentRule");
+                var resolvesAssignment = rule is "requesters-manager" or "requester"
+                    || (rule?.StartsWith("actor-of-step:", StringComparison.Ordinal) ?? false);
+                if (!resolvesAssignment && string.IsNullOrWhiteSpace(assignee)
+                    && string.IsNullOrWhiteSpace(assignmentRole))
+                    errors.Add($"Human Task \"{id}\": an Assignment is required.");
+                if (!string.IsNullOrWhiteSpace(assignmentRole) && !roles.Contains(assignmentRole))
+                    errors.Add($"Human Task \"{id}\": Application Role \"{assignmentRole}\" is not a Role in this Release.");
+                var escalationRole = InputLiteral(task, "escalationRole");
+                if (!string.IsNullOrWhiteSpace(escalationRole) && !roles.Contains(escalationRole))
+                    errors.Add($"Human Task \"{id}\": Escalation Role \"{escalationRole}\" is not a Role in this Release.");
+
+                if (rule?.StartsWith("actor-of-step:", StringComparison.Ordinal) == true)
+                {
+                    var stepId = rule["actor-of-step:".Length..].Trim();
+                    if (!humanTaskIds.Contains(stepId))
+                        errors.Add(
+                            $"Human Task \"{id}\": actor-of-step \"{stepId}\" is not a Human Task step in this Workflow.");
+                }
+                foreach (var stepId in SplitIds(InputLiteral(task, "distinctFrom")))
+                    if (!humanTaskIds.Contains(stepId))
+                        errors.Add(
+                            $"Human Task \"{id}\": DistinctFrom step \"{stepId}\" is not a Human Task step in this Workflow.");
+            }
+            return errors;
+        }
+    }
+
+    private static void FindHumanTaskActivities(JsonElement node, List<JsonElement> activities)
+    {
+        switch (node.ValueKind)
+        {
+            case JsonValueKind.Object:
+                if (node.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+                    && type.GetString() is { } typeName
+                    && (typeName == "HumanTaskActivity"
+                        || typeName.EndsWith(".HumanTaskActivity", StringComparison.Ordinal)))
+                {
+                    activities.Add(node);
+                    return;
+                }
+                foreach (var property in node.EnumerateObject())
+                    FindHumanTaskActivities(property.Value, activities);
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in node.EnumerateArray())
+                    FindHumanTaskActivities(item, activities);
+                break;
+        }
+    }
+
+    // Flowchart connections serialize as {"source":{"activity":"<id>","port":"Accept"}}.
+    private static void CollectConnections(JsonElement node, List<(string ActivityId, string Port)> connections)
+    {
+        switch (node.ValueKind)
+        {
+            case JsonValueKind.Object:
+                if (node.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.Object
+                    && source.TryGetProperty("activity", out var activity)
+                    && activity.ValueKind == JsonValueKind.String
+                    && activity.GetString() is { } activityId
+                    && source.TryGetProperty("port", out var port) && port.ValueKind == JsonValueKind.String
+                    && port.GetString() is { } portName)
+                    connections.Add((activityId, portName));
+                foreach (var property in node.EnumerateObject())
+                    CollectConnections(property.Value, connections);
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in node.EnumerateArray())
+                    CollectConnections(item, connections);
+                break;
+        }
+    }
+
+    // An Input is either the literal itself or {"expression":{"value": ...}}.
+    private static JsonElement? InputJson(JsonElement activity, string name)
+    {
+        if (!activity.TryGetProperty(name, out var value))
+            return null;
+        if (value.ValueKind == JsonValueKind.Object
+            && value.TryGetProperty("expression", out var expression)
+            && expression.ValueKind == JsonValueKind.Object
+            && expression.TryGetProperty("value", out var literal))
+            return literal.Clone();
+        return value.Clone();
+    }
+
+    private static string? InputLiteral(JsonElement activity, string name) =>
+        InputJson(activity, name) is { ValueKind: JsonValueKind.String } literal ? literal.GetString() : null;
+
+    private static string[] ArrayValue(JsonElement activity, string name) =>
+        InputJson(activity, name) is { ValueKind: JsonValueKind.Array } array
+            ? array.EnumerateArray()
+                .Where(item => item.ValueKind == JsonValueKind.String)
+                .Select(item => item.GetString())
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .Select(item => item!)
+                .ToArray()
+            : [];
+
+    private static string? StringValue(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static string[] SplitIds(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? []
+            : value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private static void FindEvaluateRuleActivities(JsonElement node, List<JsonElement> activities)
     {

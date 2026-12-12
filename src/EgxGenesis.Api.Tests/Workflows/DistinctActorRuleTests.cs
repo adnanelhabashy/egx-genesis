@@ -199,6 +199,8 @@ public sealed class DistinctActorRuleTests(SharedTablesFixture db) : IClassFixtu
         Assert.Equal("Pending", await StateAsync(id));
     }
 
+    private static readonly Guid RecordId = Guid.Parse("17617617-0000-0000-0000-0000000000b0");
+
     private IWorkflows Workflows() => new ServiceCollection()
         .AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"))
         .BuildServiceProvider().GetRequiredService<IWorkflows>();
@@ -207,7 +209,7 @@ public sealed class DistinctActorRuleTests(SharedTablesFixture db) : IClassFixtu
         string instance, string execution, IReadOnlyCollection<string>? distinctFrom = null,
         string? escalationRole = null) =>
         Workflows().OpenTask(App, assigneeId, role, rule, activity, instance, activity, execution,
-            distinctFrom, escalationRole);
+            "review", 1, RecordId, HumanTaskOutcomes.All, distinctFrom, escalationRole);
 
     private Task<HumanTaskActionResult> ClaimAsync(Guid id, Guid actor, int revision) =>
         Workflows().ClaimTask(App, id, actor, [], revision);

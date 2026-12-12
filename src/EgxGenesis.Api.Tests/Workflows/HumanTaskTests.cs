@@ -103,8 +103,8 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await AddMemberAsync(AppA, Actor);
         await AddTaskAsync(AppA, id, Actor, "Review disclosure");
 
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            Workflows().CompleteTask(AppA, id, Actor, [], 1, "Approve"));
+        var refused = await Workflows().CompleteTask(AppA, id, Actor, [], 1, "Approve");
+        Assert.Equal(TaskCompletionStatus.OutcomeNotAllowed, refused.Status);
 
         Assert.Equal("Pending:1", await db.AdminQuerySingleAsync<string>(
             $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{id}'"));
@@ -144,9 +144,9 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
     public async Task Assignment_is_stored_and_creation_is_idempotent_per_instance_and_activity()
     {
         await db.ResetDataAsync();
-        var first = await Workflows().OpenTask(AppA, Actor, null, "user", "Review disclosure",
+        var first = await OpenTask(AppA, Actor, null, "user", "Review disclosure",
             "instance-1", "activity-1", "execution-1");
-        var replay = await Workflows().OpenTask(AppA, Actor, null, "user", "Review disclosure",
+        var replay = await OpenTask(AppA, Actor, null, "user", "Review disclosure",
             "instance-1", "activity-1", "execution-2");
 
         Assert.Equal(first, replay);
@@ -159,11 +159,11 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         Assert.Equal(1L, await db.AdminQuerySingleAsync<long>(
             $"SELECT count(*) FROM workflows.human_task_events WHERE human_task_id = '{first}' AND event = 'created'"));
 
-        var nextActivity = await Workflows().OpenTask(AppA, Actor, null, "user", "Review disclosure",
+        var nextActivity = await OpenTask(AppA, Actor, null, "user", "Review disclosure",
             "instance-1", "activity-2", "execution-3");
         Assert.NotEqual(first, nextActivity);
 
-        var queue = await Workflows().OpenTask(AppA, null, "examiner", "role", "Approve disclosure",
+        var queue = await OpenTask(AppA, null, "examiner", "role", "Approve disclosure",
             "instance-2", "activity-1", "execution-1");
         Assert.Equal("role:Queued", await db.AdminQuerySingleAsync<string>(
             $"SELECT assignment_rule || ':' || state FROM workflows.human_tasks WHERE id = '{queue}'"));
@@ -178,7 +178,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await DefineRoleAsync(AppA, "examiner");
         await GrantRoleAsync(AppA, "examiner", "user", Actor.ToString());
         await GrantRoleAsync(AppA, "examiner", "group", ExaminerGroups[0]);
-        var id = await Workflows().OpenTask(AppA, null, "examiner", "role", "Review disclosure",
+        var id = await OpenTask(AppA, null, "examiner", "role", "Review disclosure",
             "instance-race", "activity-1", "execution-1");
 
         var results = await Task.WhenAll(
@@ -201,7 +201,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await AddMemberAsync(AppA, Actor);
         await DefineRoleAsync(AppA, "examiner");
         await GrantRoleAsync(AppA, "examiner", "user", Other.ToString());
-        var id = await Workflows().OpenTask(AppA, null, "examiner", "role", "Review disclosure",
+        var id = await OpenTask(AppA, null, "examiner", "role", "Review disclosure",
             "instance-1", "activity-1", "execution-1");
 
         // A member without the Application Role, and a role holder without Membership.
@@ -225,7 +225,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await AddMemberAsync(AppA, Actor);
         await DefineRoleAsync(AppB, "examiner");
         await GrantRoleAsync(AppB, "examiner", "group", ExaminerGroups[0]);
-        var other = await Workflows().OpenTask(AppB, null, "examiner", "role", "Hidden",
+        var other = await OpenTask(AppB, null, "examiner", "role", "Hidden",
             "instance-b", "activity-1", "execution-1");
 
         Assert.Empty(await Workflows().Inbox(Actor, ExaminerGroups));
@@ -242,7 +242,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await DefineRoleAsync(AppA, "examiner");
         await GrantRoleAsync(AppA, "examiner", "user", Actor.ToString());
         await GrantRoleAsync(AppA, "examiner", "user", Other.ToString());
-        var id = await Workflows().OpenTask(AppA, null, "examiner", "role", "Review disclosure",
+        var id = await OpenTask(AppA, null, "examiner", "role", "Review disclosure",
             "instance-1", "activity-1", "execution-1");
         Assert.Equal(TaskActionStatus.Applied, (await Workflows().ClaimTask(AppA, id, Actor, [], 1)).Status);
 
@@ -256,7 +256,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         Assert.Equal("returned", await db.AdminQuerySingleAsync<string>(
             $"SELECT event FROM workflows.human_task_events WHERE human_task_id = '{id}' AND event = 'returned'"));
 
-        var second = await Workflows().OpenTask(AppA, null, "examiner", "role", "Review again",
+        var second = await OpenTask(AppA, null, "examiner", "role", "Review again",
             "instance-2", "activity-1", "execution-1");
         await Workflows().ClaimTask(AppA, second, Actor, [], 1);
         Assert.Equal(TaskCompletionStatus.Completed,
@@ -276,7 +276,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await DefineRoleAsync(AppA, "examiner");
         await GrantRoleAsync(AppA, "examiner", "user", Actor.ToString());
         await GrantRoleAsync(AppA, "examiner", "user", Other.ToString());
-        var id = await Workflows().OpenTask(AppA, null, "examiner", "role", "Review disclosure",
+        var id = await OpenTask(AppA, null, "examiner", "role", "Review disclosure",
             "instance-1", "activity-1", "execution-1");
         await Workflows().ClaimTask(AppA, id, Actor, [], 1);
 
@@ -298,7 +298,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await db.ResetDataAsync();
         await AddMemberAsync(AppA, Actor);
         await DefineRoleAsync(AppA, "examiner");
-        var id = await Workflows().OpenTask(AppA, Actor, null, "user", "Review disclosure",
+        var id = await OpenTask(AppA, Actor, null, "user", "Review disclosure",
             "instance-1", "activity-1", "execution-1");
 
         var reassigned = await Workflows().ReassignTask(AppA, id, Admin, null, "examiner", "role", 1);
@@ -324,7 +324,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
     public async Task Human_task_history_is_append_only_for_the_runtime_role()
     {
         await db.ResetDataAsync();
-        var id = await Workflows().OpenTask(AppA, Actor, null, "user", "Review disclosure",
+        var id = await OpenTask(AppA, Actor, null, "user", "Review disclosure",
             "instance-1", "activity-1", "execution-1");
 
         var update = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(AppA,
@@ -338,6 +338,18 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
     private IWorkflows Workflows() => new ServiceCollection()
         .AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"))
         .BuildServiceProvider().GetRequiredService<IWorkflows>();
+
+    // #176: every task names its Form Version, its record and its outcomes.
+    private static readonly Guid RecordId = Guid.Parse("17617617-0000-0000-0000-0000000000a0");
+
+    private Task<Guid> OpenTask(Guid applicationId, Guid? assigneeId, string? assignmentRole,
+        string assignmentRule, string name, string workflowInstanceId, string activityId,
+        string activityInstanceId, IReadOnlyCollection<string>? distinctFromActivityIds = null,
+        string? escalationRole = null) =>
+        Workflows().OpenTask(applicationId, assigneeId, assignmentRole, assignmentRule, name,
+            workflowInstanceId, activityId, activityInstanceId, "review", 1, RecordId,
+            [HumanTaskOutcomes.Accept, HumanTaskOutcomes.Return, HumanTaskOutcomes.Reject],
+            distinctFromActivityIds, escalationRole);
 
     private async Task AddMemberAsync(Guid applicationId, Guid userId) =>
         await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null,
@@ -360,8 +372,8 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         await ExecuteAsync(applicationId,
             """
             INSERT INTO workflows.human_tasks
-                (id, application_id, assignee_id, name, workflow_instance_id, activity_id)
-            VALUES ($1, $2, $3, $4, $5, 'activity-1')
+                (id, application_id, assignee_id, name, workflow_instance_id, activity_id, allowed_outcomes)
+            VALUES ($1, $2, $3, $4, $5, 'activity-1', '{Accept,Return,Reject}')
             """, id, applicationId, assigneeId, name, $"instance-{id:N}");
 
     private Task ExecuteAsync(Guid applicationId, string sql, params object[] args) =>
