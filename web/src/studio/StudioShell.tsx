@@ -46,7 +46,7 @@ function readRoute(pathname: string, initialSlug?: string): Route {
   const search = new URLSearchParams(location.search)
   if (search.get('screen') === 'data-model')
     return { slug: initialSlug, kind: 'DataModel', key: search.get('entity') ?? '' }
-  if (pathname === '/studio.html') return { slug: initialSlug }
+  if (pathname === '/studio.html' || pathname === '/studio') return { slug: initialSlug }
   const path = pathname.startsWith('/studio/') ? pathname.slice('/studio'.length) : pathname
   const [slug, kind, ...rest] = path.split('/').filter(Boolean).map(decodeURIComponent)
   return slug ? { slug, kind: kind ? normalizeKind(kind) : undefined, key: rest.join('/') } : { slug: initialSlug }

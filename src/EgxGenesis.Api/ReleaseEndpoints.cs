@@ -51,7 +51,7 @@ public static class ReleaseEndpoints
                 string[] roles = membership is null
                     ? ["admin"]
                     : new[] { membership.Creator ? "creator" : null, membership.Reviewer ? "reviewer" : null }
-                        .Where(role => role is not null).Select(role => role!).ToArray();
+                        .OfType<string>().ToArray();
                 visible.Add(new { id = application.Id, slug = application.Slug, name = application.Name, roles });
             }
             return Results.Ok(new { applications = visible });

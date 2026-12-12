@@ -10,6 +10,20 @@ afterEach(() => {
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
+test('Shell_root_without_trailing_slash_shows_picker', async () => {
+  history.replaceState(null, '', '/studio')
+  const send = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/api/design/applications') return Promise.resolve(json({ applications: [
+      { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'] } ] }))
+    return Promise.reject(new Error(`unexpected ${url}`))
+  })
+  vi.stubGlobal('fetch', send)
+  render(<StudioShell />)
+  expect(await screen.findByRole('link', { name: 'Claims' })).toBeTruthy()
+  expect(send).toHaveBeenCalledTimes(1)
+})
+
 test('Shell_reaches_every_editor', async () => {
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
     const url = String(input)
