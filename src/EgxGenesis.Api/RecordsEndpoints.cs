@@ -111,6 +111,65 @@ public static class RecordsEndpoints
             })
             .RequireAuthorization(sessionRequired);
 
+        app.MapGet("/api/records/{entity}/{id:guid}",
+            async (string entity, Guid id, HttpContext context, IApplications applications, IRecords records) =>
+            {
+                if (await RuntimeApplicationAsync(context, applications) is not { } application)
+                    return Results.NotFound(new { error = "not_an_application_host" });
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
+                    return Results.Forbid();
+
+                var result = await records.GetAsync(application.Id, actorId, Groups(context), entity, id,
+                    context.RequestAborted);
+                return result.Outcome switch
+                {
+                    RecordOutcome.Ok when result.Record is { } record => Results.Ok(
+                        new { id = record.Id, entity, data = record.Data, revision = record.Revision, dataModelVersion = record.DataModelVersion }),
+                    RecordOutcome.NotFound => Results.NotFound(new { error = "record_not_found" }),
+                    _ => Results.Forbid(),
+                };
+            })
+            .RequireAuthorization(sessionRequired);
+
+        app.MapPut("/api/records/{entity}/{id:guid}",
+            async (string entity, Guid id, JsonElement body, HttpContext context,
+                IApplications applications, IRecords records) =>
+            {
+                if (await RuntimeApplicationAsync(context, applications) is not { } application)
+                    return Results.NotFound(new { error = "not_an_application_host" });
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
+                    return Results.Forbid();
+                if (!body.TryGetProperty("revision", out var revisionElement)
+                    || revisionElement.ValueKind != JsonValueKind.Number
+                    || !revisionElement.TryGetInt32(out var revision))
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["revision"] = ["Required integer."] });
+                if (!body.TryGetProperty("data", out var data))
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["data"] = ["Required object."] });
+
+                var form = await applications.GetActiveReleaseContentAsync(application.Id, context.RequestAborted);
+                var model = await applications.GetActiveDefinitionAsync(
+                    application.Id, DefinitionKind.DataModel, entity, context.RequestAborted);
+                var result = await records.UpdateAsync(application.Id, actorId, Groups(context), entity, id,
+                    revision, data.GetRawText(), model?.Version ?? 0, form, cancellationToken: context.RequestAborted);
+                return result.Outcome switch
+                {
+                    RecordOutcome.Ok => Results.Ok(new { revision = result.Record!.Revision }),
+                    RecordOutcome.UnknownEntity => Results.NotFound(new { error = "unknown_entity" }),
+                    RecordOutcome.NotFound => Results.NotFound(new { error = "record_not_found" }),
+                    RecordOutcome.StaleRevision => Results.Json(
+                        new { title = "stale_revision", status = 409, error = "stale_revision", currentRevision = result.CurrentRevision },
+                        contentType: "application/problem+json", statusCode: StatusCodes.Status409Conflict),
+                    RecordOutcome.Denied when result.UnwritableFields is { Count: > 0 } fields => Results.Json(
+                        new { title = "unwritable_fields", status = 403, error = "unwritable_fields", fields },
+                        contentType: "application/problem+json", statusCode: StatusCodes.Status403Forbidden),
+                    RecordOutcome.Denied => Results.Forbid(),
+                    _ => Results.ValidationProblem(result.Errors!
+                        .GroupBy(error => error.Field)
+                        .ToDictionary(group => group.Key, group => group.Select(e => e.Message).ToArray())),
+                };
+            })
+            .RequireAuthorization(sessionRequired);
+
         return app;
     }
 

@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Records;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -35,19 +37,22 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
 
     // Admin publishes the Entity on hr, and a clerk (create + write amount/reason) and a
     // partner (read amount only) are admitted with their Application Roles.
-    private async Task<(HttpClient Clerk, HttpClient Partner, string Entity)> SeedAsync()
+    private async Task<(HttpClient Clerk, HttpClient Partner, string Entity)> SeedAsync(bool publishLegacyModel = true)
     {
         using var admin = fixture.CreateBrowser();
         await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
 
         // Unique per test: the hr Application is shared, and nothing here may collide.
         var entity = "Disc" + Guid.NewGuid().ToString("N")[..8];
-        using var published = await SendAsync(admin, HttpMethod.Post,
-            new Uri(PlatformOrigin, $"/api/design/applications/hr/entities/{entity}"),
-            JsonDocument.Parse(DisclosureModel).RootElement);
-        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
-        Assert.Equal(1, JsonDocument.Parse(await published.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("version").GetInt32());
+        if (publishLegacyModel)
+        {
+            using var published = await SendAsync(admin, HttpMethod.Post,
+                new Uri(PlatformOrigin, $"/api/design/applications/hr/entities/{entity}"),
+                JsonDocument.Parse(DisclosureModel).RootElement);
+            Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+            Assert.Equal(1, JsonDocument.Parse(await published.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("version").GetInt32());
+        }
 
         var access = fixture.Factory.Services.GetRequiredService<IAccess>();
         var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
@@ -107,6 +112,22 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         Assert.Equal(500m, record.GetProperty("data").GetProperty("amount").GetDecimal());
         Assert.False(record.GetProperty("data").TryGetProperty("reason", out _));
         Assert.False(record.GetProperty("data").TryGetProperty("examinerNotes", out _));
+    }
+
+    [Fact]
+    public async Task Get_by_id_strips_unreadable_fields()
+    {
+        var (clerk, partner, entity) = await SeedAsync();
+        using var _clerk = clerk; using var _partner = partner;
+        using var created = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 500, reason = "fees" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var read = await partner.GetAsync(new Uri(BffLoginFixture.HrOrigin, created.Headers.Location!));
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        var root = JsonDocument.Parse(await read.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(1, root.GetProperty("revision").GetInt32());
+        Assert.True(root.GetProperty("data").TryGetProperty("amount", out _));
+        Assert.False(root.GetProperty("data").TryGetProperty("reason", out _));
     }
 
     [Fact]
@@ -194,6 +215,130 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
             $"SELECT count(*) FROM records.data_model_versions WHERE entity = '{entity}'"));
     }
 
+    [Fact]
+    public async Task Stale_revision_is_409()
+    {
+        var (clerk, partner, entity) = await SeedAsync(publishLegacyModel: false);
+        using var _clerk = clerk; using var _partner = partner;
+        await PublishDataModelReleaseAsync(entity);
+
+        using var created = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 500, reason = "fees" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var url = new Uri(BffLoginFixture.HrOrigin, created.Headers.Location!);
+
+        using var first = await SendAsync(clerk, HttpMethod.Put, url, new { revision = 1, data = new { amount = 600 } });
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(2, JsonDocument.Parse(await first.Content.ReadAsStringAsync()).RootElement.GetProperty("revision").GetInt32());
+
+        using var stale = await SendAsync(clerk, HttpMethod.Put, url, new { revision = 1, data = new { amount = 700 } });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("application/problem+json", stale.Content.Headers.ContentType?.MediaType);
+        var problem = JsonDocument.Parse(await stale.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(409, problem.GetProperty("status").GetInt32());
+        Assert.Equal("stale_revision", problem.GetProperty("title").GetString());
+        Assert.Equal("stale_revision", problem.GetProperty("error").GetString());
+        Assert.Equal(2, problem.GetProperty("currentRevision").GetInt32());
+    }
+
+    [Fact]
+    public async Task Unwritable_field_is_403()
+    {
+        var (clerk, partner, entity) = await SeedAsync(publishLegacyModel: false);
+        using var _clerk = clerk; using var _partner = partner;
+        await PublishDataModelReleaseAsync(entity);
+
+        using var created = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 500, reason = "fees" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var url = new Uri(BffLoginFixture.HrOrigin, created.Headers.Location!);
+
+        using var unwritable = await SendAsync(clerk, HttpMethod.Put, url,
+            new { revision = 1, data = new { examinerNotes = "sneaky" } });
+        Assert.Equal(HttpStatusCode.Forbidden, unwritable.StatusCode);
+        Assert.Equal("application/problem+json", unwritable.Content.Headers.ContentType?.MediaType);
+        var problem = JsonDocument.Parse(await unwritable.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(403, problem.GetProperty("status").GetInt32());
+        Assert.Equal("unwritable_fields", problem.GetProperty("error").GetString());
+        Assert.Equal("examinerNotes", problem.GetProperty("fields").EnumerateArray().Single().GetString());
+
+        // A user with no entity-level write grant at all is refused before existence leaks.
+        using var noGrant = await SendAsync(partner, HttpMethod.Put, url, new { revision = 1, data = new { amount = 1 } });
+        Assert.Equal(HttpStatusCode.Forbidden, noGrant.StatusCode);
+    }
+
+    [Fact]
+    public async Task Unknown_field_is_400()
+    {
+        var (clerk, partner, entity) = await SeedAsync(publishLegacyModel: false);
+        using var _clerk = clerk; using var _partner = partner;
+        await PublishDataModelReleaseAsync(entity);
+
+        using var created = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 500, reason = "fees" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var url = new Uri(BffLoginFixture.HrOrigin, created.Headers.Location!);
+
+        using var unknown = await SendAsync(clerk, HttpMethod.Put, url, new { revision = 1, data = new { bogus = 1 } });
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        Assert.Equal("application/problem+json", unknown.Content.Headers.ContentType?.MediaType);
+        var problem = JsonDocument.Parse(await unknown.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(400, problem.GetProperty("status").GetInt32());
+        Assert.True(problem.GetProperty("errors").TryGetProperty("bogus", out _));
+    }
+
+    [Fact]
+    public async Task Update_audit_names_fields_only()
+    {
+        var (clerk, partner, entity) = await SeedAsync(publishLegacyModel: false);
+        using var _clerk = clerk; using var _partner = partner;
+        await PublishDataModelReleaseAsync(entity);
+        var clerkSub = await SubOfAsync(KeycloakRealm.Username);
+        var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
+
+        using var created = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 500, reason = "fees" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = JsonDocument.Parse(await created.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetGuid();
+        var url = new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}/{id}");
+
+        // "amount" is resubmitted unchanged; only "reason" changes.
+        using var updated = await SendAsync(clerk, HttpMethod.Put, url,
+            new { revision = 1, data = new { amount = 500, reason = "dues" } });
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+
+        var row = await AdminQuerySingleAsync(
+            """
+            SELECT actor, details::text FROM audit.audit_records
+            WHERE event_type = 'record.updated' AND details->>'recordId' = $1
+            """,
+            reader => (Actor: reader.GetString(0), Details: reader.GetString(1)), id.ToString());
+        Assert.Equal(clerkSub.ToString(), row.Actor);
+        using var document = JsonDocument.Parse(row.Details);
+        var details = document.RootElement;
+        Assert.Equal(hr.ToString(), details.GetProperty("application").GetString());
+        Assert.Equal(entity, details.GetProperty("entity").GetString());
+        Assert.Equal(id.ToString(), details.GetProperty("recordId").GetString());
+        Assert.Equal(1, details.GetProperty("fromRevision").GetInt32());
+        Assert.Equal(2, details.GetProperty("toRevision").GetInt32());
+        Assert.Equal("reason", details.GetProperty("fields").EnumerateArray().Single().GetString());
+        Assert.Equal("api", details.GetProperty("path").GetString());
+        Assert.DoesNotContain("dues", row.Details);
+        Assert.DoesNotContain("500", row.Details);
+    }
+
+    private async Task PublishDataModelReleaseAsync(string entity)
+    {
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
+        var actor = await SubOfAsync(AdminUsername);
+        await applications.SaveDraftAsync(hr, actor, DefinitionKind.DataModel, entity, DisclosureModel, 0);
+        var drafts = await applications.GetChangedDraftsAsync(hr);
+        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(hr, drafts,
+            fixture.Factory.Services.GetRequiredService<IRecords>()));
+        await applications.PublishAsync(hr, actor, AdminUsername, drafts, []);
+    }
+
     private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)
     {
         var attempt = await KeycloakBrowser.TryLoginAsync(
@@ -234,5 +379,16 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         await using var cmd = new NpgsqlCommand(sql, conn);
         foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
         return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private static async Task<T> AdminQuerySingleAsync<T>(string sql, Func<NpgsqlDataReader, T> read, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        return read(reader);
     }
 }
