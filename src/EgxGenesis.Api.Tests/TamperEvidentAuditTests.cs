@@ -13,7 +13,8 @@ public sealed class AuditFixture : IAsyncLifetime
     public static string ReaderConnectionString =>
         "Host=127.0.0.1;Port=5432;Username=egx_audit_reader;Password=egx-audit-reader-dev-only;Database=egx_genesis";
 
-    public Task InitializeAsync() => ModuleSchemas.ApplyAsync("audit.sql");
+    public Task InitializeAsync() =>
+        EgxGenesis.Worker.MigrationRunner.ApplyAsync(PostgresTestSettings.DeployConnectionString);
 
     public Task DisposeAsync() => Task.CompletedTask;
 }
@@ -51,6 +52,40 @@ public sealed class TamperEvidentAuditTests(AuditFixture db) : IClassFixture<Aud
             var denied = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
             Assert.True(denied.SqlState == "42501", $"{sql}: expected 42501, got {denied.SqlState}");
         }
+    }
+
+    [Fact]
+    public async Task Audit_writer_cannot_drop_the_audit_table()
+    {
+        await using var conn = new NpgsqlConnection(AuditFixture.WriterConnectionString);
+        await conn.OpenAsync();
+        await using var transaction = await conn.BeginTransactionAsync();
+        await using var cmd = new NpgsqlCommand("DROP TABLE audit.audit_records", conn, transaction);
+
+        var denied = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+
+        Assert.Equal("42501", denied.SqlState);
+        await transaction.RollbackAsync();
+    }
+
+    [Fact]
+    public async Task Deploy_identity_cannot_edit_audit_rows_undetected()
+    {
+        await ResetAsync();
+        await Audit().Record(new AuditEvent("login", "user-1", Details(("application", "hr"))));
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.DeployConnectionString);
+        await conn.OpenAsync();
+        await using var transaction = await conn.BeginTransactionAsync();
+        await using (var role = new NpgsqlCommand("SET ROLE egx_migrator", conn, transaction))
+            await role.ExecuteNonQueryAsync();
+        await using var cmd = new NpgsqlCommand(
+            "UPDATE audit.audit_records SET actor = 'mallory'", conn, transaction);
+
+        var denied = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+
+        Assert.Equal("42501", denied.SqlState);
+        await transaction.RollbackAsync();
+        Assert.Empty(await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString));
     }
 
     [Fact]
@@ -129,7 +164,7 @@ public sealed class TamperEvidentAuditTests(AuditFixture db) : IClassFixture<Aud
             "SELECT seq FROM audit.audit_records WHERE event_type = 'publish'");
 
         // The compromised DBA rewrites history; the INSERT trigger never fires on UPDATE.
-        await AdminExecuteAsync($"UPDATE audit.audit_records SET actor = 'mallory' WHERE seq = {edited}");
+        await AdminTamperAsync($"UPDATE audit.audit_records SET actor = 'mallory' WHERE seq = {edited}");
 
         var breaks = await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString);
         Assert.Contains(breaks, b => b.Seq == edited && b.Reason == "hash-mismatch");
@@ -147,7 +182,7 @@ public sealed class TamperEvidentAuditTests(AuditFixture db) : IClassFixture<Aud
         var next = await AdminScalarAsync<long>(
             "SELECT seq FROM audit.audit_records WHERE event_type = 'logout'");
 
-        await AdminExecuteAsync($"DELETE FROM audit.audit_records WHERE seq = {deleted}");
+        await AdminTamperAsync($"DELETE FROM audit.audit_records WHERE seq = {deleted}");
 
         var breaks = await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString);
         Assert.Contains(breaks, b => b.Seq == next && b.Reason == "chain-link");
@@ -196,14 +231,21 @@ public sealed class TamperEvidentAuditTests(AuditFixture db) : IClassFixture<Aud
             await Audit().Record(new AuditEvent("login", "user-1", Details(("application", "hr"))));
             await Audit().Record(new AuditEvent("logout", "user-1", Details(("application", "hr"))));
             await AuditForwarder.ForwardAsync(AuditFixture.ReaderConnectionString, forwardPath);
+            var externalHead = await AdminScalarAsync<string>(
+                "SELECT encode(hash, 'hex') FROM audit.audit_records ORDER BY seq DESC LIMIT 1");
 
-            await AdminExecuteAsync(
+            await AdminTamperAsync(
                 "DELETE FROM audit.audit_records WHERE seq = (SELECT max(seq) FROM audit.audit_records)");
 
             Assert.Equal(0, await AuditForwarder.ForwardAsync(AuditFixture.ReaderConnectionString, forwardPath));
             var lines = await File.ReadAllLinesAsync(forwardPath);
             Assert.Equal(2, lines.Length);
             Assert.Contains(lines, line => line.Contains("\"EventType\":\"logout\""));
+            var truncation = Assert.Single(await AdminQueryAsync(
+                $"SELECT broken_seq, reason FROM audit.verify_chain(decode('{externalHead}', 'hex'))",
+                reader => (Seq: reader.IsDBNull(0) ? (long?)null : reader.GetInt64(0), Reason: reader.GetString(1))));
+            Assert.Null(truncation.Seq);
+            Assert.Equal("external-head", truncation.Reason);
         }
         finally
         {
@@ -214,8 +256,26 @@ public sealed class TamperEvidentAuditTests(AuditFixture db) : IClassFixture<Aud
     private static IReadOnlyDictionary<string, string?> Details(params (string Key, string Value)[] pairs) =>
         pairs.ToDictionary(pair => pair.Key, pair => (string?)pair.Value);
 
-    private async Task ResetAsync() =>
-        await AdminExecuteAsync("TRUNCATE audit.audit_records");
+    private static async Task ResetAsync() =>
+        await AdminTamperAsync("TRUNCATE audit.audit_records");
+
+    private static async Task AdminTamperAsync(string sql)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using (var replica = new NpgsqlCommand("SET session_replication_role = replica", conn))
+            await replica.ExecuteNonQueryAsync();
+        try
+        {
+            await using var cmd = new NpgsqlCommand(sql, conn);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        finally
+        {
+            await using var origin = new NpgsqlCommand("SET session_replication_role = origin", conn);
+            await origin.ExecuteNonQueryAsync();
+        }
+    }
 
     private static async Task AdminExecuteAsync(string sql)
     {

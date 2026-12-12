@@ -80,7 +80,7 @@ public sealed class MigrationsTests
             var appliedAt = await db.ScalarAsync<DateTime>(
                 "SELECT min(applied_at) FROM platform.schema_migrations");
             await File.AppendAllTextAsync(Path.Combine(directory, "002_bff_sessions.sql"), "\n-- changed\n");
-            await File.WriteAllTextAsync(Path.Combine(directory, "004_pending.sql"),
+            await File.WriteAllTextAsync(Path.Combine(directory, "005_pending.sql"),
                 "CREATE TABLE platform.must_not_be_created (id integer)");
 
             var error = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -88,7 +88,7 @@ public sealed class MigrationsTests
 
             Assert.Contains("002_bff_sessions.sql", error.Message);
             Assert.Null(await db.ScalarAsync<string>("SELECT to_regclass('platform.must_not_be_created')::text"));
-            Assert.Equal(3L, await db.ScalarAsync<long>("SELECT count(*) FROM platform.schema_migrations"));
+            Assert.Equal(4L, await db.ScalarAsync<long>("SELECT count(*) FROM platform.schema_migrations"));
             Assert.Equal(appliedAt, await db.ScalarAsync<DateTime>(
                 "SELECT min(applied_at) FROM platform.schema_migrations"));
         }
