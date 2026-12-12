@@ -1,5 +1,9 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
@@ -18,6 +22,7 @@ namespace EgxGenesis.Api;
 public static class ReleaseEndpoints
 {
     public sealed record DraftRequest(string Content);
+    public sealed record DefinitionPutRequest(string Content, int? ExpectedRevision);
     public sealed record RollbackRequest(int ReleaseNo);
     public sealed record RefreshRequest(Guid ApplicationId, int ReleaseNo);
 
@@ -60,6 +65,141 @@ public static class ReleaseEndpoints
             return content is null
                 ? Results.NotFound(new { error = "no_draft" })
                 : Results.Ok(new { content });
+        });
+
+        // Per-Definition Drafts (#209, ADR-0006): an Application holds several Forms, models,
+        // workflows and role sets, each addressed by kind and a stable key, with an optimistic
+        // revision so two Creators cannot silently overwrite each other. Creators save and
+        // discard; Creators and Reviewers read. /draft above stays until #210 moves Publish.
+        design.MapGet("/definitions", async (string slug, string? kind, HttpContext context,
+            IApplications applications, IDefinitions definitions, IAccess access) =>
+        {
+            var (application, _, failure) = await AuthorizeAsync(context, slug, applications, access,
+                membership => membership.Creator || membership.Reviewer);
+            if (failure is not null)
+                return failure;
+            DefinitionKind? filter = null;
+            if (kind is not null)
+            {
+                if (!DefinitionKinds.TryParse(kind, out var parsed))
+                    return Results.BadRequest(new { error = "invalid_definition" });
+                filter = parsed;
+            }
+
+            var drafts = await definitions.ListDraftsAsync(application.Id, filter, context.RequestAborted);
+            return Results.Ok(new
+            {
+                definitions = drafts.Select(draft => new
+                {
+                    kind = draft.Key.Kind.ToString(),
+                    key = draft.Key.Key,
+                    draftRevision = draft.DraftRevision,
+                    activeVersion = draft.ActiveVersion,
+                    differsFromActive = draft.DiffersFromActive,
+                    updatedAt = draft.UpdatedAt,
+                }),
+            });
+        });
+
+        design.MapGet("/definitions/{kind}/{key}", async (string slug, string kind, string key,
+            HttpContext context, IApplications applications, IDefinitions definitions, IAccess access) =>
+        {
+            var (application, actorId, failure) = await AuthorizeAsync(context, slug, applications, access,
+                membership => membership.Creator || membership.Reviewer);
+            if (failure is not null)
+                return failure;
+            if (!ValidDefinition(kind, key, out var parsed))
+                return Results.BadRequest(new { error = "invalid_definition" });
+
+            var draft = await definitions.GetDraftAsync(application.Id, new DefinitionKey(parsed, key),
+                context.RequestAborted);
+            if (draft is null)
+                return Results.NotFound(new { error = "no_draft" });
+            var canEdit = DesignTimeAuthorization.IsAdmin(context.User)
+                || (await access.GetMembershipAsync(application.Id, actorId, context.RequestAborted))?.Creator == true;
+            return Results.Ok(new { kind, key, revision = draft.Revision, content = Compact(draft.Content), canEdit });
+        });
+
+        design.MapGet("/definitions/{kind}/{key}/active", async (string slug, string kind, string key,
+            HttpContext context, IApplications applications, IDefinitions definitions, IAccess access) =>
+        {
+            var (application, _, failure) = await AuthorizeAsync(context, slug, applications, access,
+                membership => membership.Creator || membership.Reviewer);
+            if (failure is not null)
+                return failure;
+            if (!ValidDefinition(kind, key, out var parsed))
+                return Results.BadRequest(new { error = "invalid_definition" });
+
+            var version = await definitions.GetActiveVersionAsync(application.Id, new DefinitionKey(parsed, key),
+                context.RequestAborted);
+            return version is null
+                ? Results.NotFound(new { error = "no_active_version" })
+                : Results.Ok(new { kind, key, version = version.Version, content = Compact(version.Content) });
+        });
+
+        design.MapPut("/definitions/{kind}/{key}", async (string slug, string kind, string key,
+            DefinitionPutRequest body, HttpContext context, IApplications applications,
+            IDefinitions definitions, IAccess access) =>
+        {
+            var (application, actorId, failure) = await AuthorizeAsync(context, slug, applications, access,
+                membership => membership.Creator);
+            if (failure is not null)
+                return failure;
+            if (!ValidDefinition(kind, key, out var parsed) || !IsJsonObject(body.Content)
+                || body.ExpectedRevision is not { } expectedRevision || expectedRevision < 0)
+                return Results.BadRequest(new { error = "invalid_definition" });
+
+            Draft saved;
+            try
+            {
+                saved = await definitions.SaveDraftAsync(application.Id, actorId, parsed, key, body.Content,
+                    expectedRevision, context.RequestAborted);
+            }
+            catch (RevisionConflictException conflict)
+            {
+                return Results.Conflict(new { error = "stale_revision", currentRevision = conflict.CurrentRevision });
+            }
+
+            await BffEndpoints.RecordAuditAsync(context, context.User, "definition.draft_saved",
+                new Dictionary<string, string?>
+                {
+                    ["kind"] = parsed.ToString(),
+                    ["key"] = key,
+                    ["revision"] = saved.Revision.ToString(CultureInfo.InvariantCulture),
+                });
+            return Results.Ok(new { revision = saved.Revision });
+        });
+
+        design.MapDelete("/definitions/{kind}/{key}", async (string slug, string kind, string key,
+            HttpContext context, IApplications applications, IDefinitions definitions, IAccess access) =>
+        {
+            var (application, actorId, failure) = await AuthorizeAsync(context, slug, applications, access,
+                membership => membership.Creator);
+            if (failure is not null)
+                return failure;
+            if (!ValidDefinition(kind, key, out var parsed))
+                return Results.BadRequest(new { error = "invalid_definition" });
+
+            int revision;
+            try
+            {
+                revision = await definitions.DeleteDraftAsync(application.Id, actorId, parsed, key,
+                    context.RequestAborted);
+            }
+            catch (DefinitionNotFoundException)
+            {
+                return Results.NotFound(new { error = "no_draft" });
+            }
+
+            // ADR-0023: discarding is audited with the revision it restored, or removed.
+            await BffEndpoints.RecordAuditAsync(context, context.User, "definition.draft_discarded",
+                new Dictionary<string, string?>
+                {
+                    ["kind"] = parsed.ToString(),
+                    ["key"] = key,
+                    ["revision"] = revision.ToString(CultureInfo.InvariantCulture),
+                });
+            return Results.NoContent();
         });
 
         design.MapPost("/publish", async (string slug, HttpContext context,
@@ -194,5 +334,45 @@ public static class ReleaseEndpoints
         if (await applications.GetActiveReleaseAsync(applicationId, cancellationToken) is { } active)
             cache.Set(applicationId, active);
         return await refresh.RefreshWorkerAsync(applicationId, releaseNo, cancellationToken);
+    }
+
+    private static readonly Regex DefinitionKeyPattern =
+        new("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", RegexOptions.CultureInvariant);
+
+    private static bool ValidDefinition(string kind, string key, out DefinitionKind parsed) =>
+        DefinitionKinds.TryParse(kind, out parsed) && DefinitionKeyPattern.IsMatch(key);
+
+    // jsonb normalizes whitespace; the browser gets the compact text it sent (#209).
+    private static string Compact(string json) => JsonNode.Parse(json)!.ToJsonString();
+
+    // A Definition's content is a JSON object: the routes pass the text through as stored.
+    private static bool IsJsonObject(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+            return false;
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            return document.RootElement.ValueKind == JsonValueKind.Object;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    // Deny by default: a session, a known Application and the membership role, in that order.
+    private static async Task<(ApplicationInfo? Application, Guid ActorId, IResult? Failure)> AuthorizeAsync(
+        HttpContext context, string slug, IApplications applications, IAccess access,
+        Func<Membership, bool> role)
+    {
+        if (ActorAuthorization.ActorId(context) is not { } actorId)
+            return (null, Guid.Empty, Results.Forbid());
+        var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+        if (application is null)
+            return (null, actorId, Results.NotFound(new { error = "unknown_application" }));
+        return await ActorAuthorization.MayAsync(context, access, application.Id, actorId, role)
+            ? (application, actorId, null)
+            : (null, actorId, Results.Forbid());
     }
 }
