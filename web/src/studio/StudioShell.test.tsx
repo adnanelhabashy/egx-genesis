@@ -82,3 +82,76 @@ test('Stale_save_shows_409', async () => {
   expect((screen.getByLabelText('Rule intake JSON') as HTMLTextAreaElement).value).toBe('{"when":"mine"}')
   expect(requests).toHaveLength(1)
 })
+
+test('Differs_status_shown', async () => {
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/api/design/applications') return Promise.resolve(json({ applications: [
+      { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'] } ] }))
+    if (url === '/api/design/applications/claims/definitions') return Promise.resolve(json({ definitions: [
+      { kind: 'Form', key: 'main', draftRevision: 3, activeVersion: 2, differsFromActive: true },
+      { kind: 'Workflow', key: 'approval', draftRevision: 1, activeVersion: 1, differsFromActive: false } ] }))
+    return Promise.reject(new Error(`unexpected ${url}`))
+  }))
+  render(<StudioShell />)
+  fireEvent.click(await screen.findByRole('link', { name: 'Claims' }))
+  expect(await screen.findByText('Draft differs from active Version')).toBeTruthy()
+  expect(screen.getByText('Draft matches active Version')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'approval' }).getAttribute('href')).toBe('/workflows/definitions/approval/edit')
+})
+
+test('Discard_restores', async () => {
+  const active = '{"when":"active"}'
+  let savedBody: Record<string, unknown> | undefined
+  let listed = { kind: 'Rule', key: 'intake', draftRevision: 2, activeVersion: 1, differsFromActive: true }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    if (url === '/api/design/applications') return json({ applications: [
+      { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'] } ] })
+    if (url === '/api/design/applications/claims/definitions') return json({ definitions: [listed] })
+    if (url === '/api/design/applications/claims/definitions/Rule/intake/active')
+      return json({ content: active, version: 1 })
+    if (url === '/api/design/applications/claims/definitions/Rule/intake' && options?.method === 'PUT') {
+      savedBody = JSON.parse(String(options.body))
+      listed = { ...listed, draftRevision: 3, differsFromActive: false }
+      return json({ revision: 3 })
+    }
+    if (url === '/api/design/applications/claims/definitions/Rule/intake')
+      return json({ content: '{"when":"edited"}', revision: 2, canEdit: true })
+    return Promise.reject(new Error(`unexpected ${url}`))
+  }))
+  render(<StudioShell />)
+  fireEvent.click(await screen.findByRole('link', { name: 'Claims' }))
+  fireEvent.click(await screen.findByRole('link', { name: 'Rule · intake' }))
+
+  const editor = await screen.findByLabelText('Rule intake JSON') as HTMLTextAreaElement
+  const discard = await screen.findByRole('button', { name: 'Discard' }) as HTMLButtonElement
+  expect(discard.disabled).toBe(false)
+  fireEvent.click(discard)
+
+  await waitFor(() => expect(editor.value).toBe(active))
+  expect(savedBody).toEqual({ content: active, expectedRevision: 2 })
+  fireEvent.click(screen.getByRole('link', { name: 'Claims' }))
+  await waitFor(() => expect(screen.getByText('Draft matches active Version')).toBeTruthy())
+})
+
+test('Discard_disabled_without_active_version', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/api/design/applications') return json({ applications: [
+      { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'] } ] })
+    if (url === '/api/design/applications/claims/definitions') return json({ definitions: [
+      { kind: 'Rule', key: 'intake', draftRevision: 1, activeVersion: null, differsFromActive: false } ] })
+    if (url === '/api/design/applications/claims/definitions/Rule/intake/active')
+      return json({ error: 'no_active_version' }, 404)
+    if (url === '/api/design/applications/claims/definitions/Rule/intake')
+      return json({ content: '{}', revision: 1, canEdit: true })
+    return Promise.reject(new Error(`unexpected ${url}`))
+  }))
+  render(<StudioShell />)
+  fireEvent.click(await screen.findByRole('link', { name: 'Claims' }))
+  fireEvent.click(await screen.findByRole('link', { name: 'Rule · intake' }))
+  await screen.findByLabelText('Rule intake JSON')
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Discard' }) as HTMLButtonElement).disabled).toBe(true))
+})

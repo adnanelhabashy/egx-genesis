@@ -30,6 +30,7 @@ export const strings = {
   'studio.differsFromActive': { ar: 'المسودة تختلف عن الإصدار النشط', en: 'Draft differs from active Version' },
   'studio.matchesActive': { ar: 'المسودة تطابق الإصدار النشط', en: 'Draft matches active Version' },
   'studio.conflict': { ar: 'حفظ شخص آخر هذه المسودة — أعد التحميل', en: 'someone else saved this — reload' },
+  'studio.discard': { ar: 'تجاهل التغييرات', en: 'Discard' },
   'studio.application': { ar: 'التطبيق', en: 'Application' },
   'studio.noApplication': { ar: 'لم يتم اختيار تطبيق.', en: 'No Application selected.' },
   'studio.entity': { ar: 'الكيان', en: 'Entity' },
