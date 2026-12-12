@@ -98,10 +98,6 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         await Assert.ThrowsAsync<ArgumentException>(() =>
             records.PublishDataModelAsync(AppA, UserU, "Disclosure",
                 """{"fields": [{"name": "x", "type": "string"}, {"name": "x", "type": "number"}]}"""));
-        // "format" is rejected, not silently stored unenforced (ADR-0017).
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            records.PublishDataModelAsync(AppA, UserU, "Disclosure",
-                """{"fields": [{"name": "x", "type": "string", "format": "email"}]}"""));
         // Any constraint that would be stored but not enforced is rejected too.
         foreach (var unenforced in new[]
         {
@@ -109,6 +105,8 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
             """{"fields": [{"name": "x", "type": "string", "maxLength": "10"}]}""",
             """{"fields": [{"name": "x", "type": "string", "maxLength": 2.5}]}""",
             """{"fields": [{"name": "x", "type": "number", "min": "0"}]}""",
+            """{"fields": [{"name": "x", "type": "string", "format": "uuid"}]}""",
+            """{"fields": [{"name": "x", "type": "number", "format": "email"}]}""",
         })
             await Assert.ThrowsAsync<ArgumentException>(() =>
                 records.PublishDataModelAsync(AppA, UserU, "Disclosure", unenforced));

@@ -137,6 +137,18 @@ public static class FormioValidation
     private static bool TryNumber(JsonNode value, string? text, out decimal number) =>
         decimal.TryParse(text ?? value.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out number);
 
+    /// <summary>Whether a value satisfies a Data Model <c>format</c> constraint (ADR-0017).</summary>
+    public static bool MatchesFormat(string format, string value) => format switch
+    {
+        "email" => Email.IsMatch(value),
+        "date" => value.Length == 10 && value[4] == '-' && value[7] == '-'
+            && DateTime.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out _),
+        "url" => Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps),
+        _ => false,
+    };
+
     private static bool MatchesPattern(string value, string pattern)
     {
         try

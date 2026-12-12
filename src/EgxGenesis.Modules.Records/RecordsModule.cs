@@ -71,8 +71,9 @@ public sealed record RecordQueryResult(RecordOutcome Outcome, IReadOnlyList<Busi
 internal sealed class RecordsModule(Func<string> connectionString, IAccess access) : IRecords
 {
     private static readonly string[] FieldTypes = ["string", "number", "integer", "boolean"];
-    // Any other key (e.g. "format", "pattern") would be stored but never enforced.
-    private static readonly string[] FieldKeys = ["name", "type", "required", "min", "max", "minLength", "maxLength"];
+    private static readonly string[] StringFormats = ["email", "date", "url"];
+    // Any other key (e.g. "pattern") would be stored but never enforced.
+    private static readonly string[] FieldKeys = ["name", "type", "required", "min", "max", "minLength", "maxLength", "format"];
 
     private string? resolved;
 
@@ -239,7 +240,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             var model = await LatestVersionAsync(conn, applicationId, entity, cancellationToken);
             IReadOnlyList<DataModelField>? definitions = model?.Fields.Select(field => new DataModelField(
                 field.Name, field.Type, field.Required,
-                field.Min, field.Max, field.MinLength, field.MaxLength, null)).ToArray();
+                field.Min, field.Max, field.MinLength, field.MaxLength, field.Format)).ToArray();
             return definitions;
         });
 
@@ -263,11 +264,10 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         return (reader.GetInt32(0), ParseDefinition(reader.GetString(1)));
     }
 
-    // Data Model constraints (ADR-0017): type, required, range and length on the field.
-    // "format" is rejected at Publish until the Form.io subset brings its enforcement.
+    // Data Model constraints (ADR-0017): type, required, range, length and format on the field.
     private sealed record FieldDefinition(
         string Name, string Type, bool Required,
-        decimal? Min, decimal? Max, int? MinLength, int? MaxLength);
+        decimal? Min, decimal? Max, int? MinLength, int? MaxLength, string? Format);
 
     private static IReadOnlyList<FieldDefinition> ParseDefinition(string definition)
     {
@@ -304,15 +304,15 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             var fieldName = name.GetString()!;
             if (!names.Add(fieldName))
                 throw new ArgumentException($"""Field "{fieldName}" is defined twice.""", nameof(definition));
-            // A stored-but-unenforced constraint would lie to the Creator; reject it until
-            // the Form.io subset (ADR-0017) brings enforcement (e.g. "format").
+            // A stored-but-unenforced constraint would lie to the Creator; reject unknown keys.
             if (field.EnumerateObject().Select(p => p.Name).FirstOrDefault(key => !FieldKeys.Contains(key)) is { } unknown)
                 throw new ArgumentException(
                     $"""Field "{fieldName}": "{unknown}" constraints are not enforced yet.""", nameof(definition));
             parsed.Add(new FieldDefinition(fieldName, fieldType,
                 field.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.True,
                 OptionalDecimal(field, "min", fieldName), OptionalDecimal(field, "max", fieldName),
-                OptionalInt(field, "minLength", fieldName), OptionalInt(field, "maxLength", fieldName)));
+                OptionalInt(field, "minLength", fieldName), OptionalInt(field, "maxLength", fieldName),
+                OptionalFormat(field, fieldType, fieldName)));
         }
         return parsed;
     }
@@ -327,6 +327,17 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         !field.TryGetProperty(property, out var value) ? null
         : value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number >= 0 ? number
         : throw new ArgumentException($"""Field "{fieldName}": "{property}" must be a whole number.""", "definition");
+
+    private static string? OptionalFormat(JsonElement field, string fieldType, string fieldName)
+    {
+        if (!field.TryGetProperty("format", out var value)) return null;
+        if (fieldType == "string" && value.ValueKind == JsonValueKind.String
+            && value.GetString() is { } format && StringFormats.Contains(format))
+            return format;
+        throw new ArgumentException(
+            $"""Field "{fieldName}": "format" must be one of {string.Join(", ", StringFormats)} on a string field.""",
+            "definition");
+    }
 
     private static List<RecordError> Validate(IReadOnlyList<FieldDefinition> model, JsonElement payload)
     {
@@ -356,6 +367,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                         errors.Add(new RecordError(field.Name, $"Must be at least {minLength} characters."));
                     if (field.MaxLength is { } maxLength && text.Length > maxLength)
                         errors.Add(new RecordError(field.Name, $"Must be at most {maxLength} characters."));
+                    if (field.Format is { } format && !FormioValidation.MatchesFormat(format, text))
+                        errors.Add(new RecordError(field.Name, $"invalid_{format}"));
                     break;
                 case "number":
                     // TryGetDecimal: 1e400 is valid JSON but no decimal; it must be a 400, not a 500.

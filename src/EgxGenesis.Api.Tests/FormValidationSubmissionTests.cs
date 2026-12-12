@@ -106,6 +106,23 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
         Assert.Equal(("reason", "maxLength"), (error.Field, error.Message));
     }
 
+    [Fact]
+    public async Task Crafted_request_without_create_permission_is_denied_before_form_validation()
+    {
+        await db.ResetDataAsync();
+        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", DisclosureModel);
+        await access.GrantMembershipAsync(AppA, UserU, creator: false, reviewer: false);
+        const string form = """{"entity":"Disclosure","components":[{"type":"textfield","key":"reason","validate":{"maxLength":3}}]}""";
+
+        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure",
+            """{"amount": 5, "reason": "abcd"}""", formContent: form);
+
+        Assert.Equal(RecordOutcome.Denied, result.Outcome);
+        Assert.Null(result.Errors);
+        Assert.Equal(0L, await db.AdminQuerySingleAsync<long>(
+            $"SELECT count(*) FROM records.business_records WHERE application_id = '{AppA}'"));
+    }
+
     [Theory]
     [InlineData(
         """{"name":"reason","type":"string","required":true}""",
@@ -175,5 +192,52 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
             """);
 
         Assert.Equal(1, await applications.PublishAsync(AppA, actor));
+    }
+
+    [Theory]
+    [InlineData("""{"email":"clerk@egx.test","website":"https://example.test/doc","meeting":"2026-03-15"}""", null, null)]
+    [InlineData("""{"email":"not-an-email"}""", "email", "invalid_email")]
+    [InlineData("""{"email":"clerk@egx.test","website":"ftp://example.test/doc"}""", "website", "invalid_url")]
+    [InlineData("""{"email":"clerk@egx.test","meeting":"15/03/2026"}""", "meeting", "invalid_date")]
+    [InlineData("""{"email":"clerk@egx.test","meeting":"2026-3-5"}""", "meeting", "invalid_date")]
+    [InlineData("""{"email":"clerk@egx.test","meeting":"2026-02-31"}""", "meeting", "invalid_date")]
+    public async Task Format_is_enforced(string payload, string? field, string? rule)
+    {
+        await db.ResetDataAsync();
+        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", """
+            {"fields":[
+              {"name":"email","type":"string","required":true,"format":"email"},
+              {"name":"website","type":"string","format":"url"},
+              {"name":"meeting","type":"string","format":"date"}
+            ]}
+            """);
+        await SeedClerkAsync(AppA, UserU);
+        foreach (var name in new[] { "email", "website", "meeting" })
+            await access.GrantPermissionAsync(AppA, "clerk", "write", "Disclosure", name);
+
+        // A permissive Form cannot remove the Data Model's format check.
+        const string form = """{"entity":"Disclosure","components":[{"type":"textfield","key":"email"}]}""";
+        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", payload, formContent: form);
+
+        if (field is null)
+        {
+            Assert.Equal(RecordOutcome.Ok, result.Outcome);
+        }
+        else
+        {
+            Assert.Equal(RecordOutcome.Invalid, result.Outcome);
+            Assert.Contains((field, rule!), result.Errors!.Select(error => (error.Field, error.Message)));
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"name":"x","type":"string","format":"uuid"}""")]
+    [InlineData("""{"name":"x","type":"number","format":"email"}""")]
+    [InlineData("""{"name":"x","type":"string","format":42}""")]
+    public async Task Invalid_format_definitions_are_rejected(string fieldDefinition)
+    {
+        await db.ResetDataAsync();
+        await Assert.ThrowsAsync<ArgumentException>(() => records.PublishDataModelAsync(
+            AppA, UserU, "Disclosure", $$"""{"fields":[{{fieldDefinition}}]}"""));
     }
 }
