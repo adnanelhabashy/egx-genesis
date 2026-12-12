@@ -43,6 +43,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | Mono.Cecil | 0.11.3 | MIT | nuget.org | #55 NetArchTest IL reader (transitive) |
 | Microsoft.Extensions.Hosting | 10.0.15 | MIT | nuget.org | #55 worker generic host |
 | Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.15 | MIT | nuget.org | #55 module registration seam (`Add<Module>Module`) |
+| Microsoft.Extensions.Configuration.Abstractions | 10.0.15 | MIT | nuget.org | #166 secret references (`ConfigurationSecretStore`) and `Directory:*` settings |
 | Elsa.Workflows.Api, Elsa.Api.Client, Elsa.Expressions.JavaScript, Elsa.SasTokens | 3.7.1 | MIT | nuget.org | P2 workflow definitions API and Studio client |
 | Elsa.Tenants.AspNetCore | 3.7.1 | MIT | nuget.org | #65 server-side Application tenant resolution for Elsa Studio and its API |
 | Elsa.Studio and Elsa.Studio.* packages | 3.7.1 | MIT | nuget.org | P2 Studio shell, designer, server host and OIDC integration. Exact package names in the Studio host lockfile |

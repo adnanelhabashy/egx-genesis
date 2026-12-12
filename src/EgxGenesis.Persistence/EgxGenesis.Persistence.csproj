@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <PackageReference Include="Npgsql" Version="10.0.3" />
+    <!-- Secret references (#166): ConfigurationSecretStore reads Secrets:<reference>. -->
+    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.15" />
   </ItemGroup>
 
 </Project>

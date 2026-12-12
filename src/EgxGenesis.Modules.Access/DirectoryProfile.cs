@@ -14,9 +14,11 @@ public sealed record DirectoryProfile(string? Name, string? Username, string? De
         principal.FindFirst("name")?.Value,
         principal.FindFirst("preferred_username")?.Value,
         principal.FindFirst("department")?.Value,
-        ManagerCommonName(principal.FindFirst("manager")?.Value));
+        CommonName(principal.FindFirst("manager")?.Value));
 
-    private static string? ManagerCommonName(string? distinguishedName)
+    /// <summary>The first <c>CN=</c> component of a distinguished name, unescaped; the raw value
+    /// when it is not a DN we understand (an empty CN). The directory lookup (#166) searches by it.</summary>
+    public static string? CommonName(string? distinguishedName)
     {
         if (string.IsNullOrWhiteSpace(distinguishedName))
             return null;
