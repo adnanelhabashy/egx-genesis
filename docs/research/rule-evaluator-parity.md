@@ -129,3 +129,11 @@ against both engines.
 - **Publish warning.** `FormRules.PublishWarnings` warns (`hidden_required_field`) when a
   visibility Rule can hide a field the Data Model marks required: a constant false never
   warns, anything else does. A warning, never a blocker.
+
+## Issue #269: an out-of-range decimal literal
+
+`decimal.js` accepts a decimal literal beyond `System.Decimal` (for example `1e30` written
+out plainly), so the browser editor computes with it; Publish already refuses the same Rule
+— `RuleAst.Validate` parses every `lit` — with an error at `rules[<n>].expression`, so such a
+Rule can never reach a Release (`Publish_rejects_a_decimal_literal_outside_the_server_range`).
+The editor-only difference stands: a Creator sees the literal accepted until Publish blocks.
