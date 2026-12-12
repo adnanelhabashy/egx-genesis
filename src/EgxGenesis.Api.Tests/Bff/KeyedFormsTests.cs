@@ -51,6 +51,68 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
         Assert.Equal(("intake", "review"), (Name(intake), Name(review)));
     }
 
+    [Fact]
+    public async Task Unpublished_model_never_served()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var adminSub = await SubOfAsync(AdminUsername);
+        await applications.SaveDraftAsync(applicationId, adminSub, DefinitionKind.DataModel, "Disclosure",
+            """{"fields":[{"name":"amount","type":"number","required":true,"max":100}]}""", 0);
+        using var first = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        var origin = new Uri($"https://{slug}.{BffLoginFixture.PlatformDomain}");
+        await fixture.Realm.AllowOriginAsync(origin);
+        using var clerk = fixture.CreateBrowser();
+        await LoginAsync(clerk, origin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        var clerkSub = await SubOfAsync(KeycloakRealm.Username);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantMembershipAsync(applicationId, clerkSub, creator: false, reviewer: false);
+        await access.DefineRoleAsync(applicationId, "clerk");
+        await access.GrantPermissionAsync(applicationId, "clerk", "create", "Disclosure");
+        await access.GrantPermissionAsync(applicationId, "clerk", "write", "Disclosure", "amount");
+        await access.GrantRoleToUserAsync(applicationId, "clerk", clerkSub);
+
+        var recordUrl = new Uri(origin, "/api/records/Disclosure");
+        using var created = await SendAsync(clerk, HttpMethod.Post, recordUrl, new { amount = 50 });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Equal(1, JsonDocument.Parse(await created.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("dataModelVersion").GetInt32());
+
+        // A tighter Data Model saved as a Draft is not live: writes still use Version 1.
+        await applications.SaveDraftAsync(applicationId, adminSub, DefinitionKind.DataModel, "Disclosure",
+            """{"fields":[{"name":"amount","type":"number","required":true,"max":10}]}""", 1);
+        using var unpublished = await SendAsync(clerk, HttpMethod.Post, recordUrl, new { amount = 50 });
+        Assert.Equal(HttpStatusCode.Created, unpublished.StatusCode);
+        Assert.Equal(1, JsonDocument.Parse(await unpublished.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("dataModelVersion").GetInt32());
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM records.data_model_versions WHERE application_id = $1 AND entity = 'Disclosure'",
+            applicationId));
+
+        // Publish makes Version 2 live...
+        using var second = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        using var rejected = await SendAsync(clerk, HttpMethod.Post, recordUrl, new { amount = 50 });
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+
+        // ...and Rollback makes Version 1 live again, though 2 is still the newest stored row.
+        using var rolledBack = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "rollback"),
+            new { releaseNo = 1 });
+        Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);
+        using var underV1 = await SendAsync(clerk, HttpMethod.Post, recordUrl, new { amount = 50 });
+        Assert.Equal(HttpStatusCode.Created, underV1.StatusCode);
+        Assert.Equal(1, JsonDocument.Parse(await underV1.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("dataModelVersion").GetInt32());
+    }
+
+    private static Uri DesignUrl(string slug, string operation) =>
+        new(PlatformOrigin, $"/api/design/applications/{slug}/{operation}");
+
     private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)
     {
         var attempt = await KeycloakBrowser.TryLoginAsync(

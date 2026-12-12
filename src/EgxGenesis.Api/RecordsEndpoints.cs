@@ -71,11 +71,18 @@ public static class RecordsEndpoints
                 if (ActorAuthorization.ActorId(context) is not { } actorId)
                     return Results.Forbid();
 
+                // ADR-0006/#211: the active Release pins the Data Model Version the write is
+                // validated against; there is no published entity without a Release.
+                var model = await applications.GetActiveDefinitionAsync(application.Id,
+                    DefinitionKind.DataModel, entity, context.RequestAborted);
+                if (model is null)
+                    return Results.NotFound(new { error = "unknown_entity" });
+
                 // ADR-0007: the server re-evaluates the active Release's Rules, so hidden
                 // fields and calculations never rely on the browser.
                 var form = await applications.GetActiveReleaseContentAsync(application.Id, context.RequestAborted);
                 var result = await records.CreateAsync(application.Id, actorId, Groups(context), entity,
-                    body.GetRawText(), form, context.RequestAborted);
+                    model.Version, body.GetRawText(), form, context.RequestAborted);
                 return result.Outcome switch
                 {
                     RecordOutcome.Ok => Results.Created($"/api/records/{entity}/{result.Id}",
