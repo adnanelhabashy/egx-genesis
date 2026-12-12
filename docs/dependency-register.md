@@ -102,6 +102,7 @@ AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback
 | vitest | 5.1.x | MIT | npmjs | Web tests |
 | jsdom | 31.x | MIT | npmjs | Web test DOM |
 | @testing-library/react | 16.3.3 | MIT | npmjs | Web component tests |
+| axe-core | 4.14.1 | MPL-2.0 | npmjs | WCAG 2.2 AA browser checks in CI (#180) |
 | @vitejs/plugin-react | 6.3.x | MIT | npmjs | Vite React plugin |
 | @types/node, @types/react, @types/react-dom | 26.x / 19.x | MIT | npmjs | TypeScript type definitions |
 

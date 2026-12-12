@@ -5,6 +5,8 @@
 import { useEffect, useRef } from 'react'
 import { Formio } from '@formio/js/form'
 import { csrfToken } from '../csrf'
+import { useLocale } from '../i18n/LocaleProvider'
+import { t, type Locale } from '../i18n/strings'
 import { readRuleSet } from '../rules/definition'
 import { registerAttachmentComponent } from './attachment'
 import { enableNoEval, formioOptions } from './options'
@@ -25,12 +27,7 @@ interface WebformInstance {
   setAlert?: (type: string, message: string) => void
 }
 
-interface SubmissionError {
-  message: string
-  path?: string
-  fromServer: true
-}
-
+type SubmissionError = { path?: string; message: string; fromServer?: boolean }
 type SaveResult = { id: string } | { errors: SubmissionError[] }
 
 function readId(body: unknown): string | undefined {
@@ -53,7 +50,7 @@ function readProblem(body: unknown): SubmissionError[] {
   return errors
 }
 
-async function postRecord(entity: string, data: unknown): Promise<SaveResult> {
+async function postRecord(entity: string, data: unknown, locale: Locale): Promise<SaveResult> {
   try {
     const response = await fetch(`/api/records/${encodeURIComponent(entity)}`, {
       method: 'POST',
@@ -62,13 +59,13 @@ async function postRecord(entity: string, data: unknown): Promise<SaveResult> {
       body: JSON.stringify(data ?? {}),
     })
     if (response.status === 403)
-      return { errors: [{ message: 'You may not save this Form.', fromServer: true }] }
+      return { errors: [{ message: t(locale, 'forms.saveForbidden'), fromServer: true }] }
 
     const body: unknown = await response.json().catch(() => undefined)
     if (response.ok) {
       const id = readId(body)
       return id === undefined
-        ? { errors: [{ message: 'The saved Record has no id.', fromServer: true }] }
+        ? { errors: [{ message: t(locale, 'forms.noId'), fromServer: true }] }
         : { id }
     }
 
@@ -76,12 +73,12 @@ async function postRecord(entity: string, data: unknown): Promise<SaveResult> {
     if (problem.length > 0) return { errors: problem }
     return {
       errors: [{
-        message: response.status === 401 ? 'Sign in to save this Form.' : 'Could not save this Form.',
+        message: t(locale, response.status === 401 ? 'forms.signInToSave' : 'forms.saveFailed'),
         fromServer: true,
       }],
     }
   } catch {
-    return { errors: [{ message: 'Could not save this Form.', fromServer: true }] }
+    return { errors: [{ message: t(locale, 'forms.saveFailed'), fromServer: true }] }
   }
 }
 
@@ -92,6 +89,9 @@ export interface FormRendererProps {
 
 export default function FormRenderer({ schema, theme = defaultTheme }: FormRendererProps) {
   const host = useRef<HTMLDivElement>(null)
+  const { locale, dir } = useLocale()
+  const localeRef = useRef(locale)
+  useEffect(() => { localeRef.current = locale }, [locale])
 
   useEffect(() => {
     enableNoEval()
@@ -107,6 +107,7 @@ export default function FormRenderer({ schema, theme = defaultTheme }: FormRende
     // Form.io validates first; this hook owns the server write and returns RFC 9457 field
     // errors to Form.io's error display. No Form.io server is involved (ADR-0003).
     const options = formioOptions({
+      language: localeRef.current,
       hooks: {
         customValidation: (submission: unknown, done: (errors?: unknown) => void) => {
           savedId = undefined
@@ -119,10 +120,10 @@ export default function FormRenderer({ schema, theme = defaultTheme }: FormRende
             : {}
           void (async () => {
             if (!entity) {
-              done([{ message: 'This Form is not bound to an Entity.', fromServer: true }])
+              done([{ message: t(localeRef.current, 'forms.notBound'), fromServer: true }])
               return
             }
-            const result = await postRecord(entity, data)
+            const result = await postRecord(entity, data, localeRef.current)
             if ('errors' in result) {
               done(result.errors)
               return
@@ -145,7 +146,7 @@ export default function FormRenderer({ schema, theme = defaultTheme }: FormRende
       // Rules and its conditional logic stays outside the Publish subset (ADR-0007).
       detachRules = attachRuleAdapter(form as unknown as RuleFormInstance, schema, rules)
       form.on?.('submit', () => {
-        if (savedId) form?.setAlert?.('success', `Record ${savedId} saved.`)
+        if (savedId) form?.setAlert?.('success', t(localeRef.current, 'forms.saved').replace('{id}', savedId))
       })
     })
     return () => {
@@ -156,7 +157,7 @@ export default function FormRenderer({ schema, theme = defaultTheme }: FormRende
   }, [schema])
 
   return (
-    <section className="form-area" dir="rtl" lang="ar" style={themeVariables(theme)}>
+    <section className="form-area" dir={dir} lang={locale} style={themeVariables(theme)}>
       <div ref={host} className="egx-renderer" />
     </section>
   )

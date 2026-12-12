@@ -4,6 +4,11 @@
 import { useEffect, useState } from 'react'
 import FormRenderer from '../forms/FormRenderer'
 import { isFormSchema, type FormSchema } from '../forms/schema'
+import { LanguageSwitch } from '../i18n/LanguageSwitch'
+import { useLocale } from '../i18n/LocaleProvider'
+import type { StringKey } from '../i18n/strings'
+
+type Message = { key: StringKey; detail?: string }
 
 function readContent(body: unknown): string | undefined {
   return typeof body === 'object' && body !== null && 'content' in body
@@ -11,48 +16,74 @@ function readContent(body: unknown): string | undefined {
 }
 
 export default function RuntimeApp() {
+  const { t } = useLocale()
+  const notFound = location.pathname !== '/' && location.pathname !== '/runtime.html'
   const [form, setForm] = useState<FormSchema | null>(null)
-  const [message, setMessage] = useState('Loading…')
+  const [message, setMessage] = useState<Message | null>({ key: 'common.loading' })
   const [signIn, setSignIn] = useState(false)
 
   useEffect(() => {
+    if (notFound) return
     let active = true
     void (async () => {
       const response = await fetch('/api/forms/active', { credentials: 'same-origin' })
       if (!active) return
       if (response.status === 401) {
-        setMessage('Sign in to use this Application.')
+        setMessage({ key: 'runtime.signIn' })
         setSignIn(true)
         return
       }
+      if (response.status === 403) {
+        setMessage({ key: 'runtime.noMembership' })
+        return
+      }
       if (response.status === 404) {
-        setMessage('No Form has been published for this Application.')
+        setMessage({ key: 'runtime.noForm' })
         return
       }
       if (!response.ok) {
-        setMessage(`Could not load the Form (${response.status}).`)
+        setMessage({ key: 'runtime.loadFailed', detail: `${response.status}` })
         return
       }
       const content = readContent(await response.json())
       const parsed: unknown = content === undefined ? undefined : JSON.parse(content)
       if (!isFormSchema(parsed)) {
-        setMessage('The published Form is not a Form.io schema.')
+        setMessage({ key: 'runtime.invalidSchema' })
         return
       }
-      setMessage('')
+      setMessage(null)
       setForm(parsed)
-    })().catch((error: unknown) => {
-      if (active) setMessage(String(error))
+    })().catch(() => {
+      if (active) setMessage({ key: 'runtime.loadFailed' })
     })
     return () => { active = false }
-  }, [])
+  }, [notFound])
 
   return (
     <main className="egx-page">
-      <h1>EGX Genesis</h1>
-      {message && <p role="status" aria-live="polite">{message}</p>}
-      {signIn && <p><a href={`/bff/login?returnUrl=${encodeURIComponent(location.pathname)}`}>Sign in</a></p>}
-      {form && <FormRenderer schema={form} />}
+      <header>
+        <h1>EGX Genesis</h1>
+        <LanguageSwitch />
+      </header>
+      {notFound ? (
+        <p role="alert">{t('error.notFound')}</p>
+      ) : (
+        <>
+          {message && (
+            <p role="status" aria-live="polite">
+              {t(message.key)}{message.detail ? ` (${message.detail})` : ''}
+            </p>
+          )}
+          {signIn && (
+            <p>
+              <a href={`/bff/login?returnUrl=${encodeURIComponent(location.pathname)}`}>
+                {t('common.signIn')}
+              </a>
+            </p>
+          )}
+          {form && <FormRenderer schema={form} />}
+        </>
+      )}
     </main>
   )
 }

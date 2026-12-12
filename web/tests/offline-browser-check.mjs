@@ -1,7 +1,54 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import { offlinePassed, offlineReport, withOfflineBrowser } from "./offline-browser.mjs";
+import { offlinePassed, offlineReport, withDistServer, withOfflineBrowser } from "./offline-browser.mjs";
+import { pages } from "./pages.mjs";
+
+async function stubPlatformApis(page) {
+  await page.route("**/bff/preferences", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ language: "en" }),
+  }));
+  await page.route("**/api/forms/active", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({
+      content: JSON.stringify({
+        display: "form",
+        components: [{ type: "textfield", key: "name", label: "Name", input: true }],
+      }),
+    }),
+  }));
+  await page.route("**/api/design/applications/disclosure/draft", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({
+      content: JSON.stringify({
+        display: "form",
+        components: [{ type: "textfield", key: "name", label: "Name", input: true }],
+      }),
+    }),
+  }));
+}
+
+test("Offline_no_external_requests", async (t) => {
+  await withDistServer(async (origin) => {
+    const offline = offlineReport();
+    await withOfflineBrowser(origin, offline, async (page) => {
+      await stubPlatformApis(page);
+      for (const entry of pages) {
+        await page.goto(`${origin}${entry.path}`);
+        await page.locator("#root").waitFor({ state: "attached" });
+        await page.waitForLoadState("networkidle");
+      }
+    });
+    assert.deepEqual(offline.externalRequests, []);
+    assert.deepEqual(offline.sameOriginFailures, []);
+    assert.deepEqual(offline.pageErrors, []);
+    assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+  });
+});
 
 async function listen(t, server) {
   await new Promise((resolve, reject) => {

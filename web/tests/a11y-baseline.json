@@ -1,0 +1,8 @@
+[
+  {
+    "page": "studio-form",
+    "id": "aria-required-children",
+    "targetPrefix": "#builder-sidebar-",
+    "reason": "Form.io 5.7.3 builder sidebar tablist markup (third-party widget)."
+  }
+]

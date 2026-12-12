@@ -28,9 +28,27 @@ import {
   type RuleCondition,
   type RuleCalculation,
 } from '../rules/condition'
+import { useLocale } from '../i18n/LocaleProvider'
+import type { StringKey } from '../i18n/strings'
 import type { FormFieldInfo } from '../forms/schema'
 import { NUMERIC_COMPONENT_TYPES, tagFieldValue } from '../rules/formData'
 import type { TaggedValue } from '../rules/rule-format'
+
+const comparisonKeys: Record<string, StringKey> = {
+  eq: 'rules.op.eq', ne: 'rules.op.ne', lt: 'rules.op.lt', lte: 'rules.op.lte',
+  gt: 'rules.op.gt', gte: 'rules.op.gte', in: 'rules.op.in', is_null: 'rules.op.is_null',
+  not_null: 'rules.op.not_null', empty: 'rules.op.empty',
+}
+
+const calculationKeys: Record<string, StringKey> = {
+  add: 'rules.op.add', sub: 'rules.op.sub', mul: 'rules.op.mul', div: 'rules.op.div',
+}
+
+const kindKeys: Record<RuleKind, StringKey> = {
+  visibility: 'rules.kind.visibility',
+  required: 'rules.kind.required',
+  calculation: 'rules.kind.calculation',
+}
 
 export interface RuleEditorProps {
   rules: RuleDefinition[]
@@ -39,6 +57,7 @@ export interface RuleEditorProps {
 }
 
 export default function RuleEditor({ rules, fields, onChange }: RuleEditorProps) {
+  const { t } = useLocale()
   const errors = useMemo(() => validateRules(rules, fields), [rules, fields])
 
   const replace = (index: number, next: RuleDefinition) =>
@@ -51,12 +70,9 @@ export default function RuleEditor({ rules, fields, onChange }: RuleEditorProps)
 
   return (
     <section className="egx-rules" aria-labelledby="egx-rules-title">
-      <h2 id="egx-rules-title">Rules</h2>
-      <p>
-        Rules control field visibility, conditional required and calculations. Every Rule
-        carries test cases; Publish blocks when the browser and server evaluators disagree.
-      </p>
-      {rules.length === 0 && <p>No Rules yet. Add one to drive this Form’s behaviour.</p>}
+      <h2 id="egx-rules-title">{t('rules.title')}</h2>
+      <p>{t('rules.description')}</p>
+      {rules.length === 0 && <p>{t('rules.empty')}</p>}
       {rules.map((rule, index) => (
         <RuleCard
           key={index}
@@ -67,8 +83,8 @@ export default function RuleEditor({ rules, fields, onChange }: RuleEditorProps)
           onRemove={() => remove(index)}
         />
       ))}
-      <button type="button" onClick={add} disabled={fields.length === 0}>Add Rule</button>
-      {fields.length === 0 && <p>Add a field to the Form before creating Rules.</p>}
+      <button type="button" onClick={add} disabled={fields.length === 0}>{t('rules.add')}</button>
+      {fields.length === 0 && <p>{t('rules.addFieldFirst')}</p>}
     </section>
   )
 }
@@ -82,6 +98,7 @@ interface RuleCardProps {
 }
 
 function RuleCard({ rule, fields, errors, onChange, onRemove }: RuleCardProps) {
+  const { t } = useLocale()
   const changeKind = (kind: RuleKind) => {
     if (kind === rule.kind) return
     const first = fields[0]
@@ -97,29 +114,31 @@ function RuleCard({ rule, fields, errors, onChange, onRemove }: RuleCardProps) {
   }
 
   return (
-    <article className="egx-rule" aria-label={`Rule ${rule.key}`}>
+    <article className="egx-rule" aria-label={`${t('rules.ruleAria')} ${rule.key}`}>
       <div className="egx-rule-header">
         <label>
-          {'Key '}
+          {t('rules.key')}{' '}
           <input value={rule.key} onChange={(event) => onChange({ ...rule, key: event.target.value })} />
         </label>
         <label>
-          {'Name '}
+          {t('rules.name')}{' '}
           <input value={rule.name ?? ''} onChange={(event) => onChange({ ...rule, name: event.target.value })} />
         </label>
         <label>
-          {'Kind '}
+          {t('rules.kind')}{' '}
           <select value={rule.kind} onChange={(event) => changeKind(event.target.value as RuleKind)}>
-            {Object.entries(RULE_KINDS).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+            {Object.keys(RULE_KINDS).map((kind) => (
+              <option key={kind} value={kind}>{t(kindKeys[kind as RuleKind])}</option>
+            ))}
           </select>
         </label>
         <label>
-          {'Field '}
+          {t('rules.field')}{' '}
           <select value={rule.target} onChange={(event) => onChange({ ...rule, target: event.target.value })}>
             {fields.map((field) => <option key={field.key} value={field.key}>{field.label} ({field.key})</option>)}
           </select>
         </label>
-        <button type="button" onClick={onRemove}>Remove Rule</button>
+        <button type="button" onClick={onRemove}>{t('rules.remove')}</button>
       </div>
 
       {errors.length > 0 && (
@@ -206,14 +225,15 @@ function ConditionLeaf({ node, fields, onChange, onRemove }: {
   onChange: (node: RuleCondition) => void
   onRemove?: () => void
 }) {
+  const { t } = useLocale()
   const field = fields.find((candidate) => candidate.key === node.field) ?? fields[0]
   const needsValue = node.op !== 'is_null' && node.op !== 'not_null' && node.op !== 'empty'
   return (
     <div className="egx-condition-leaf">
       <label>
-        {'Field '}
+        {t('rules.field')}{' '}
         <select
-          aria-label="Condition field"
+          aria-label={t('rules.conditionField')}
           value={node.field}
           onChange={(event) => {
             const nextField = fields.find((candidate) => candidate.key === event.target.value)
@@ -224,9 +244,9 @@ function ConditionLeaf({ node, fields, onChange, onRemove }: {
         </select>
       </label>
       <label>
-        {'Operator '}
+        {t('rules.conditionOperatorLabel')}{' '}
         <select
-          aria-label="Condition operator"
+          aria-label={t('rules.conditionOperator')}
           value={node.op}
           onChange={(event) => {
             const op = event.target.value as RuleCondition['op']
@@ -234,7 +254,9 @@ function ConditionLeaf({ node, fields, onChange, onRemove }: {
             onChange(condition(node.field, op, needs ? field ? literalForOp(field, op, node.value) : { t: 'null' } : undefined))
           }}
         >
-          {Object.entries(COMPARISON_OPS).map(([op, label]) => <option key={op} value={op}>{label}</option>)}
+          {Object.keys(COMPARISON_OPS).map((op) => (
+            <option key={op} value={op}>{t(comparisonKeys[op])}</option>
+          ))}
         </select>
       </label>
       {needsValue && field && (
@@ -245,7 +267,7 @@ function ConditionLeaf({ node, fields, onChange, onRemove }: {
           onChange={(value) => onChange(condition(node.field, node.op, value))}
         />
       )}
-      {onRemove && <button type="button" onClick={onRemove}>Remove</button>}
+      {onRemove && <button type="button" onClick={onRemove}>{t('rules.removeShort')}</button>}
     </div>
   )
 }
@@ -256,12 +278,13 @@ function LiteralEditor({ field, op, value, onChange }: {
   value: TaggedValue | undefined
   onChange: (value: TaggedValue) => void
 }) {
+  const { t } = useLocale()
   if (op === 'in') return <ListInput field={field} value={value} onChange={onChange} />
   if (NUMERIC_COMPONENT_TYPES[field.type]) {
     return (
       <DecimalInput
-        label="Value "
-        ariaLabel="Condition value"
+        label={`${t('rules.value')} `}
+        ariaLabel={t('rules.conditionValue')}
         value={value}
         onChange={(text) => {
           if (text.length === 0) onChange({ t: 'null' })
@@ -279,14 +302,14 @@ function LiteralEditor({ field, op, value, onChange }: {
   if (field.type === 'checkbox') {
     return (
       <label>
-        {'Value '}
+        {t('rules.value')}{' '}
         <select
-          aria-label="Condition value"
+          aria-label={t('rules.conditionValue')}
           value={value?.t === 'bool' && value.v ? 'true' : 'false'}
           onChange={(event) => onChange({ t: 'bool', v: event.target.value === 'true' })}
         >
-          <option value="true">Checked</option>
-          <option value="false">Unchecked</option>
+          <option value="true">{t('rules.checked')}</option>
+          <option value="false">{t('rules.unchecked')}</option>
         </select>
       </label>
     )
@@ -297,9 +320,9 @@ function LiteralEditor({ field, op, value, onChange }: {
       : ''
     return (
       <label>
-        {'Values (comma separated) '}
+        {t('rules.valuesCsv')}{' '}
         <input
-          aria-label="Condition value"
+          aria-label={t('rules.conditionValue')}
           value={selected}
           onChange={(event) => onChange({
             t: 'list',
@@ -312,9 +335,9 @@ function LiteralEditor({ field, op, value, onChange }: {
   }
   return (
     <label>
-      {'Value '}
+      {t('rules.value')}{' '}
       <input
-        aria-label="Condition value"
+        aria-label={t('rules.conditionValue')}
         value={value?.t === 'string' ? value.v : ''}
         onChange={(event) => onChange({ t: 'string', v: event.target.value })}
       />
@@ -330,6 +353,7 @@ function ListInput({ field, value, onChange }: {
   const external = value?.t === 'list'
     ? value.v.map((item) => item.t === 'string' || item.t === 'decimal' ? item.v : item.t === 'bool' ? String(item.v) : '').join(', ')
     : ''
+  const { t } = useLocale()
   const [text, setText] = useState(external)
   const [seen, setSeen] = useState(external)
   if (external !== seen) {
@@ -338,9 +362,9 @@ function ListInput({ field, value, onChange }: {
   }
   return (
     <label>
-      {'Values (comma separated) '}
+      {t('rules.valuesCsv')}{' '}
       <input
-        aria-label="Condition values"
+        aria-label={t('rules.conditionValues')}
         value={text}
         onChange={(event) => {
           setText(event.target.value)
@@ -362,19 +386,20 @@ function ListInput({ field, value, onChange }: {
 }
 
 function CalculationEditor({ rule, fields, onChange }: { rule: RuleDefinition; fields: FormFieldInfo[]; onChange: (rule: RuleDefinition) => void }) {
+  const { t } = useLocale()
   const numericFields = fields.filter((field) => NUMERIC_COMPONENT_TYPES[field.type])
   const parsed = expressionToCalculation(rule.expression)
   if (!parsed) return <AdvancedExpression rule={rule} fields={fields} onChange={onChange} />
-  if (numericFields.length === 0) return <p>A calculation needs a number field.</p>
+  if (numericFields.length === 0) return <p>{t('rules.calculationNeedsNumber')}</p>
 
   const update = (next: RuleCalculation) => onChange({ ...rule, expression: calculationToExpression(next) })
   return (
     <fieldset className="egx-calculation">
-      <legend>Calculation</legend>
+      <legend>{t('rules.calculation')}</legend>
       <label>
-        {'Field '}
+        {t('rules.field')}{' '}
         <select
-          aria-label="Calculation left field"
+          aria-label={t('rules.calcLeftField')}
           value={parsed.left.field}
           onChange={(event) => update({ ...parsed, left: { kind: 'field', field: event.target.value } })}
         >
@@ -382,19 +407,21 @@ function CalculationEditor({ rule, fields, onChange }: { rule: RuleDefinition; f
         </select>
       </label>
       <label>
-        {'Operator '}
+        {t('rules.conditionOperatorLabel')}{' '}
         <select
-          aria-label="Calculation operator"
+          aria-label={t('rules.calcOperator')}
           value={parsed.op}
           onChange={(event) => update({ ...parsed, op: event.target.value as CalculationOp })}
         >
-          {Object.entries(CALCULATION_OPS).map(([op, label]) => <option key={op} value={op}>{label}</option>)}
+          {Object.keys(CALCULATION_OPS).map((op) => (
+            <option key={op} value={op}>{t(calculationKeys[op])}</option>
+          ))}
         </select>
       </label>
       <label>
-        {'Right side '}
+        {t('rules.rightSide')}{' '}
         <select
-          aria-label="Calculation right kind"
+          aria-label={t('rules.calcRightKind')}
           value={parsed.right.kind}
           onChange={(event) => update({
             ...parsed,
@@ -403,16 +430,16 @@ function CalculationEditor({ rule, fields, onChange }: { rule: RuleDefinition; f
               : { kind: 'literal', value: '0' },
           })}
         >
-          <option value="field">field</option>
-          <option value="literal">number</option>
+          <option value="field">{t('rules.fieldWord')}</option>
+          <option value="literal">{t('rules.numberWord')}</option>
         </select>
       </label>
       {parsed.right.kind === 'field'
         ? (
           <label>
-            {'Right field '}
+            {t('rules.rightField')}{' '}
             <select
-              aria-label="Calculation right field"
+              aria-label={t('rules.calcRightField')}
               value={parsed.right.field}
               onChange={(event) => update({ ...parsed, right: { kind: 'field', field: event.target.value } })}
             >
@@ -422,9 +449,9 @@ function CalculationEditor({ rule, fields, onChange }: { rule: RuleDefinition; f
         )
         : (
           <label>
-            {'Right number '}
+            {t('rules.rightNumber')}{' '}
             <input
-              aria-label="Calculation right number"
+              aria-label={t('rules.calcRightNumber')}
               inputMode="decimal"
               value={parsed.right.value}
               onChange={(event) => update({ ...parsed, right: { kind: 'literal', value: event.target.value.trim() } })}
@@ -436,9 +463,10 @@ function CalculationEditor({ rule, fields, onChange }: { rule: RuleDefinition; f
 }
 
 function AdvancedExpression({ rule, fields, onChange }: { rule: RuleDefinition; fields: FormFieldInfo[]; onChange: (rule: RuleDefinition) => void }) {
+  const { t } = useLocale()
   return (
     <div className="egx-rule-advanced">
-      <p>This condition was not made in the visual editor. Rebuild it from fields to edit it.</p>
+      <p>{t('rules.advancedNotice')}</p>
       <pre>{JSON.stringify(rule.expression)}</pre>
       <button type="button" onClick={() => onChange({
         ...rule,
@@ -446,13 +474,14 @@ function AdvancedExpression({ rule, fields, onChange }: { rule: RuleDefinition; 
           ? calculationToExpression(defaultCalculation(fields))
           : conditionToExpression(group('and', [defaultCondition(fields)])),
       })}>
-        Rebuild
+        {t('rules.rebuild')}
       </button>
     </div>
   )
 }
 
 function TestCases({ rule, fields, onChange }: { rule: RuleDefinition; fields: FormFieldInfo[]; onChange: (rule: RuleDefinition) => void }) {
+  const { t } = useLocale()
   const [fresh, setFresh] = useState('')
   const update = (index: number, test: RuleTestCase) =>
     onChange({ ...rule, tests: rule.tests.map((current, position) => (position === index ? test : current)) })
@@ -467,19 +496,21 @@ function TestCases({ rule, fields, onChange }: { rule: RuleDefinition; fields: F
   const rerun = () => {
     const next = withFreshExpectations(rule)
     const disagreements = next.tests.filter((test) => !runRuleTest(next, test).pass).length
-    setFresh(disagreements === 0 ? `${next.tests.length} test cases agree with the browser evaluator.` : `${disagreements} test cases disagree; Publish will block.`)
+    setFresh(disagreements === 0
+      ? `${next.tests.length} ${t('rules.testsAgree')}`
+      : `${disagreements} ${t('rules.testsDisagree')}`)
     onChange(next)
   }
   return (
     <fieldset className="egx-rule-tests">
-      <legend>Test cases</legend>
-      <p>Values are typed Rule data; blank is null. Publish runs every case through the .NET evaluator.</p>
+      <legend>{t('rules.testCases')}</legend>
+      <p>{t('rules.testCasesHint')}</p>
       {rule.tests.map((test, index) => {
         const outcome = runRuleTest(rule, test)
         return (
           <div className="egx-rule-test" key={index}>
             <label>
-              {'Name '}
+              {t('rules.name')}{' '}
               <input value={test.name ?? ''} onChange={(event) => update(index, { ...test, name: event.target.value })} />
             </label>
             <div className="egx-rule-test-data">
@@ -498,15 +529,15 @@ function TestCases({ rule, fields, onChange }: { rule: RuleDefinition; fields: F
               ))}
             </div>
             <p className={outcome.pass ? 'egx-rule-pass' : 'egx-rule-fail'}>
-              {outcome.pass ? 'Expected' : 'Stale'}: {describeExpectation(test.expect)}
+              {outcome.pass ? t('rules.expected') : t('rules.stale')}: {describeExpectation(test.expect, t)}
             </p>
-            <button type="button" onClick={() => remove(index)}>Remove test</button>
+            <button type="button" onClick={() => remove(index)}>{t('rules.removeTest')}</button>
           </div>
         )
       })}
       <div className="egx-rule-actions">
-        <button type="button" onClick={addTest}>Add test case</button>
-        <button type="button" onClick={rerun}>Run tests</button>
+        <button type="button" onClick={addTest}>{t('rules.addTestCase')}</button>
+        <button type="button" onClick={rerun}>{t('rules.runTests')}</button>
         <span role="status" aria-live="polite">{fresh}</span>
       </div>
     </fieldset>
@@ -518,11 +549,12 @@ function TestValue({ field, value, onChange }: {
   value: TaggedValue | undefined
   onChange: (value: TaggedValue | undefined) => void
 }) {
+  const { t } = useLocale()
   if (NUMERIC_COMPONENT_TYPES[field.type]) {
     return (
       <DecimalInput
         label={field.label}
-        ariaLabel={`Test value ${field.key}`}
+        ariaLabel={`${t('rules.testValue')} ${field.key}`}
         value={value}
         onChange={(text) => {
           if (text.length === 0) onChange(undefined)
@@ -543,7 +575,7 @@ function TestValue({ field, value, onChange }: {
         {field.label}
         <input
           type="checkbox"
-          aria-label={`Test value ${field.key}`}
+          aria-label={`${t('rules.testValue')} ${field.key}`}
           checked={value?.t === 'bool' && value.v}
           onChange={(event) => onChange({ t: 'bool', v: event.target.checked })}
         />
@@ -555,7 +587,7 @@ function TestValue({ field, value, onChange }: {
       <label>
         {field.label}
         <input
-          aria-label={`Test value ${field.key}`}
+          aria-label={`${t('rules.testValue')} ${field.key}`}
           value={value?.t === 'list' ? value.v.map((item) => item.t === 'string' ? item.v : '').join(', ') : ''}
           onChange={(event) => {
             const items = event.target.value.split(',').map((item) => item.trim()).filter((item) => item.length > 0)
@@ -569,7 +601,7 @@ function TestValue({ field, value, onChange }: {
     <label>
       {field.label}
       <input
-        aria-label={`Test value ${field.key}`}
+        aria-label={`${t('rules.testValue')} ${field.key}`}
         value={value?.t === 'string' ? value.v : ''}
         onChange={(event) => onChange(event.target.value.length === 0 ? undefined : { t: 'string', v: event.target.value })}
       />
@@ -606,15 +638,15 @@ function DecimalInput({ label, ariaLabel, value, onChange }: {
   )
 }
 
-function describeExpectation(expect: { value?: TaggedValue; error?: true }): string {
-  if (expect.error) return 'rule error'
+function describeExpectation(expect: { value?: TaggedValue; error?: true }, t: (key: StringKey) => string): string {
+  if (expect.error) return t('rules.ruleError')
   const value = expect.value
-  if (!value) return 'not recorded'
+  if (!value) return t('rules.notRecorded')
   switch (value.t) {
     case 'null': return 'null'
     case 'bool': return value.v ? 'true' : 'false'
     case 'decimal': return value.v
-    case 'string': return value.v.length === 0 ? '(empty text)' : JSON.stringify(value.v)
+    case 'string': return value.v.length === 0 ? t('rules.emptyText') : JSON.stringify(value.v)
     case 'date': return value.v
     case 'list': return `[${value.v.map((item) => describeTagged(item)).join(', ')}]`
   }

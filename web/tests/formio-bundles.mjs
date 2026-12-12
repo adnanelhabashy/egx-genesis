@@ -94,6 +94,11 @@ test("the Runtime bundle renders the active Form offline and holds noeval", asyn
   const offline = offlineReport();
   let posted;
   await withBundles(offline, async (page, origin) => {
+    await page.route("**/bff/preferences", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ language: "ar" }),
+    }));
     await page.route("**/api/forms/active", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -177,6 +182,11 @@ test("the Runtime applies visibility, conditional required and calculations Rule
   const offline = offlineReport();
   const posted = [];
   await withBundles(offline, async (page, origin) => {
+    await page.route("**/bff/preferences", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ language: "ar" }),
+    }));
     await page.route("**/api/forms/active", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -253,6 +263,11 @@ test("the Runtime shows RFC 9457 field errors from Records", async () => {
   };
   const offline = offlineReport();
   await withBundles(offline, async (page, origin) => {
+    await page.route("**/bff/preferences", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ language: "ar" }),
+    }));
     await page.route("**/api/forms/active", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -294,6 +309,11 @@ test("the Studio bundle offers the supported palette, locked down, offline", asy
   const offline = offlineReport();
   let saved;
   await withBundles(offline, async (page, origin) => {
+    await page.route("**/bff/preferences", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ language: "en" }),
+    }));
     const savedBody = new Promise((resolve) => {
       void page.route("**/api/design/applications/demo/draft", async (route) => {
         if (route.request().method() === "PUT") {

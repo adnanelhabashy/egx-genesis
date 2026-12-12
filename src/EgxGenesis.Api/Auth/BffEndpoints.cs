@@ -56,6 +56,29 @@ public static class BffEndpoints
             return Results.Ok(new { token = tokens.RequestToken });
         }).RequireAuthorization(sessionRequired);
 
+        app.MapGet("/bff/preferences", async (HttpContext context, IUserPreferencesStore store,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryUserId(context, out var userId))
+                return Results.Json(new { error = "unauthorized" }, statusCode: StatusCodes.Status401Unauthorized);
+
+            context.Response.Headers.CacheControl = "no-store";
+            var language = await store.GetLanguageAsync(userId, cancellationToken) ?? "en";
+            return Results.Ok(new { language });
+        }).RequireAuthorization(sessionRequired);
+
+        app.MapPut("/bff/preferences", async (PreferencesRequest? body, HttpContext context,
+            IUserPreferencesStore store, CancellationToken cancellationToken) =>
+        {
+            if (!TryUserId(context, out var userId))
+                return Results.Json(new { error = "unauthorized" }, statusCode: StatusCodes.Status401Unauthorized);
+            if (body?.Language is not ("ar" or "en"))
+                return Results.Json(new { error = "invalid_language" }, statusCode: StatusCodes.Status400BadRequest);
+
+            await store.SetLanguageAsync(userId, body.Language, cancellationToken);
+            return Results.NoContent();
+        }).RequireAuthorization(sessionRequired);
+
         // Logout is a write, so antiforgery gates it like every other cookie-authenticated API
         // call (CsrfMiddleware); it ends the server-side session and Keycloak's SSO session.
         app.MapPost("/bff/logout", async (HttpContext context) =>
@@ -90,6 +113,11 @@ public static class BffEndpoints
             principal.FindFirst("sub")?.Value ?? "unknown",
             merged));
     }
+
+    private sealed record PreferencesRequest(string? Language);
+
+    private static bool TryUserId(HttpContext context, out Guid userId) =>
+        Guid.TryParse(context.User.FindFirst("sub")?.Value, out userId);
 
     private static bool IsLocalReturnUrl(string? returnUrl) =>
         returnUrl is ['/', ..]

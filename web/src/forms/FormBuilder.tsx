@@ -2,6 +2,8 @@
 // supported subset. Studio-only — the Runtime bundle imports the renderer, never this.
 import { useEffect, useRef } from 'react'
 import { Formio } from '@formio/js'
+import { useLocale } from '../i18n/LocaleProvider'
+import { dir as localeDir } from '../i18n/strings'
 import { registerAttachmentComponent } from './attachment'
 import { builderEditFormLockdown, builderPalette } from './builder'
 import { enableNoEval, formioOptions } from './options'
@@ -31,7 +33,10 @@ export interface FormBuilderProps {
 export default function FormBuilder({ schema, onChange, theme = defaultTheme }: FormBuilderProps) {
   const host = useRef<HTMLDivElement>(null)
   const change = useRef(onChange)
+  const { locale, dir } = useLocale()
+  const localeRef = useRef(locale)
   useEffect(() => { change.current = onChange }, [onChange])
+  useEffect(() => { localeRef.current = locale }, [locale])
 
   useEffect(() => {
     enableNoEval()
@@ -43,9 +48,10 @@ export default function FormBuilder({ schema, onChange, theme = defaultTheme }: 
       .map(([property, value]) => `${property}:${value}`)
       .join(';')
     void Formio.builder(host.current!, schema, formioOptions({
+      language: localeRef.current,
       builder: builderPalette,
       editForm: builderEditFormLockdown,
-      dialogAttr: { class: 'egx-form-dialog', dir: 'rtl', lang: 'ar', style: `${dialogStyle};font-family:${theme.font}` },
+      dialogAttr: { class: 'egx-form-dialog', dir: localeDir(localeRef.current), lang: localeRef.current, style: `${dialogStyle};font-family:${theme.font}` },
     })).then((created: unknown) => {
       if (cancelled) {
         const late = created as BuilderInstance // library-typed `any`
@@ -64,7 +70,7 @@ export default function FormBuilder({ schema, onChange, theme = defaultTheme }: 
   }, [schema, theme])
 
   return (
-    <section className="form-area" dir="rtl" lang="ar" style={themeVariables(theme)}>
+    <section className="form-area" dir={dir} lang={locale} style={themeVariables(theme)}>
       <div ref={host} className="egx-builder" />
     </section>
   )
