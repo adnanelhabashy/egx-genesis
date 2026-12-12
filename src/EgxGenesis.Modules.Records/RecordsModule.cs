@@ -256,8 +256,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             : null;
     }
 
-    // The newest stored Data Model Version: QueryAsync uses it to decide which fields can be
-    // read, and Publish validation checks a Form against it (#63). Writes never use it (#211).
+    // The newest stored Data Model Version, for the Publish-time Form binding check only
+    // (GetFieldDefinitionsAsync, #63): no Runtime path resolves "latest" (#211).
     private static async Task<(int Version, IReadOnlyList<DataModelField> Fields)?> LatestVersionAsync(
         NpgsqlConnection conn, Guid applicationId, string entity, CancellationToken cancellationToken)
     {
