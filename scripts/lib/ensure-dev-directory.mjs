@@ -1,0 +1,101 @@
+// Converges the throwaway dev realm's egx-directory service account (ADR-0016, #166) and
+// Amira's manager on an already-imported realm, where Keycloak skips the startup import.
+// Prints the manager's Keycloak user id so try-it.sh can grant his Application Membership.
+//
+// usage: node scripts/lib/ensure-dev-directory.mjs
+const base = (process.env.KEYCLOAK_URL ?? "http://127.0.0.1:8080").replace(/\/+$/, "");
+const realm = process.env.KEYCLOAK_REALM ?? "egx-genesis";
+const adminUser = process.env.KEYCLOAK_ADMIN_USER ?? "admin";
+const adminPassword = process.env.KEYCLOAK_ADMIN_PASSWORD ?? "admin-dev-only";
+const clientSecret = process.env.DIRECTORY_CLIENT_SECRET ?? "egx-directory-dev-only";
+
+async function call(path, options = {}) {
+  const response = await fetch(`${base}${path}`, {
+    ...options,
+    headers: {
+      ...(options.body ? { "content-type": "application/json" } : {}),
+      ...options.headers,
+    },
+  });
+  if (!response.ok) {
+    throw new Error(`${options.method ?? "GET"} ${path} failed: ${response.status} ${await response.text()}`);
+  }
+  const text = await response.text();
+  return text ? JSON.parse(text) : null;
+}
+
+const { access_token: token } = await call("/realms/master/protocol/openid-connect/token", {
+  method: "POST",
+  body: new URLSearchParams({
+    grant_type: "password",
+    client_id: "admin-cli",
+    username: adminUser,
+    password: adminPassword,
+  }).toString(),
+  headers: { "content-type": "application/x-www-form-urlencoded" },
+});
+const admin = (path, options) => call(`/admin/realms/${realm}${path}`, {
+  ...options,
+  headers: { authorization: `Bearer ${token}` },
+});
+
+const clientSpec = {
+  clientId: "egx-directory",
+  secret: clientSecret,
+  publicClient: false,
+  serviceAccountsEnabled: true,
+  standardFlowEnabled: false,
+  implicitFlowEnabled: false,
+  directAccessGrantsEnabled: false,
+  protocol: "openid-connect",
+};
+let [client] = await admin("/clients?clientId=egx-directory");
+if (!client) {
+  await admin("/clients", { method: "POST", body: JSON.stringify(clientSpec) });
+  [client] = await admin("/clients?clientId=egx-directory");
+} else {
+  await admin(`/clients/${client.id}`, { method: "PUT", body: JSON.stringify({ ...client, ...clientSpec }) });
+}
+
+const serviceAccount = await admin(`/clients/${client.id}/service-account-user`);
+const [realmManagement] = await admin("/clients?clientId=realm-management");
+const viewUsers = await admin(`/clients/${realmManagement.id}/roles/view-users`);
+const granted = await admin(`/users/${serviceAccount.id}/role-mappings/clients/${realmManagement.id}`);
+if (!granted.some((role) => role.id === viewUsers.id)) {
+  await admin(`/users/${serviceAccount.id}/role-mappings/clients/${realmManagement.id}`, {
+    method: "POST",
+    body: JSON.stringify([viewUsers]),
+  });
+}
+
+// Keycloak 26.8.2's Admin API audience check requires the kc-admin-api client scope (ADR-0016).
+const scopes = await admin("/client-scopes");
+const adminScope = scopes.find((scope) => scope.name === "kc-admin-api");
+const assignedScopes = await admin(`/clients/${client.id}/default-client-scopes`);
+if (!assignedScopes.some((scope) => scope.id === adminScope.id)) {
+  await admin(`/clients/${client.id}/default-client-scopes/${adminScope.id}`, { method: "PUT" });
+}
+
+const realmRoles = await admin(`/users/${serviceAccount.id}/role-mappings/realm`);
+if (realmRoles.length > 0) {
+  await admin(`/users/${serviceAccount.id}/role-mappings/realm`, {
+    method: "DELETE",
+    body: JSON.stringify(realmRoles),
+  });
+}
+
+const managerSpec = {
+  username: "ahmed.mahmoud",
+  firstName: "Ahmed",
+  lastName: "Mahmoud",
+  email: "ahmed.mahmoud@egx.example",
+  emailVerified: true,
+  enabled: true,
+  credentials: [{ type: "password", value: "ahmed-dev-only", temporary: false }],
+};
+let [manager] = await admin("/users?username=ahmed.mahmoud&exact=true");
+if (!manager) {
+  await admin("/users", { method: "POST", body: JSON.stringify(managerSpec) });
+  [manager] = await admin("/users?username=ahmed.mahmoud&exact=true");
+}
+console.log(manager.id);

@@ -38,5 +38,6 @@ Wait for **Ready** (1 to 3 minutes). Press Ctrl+C to stop. `scripts/try-it.sh --
 |---|---|---|
 | `amira.hassan` | `amira-dev-only` | Creator in the HR Application |
 | `sara.adel` | `sara-dev-only` | Platform Admin, may Publish |
+| `ahmed.mahmoud` | `ahmed-dev-only` | Amira's manager in the HR Application |
 
 Use a normal window for Amira and a private (incognito) window for Sara, so both stay logged in. These are throwaway users on your own machine.
