@@ -34,8 +34,10 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         }
         """;
 
-    // Admin publishes the Entity on hr, and a clerk (create + write amount/reason) and a
-    // partner (read amount only) are admitted with their Application Roles.
+    // Admin publishes the Entity on hr; a clerk (create + write amount/reason) and a partner
+    // (read amount only) are admitted with their Application Roles. Issue #174: runtime
+    // permissions are published RolePermissions Definitions that Publish materialises - a row
+    // written behind Publish's back would be cleared by the next Release.
     private async Task<(HttpClient Clerk, HttpClient Partner, string Entity)> SeedAsync()
     {
         using var admin = fixture.CreateBrowser();
@@ -48,8 +50,22 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
         var adminSub = await SubOfAsync(AdminUsername);
 
-        // #211: a Data Model reaches the Runtime only as Release Publish pins it.
+        // #211: a Data Model reaches the Runtime only as Release Publish pins it. #174: the
+        // runtime permissions travel as RolePermissions Definitions published with it.
         await applications.SaveDraftAsync(hr, adminSub, DefinitionKind.DataModel, entity, DisclosureModel, 0);
+        await SaveRoleDraftAsync(applications, hr, adminSub, "clerk", $$"""
+            {"permissions":[
+              {"action":"create","entity":"{{entity}}"},
+              {"action":"write","entity":"{{entity}}","field":"amount"},
+              {"action":"write","entity":"{{entity}}","field":"reason"}
+            ]}
+            """);
+        await SaveRoleDraftAsync(applications, hr, adminSub, "partner-user", $$"""
+            {"permissions":[
+              {"action":"read","entity":"{{entity}}"},
+              {"action":"read","entity":"{{entity}}","field":"amount"}
+            ]}
+            """);
         using var published = await SendAsync(admin, HttpMethod.Post,
             new Uri(PlatformOrigin, "/api/design/applications/hr/publish"));
         Assert.Equal(HttpStatusCode.OK, published.StatusCode);
@@ -58,14 +74,6 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         await LoginAsync(clerk, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         var clerkSub = await SubOfAsync(KeycloakRealm.Username);
         await access.GrantMembershipAsync(hr, clerkSub, creator: false, reviewer: false);
-        await access.DefineRoleAsync(hr, "clerk");
-        await access.GrantPermissionAsync(hr, "clerk", "create", entity);
-        // Create on an Entity that is never published: the 404 proof below needs the
-        // permission gate open, or deny-by-default answers 403 before existence is checked.
-        await access.GrantPermissionAsync(hr, "clerk", "create", "NoSuchEntity");
-        await access.GrantPermissionAsync(hr, "clerk", "write", entity, "amount");
-        await access.GrantPermissionAsync(hr, "clerk", "write", entity, "reason");
-        await access.GrantRoleToUserAsync(hr, "clerk", clerkSub);
 
         var partner = fixture.CreateBrowser();
         // Runtime permissions apply to everyone — the Admin sees Business Records only
@@ -73,12 +81,25 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         await LoginAsync(partner, BffLoginFixture.HrOrigin, AdminUsername, AdminPassword);
         var partnerSub = await SubOfAsync(AdminUsername);
         await access.GrantMembershipAsync(hr, partnerSub, creator: false, reviewer: false);
-        await access.DefineRoleAsync(hr, "partner-user");
-        await access.GrantPermissionAsync(hr, "partner-user", "read", entity);
-        await access.GrantPermissionAsync(hr, "partner-user", "read", entity, "amount");
+
+        await access.GrantRoleToUserAsync(hr, "clerk", clerkSub);
         await access.GrantRoleToUserAsync(hr, "partner-user", partnerSub);
 
+        // Deliberate negative fixture: an Entity that is never published, so the permission
+        // gate is open and the 404 proves existence is checked after it. #174 cannot publish
+        // a permission for an Entity absent from the Release, so this row is test-only.
+        await access.GrantPermissionAsync(hr, "clerk", "create", "NoSuchEntity");
+
         return (clerk, partner, entity);
+    }
+
+    private static async Task SaveRoleDraftAsync(IApplications applications, Guid applicationId,
+        Guid actor, string role, string content)
+    {
+        var draft = await applications.GetDraftAsync(applicationId,
+            new DefinitionKey(DefinitionKind.RolePermissions, role));
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.RolePermissions, role,
+            content, draft?.Revision ?? 0);
     }
 
     [Fact]
