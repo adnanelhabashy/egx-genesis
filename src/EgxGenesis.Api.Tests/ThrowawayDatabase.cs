@@ -50,7 +50,8 @@ internal sealed class ThrowawayDatabase : IAsyncDisposable
         await using var conn = new NpgsqlConnection(AdminConnectionString);
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand(sql, conn);
-        return (T)(await cmd.ExecuteScalarAsync())!;
+        var result = await cmd.ExecuteScalarAsync();
+        return result is null or DBNull ? default! : (T)result;
     }
 
     public async ValueTask DisposeAsync()

@@ -52,6 +52,7 @@ public static class MigrationRunner
 
             foreach (var file in files.Where(file => !file.Applied))
             {
+                MigrationGuard.Reject(file.Name, file.Sql!);
                 await using var transaction = await conn.BeginTransactionAsync();
                 await using (var apply = new NpgsqlCommand(file.Sql, conn, transaction))
                     await apply.ExecuteNonQueryAsync();
