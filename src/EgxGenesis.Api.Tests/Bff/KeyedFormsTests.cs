@@ -180,6 +180,31 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
         Assert.Single(records, record => record.GetProperty("dataModelVersion").GetInt32() == 2);
     }
 
+    [Fact]
+    public void No_latest_resolution()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "web", "package.json")))
+            root = root.Parent;
+        Assert.NotNull(root);
+
+        static IEnumerable<string> Matches(string directory, string needle) =>
+            Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories)
+                .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
+                    && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+                .SelectMany(path => File.ReadLines(path).Select((line, index) => (line, lineNumber: index + 1))
+                    .Where(entry => entry.line.Contains(needle, StringComparison.Ordinal))
+                    .Select(entry => $"{path}:{entry.lineNumber}: {entry.line.Trim()}"));
+
+        var hits = Matches(Path.Combine(root.FullName, "src", "EgxGenesis.Api"), "/api/forms/active")
+            .Concat(Matches(Path.Combine(root.FullName, "src", "EgxGenesis.Modules.Records"), "max(version)"))
+            // Split so the grep test does not match itself.
+            .Concat(Matches(Path.Combine(root.FullName, "src", "EgxGenesis.Modules.Applications"),
+                "GetActiveRelease" + "ContentAsync"))
+            .ToArray();
+        Assert.Empty(hits);
+    }
+
     private static Uri DesignUrl(string slug, string operation) =>
         new(PlatformOrigin, $"/api/design/applications/{slug}/{operation}");
 

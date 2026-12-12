@@ -1,4 +1,5 @@
 using System.Text.Json;
+using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
@@ -39,8 +40,13 @@ public static class RecordsEndpoints
                     return Results.NotFound(new { error = "unknown_entity" });
 
                 // ADR-0007: the server re-evaluates the active Release's Rules, so hidden
-                // fields and calculations never rely on the browser.
-                var form = await applications.GetActiveReleaseContentAsync(application.Id, context.RequestAborted);
+                // fields and calculations never rely on the browser. Only the pinned Form
+                // bound to this Entity applies; another Entity's Form never filters it.
+                var form = (await applications.GetActiveDefinitionsAsync(application.Id,
+                        DefinitionKind.Form, context.RequestAborted))
+                    .FirstOrDefault(definition => string.Equals(
+                        FormioSchema.Binding(definition.Content).Entity, entity, StringComparison.Ordinal))
+                    ?.Content;
                 var result = await records.CreateAsync(application.Id, actorId, Groups(context), entity,
                     model.Version, body.GetRawText(), form, context.RequestAborted);
                 return result.Outcome switch

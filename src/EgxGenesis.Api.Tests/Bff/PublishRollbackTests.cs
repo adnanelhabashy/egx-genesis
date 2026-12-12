@@ -164,8 +164,6 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var active = await apps.GetActiveDefinitionAsync(applicationId, DefinitionKind.Form, "main");
         Assert.Equal(2, active!.Version);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(FormSchema("v2")), JsonNode.Parse(active.Content)));
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(FormSchema("v2")),
-            JsonNode.Parse((await apps.GetActiveReleaseContentAsync(applicationId))!)));
 
         var old = await apps.GetReleaseDefinitionAsync(applicationId, 1, DefinitionKind.Form, "main");
         Assert.Equal(1, old!.Version);
