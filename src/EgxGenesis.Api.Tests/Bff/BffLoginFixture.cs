@@ -24,13 +24,14 @@ public sealed class BffLoginFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        // The Access module connects as egx_access, which exists only after the per-module
-        // schema grants are applied (module-schemas.sql, issue #55). Idempotent, lock-guarded.
-        // shared-tables.sql (issue #56) carries the Application registry and Membership the
-        // host middleware and admin endpoints use; dev-seeds.sql registers hr and procurement
-        // (issue #59: unregistered subdomains are rejected); audit.sql (issue #58) provides
-        // the trail every login, logout and grant is written to.
-        await ModuleSchemas.ApplyAsync("shared-tables.sql", "bff-sessions.sql", "audit.sql", "dev-seeds.sql");
+        // The versioned migrations provide the per-module schemas, Application registry,
+        // Membership, BFF sessions and the audit trail; dev-seeds.sql registers hr and
+        // procurement (issue #59: unregistered subdomains are rejected).
+        await EgxGenesis.Worker.MigrationRunner.ApplyAsync(PostgresTestSettings.DeployConnectionString);
+        await using var conn = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var seed = new Npgsql.NpgsqlCommand(await File.ReadAllTextAsync("dev-seeds.sql"), conn);
+        await seed.ExecuteNonQueryAsync();
 
         await Realm.InitializeAsync();
     }

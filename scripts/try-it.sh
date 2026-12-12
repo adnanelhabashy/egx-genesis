@@ -24,9 +24,11 @@ fi
 if [[ -z "$(psql -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname = '$db'")" ]]; then
   psql -d postgres -c "CREATE DATABASE $db"
 fi
-for file in module-schemas bff-sessions shared-tables audit dev-seeds; do
-  psql -d "$db" < "docker/postgres/$file.sql" > /dev/null
+bootstrap_args=()
+for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader; do
+  bootstrap_args+=(-v "${role}_verifier=egx-$(printf '%s' "$role" | tr '_' '-')-dev-only")
 done
+psql -d "$db" "${bootstrap_args[@]}" -f - < docker/postgres/bootstrap.sql > /dev/null
 
 echo "2/4 Build"
 [[ -d web/node_modules ]] || npm ci --prefix web
@@ -44,9 +46,12 @@ echo "3/4 Workflow tables"
 dll() { echo "$root/src/EgxGenesis.$1/bin/Debug/net10.0/EgxGenesis.$1.dll"; }
 logs="$root/out/try-it"
 mkdir -p "$logs"
-dotnet "$(dll Worker)" migrate-workflows --Workflows:RuntimeRole=egx_workflows \
+dotnet "$(dll Worker)" migrate --Workflows:RuntimeRole=egx_workflows \
+  --Migrations:Directory="$root/docker/postgres/migrations" \
+  "--Migrations:ConnectionString=Host=127.0.0.1;Port=5432;Username=egx_deploy;Password=egx-deploy-dev-only;Database=$db" \
   "--Workflows:ConnectionString=Host=127.0.0.1;Port=5432;Username=${POSTGRES_USER:-egx};Password=${POSTGRES_PASSWORD:-egx-dev-only};Database=$db" \
   > "$logs/migrate.log" 2>&1 || { tail -20 "$logs/migrate.log" >&2; exit 1; }
+psql -d "$db" < docker/postgres/dev-seeds.sql > /dev/null
 
 echo "4/4 Start"
 pids=()

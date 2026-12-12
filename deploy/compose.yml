@@ -80,6 +80,9 @@ services:
     stop_grace_period: 30s
     environment:
       <<: *module-databases
+      Migrations__ConnectionString: ${MIGRATIONS_CONNECTION_STRING:?MIGRATIONS_CONNECTION_STRING is required}
+      Migrations__WorkflowsConnectionString: ${MIGRATIONS_WORKFLOWS_CONNECTION_STRING:-}
+      Migrations__Directory: /app/migrations
       DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       Workflows__ListenUrl: http://0.0.0.0:8080
       Platform__InternalToken: ${PLATFORM_INTERNAL_TOKEN:?PLATFORM_INTERNAL_TOKEN is required}

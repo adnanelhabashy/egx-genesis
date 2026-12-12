@@ -61,7 +61,7 @@ public sealed record BusinessRecord(Guid Id, int DataModelVersion, JsonObject Da
 
 public sealed record RecordQueryResult(RecordOutcome Outcome, IReadOnlyList<BusinessRecord>? Records = null);
 
-// Runs as egx_records under the target Application's scope (shared-tables.sql). Access
+// Runs as egx_records under the target Application's scope (001_shared_tables.sql). Access
 // evaluates permissions (ADR-0047); the connection string is read lazily so composing the
 // host never requires database configuration.
 internal sealed class RecordsModule(Func<string> connectionString, IAccess access) : IRecords

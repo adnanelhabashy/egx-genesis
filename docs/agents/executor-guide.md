@@ -34,7 +34,7 @@ The issue and `AGENTS.md` win over any skill. Example: no 80% coverage target; t
 ## Traps
 
 - Use `127.0.0.1`, never `localhost`, in compose, tests and health checks (`deploy/compose.yml`).
-- Every app-owned table has `application_id`, `ENABLE`/`FORCE ROW LEVEL SECURITY` and a grants block (`docker/postgres/shared-tables.sql`).
+- Every app-owned table has `application_id`, `ENABLE`/`FORCE ROW LEVEL SECURITY` and a grants block (`docker/postgres/migrations/001_shared_tables.sql`).
 - A new migration is the next free number under `docker/postgres/migrations/`; no role, database, extension, schema or `SET ROLE` statement (#221).
 - Every query goes through `ApplicationScope.RunAsync` (`src/EgxGenesis.Persistence/ApplicationScope.cs`).
 - Errors are Problem Details; copy `Results.ValidationProblem` in `src/EgxGenesis.Api/RecordsEndpoints.cs` or the 403 JSON in `src/EgxGenesis.Api/TaskInboxEndpoints.cs`.

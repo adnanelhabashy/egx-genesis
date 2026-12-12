@@ -55,15 +55,11 @@
     <Content Include="..\..\rules\conformance-cases.json" Link="conformance-cases.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Shared Form.io validation parity corpus (ADR-0017, gate P4); the same file runs against Form.io in Chromium. -->
     <Content Include="..\..\forms\validation-cases.json" Link="validation-cases.json" CopyToOutputDirectory="PreserveNewest" />
-    <!-- Per-module schema grants (ADR-0001, issue #55); applied by ModuleSchemaGrantTests. -->
-    <Content Include="..\..\docker\postgres\module-schemas.sql" Link="module-schemas.sql" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\..\docker\postgres\bff-sessions.sql" Link="bff-sessions.sql" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The DBA bootstrap and the same numbered migrations used by the worker. -->
+    <Content Include="..\..\docker\postgres\bootstrap.sql" Link="bootstrap.sql" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\docker\postgres\migrations\*.sql" Link="migrations\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The throwaway dev realm shared with compose (issue #57); the login tests re-create it via Admin REST. -->
     <Content Include="..\..\docker\keycloak\egx-genesis-realm.json" Link="egx-genesis-realm.json" CopyToOutputDirectory="PreserveNewest" />
-    <!-- Shared tables with RLS (ADR-0005, issue #56); applied by SharedTablesFixture. -->
-    <Content Include="..\..\docker\postgres\shared-tables.sql" Link="shared-tables.sql" CopyToOutputDirectory="PreserveNewest" />
-    <!-- Tamper-evident audit (ADR-0023, issue #58); applied by AuditFixture and BffLoginFixture. -->
-    <Content Include="..\..\docker\postgres\audit.sql" Link="audit.sql" CopyToOutputDirectory="PreserveNewest" />
     <!-- Dev Applications hr/procurement (issue #59); applied by BffLoginFixture. -->
     <Content Include="..\..\docker\postgres\dev-seeds.sql" Link="dev-seeds.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

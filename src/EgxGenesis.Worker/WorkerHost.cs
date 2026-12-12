@@ -11,6 +11,20 @@ namespace EgxGenesis.Worker;
 
 public static class WorkerHost
 {
+    public static async Task MigrateDatabaseAsync(string[] args)
+    {
+        await using var app = Build(args);
+        var connectionString = app.Configuration["Migrations:ConnectionString"]
+            ?? throw new InvalidOperationException("Migrations:ConnectionString is required for migrations.");
+        await MigrationRunner.ApplyAsync(
+            connectionString,
+            app.Configuration["Migrations:Directory"] ?? "docker/postgres/migrations");
+        var workflowConnection = app.Configuration["Migrations:WorkflowsConnectionString"];
+        await MigrateWorkflowsAsync(string.IsNullOrWhiteSpace(workflowConnection)
+            ? args
+            : [.. args, $"--Workflows:ConnectionString={workflowConnection}"]);
+    }
+
     public static async Task MigrateWorkflowsAsync(string[] args)
     {
         await using var app = Build(args);

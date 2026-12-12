@@ -59,7 +59,13 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
             create table p3_activity_log (instance_id text not null, activity text not null, host text not null);
             create table p3_trigger_log (trigger_name text not null, trigger_group text not null, host text not null);
             """);
-        await ModuleSchemas.ApplyToDatabaseAsync(connection, "shared-tables.sql");
+        await PostgresBootstrap.ApplyAsync(databaseName);
+        var deployConnection = new NpgsqlConnectionStringBuilder(connection)
+        {
+            Username = "egx_deploy",
+            Password = "egx-deploy-dev-only",
+        }.ConnectionString;
+        await MigrationRunner.ApplyAsync(deployConnection);
         await ExecuteAsync($"""
             grant usage on schema workflows, access to {runtimeRole};
             grant select, insert, update, delete on workflows.human_tasks, workflows.resume_outbox to {runtimeRole};

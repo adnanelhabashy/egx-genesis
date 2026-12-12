@@ -177,6 +177,8 @@ ACCESS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_access;Password=eg
 APPLICATIONS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_applications;Password=egx-applications-dev-only;Database=egx_genesis
 AUDIT_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_audit;Password=egx-audit-dev-only;Database=egx_genesis
 RECORDS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_records;Password=egx-records-dev-only;Database=egx_genesis
+MIGRATIONS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_deploy;Password=egx-deploy-dev-only;Database=egx_genesis
+MIGRATIONS_WORKFLOWS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx;Password=throwaway;Database=egx_genesis
 WORKFLOWS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_workflows;Password=egx-workflows-dev-only;Database=egx_genesis
 AUTH_AUTHORITY=https://keycloak.egx.test/realms/egx-genesis
 AUTH_CLIENT_ID=bff
@@ -253,8 +255,8 @@ done
 postgres_image=$(docker compose config --images postgres)
 docker run -d --name "$database" --network "${project}-h1_default" --network-alias postgres \
     -e POSTGRES_USER=egx -e POSTGRES_PASSWORD=throwaway -e POSTGRES_DB=egx_genesis \
-    -v "$repo/docker/postgres/module-schemas.sql:/docker-entrypoint-initdb.d/10-module-schemas.sql:ro" \
-    -v "$repo/docker/postgres/shared-tables.sql:/docker-entrypoint-initdb.d/30-shared-tables.sql:ro" \
+    -v "$repo/docker/postgres/bootstrap.sql:/opt/egx/bootstrap.sql:ro" \
+    -v "$repo/docker/postgres/initdb-bootstrap.sh:/docker-entrypoint-initdb.d/10-bootstrap.sh:ro" \
     "$postgres_image" >/dev/null
 docker network connect --alias postgres "${project}-h2_default" "$database"
 deadline=$((SECONDS + 60))

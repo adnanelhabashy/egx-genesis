@@ -57,7 +57,7 @@ public interface IAccess
 public sealed record Membership(bool Creator, bool Reviewer);
 
 // Runs as egx_access under the target Application's scope, so the RLS isolation policies
-// (shared-tables.sql) see exactly the Application being read or granted into.
+// (001_shared_tables.sql) see exactly the Application being read or granted into.
 // The connection string is read lazily so composing the host never requires database
 // configuration.
 internal sealed class AccessModule(Func<string> connectionString) : IAccess

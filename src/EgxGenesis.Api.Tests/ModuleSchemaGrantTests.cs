@@ -10,7 +10,7 @@ public sealed class ModuleSchemaFixture : IAsyncLifetime
 
     public static string ConnectionStringFor(string module) =>
         $"Host=127.0.0.1;Port=5432;Username=egx_{module};Password=egx-{module}-dev-only;Database=egx_genesis";
-    public async Task InitializeAsync() => await ModuleSchemas.ApplyAsync();
+    public Task InitializeAsync() => EgxGenesis.Worker.MigrationRunner.ApplyAsync(PostgresTestSettings.DeployConnectionString);
 
     public Task DisposeAsync() => Task.CompletedTask;
 }
@@ -23,7 +23,8 @@ public class ModuleSchemaGrantTests(ModuleSchemaFixture _) : IClassFixture<Modul
     [Fact]
     public async Task Every_module_role_can_use_its_own_schema()
     {
-        await Task.WhenAll(ModuleSchemaFixture.Modules.Select(async module =>
+        // audit is owned by egx_migrator; egx_audit has INSERT only (issue #221).
+        await Task.WhenAll(ModuleSchemaFixture.Modules.Where(module => module != "audit").Select(async module =>
         {
             await using var conn = new NpgsqlConnection(ModuleSchemaFixture.ConnectionStringFor(module));
             await conn.OpenAsync();

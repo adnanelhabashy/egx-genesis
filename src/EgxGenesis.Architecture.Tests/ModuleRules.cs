@@ -33,7 +33,7 @@ internal static class ModuleRules
     // server-side session store, issue #57, and Membership, issue #59), Audit (the
     // tamper-evident audit trail, issue #58), Applications (the Application registry,
     // issue #59) and Workflows (Human Tasks, issue #66). The database-level half is the per-module schema grants
-    // (docker/postgres/module-schemas.sql, ModuleSchemaGrantTests), which keep every module
+    // (docker/postgres/bootstrap.sql, ModuleSchemaGrantTests), which keep every module
     // out of the other modules' schemas entirely.
     public static IReadOnlyList<string> BusinessTableLeaks(
         Assembly assembly, string rootNamespace, IReadOnlyList<string> modules)

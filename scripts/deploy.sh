@@ -32,6 +32,39 @@ for entry in $EGX_HOSTS; do
     fi
 done
 
+# Expand-then-contract (ADR-0044): apply the versioned platform migrations and Elsa/Quartz
+# migrations once, from one host, before draining any host. Destructive contract changes ship
+# only after no host runs the previous version.
+first=${unavailable[0]:-${available[0]:-}}
+first_name=${first%%=*}
+first_api=${first#*=}
+first_api=${first_api%%,*}
+if [[ ${EGX_TRANSPORT:-ssh} == local ]]; then
+    migrate_target=local
+    migrate_dir=${EGX_DIR:-$here}
+    migrate_project=${EGX_PROJECT_NAME:-${EGX_PROJECT_PREFIX:-egx}-$first_name}
+else
+    migrate_target=${EGX_SSH_USER:-deploy}@${first_api%%:*}
+    migrate_dir=${EGX_DIR:-/opt/egx-genesis}
+    migrate_project=${EGX_PROJECT_NAME:-egx-genesis}
+fi
+migrate_env=${EGX_ENV_DIR:+$EGX_ENV_DIR/$first_name.env}
+migrate_env=${migrate_env:-${EGX_ENV_FILE:-$migrate_dir/deploy/.env}}
+
+echo "==> migrating the database via $first_name"
+if [[ $migrate_target == local ]]; then
+    docker compose --project-name "$migrate_project" --env-file "$migrate_env" \
+        -f "$migrate_dir/deploy/compose.yml" run --rm --no-deps worker migrate
+else
+    # Quote each argument for the remote shell, as deploy-host.sh does.
+    migrate_cmd=""
+    for arg in docker compose --project-name "$migrate_project" --env-file "$migrate_env" \
+        -f "$migrate_dir/deploy/compose.yml" run --rm --no-deps worker migrate; do
+        migrate_cmd+=" '${arg//\'/\'\\\'\'}'"
+    done
+    ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$migrate_target" "$migrate_cmd"
+fi
+
 # Repair a failed host while its peer is still serving. The per-host script rechecks the
 # available peer immediately before draining, including on a direct per-host invocation.
 for entry in ${unavailable[@]+"${unavailable[@]}"} ${available[@]+"${available[@]}"}; do

@@ -72,7 +72,7 @@ public interface IApplications
     Task<ApplicationInfo?> CreateAsync(string slug, string name, CancellationToken cancellationToken = default);
 }
 
-// Reads and writes the applications schema as egx_applications (shared-tables.sql): the
+// Reads and writes the applications schema as egx_applications (001_shared_tables.sql): the
 // registry is grant-isolated, drafts and releases RLS-isolated under the Application scope.
 // The connection string is read lazily so composing the host never requires database
 // configuration.
