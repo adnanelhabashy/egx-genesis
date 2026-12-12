@@ -125,7 +125,9 @@ public class RulesModuleTests
     public void Evaluate_reports_rule_and_json_errors()
     {
         var rules = Module();
-        Assert.False(rules.Evaluate("""{"op":"nope","args":[]}""", "{}").Ok);
+        var unknownOp = rules.Evaluate("""{"op":"nope","args":[]}""", "{}");
+        Assert.False(unknownOp.Ok);
+        Assert.Equal("missing_function", unknownOp.Code);
         Assert.False(rules.Evaluate("not json", "{}").Ok);
         Assert.False(rules.Evaluate("{}", "{}").Ok);
     }
