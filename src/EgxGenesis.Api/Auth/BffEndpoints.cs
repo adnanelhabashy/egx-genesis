@@ -63,7 +63,8 @@ public static class BffEndpoints
                 return Results.Json(new { error = "unauthorized" }, statusCode: StatusCodes.Status401Unauthorized);
 
             context.Response.Headers.CacheControl = "no-store";
-            var language = await store.GetLanguageAsync(userId, cancellationToken) ?? "en";
+            // null when nothing is saved: the browser then falls back to navigator.languages (#180).
+            var language = await store.GetLanguageAsync(userId, cancellationToken);
             return Results.Ok(new { language });
         }).RequireAuthorization(sessionRequired);
 

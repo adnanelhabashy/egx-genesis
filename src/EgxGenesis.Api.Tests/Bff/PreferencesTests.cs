@@ -16,10 +16,12 @@ public sealed class PreferencesTests(BffLoginFixture fixture) : IClassFixture<Bf
     {
         using var first = fixture.CreateBrowser();
         await LoginAsync(first, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        await ClearPreferenceAsync(await SubOfAsync(KeycloakRealm.Username));
 
+        // Nothing saved yet: no language, so the browser's own language decides.
         using var initial = await first.GetAsync(new Uri(PlatformOrigin, "/bff/preferences"));
         Assert.Equal(HttpStatusCode.OK, initial.StatusCode);
-        Assert.Equal("en", await LanguageOfAsync(initial));
+        Assert.Null(await LanguageOfAsync(initial));
 
         using var saved = await SendAsync(first, HttpMethod.Put,
             new Uri(PlatformOrigin, "/bff/preferences"), new { language = "ar" });
@@ -140,6 +142,15 @@ public sealed class PreferencesTests(BffLoginFixture fixture) : IClassFixture<Bf
     private static async Task<string?> ErrorOfAsync(HttpResponseMessage response) =>
         JsonDocument.Parse(await response.Content.ReadAsStringAsync())
             .RootElement.GetProperty("error").GetString();
+
+    private static async Task ClearPreferenceAsync(Guid userId)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand("DELETE FROM access.user_preferences WHERE user_id = $1", conn);
+        cmd.Parameters.AddWithValue(userId);
+        await cmd.ExecuteNonQueryAsync();
+    }
 
     private static async Task<Guid> SubOfAsync(string username)
     {
