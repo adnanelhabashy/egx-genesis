@@ -1,10 +1,13 @@
 import { canonicalRuleValue, type RuleDefinition } from './definition'
+import type { RuleErrorCode } from './errorCodes'
 import { evaluateRule } from './evaluator'
 import { tagFormData, type RuleField } from './formData'
 import type { JsonObject, TaggedValue } from './rule-format'
 
 export interface RuleEffectError {
   rule: string
+  /** Stable Rule error code; the shared effects corpus compares this, never the message. */
+  code: RuleErrorCode
   message: string
 }
 
@@ -33,7 +36,7 @@ export function computeRuleEffects(
 
   const tagged = tagFormData(fields, submitted)
   if (tagged.errors.length > 0) {
-    effects.errors.push(...tagged.errors.map((message) => ({ rule: '$', message })))
+    effects.errors.push(...tagged.errors.map((error): RuleEffectError => ({ rule: error.field, code: 'invalid_definition', message: error.message })))
     return effects
   }
 
@@ -55,11 +58,11 @@ export function computeRuleEffects(
     for (const rule of visibility) {
       const result = evaluateRule(rule.expression, working)
       if (!result.ok) {
-        effects.errors.push({ rule: rule.key, message: result.error })
+        effects.errors.push({ rule: rule.key, code: result.code, message: result.message })
         return effects
       }
       if (result.value.t !== 'bool') {
-        effects.errors.push({ rule: rule.key, message: 'visibility condition must produce a boolean' })
+        effects.errors.push({ rule: rule.key, code: 'type', message: 'visibility condition must produce a boolean' })
         return effects
       }
       if (!result.value.v) nextHidden.add(rule.target)
@@ -69,7 +72,7 @@ export function computeRuleEffects(
     hidden = nextHidden
   }
   if (!settled) {
-    effects.errors.push({ rule: '$', message: 'visibility and calculations do not settle' })
+    effects.errors.push({ rule: '$', code: 'invalid_definition', message: 'visibility and calculations do not settle' })
     return effects
   }
 
@@ -87,11 +90,11 @@ export function computeRuleEffects(
     if (hidden.has(rule.target)) continue
     const result = evaluateRule(rule.expression, working)
     if (!result.ok) {
-      effects.errors.push({ rule: rule.key, message: result.error })
+      effects.errors.push({ rule: rule.key, code: result.code, message: result.message })
       return effects
     }
     if (result.value.t !== 'bool') {
-      effects.errors.push({ rule: rule.key, message: 'required condition must produce a boolean' })
+      effects.errors.push({ rule: rule.key, code: 'type', message: 'required condition must produce a boolean' })
       return effects
     }
     if (result.value.v) effects.required.add(rule.target)
@@ -113,12 +116,12 @@ function applyCalculations(
     }
     const result = evaluateRule(rule.expression, working)
     if (!result.ok) {
-      effects.errors.push({ rule: rule.key, message: result.error })
+      effects.errors.push({ rule: rule.key, code: result.code, message: result.message })
       return false
     }
     // Null is a guarded "cannot compute yet" (an empty or hidden input): the field stays empty.
     if (result.value.t !== 'decimal' && result.value.t !== 'null') {
-      effects.errors.push({ rule: rule.key, message: 'calculation must produce a decimal or null' })
+      effects.errors.push({ rule: rule.key, code: 'type', message: 'calculation must produce a decimal or null' })
       return false
     }
     working[rule.target] = canonicalRuleValue(result.value)

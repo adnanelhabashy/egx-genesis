@@ -4,13 +4,17 @@ namespace EgxGenesis.Rules;
 
 /// <summary>
 /// Structural validation of Rule JSON before Publish: known operators and fields, arity,
-/// literal shapes, and the ADR-0007 depth/node caps. Trusted functions are validated
-/// against the same registry the evaluator uses, so an unregistered function never ships.
+/// literal shapes, the ADR-0007 depth/node caps and the result-scale cap. Trusted functions
+/// are validated against the same registry the evaluator uses, so an unregistered function
+/// never ships.
 /// </summary>
 public static class RuleAst
 {
     public const int MaxDepth = 32;
     public const int MaxNodes = 256;
+    /// <summary>Form outputs are EGP money and rates: more than 8 decimals would be rounded
+    /// away by storage, so a field-free expression must not produce more (issue #199).</summary>
+    public const int MaxResultScale = 8;
 
     public static IReadOnlyList<string> Validate(JsonNode? expression, IReadOnlyCollection<string> fields)
     {
@@ -19,6 +23,14 @@ public static class RuleAst
         Walk(expression, fields, 1, "expression", errors, ref nodes);
         return errors;
     }
+
+    /// <summary>True when any node in the subtree is a <c>field</c> reference.</summary>
+    public static bool ContainsField(JsonNode? node) => node switch
+    {
+        JsonObject o => o.ContainsKey("field") || o.Any(pair => ContainsField(pair.Value)),
+        JsonArray a => a.Any(ContainsField),
+        _ => false,
+    };
 
     private static void Walk(JsonNode? node, IReadOnlyCollection<string> fields, int depth, string path,
         List<string> errors, ref int nodes)
@@ -46,6 +58,9 @@ public static class RuleAst
             errors.Add($"{path}: a Rule node must have exactly one of lit, field or op");
             return;
         }
+
+        // A subtree without a field reference has one result at Publish; cap its scale here.
+        if (!ContainsField(expression)) CheckScale(expression, path, errors);
 
         if (expression.ContainsKey("lit"))
         {
@@ -99,5 +114,15 @@ public static class RuleAst
 
         for (var index = 0; index < args.Count; index++)
             Walk(args[index], fields, depth + 1, $"{path}.args[{index}]", errors, ref nodes);
+    }
+
+    private static void CheckScale(JsonNode expression, string path, List<string> errors)
+    {
+        var result = RuleEvaluator.Evaluate(expression, new JsonObject());
+        // A subtree that does not evaluate is already reported by the walk; cap only results.
+        if (!result.Ok || result.Value is not RuleValue.DecimalValue value) return;
+        var scale = (decimal.GetBits(value.V)[3] >> 16) & 0x7F;
+        if (scale > MaxResultScale)
+            errors.Add($"{path}: result scale {scale} exceeds {MaxResultScale}");
     }
 }

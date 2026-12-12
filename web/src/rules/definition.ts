@@ -1,5 +1,12 @@
 import Decimal from 'decimal.js'
-import { evaluateRule, ruleFunctionInfo, type RuleResult, type RuleValue } from './evaluator'
+import {
+  evaluateRule,
+  MAX_EXPRESSION_DEPTH,
+  MAX_EXPRESSION_NODES,
+  ruleFunctionInfo,
+  type RuleResult,
+  type RuleValue,
+} from './evaluator'
 import { expressionFieldKeys, type RuleField } from './formData'
 import { isJsonObject, isTaggedValue, type JsonObject, type TaggedValue } from './rule-format'
 
@@ -34,8 +41,8 @@ export interface RuleDefinition {
   tests: RuleTestCase[]
 }
 
-export const MAX_EXPRESSION_DEPTH = 32
-export const MAX_EXPRESSION_NODES = 256
+/** Re-exported: Publish validation (the editor) uses the evaluator's caps. */
+export { MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES }
 
 /** Canonical tagged JSON for storage: decimals are plain strings without trailing zeros. */
 export function canonicalRuleValue(value: RuleValue): TaggedValue {
@@ -133,7 +140,7 @@ export function validateExpression(expression: unknown, fields: readonly RuleFie
     }
     if (variants[0] === 'lit') {
       const literal = evaluateRule({ lit: node.lit }, {})
-      if (!literal.ok) errors.push(`${path}: ${literal.error}`)
+      if (!literal.ok) errors.push(`${path}: ${literal.message}`)
       return
     }
     if (variants[0] === 'field') {

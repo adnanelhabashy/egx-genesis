@@ -22,17 +22,37 @@ public class RuleConformanceTests
     public void ConformanceCase(string name, int index)
     {
         var testCase = Corpus["cases"]!.AsArray()[index]!.AsObject();
-        var result = RuleEvaluator.Evaluate(testCase["rule"], testCase["data"]);
+        var rule = testCase["build"] is JsonObject build ? Expand(build) : testCase["rule"];
+        var result = RuleEvaluator.Evaluate(rule, testCase["data"]);
         var expect = testCase["expect"]!.AsObject();
 
-        if (expect["error"] is not null)
+        if (expect["error"] is JsonObject error)
         {
             Assert.False(result.Ok, $"case \"{name}\": expected a rule error, got {(result.Ok ? CanonicalActual(result.Value) : "an error")}");
+            Assert.Equal(error["code"]!.GetValue<string>(), result.Code);
             return;
         }
 
-        Assert.True(result.Ok, $"case \"{name}\": {result.Error}");
+        Assert.True(result.Ok, $"case \"{name}\": {result.Message}");
         Assert.Equal(CanonicalExpected(expect["value"]), CanonicalActual(result.Value));
+    }
+
+    // Cap families are generated so the corpus pins the boundaries without 300 lines of JSON:
+    // build.depth: n means n levels (n - 1 nested `not` nodes around a true literal);
+    // build.args: n means an `and` of n true literals.
+    private static JsonNode Expand(JsonObject build)
+    {
+        if (build["depth"] is JsonValue depthValue)
+        {
+            JsonNode node = new JsonObject { ["lit"] = new JsonObject { ["t"] = "bool", ["v"] = true } };
+            for (var level = 1; level < depthValue.GetValue<int>(); level++)
+                node = new JsonObject { ["op"] = "not", ["args"] = new JsonArray(node) };
+            return node;
+        }
+        var args = new JsonArray();
+        for (var index = 0; index < build["args"]!.GetValue<int>(); index++)
+            args.Add(new JsonObject { ["lit"] = new JsonObject { ["t"] = "bool", ["v"] = true } });
+        return new JsonObject { ["op"] = build["op"]!.GetValue<string>(), ["args"] = args };
     }
 
     // Both sides canonicalize decimals to plain notation without trailing
@@ -121,7 +141,8 @@ public class RulesModuleTests
     public void The_function_registry_matches_the_TypeScript_side()
     {
         Assert.Equal(
-            ["add", "and", "div", "empty", "eq", "gt", "gte", "in", "is_null", "lt", "lte", "mul", "ne", "not", "or", "sub"],
+            ["add", "and", "date_add", "date_diff", "div", "duration", "empty", "eq", "gt", "gte", "in",
+             "is_null", "lt", "lte", "mul", "ne", "not", "or", "sub"],
             Module().Functions);
     }
 }

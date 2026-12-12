@@ -15,10 +15,12 @@ public abstract record RuleValue
     public sealed record ListValue(IReadOnlyList<RuleValue> V) : RuleValue;
 }
 
-public sealed record RuleResult(bool Ok, RuleValue? Value, string? Error)
+/// <summary>One evaluation result: a value, or a stable error code
+/// (<see cref="RuleErrorCodes"/>) with a human-readable message.</summary>
+public sealed record RuleResult(bool Ok, RuleValue? Value, string? Code, string? Message)
 {
-    public static RuleResult Success(RuleValue value) => new(true, value, null);
-    public static RuleResult Failure(string error) => new(false, null, error);
+    public static RuleResult Success(RuleValue value) => new(true, value, null, null);
+    public static RuleResult Failure(string code, string message) => new(false, null, code, message);
 }
 
 public static class RuleEvaluator
@@ -27,48 +29,60 @@ public static class RuleEvaluator
     {
         try
         {
-            return RuleResult.Success(EvalNode(rule, data));
+            return RuleResult.Success(EvalNode(rule, data, new Budget(), 1));
         }
         catch (RuleException e)
         {
-            return RuleResult.Failure(e.Message);
+            return RuleResult.Failure(e.Code, e.Message);
         }
         catch (RuleFormatException e)
         {
-            return RuleResult.Failure(e.Message);
+            return RuleResult.Failure(RuleErrorCodes.InvalidDefinition, e.Message);
         }
         catch (OverflowException)
         {
-            // System.Decimal throws where decimal.js rounds at precision 29;
-            // both report a rule error instead of diverging (see caveat in
-            // docs/research/rule-evaluator-parity.md).
-            return RuleResult.Failure("decimal overflow");
+            // System.Decimal throws where decimal.js rounds at precision 29; both report
+            // decimal_overflow instead of diverging (see the parity research doc).
+            return RuleResult.Failure(RuleErrorCodes.DecimalOverflow, "decimal overflow");
         }
     }
 
-    private static RuleException Fail(string message) => new(message);
-
-    private static RuleValue EvalNode(JsonNode node, JsonNode data)
+    private sealed class Budget
     {
+        public int Nodes;
+    }
+
+    private static RuleException Fail(string code, string message) => new(code, message);
+
+    private static RuleValue EvalNode(JsonNode node, JsonNode data, Budget budget, int depth)
+    {
+        // The ADR-0007 caps are enforced during evaluation too, so the shared corpus can pin
+        // the boundary; the browser counts identically (web/src/rules/evaluator.ts).
+        budget.Nodes++;
+        if (depth > RuleAst.MaxDepth)
+            throw Fail(RuleErrorCodes.TooDeep, $"expression is too deep (max {RuleAst.MaxDepth})");
+        if (budget.Nodes > RuleAst.MaxNodes)
+            throw Fail(RuleErrorCodes.TooManyNodes, $"expression has too many nodes (max {RuleAst.MaxNodes})");
+
         if (node is not JsonObject n)
-            throw Fail("rule node must be an object");
+            throw Fail(RuleErrorCodes.InvalidDefinition, "rule node must be an object");
         if (n.TryGetPropertyValue("lit", out var lit))
             return RuleValues.Parse(lit);
         if (n.TryGetPropertyValue("field", out var field))
         {
             if (field is not JsonValue fv || fv.TryGetValue<string>(out var path) != true)
-                throw Fail("field must be a string");
+                throw Fail(RuleErrorCodes.InvalidDefinition, "field must be a string");
             return ResolveField(data, path);
         }
         if (n.TryGetPropertyValue("op", out var op))
         {
             if (op is not JsonValue ov || ov.TryGetValue<string>(out var opName) != true)
-                throw Fail("op must be a string");
+                throw Fail(RuleErrorCodes.InvalidDefinition, "op must be a string");
             if (!n.TryGetPropertyValue("args", out var args) || args is not JsonArray argArray)
-                throw Fail($"op \"{opName}\" requires an args array");
-            return EvalOp(opName, argArray, data);
+                throw Fail(RuleErrorCodes.InvalidDefinition, $"op \"{opName}\" requires an args array");
+            return EvalOp(opName, argArray, data, budget, depth);
         }
-        throw Fail("rule node must have lit, field or op");
+        throw Fail(RuleErrorCodes.InvalidDefinition, "rule node must have lit, field or op");
     }
 
     // Intermediate path segments are plain JSON objects of tagged values; a
@@ -82,7 +96,7 @@ public static class RuleEvaluator
             if (current is null || RuleValues.IsNullValue(current))
                 return new RuleValue.NullValue();
             if (current is not JsonObject obj || RuleValues.IsTagged(current))
-                throw Fail($"cannot traverse field path \"{path}\" through a non-object");
+                throw Fail(RuleErrorCodes.MissingField, $"cannot traverse field path \"{path}\" through a non-object");
             if (!obj.TryGetPropertyValue(segment, out var next))
                 return new RuleValue.NullValue();
             current = next;
@@ -92,23 +106,23 @@ public static class RuleEvaluator
         return RuleValues.Parse(current);
     }
 
-    private static RuleValue EvalOp(string op, JsonArray args, JsonNode data)
+    private static RuleValue EvalOp(string op, JsonArray args, JsonNode data, Budget budget, int depth)
     {
         if (op == "if")
         {
             // Branches are lazy: only the taken branch is evaluated.
             if (args.Count != 3)
-                throw Fail("op \"if\" requires exactly 3 args");
-            var cond = EvalNode(args[0]!, data);
-            return EvalNode(RuleFunctions.AsBool(cond) ? args[1]! : args[2]!, data);
+                throw Fail(RuleErrorCodes.Arity, "op \"if\" requires exactly 3 args");
+            var cond = EvalNode(args[0]!, data, budget, depth + 1);
+            return EvalNode(RuleFunctions.AsBool(cond) ? args[1]! : args[2]!, data, budget, depth + 1);
         }
 
         // Strict like and/or: every argument is evaluated before the function runs.
-        var values = args.Select(a => EvalNode(a!, data)).ToList();
+        var values = args.Select(a => EvalNode(a!, data, budget, depth + 1)).ToList();
         if (!RuleFunctions.TryGet(op, out var function))
-            throw Fail($"unknown op: {op}");
+            throw Fail(RuleErrorCodes.MissingFunction, $"unknown op: {op}");
         if (function.Arity is { } arity && values.Count != arity)
-            throw Fail($"op \"{op}\" requires exactly {arity} arg{(arity == 1 ? string.Empty : "s")}");
+            throw Fail(RuleErrorCodes.Arity, $"op \"{op}\" requires exactly {arity} arg{(arity == 1 ? string.Empty : "s")}");
         return function.Invoke(values);
     }
 }

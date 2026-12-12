@@ -27,7 +27,7 @@ Semantics, identical in both evaluators:
 - **Booleans:** no truthiness coercion. `and`/`or` arguments must all be non-null booleans. `and`/`or` are **strict** — every argument is evaluated, so an error in an unused branch still errors (no short-circuiting). This is deliberate: the browser must not silently disagree with the server about which branch errored.
 - **`if`:** the condition must be a non-null boolean; branches are **lazy** — only the taken branch is evaluated.
 - **`in`:** scalar membership of a list by `eq` semantics (null-aware).
-- **Errors:** any violation produces a rule error result. The corpus compares error *presence*, not messages (messages are free to differ per implementation).
+- **Errors:** any violation produces a rule error result with a stable code (§ Issue #199). The corpus compares the code, never the message (messages are free to differ per implementation).
 
 Decimal outputs are canonicalized on both sides before comparison (plain notation, no trailing zeros), so the corpus pins `0.5` and never `0.50000000`.
 
@@ -41,12 +41,12 @@ Decimal outputs are canonicalized on both sides before comparison (plain notatio
 
 ## Caveats and follow-ups (not blockers for P5)
 
-1. **Overflow divergence beyond 29 significant digits:** `System.Decimal` throws on overflow while decimal.js silently rounds at precision 29. The .NET evaluator maps overflow to a rule error result, but a rule producing such an intermediate still fails on the server and silently rounds in the browser. A Publish-time result-scale cap should close this (it joins the ADR-0007 AST depth and node cap).
-2. **Error messages are not compared**, only error presence. Tighten by adding stable error codes when the Rule editor needs them.
-3. **Trusted functions are not implemented yet** (they come with the editor, Phase 1+); each must be implemented and conformance-tested in both evaluators when added.
-4. **`instant` and `duration` types and date arithmetic** are deferred; only calendar `date` comparison is proven. "Now" remains a caller-supplied input by design (never read from the clock).
-5. **Data tagging ambiguity:** a *field* literally named `t` holding one of the tag strings is indistinguishable from a tagged value. The real platform resolves leaves against the Data Model schema; the untyped JSON spike accepts this corner.
-6. **Publish integration:** running each Rule's own test cases at Publish (ADR-0007) is Phase 1+ work; P5 proves the two evaluators agree on the shared corpus.
+Caveats 1–4 are closed by issue #199 (see below). What remains:
+
+1. **Trusted functions are not implemented yet** (they come with the editor, Phase 1+); each must be implemented and conformance-tested in both evaluators when added.
+2. **`instant` is still deferred**; `date` and `duration` arithmetic landed in #199. "Now" remains a caller-supplied input by design (never read from the clock).
+3. **Data tagging ambiguity:** a *field* literally named `t` holding one of the tag strings is indistinguishable from a tagged value. The real platform resolves leaves against the Data Model schema; the untyped JSON spike accepts this corner.
+4. **Publish integration:** running each Rule's own test cases at Publish (ADR-0007) is Phase 1+ work; P5 proves the two evaluators agree on the shared corpus.
 
 ## Sources
 
@@ -84,7 +84,7 @@ fields are null for other Rules, so a child of a hidden parent does not see stal
 
 **Publish parity.** The editor computes every test's `expect` with the TypeScript
 evaluator on each change. Publish re-runs those cases through the .NET evaluator and
-blocks the Release on any difference (errors compared as presence, values canonically).
+blocks the Release on any difference (errors compared by code, values canonically).
 The shared `rules/conformance-cases.json` still runs against both engines in CI, so an
 operator-level divergence is caught before a Creator can record an expectation.
 
@@ -95,3 +95,37 @@ plugins (#164) add a function plus conformance cases on both sides.
 **AST caps.** Publish rejects expressions deeper than 32 levels or larger than 256 nodes
 (the depth cap joined with the P5 caveat), unknown operators, unknown Form fields and
 calculation cycles. Calculation targets must be number components; one Rule per target.
+
+## Issue #199: parity follow-ups from #71
+
+Caveats 1–4 above closed here. Every change is pinned by the shared corpora, which run in CI
+against both engines.
+
+- **Arithmetic bounds.** `add`/`sub`/`mul`/`div` bound their result before returning:
+  magnitude above `DECIMAL_MAX` (7.9e28) is `decimal_overflow`; a non-zero magnitude below
+  `DECIMAL_MIN` (1e-28) becomes `0`, as `System.Decimal` does. Corpus case
+  `decimal-overflow-add`.
+- **Result-scale cap.** `RuleAst.MaxResultScale = 8`. Publish evaluates every field-free
+  subtree and rejects a decimal result with more than 8 decimals ("result scale 16 exceeds
+  8"), next to the depth (32) and node (256) caps.
+- **Stable error codes.** `RuleResult` carries `(Code, Message)`; the codes are `type`,
+  `missing_field`, `missing_function`, `arity`, `decimal_overflow`, `divide_by_zero`,
+  `too_deep`, `too_many_nodes`, `invalid_definition` (`RuleErrorCodes.cs`,
+  `web/src/rules/errorCodes.ts`). The corpus compares the code; each code has at least one
+  case.
+- **Caps during evaluation.** Both evaluators count the root at depth 1 and each argument at
+  depth + 1, failing `too_deep` / `too_many_nodes`. The corpus `build` field generates the
+  two families: `depth: 32` and `args: 255` pass, `depth: 33` and `args: 256` fail.
+- **Date and duration functions.** `duration("PnDTnHnMnS")` (days, hours, minutes, seconds with
+  up to 8 decimals; years, months and weeks are rejected) returns the seconds as a decimal.
+  `date_add(date, seconds)` requires a whole number of days and returns the shifted date;
+  `date_diff(from, to)` returns `(to - from)` in seconds. Anything outside years 0001–9999 is
+  `type`. No new `RuleValue` type: a duration is a decimal count of seconds. Corpus cases
+  `duration-days`, `duration-rejects-months`, `date-add-whole-days`, `date-diff-days`.
+- **One effects corpus.** `rules/effects-cases.json` runs `FormRules.Effects` and
+  `computeRuleEffects` over the same Form schemas and submissions, comparing hidden and
+  required sets, calculated tagged values and `{rule, code}` errors
+  (`FormRulesEffectsTests` / `effects.conformance.test.ts`).
+- **Publish warning.** `FormRules.PublishWarnings` warns (`hidden_required_field`) when a
+  visibility Rule can hide a field the Data Model marks required: a constant false never
+  warns, anything else does. A warning, never a blocker.

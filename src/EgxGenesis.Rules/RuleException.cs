@@ -1,4 +1,8 @@
 namespace EgxGenesis.Rules;
 
-/// <summary>A Rule evaluation error; both evaluators report error presence, not messages.</summary>
-internal sealed class RuleException(string message) : Exception(message);
+/// <summary>A Rule evaluation error with a stable code (<see cref="RuleErrorCodes"/>) and a
+/// human-readable message; only the code is compared across implementations.</summary>
+internal sealed class RuleException(string code, string message) : Exception(message)
+{
+    public string Code { get; } = code;
+}

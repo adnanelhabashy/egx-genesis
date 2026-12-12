@@ -203,7 +203,7 @@ public static partial class RuleDefinitions
                 }
                 if (!result.Ok)
                 {
-                    errors.Add($"{label}: the .NET evaluator errored ({result.Error}) where the browser recorded a value");
+                    errors.Add($"{label}: the .NET evaluator errored ({result.Message}) where the browser recorded a value");
                     continue;
                 }
                 if (rule.Kind is RuleKind.Visibility or RuleKind.Required && result.Value is not RuleValue.BoolValue)

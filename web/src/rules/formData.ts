@@ -10,15 +10,17 @@ export interface RuleField {
 
 export interface TaggedFormData {
   data: Record<string, TaggedValue>
-  errors: string[]
+  errors: { field: string; message: string }[]
 }
 
 export const NUMERIC_COMPONENT_TYPES: Record<string, true> = { number: true, integer: true }
 
 const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/
 // The .NET evaluator parses into System.Decimal (max 7.9e28, min positive 1e-28).
-const DECIMAL_MAX = new Decimal('79228162514264337593543950335')
-const DECIMAL_MIN = new Decimal('0.0000000000000000000000000001')
+// The evaluator bounds every arithmetic result by these too, so the browser never
+// shows a number the server rejects.
+export const DECIMAL_MAX = new Decimal('79228162514264337593543950335')
+export const DECIMAL_MIN = new Decimal('0.0000000000000000000000000001')
 
 /**
  * Converts Form.io data to the typed Rule format, using the Form component types. The
@@ -28,12 +30,12 @@ const DECIMAL_MIN = new Decimal('0.0000000000000000000000000001')
  */
 export function tagFormData(fields: readonly RuleField[], data: JsonObject): TaggedFormData {
   const tagged: Record<string, TaggedValue> = {}
-  const errors: string[] = []
+  const errors: { field: string; message: string }[] = []
   for (const field of fields) {
     try {
       tagged[field.key] = tagFieldValue(field, data[field.key])
     } catch (error) {
-      errors.push(`${field.key}: ${error instanceof Error ? error.message : String(error)}`)
+      errors.push({ field: field.key, message: error instanceof Error ? error.message : String(error) })
     }
   }
   return { data: tagged, errors }
