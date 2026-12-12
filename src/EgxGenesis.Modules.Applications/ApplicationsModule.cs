@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using EgxGenesis.Forms;
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -208,8 +209,6 @@ internal sealed class ApplicationsModule(
             if (draft.Kind == DefinitionKind.DataModel)
                 await records.SaveDataModelVersionAsync(applicationId, actorId, draft.Key, version,
                     draft.Content, scope, cancellationToken);
-            else if (draft.Kind == DefinitionKind.Workflow)
-                await GrantWorkflowPrincipalAsync(applicationId, draft.Key, scope, cancellationToken);
         }
 
         scope.SetRole("egx_applications");
@@ -257,9 +256,40 @@ internal sealed class ApplicationsModule(
             await activate.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        // ADR-0023 / #220: materialise the Release's RolePermissions Definitions in the same
+        // transaction (ADR-0053), then audit the commit's writes before COMMIT.
+        scope.SetRole("egx_applications");
+        var roleDefinitions = ParseRoleDefinitions(await ReadReleaseDefinitionsAsync(conn, applicationId,
+            releaseNo, DefinitionKind.RolePermissions, null, cancellationToken));
+        var definedRoles = await MaterialiseRolePermissionsAsync(scope, applicationId, roleDefinitions,
+            cancellationToken);
+        scope.SetRole("egx_applications");
+
+        // Workflow principals are granted after materialisation: their roles exist only now (#174).
+        foreach (var workflow in drafts.Where(draft => draft.Kind == DefinitionKind.Workflow))
+        {
+            await GrantWorkflowPrincipalAsync(applicationId, workflow.Key, scope, cancellationToken);
+            scope.SetRole("egx_applications");
+        }
+
         // ADR-0023 / #220: the audit row commits with the Release, never on a second connection.
         await using (var auditTimeout = new NpgsqlCommand("SET LOCAL lock_timeout = '2s'", conn, tx))
             await auditTimeout.ExecuteNonQueryAsync(cancellationToken);
+        foreach (var role in definedRoles)
+        {
+            await using var roleAudit = new NpgsqlCommand(
+                """
+                SELECT audit.append('role.defined', $2::text,
+                    jsonb_build_object('application', $1::text, 'application_slug', $3,
+                                       'role', $4, 'username', $5))
+                """, conn, tx);
+            roleAudit.Parameters.AddWithValue(applicationId);
+            roleAudit.Parameters.AddWithValue(actorId.ToString());
+            roleAudit.Parameters.AddWithValue(slug);
+            roleAudit.Parameters.AddWithValue(role);
+            roleAudit.Parameters.AddWithValue(actorName);
+            await roleAudit.ExecuteScalarAsync(cancellationToken);
+        }
         await using (var audit = new NpgsqlCommand(
             """
             SELECT audit.append('release.published', $2::text,
@@ -277,6 +307,90 @@ internal sealed class ApplicationsModule(
 
         await tx.CommitAsync(cancellationToken);
         return releaseNo;
+    }
+
+    // RolePermissions Definitions are keyed by role name (issue #174); `field` is "" for an
+    // entity-level permission. Publish validated their references before this transaction.
+    private static IReadOnlyList<(string Role, IReadOnlyList<RolePermission> Permissions)> ParseRoleDefinitions(
+        IReadOnlyList<ActiveDefinition> definitions)
+    {
+        var parsed = new List<(string, IReadOnlyList<RolePermission>)>();
+        foreach (var definition in definitions)
+        {
+            var permissions = new List<RolePermission>();
+            using (var document = JsonDocument.Parse(definition.Content))
+            {
+                if (document.RootElement.TryGetProperty("permissions", out var array)
+                    && array.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var permission in array.EnumerateArray())
+                    {
+                        if (permission.ValueKind != JsonValueKind.Object
+                            || !permission.TryGetProperty("action", out var action)
+                            || action.ValueKind != JsonValueKind.String
+                            || !permission.TryGetProperty("entity", out var entity)
+                            || entity.ValueKind != JsonValueKind.String)
+                            continue;
+                        var field = permission.TryGetProperty("field", out var value)
+                            && value.ValueKind == JsonValueKind.String ? value.GetString()! : "";
+                        permissions.Add(new RolePermission(action.GetString()!, entity.GetString()!, field));
+                    }
+                }
+            }
+            parsed.Add((definition.Key, permissions));
+        }
+        return parsed;
+    }
+
+    // Materialise a Release's RolePermissions as egx_access inside the activation transaction
+    // (issue #174): roles and their permission rows become the published set; grants stay.
+    // Returns the roles this Release defined, for the audit.
+    internal static async Task<IReadOnlyList<string>> MaterialiseRolePermissionsAsync(
+        ApplicationTransaction tx, Guid applicationId,
+        IReadOnlyList<(string Role, IReadOnlyList<RolePermission> Permissions)> definitions,
+        CancellationToken cancellationToken)
+    {
+        tx.SetRole("egx_access");
+        var defined = new List<string>();
+        foreach (var (role, _) in definitions)
+        {
+            await using var insertRole = new NpgsqlCommand(
+                """
+                INSERT INTO access.application_roles (application_id, role_name)
+                VALUES ($1, $2) ON CONFLICT DO NOTHING
+                RETURNING role_name
+                """, tx.Connection, tx.Transaction);
+            insertRole.Parameters.AddWithValue(applicationId);
+            insertRole.Parameters.AddWithValue(role);
+            if (await insertRole.ExecuteScalarAsync(cancellationToken) is string created)
+                defined.Add(created);
+        }
+
+        await using (var clear = new NpgsqlCommand(
+            "DELETE FROM access.role_permissions WHERE application_id = $1", tx.Connection, tx.Transaction))
+        {
+            clear.Parameters.AddWithValue(applicationId);
+            await clear.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        foreach (var (role, permissions) in definitions)
+        {
+            foreach (var permission in permissions)
+            {
+                await using var insert = new NpgsqlCommand(
+                    """
+                    INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+                    VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING
+                    """, tx.Connection, tx.Transaction);
+                insert.Parameters.AddWithValue(applicationId);
+                insert.Parameters.AddWithValue(role);
+                insert.Parameters.AddWithValue(permission.Action);
+                insert.Parameters.AddWithValue(permission.Entity);
+                insert.Parameters.AddWithValue(permission.Field);
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+        return defined;
     }
 
     private static async Task GrantWorkflowPrincipalAsync(Guid applicationId, string workflowKey,
@@ -298,10 +412,10 @@ internal sealed class ApplicationsModule(
         }
 
         scope.SetRole("egx_applications");
-        var roleSets = new List<string>();
+        var roleSets = new List<(string Role, string Content)>();
         await using (var roles = new NpgsqlCommand(
             """
-            SELECT content::text FROM (
+            SELECT key, content::text FROM (
                 SELECT DISTINCT ON (key) key, content
                 FROM applications.definition_versions
                 WHERE application_id = $1 AND kind = 'RolePermissions'
@@ -311,11 +425,11 @@ internal sealed class ApplicationsModule(
             roles.Parameters.AddWithValue(applicationId);
             await using var reader = await roles.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
-                roleSets.Add(reader.GetString(0));
+                roleSets.Add((reader.GetString(0), reader.GetString(1)));
         }
 
         scope.SetRole("egx_access");
-        foreach (var roleSet in roleSets)
+        foreach (var (roleName, roleSet) in roleSets)
         {
             using var document = JsonDocument.Parse(roleSet);
             if (!document.RootElement.TryGetProperty("permissions", out var permissions)
@@ -324,8 +438,6 @@ internal sealed class ApplicationsModule(
             foreach (var permission in permissions.EnumerateArray())
             {
                 if (permission.ValueKind != JsonValueKind.Object
-                    || !permission.TryGetProperty("role", out var role)
-                    || role.ValueKind != JsonValueKind.String
                     || !NamesGrantee(permission, grantee))
                     continue;
                 await using var grant = new NpgsqlCommand(
@@ -337,7 +449,7 @@ internal sealed class ApplicationsModule(
                     ON CONFLICT DO NOTHING
                     """, scope.Connection, scope.Transaction);
                 grant.Parameters.AddWithValue(applicationId);
-                grant.Parameters.AddWithValue(role.GetString()!);
+                grant.Parameters.AddWithValue(roleName);
                 grant.Parameters.AddWithValue(grantee);
                 await grant.ExecuteNonQueryAsync(cancellationToken);
             }
@@ -376,21 +488,39 @@ internal sealed class ApplicationsModule(
 
     public async Task<bool> RollbackAsync(Guid applicationId, int releaseNo,
         CancellationToken cancellationToken = default)
-        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+    {
+        await using var scope = await ApplicationScope.BeginAsync(
+            appConnectionString?.Invoke() ?? ConnectionString(), "egx_applications", applicationId, null,
+            cancellationToken);
+        await using (var cmd = new NpgsqlCommand(
+            """
+            UPDATE applications.applications a
+            SET active_release = $2, activation_seq = a.activation_seq + 1
+            WHERE a.id = $1 AND EXISTS (
+                SELECT 1 FROM applications.releases r
+                WHERE r.application_id = a.id AND r.release_no = $2)
+            """,
+            scope.Connection, scope.Transaction))
         {
-            await using var cmd = new NpgsqlCommand(
-                """
-                UPDATE applications.applications a
-                SET active_release = $2, activation_seq = a.activation_seq + 1
-                WHERE a.id = $1 AND EXISTS (
-                    SELECT 1 FROM applications.releases r
-                    WHERE r.application_id = a.id AND r.release_no = $2)
-                """,
-                conn);
             cmd.Parameters.AddWithValue(applicationId);
             cmd.Parameters.AddWithValue(releaseNo);
-            return await cmd.ExecuteNonQueryAsync(cancellationToken) == 1;
-        });
+            if (await cmd.ExecuteNonQueryAsync(cancellationToken) != 1)
+            {
+                await scope.Transaction.RollbackAsync(cancellationToken);
+                return false;
+            }
+        }
+
+        // The target Release's RolePermissions become the live set (issue #174); a Release
+        // with none clears the permissions but keeps existing grants.
+        var pinned = await ReadReleaseDefinitionsAsync(scope.Connection, applicationId, releaseNo,
+            DefinitionKind.RolePermissions, null, cancellationToken);
+        await MaterialiseRolePermissionsAsync(scope, applicationId, ParseRoleDefinitions(pinned),
+            cancellationToken);
+
+        await scope.Transaction.CommitAsync(cancellationToken);
+        return true;
+    }
 
     public Task<IReadOnlyList<ActiveDefinition>> GetActiveDefinitionsAsync(Guid applicationId,
         DefinitionKind kind, CancellationToken cancellationToken = default) =>

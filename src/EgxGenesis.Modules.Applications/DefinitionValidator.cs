@@ -10,6 +10,14 @@ public sealed class InvalidDefinitionException(IReadOnlyList<string> errors)
     public IReadOnlyList<string> Errors { get; } = errors;
 }
 
+/// <summary>A RolePermissions Definition names an Entity or field its Release does not
+/// contain (issue #174); <see cref="Detail"/> is <c>entity:Key</c> or <c>field:Entity.Field</c>.</summary>
+public sealed class InvalidPermissionException(string detail)
+    : Exception($"The RolePermissions Definition names an unknown permission target: {detail}")
+{
+    public string Detail { get; } = detail;
+}
+
 // Publish validation (ADR-0006, #210): every changed Draft is checked before the Elsa call
 // and before any row is written, so one invalid Definition activates nothing.
 public static class DefinitionValidator
@@ -19,6 +27,22 @@ public static class DefinitionValidator
         CancellationToken cancellationToken = default)
     {
         var errors = new List<string>();
+        // A Release's RolePermissions may name only Entities and fields that Release carries;
+        // changed DataModel Drafts count, unchanged ones keep their published Version (#174).
+        var models = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var draft in drafts.Where(draft => draft.Kind == DefinitionKind.DataModel))
+        {
+            try
+            {
+                models[draft.Key] = DataModelDefinition.Parse(draft.Content)
+                    .Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
+            }
+            catch (ArgumentException)
+            {
+                // Reported by the DataModel case below.
+            }
+        }
+
         foreach (var draft in drafts.OrderBy(draft => draft.Kind).ThenBy(draft => draft.Key, StringComparer.Ordinal))
         {
             switch (draft.Kind)
@@ -38,9 +62,15 @@ public static class DefinitionValidator
                     }
                     break;
                 case DefinitionKind.RolePermissions:
-                    foreach (var error in ValidateRolePermissions(draft.Content))
+                {
+                    var structural = ValidateRolePermissions(draft.Content).ToArray();
+                    if (structural.Length == 0)
+                        await ValidateRoleReferencesAsync(draft.Content, models, applicationId, records,
+                            cancellationToken);
+                    foreach (var error in structural)
                         errors.Add($"RolePermissions/{draft.Key}: {error}");
                     break;
+                }
                 case DefinitionKind.Workflow:
                     if (HasScheduledStart(draft.Content))
                         errors.Add($"Workflow/{draft.Key}: scheduled starts come from an EntryPoint cron (#178)");
@@ -272,6 +302,46 @@ public static class DefinitionValidator
                 foreach (var item in node.EnumerateArray())
                     CollectFields(item, fields);
                 break;
+        }
+    }
+
+    // Reserved runtime Resources do not come from a Data Model (issue #174).
+    private static bool IsReservedResource(string entity) =>
+        entity is "Form" or "HumanTask" || entity.StartsWith("Workflow.", StringComparison.Ordinal);
+
+    private static async Task ValidateRoleReferencesAsync(string content,
+        Dictionary<string, HashSet<string>> models, Guid applicationId, IRecords records,
+        CancellationToken cancellationToken)
+    {
+        using var document = JsonDocument.Parse(content);
+        if (!document.RootElement.TryGetProperty("permissions", out var permissions)
+            || permissions.ValueKind != JsonValueKind.Array)
+            return;
+
+        foreach (var permission in permissions.EnumerateArray())
+        {
+            if (permission.ValueKind != JsonValueKind.Object
+                || !permission.TryGetProperty("entity", out var entity)
+                || entity.ValueKind != JsonValueKind.String
+                || entity.GetString() is not { } entityName
+                || IsReservedResource(entityName))
+                continue;
+
+            if (!models.TryGetValue(entityName, out var fields))
+            {
+                var published = await records.GetFieldDefinitionsAsync(applicationId, entityName,
+                    cancellationToken);
+                if (published is null)
+                    throw new InvalidPermissionException($"entity:{entityName}");
+                fields = published.Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
+                models[entityName] = fields;
+            }
+
+            if (permission.TryGetProperty("field", out var field)
+                && field.ValueKind == JsonValueKind.String
+                && field.GetString() is { Length: > 0 } fieldName
+                && !fields.Contains(fieldName))
+                throw new InvalidPermissionException($"field:{entityName}.{fieldName}");
         }
     }
 

@@ -59,6 +59,33 @@ dotnet "$(dll Worker)" migrate --Workflows:RuntimeRole=egx_workflows \
 psql -d "$db" < docker/postgres/dev-seeds.sql > /dev/null
 psql -d "$db" -c "INSERT INTO access.application_memberships (application_id, user_id) SELECT id, '$manager_id' FROM applications.applications WHERE slug = 'hr' ON CONFLICT DO NOTHING" > /dev/null
 
+# Walkthrough state for checkpoint-01 (#174): Amira's Creator Membership, plus a "viewer"
+# RolePermissions Draft and its role grant. Publishing the Form publishes that Draft too,
+# materialising the Form permission so runtime.html opens. Application data proper comes
+# from the API; this only bootstraps the manual walkthrough.
+psql -d "$db" > /dev/null <<'SQL'
+INSERT INTO access.application_memberships (application_id, user_id, creator, reviewer)
+SELECT id, '5eed0000-0000-4000-8000-000000000101', true, false
+FROM applications.applications WHERE slug = 'hr'
+ON CONFLICT (application_id, user_id) DO UPDATE SET creator = true, reviewer = false;
+
+INSERT INTO access.application_roles (application_id, role_name)
+SELECT id, 'viewer' FROM applications.applications WHERE slug = 'hr'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+SELECT id, 'viewer', 'user', '5eed0000-0000-4000-8000-000000000101'
+FROM applications.applications WHERE slug = 'hr'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO applications.definitions (application_id, kind, key, draft_content, updated_by)
+SELECT id, 'RolePermissions', 'viewer',
+       '{"permissions":[{"action":"view","entity":"Form"}]}'::jsonb,
+       '5eed0000-0000-4000-8000-000000000101'
+FROM applications.applications WHERE slug = 'hr'
+ON CONFLICT (application_id, kind, key) DO NOTHING;
+SQL
+
 echo "4/4 Start"
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT

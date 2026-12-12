@@ -155,6 +155,69 @@ public sealed class AccessPermissionsTests(SharedTablesFixture db) : IClassFixtu
         Assert.False(await access.CanAsync(AppA, UserV, ["egx-examiners"], "read", "Disclosure"));
     }
 
+    // Issue #174: an Admin is an ordinary Member here. No role grant means no access; the
+    // self-grant is the same grant route any Admin uses.
+    [Fact]
+    public async Task Admin_without_a_role_reads_no_records()
+    {
+        await ResetWithMembersAsync();
+        await access.DefineRoleAsync(AppA, "auditor");
+        await access.GrantPermissionAsync(AppA, "auditor", "read", "Disclosure");
+
+        Assert.False(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure"));
+
+        await access.GrantRoleToUserAsync(AppA, "auditor", UserU);
+        Assert.True(await access.CanAsync(AppA, UserU, NoGroups, "read", "Disclosure"));
+    }
+
+    // Issue #174: a group Membership admits its members; a user Membership row is not needed.
+    [Fact]
+    public async Task GroupMembership_AdmitsWithoutUserMembership()
+    {
+        await db.ResetDataAsync();
+        var outsider = Guid.NewGuid();
+        await access.DefineRoleAsync(AppA, "examiner");
+        await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure");
+        await access.GrantRoleToGroupAsync(AppA, "examiner", "egx-examiners");
+
+        await using (var tx = await access.BeginAsync(AppA))
+        {
+            await access.GrantGroupMembershipAsync(tx, AppA, "egx-examiners", creator: false, reviewer: false);
+            await tx.Transaction.CommitAsync();
+        }
+
+        Assert.True(await access.CanAsync(AppA, outsider, ["egx-examiners"], "read", "Disclosure"));
+        Assert.False(await access.CanAsync(AppA, outsider, [], "read", "Disclosure"));
+        Assert.False(await access.CanAsync(AppA, outsider, ["egx-auditors"], "read", "Disclosure"));
+    }
+
+    // Deny by default (issue #174): every missing precondition denies — no Membership, no
+    // grant, the role held through a group the actor is not in, entity vs field, wrong action,
+    // unknown Entity and a malformed resource.
+    [Theory]
+    [InlineData("read", "Disclosure")]
+    [InlineData("write", "Disclosure.amount")]
+    [InlineData("read", "Disclosure.examinerNotes")]
+    [InlineData("create", "Disclosure")]
+    [InlineData("read", "PurchaseRequest")]
+    [InlineData("read", "")]
+    public async Task Denials(string action, string resource)
+    {
+        await ResetWithMembersAsync();
+        var outsider = Guid.NewGuid();
+        await access.DefineRoleAsync(AppA, "examiner");
+        await access.GrantPermissionAsync(AppA, "examiner", "read", "Disclosure", "amount");
+        await access.GrantRoleToGroupAsync(AppA, "examiner", "egx-examiners");
+        await access.GrantRoleToUserAsync(AppA, "examiner", outsider);
+
+        Assert.False(await access.CanAsync(AppA, outsider, NoGroups, action, resource));
+        Assert.False(await access.CanAsync(AppA, UserU, ["egx-examiners"], action, resource));
+        Assert.False(await access.CanAsync(AppA, UserV, ["egx-examiners"], action, resource));
+
+        // Positive control: the one granted field stays allowed.
+        Assert.True(await access.CanAsync(AppA, UserU, ["egx-examiners"], "read", "Disclosure.amount"));
+    }
+
     [Fact]
     public async Task GrantingToAnUndefinedRole_IsRejected()
     {

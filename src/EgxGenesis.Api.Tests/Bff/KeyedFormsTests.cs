@@ -32,12 +32,15 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
         foreach (var key in new[] { "intake", "review" })
             await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.Form, key,
                 $$"""{"name":"{{key}}","components":[]}""", 0);
+        // #174: the Runtime Form needs the "view" permission on Form, published with the Form.
+        await SaveRoleDraftAsync(applications, applicationId, actor, "viewer",
+            """{"permissions":[{"action":"view","entity":"Form"}]}""");
         var drafts = await applications.GetChangedDraftsAsync(applicationId);
         Assert.Equal(1, await applications.PublishAsync(applicationId, actor, "sara.adel", drafts, []));
 
-        // Membership is required on the Application subdomain until #174's Form permission.
-        await fixture.Factory.Services.GetRequiredService<IAccess>()
-            .GrantMembershipAsync(applicationId, actor, false, false);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantMembershipAsync(applicationId, actor, false, false);
+        await access.GrantRoleToUserAsync(applicationId, "viewer", actor);
 
         using var runtime = fixture.CreateBrowser();
         var origin = new Uri($"https://{slug}.{BffLoginFixture.PlatformDomain}");
@@ -62,6 +65,13 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
         var adminSub = await SubOfAsync(AdminUsername);
         await applications.SaveDraftAsync(applicationId, adminSub, DefinitionKind.DataModel, "Disclosure",
             """{"fields":[{"name":"amount","type":"number","required":true,"max":100}]}""", 0);
+        // #174: runtime permissions are published RolePermissions Definitions, not rows behind Publish.
+        await SaveRoleDraftAsync(applications, applicationId, adminSub, "clerk", $$"""
+            {"permissions":[
+              {"action":"create","entity":"Disclosure"},
+              {"action":"write","entity":"Disclosure","field":"amount"}
+            ]}
+            """);
         using var first = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "publish"));
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
 
@@ -72,9 +82,6 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
         var clerkSub = await SubOfAsync(KeycloakRealm.Username);
         var access = fixture.Factory.Services.GetRequiredService<IAccess>();
         await access.GrantMembershipAsync(applicationId, clerkSub, creator: false, reviewer: false);
-        await access.DefineRoleAsync(applicationId, "clerk");
-        await access.GrantPermissionAsync(applicationId, "clerk", "create", "Disclosure");
-        await access.GrantPermissionAsync(applicationId, "clerk", "write", "Disclosure", "amount");
         await access.GrantRoleToUserAsync(applicationId, "clerk", clerkSub);
 
         var recordUrl = new Uri(origin, "/api/records/Disclosure");
@@ -126,6 +133,7 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
               {"name":"reason","type":"string"}
             ]}
             """, 0);
+        await SaveRoleDraftAsync(applications, applicationId, adminSub, "clerk", ClerkPermissions(notes: false));
         using var first = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "publish"));
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
 
@@ -136,14 +144,6 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
         var clerkSub = await SubOfAsync(KeycloakRealm.Username);
         var access = fixture.Factory.Services.GetRequiredService<IAccess>();
         await access.GrantMembershipAsync(applicationId, clerkSub, creator: false, reviewer: false);
-        await access.DefineRoleAsync(applicationId, "clerk");
-        await access.GrantPermissionAsync(applicationId, "clerk", "create", "Disclosure");
-        await access.GrantPermissionAsync(applicationId, "clerk", "read", "Disclosure");
-        foreach (var field in new[] { "amount", "reason", "notes" })
-        {
-            await access.GrantPermissionAsync(applicationId, "clerk", "write", "Disclosure", field);
-            await access.GrantPermissionAsync(applicationId, "clerk", "read", "Disclosure", field);
-        }
         await access.GrantRoleToUserAsync(applicationId, "clerk", clerkSub);
 
         var recordUrl = new Uri(origin, "/api/records/Disclosure");
@@ -159,6 +159,8 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
               {"name":"notes","type":"string"}
             ]}
             """, 1);
+        // The notes field exists only from v2, so its permission publishes with v2 (#174).
+        await SaveRoleDraftAsync(applications, applicationId, adminSub, "clerk", ClerkPermissions(notes: true));
         using var second = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "publish"));
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         using var v2 = await SendAsync(clerk, HttpMethod.Post, recordUrl,
@@ -217,6 +219,39 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
                 "GetActiveRelease" + "ContentAsync"))
             .ToArray();
         Assert.Empty(hits);
+    }
+
+    private static string ClerkPermissions(bool notes) => notes
+        ? """
+          {"permissions":[
+            {"action":"create","entity":"Disclosure"},
+            {"action":"read","entity":"Disclosure"},
+            {"action":"write","entity":"Disclosure","field":"amount"},
+            {"action":"read","entity":"Disclosure","field":"amount"},
+            {"action":"write","entity":"Disclosure","field":"reason"},
+            {"action":"read","entity":"Disclosure","field":"reason"},
+            {"action":"write","entity":"Disclosure","field":"notes"},
+            {"action":"read","entity":"Disclosure","field":"notes"}
+          ]}
+          """
+        : """
+          {"permissions":[
+            {"action":"create","entity":"Disclosure"},
+            {"action":"read","entity":"Disclosure"},
+            {"action":"write","entity":"Disclosure","field":"amount"},
+            {"action":"read","entity":"Disclosure","field":"amount"},
+            {"action":"write","entity":"Disclosure","field":"reason"},
+            {"action":"read","entity":"Disclosure","field":"reason"}
+          ]}
+          """;
+
+    private static async Task SaveRoleDraftAsync(IApplications applications, Guid applicationId,
+        Guid actor, string role, string content)
+    {
+        var draft = await applications.GetDraftAsync(applicationId,
+            new DefinitionKey(DefinitionKind.RolePermissions, role));
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.RolePermissions, role,
+            content, draft?.Revision ?? 0);
     }
 
     private static Uri DesignUrl(string slug, string operation) =>

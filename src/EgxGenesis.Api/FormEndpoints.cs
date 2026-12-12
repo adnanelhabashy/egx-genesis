@@ -28,9 +28,11 @@ public static class FormEndpoints
             if (application is null)
                 return Results.NotFound(new { error = "unknown_application" });
 
-            // shortcut: Membership stands in for runtime access until Application Roles reach
-            // the Runtime (#76/#77); tighten to the role's Form permission then (#174).
-            if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, _ => true))
+            // Runtime access is the RolePermissions Definition's "view" permission on Form
+            // (ADR-0047, issue #174); a Member without it is denied.
+            var groups = context.User.FindAll("groups").Select(claim => claim.Value).ToArray();
+            if (!await access.CanAsync(application.Id, actorId, groups, "view", "Form",
+                    context.RequestAborted))
                 return Results.Forbid();
 
             var form = await applications.GetActiveDefinitionAsync(application.Id, DefinitionKind.Form, key,

@@ -137,5 +137,35 @@ public class PlatformActivitiesTests
             string? field = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task GrantMembershipAsync(Guid applicationId, Guid userId, bool creator, bool reviewer,
             CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<EgxGenesis.Persistence.ApplicationTransaction> BeginAsync(Guid applicationId,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task GrantMembershipAsync(EgxGenesis.Persistence.ApplicationTransaction tx, Guid applicationId,
+            Guid userId, bool creator, bool reviewer, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public Task GrantGroupMembershipAsync(EgxGenesis.Persistence.ApplicationTransaction tx,
+            Guid applicationId, string groupName, bool creator, bool reviewer,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task RevokeGroupMembershipAsync(EgxGenesis.Persistence.ApplicationTransaction tx,
+            Guid applicationId, string groupName, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public Task RemoveMembershipAsync(EgxGenesis.Persistence.ApplicationTransaction tx,
+            Guid applicationId, Guid userId, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public Task<bool> GrantRoleToUserAsync(EgxGenesis.Persistence.ApplicationTransaction tx,
+            Guid applicationId, string roleName, Guid userId, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public Task<bool> GrantRoleToGroupAsync(EgxGenesis.Persistence.ApplicationTransaction tx,
+            Guid applicationId, string roleName, string group, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public Task<bool> RevokeRoleFromUserAsync(EgxGenesis.Persistence.ApplicationTransaction tx,
+            Guid applicationId, string roleName, Guid userId, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public Task<bool> RevokeRoleFromGroupAsync(EgxGenesis.Persistence.ApplicationTransaction tx,
+            Guid applicationId, string roleName, string group, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public Task<IReadOnlyList<RoleSummary>> ListRolesAsync(Guid applicationId,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<MembershipList> ListMembershipsAsync(Guid applicationId,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 }

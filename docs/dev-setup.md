@@ -154,13 +154,15 @@ dotnet test src/EgxGenesis.slnx --filter FullyQualifiedName~HumanTaskRestartTest
 ### Opening Elsa Studio locally (issue #65)
 
 Elsa Studio is a separate Development/Test host; the production Compose configuration does not
-serve it. The throwaway realm includes its OIDC client, and `dev-seeds.sql` grants `amira.hassan`
-Creator Membership in the `hr` Application.
+serve it. The throwaway realm includes its OIDC client; `scripts/try-it.sh` seeds `amira.hassan`
+Creator Membership in `hr` for the checkpoint walkthroughs. In this Elsa-only flow, grant it through
+the Admin API (`PUT /api/admin/applications/hr/memberships/{userId}`, issue #174) before working in
+the Studio.
 
 ```bash
 docker compose up -d --wait postgres keycloak
 
-# Bootstrap and apply the versioned migrations, then seed Membership when reusing an existing volume.
+# Bootstrap and apply the versioned migrations, then seed the dev Applications when reusing an existing volume.
 for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader; do
   set -- "$@" -v "${role}_verifier=egx-$(printf '%s' "$role" | tr '_' '-')-dev-only"
 done

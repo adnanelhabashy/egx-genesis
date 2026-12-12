@@ -143,6 +143,47 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(1, (await apps.GetActiveDefinitionAsync(applicationId, DefinitionKind.DataModel, "Disclosure"))!.Version);
     }
 
+    // Issue #174: RolePermissions are Definitions, published with the Release and restored
+    // by Rollback; grants are left alone.
+    [Fact]
+    public async Task Permissions_rollback_restores()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var adminSub = await SubOfAsync(AdminUsername);
+        var apps = fixture.Factory.Services.GetRequiredService<IApplications>();
+
+        await apps.SaveDraftAsync(applicationId, adminSub, DefinitionKind.DataModel, "Disclosure",
+            """
+            {"fields":[{"name":"amount","type":"number"},{"name":"examinerNotes","type":"string"}]}
+            """, 0);
+        await apps.SaveDraftAsync(applicationId, adminSub, DefinitionKind.RolePermissions, "examiner",
+            """{"permissions":[{"action":"read","entity":"Disclosure"}]}""", 0);
+        using var first = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal("read:Disclosure:", await PermissionAsync(applicationId, "examiner"));
+
+        // A grant survives the next Release and the Rollback.
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        var examiner = Guid.NewGuid();
+        await access.GrantRoleToUserAsync(applicationId, "examiner", examiner);
+
+        await apps.SaveDraftAsync(applicationId, adminSub, DefinitionKind.RolePermissions, "examiner",
+            """{"permissions":[{"action":"read","entity":"Disclosure","field":"examinerNotes"}]}""", 1);
+        using var second = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal("read:Disclosure:examinerNotes", await PermissionAsync(applicationId, "examiner"));
+
+        // Rollback re-materialises Release 1's RolePermissions.
+        Assert.True(await apps.RollbackAsync(applicationId, 1));
+        Assert.Equal("read:Disclosure:", await PermissionAsync(applicationId, "examiner"));
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM access.role_grants WHERE application_id = $1 AND role_name = 'examiner' AND grantee = $2",
+            applicationId, examiner.ToString()));
+    }
+
     [Fact]
     public async Task Old_version_resolves()
     {
@@ -711,15 +752,23 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
             JsonDocument.Parse(await loaded.Content.ReadAsStringAsync())
                 .RootElement.GetProperty("content").GetString()!)));
 
+        // The Role that grants "view Form" is a Definition and publishes with the Form (#174).
+        var roleUrl = new Uri(memberOrigin,
+            $"/api/design/applications/{slug}/definitions/RolePermissions/viewer");
+        using var roleDraft = await SendAsync(member, HttpMethod.Put, roleUrl,
+            new { content = """{"permissions":[{"action":"view","entity":"Form"}]}""", expectedRevision = 0 });
+        Assert.Equal(HttpStatusCode.OK, roleDraft.StatusCode);
+
         // The Runtime serves the active Release's Form by key on the Application subdomain.
+        // Issue #174: Membership alone no longer opens it; the role's granted view permission does.
         var runtimeUrl = new Uri(memberOrigin, "/api/runtime/forms/main");
         using var beforePublish = await member.GetAsync(runtimeUrl);
-        Assert.Equal(HttpStatusCode.NotFound, beforePublish.StatusCode);
-        Assert.Equal("form_not_found", JsonDocument.Parse(await beforePublish.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.Forbidden, beforePublish.StatusCode);
 
         using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
         Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+        var runtimeAccess = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await runtimeAccess.GrantRoleToUserAsync(applicationId, "viewer", memberSub);
         using var active = await member.GetAsync(runtimeUrl);
         Assert.Equal(HttpStatusCode.OK, active.StatusCode);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(content), JsonNode.Parse(
@@ -899,6 +948,13 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
     private static async Task<int> ActiveReleaseAsync(Guid applicationId) =>
         await AdminScalarAsync<int>(
             "SELECT active_release FROM applications.applications WHERE id = $1", applicationId);
+
+    private static async Task<string> PermissionAsync(Guid applicationId, string role) =>
+        await AdminScalarAsync<string>(
+            """
+            SELECT coalesce(string_agg(action || ':' || entity || ':' || field, ',' ORDER BY entity, field, action), '')
+            FROM access.role_permissions WHERE application_id = $1 AND role_name = $2
+            """, applicationId, role);
 
     private async Task<(string Content, Guid PublishedBy)> ReleaseAsync(Guid applicationId, int releaseNo)
     {

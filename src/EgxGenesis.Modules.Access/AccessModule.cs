@@ -52,9 +52,61 @@ public interface IAccess
     /// </summary>
     Task GrantMembershipAsync(Guid applicationId, Guid userId, bool creator, bool reviewer,
         CancellationToken cancellationToken = default);
+
+    /// <summary>One egx_access transaction under the Application's scope (ADR-0053): the
+    /// caller writes through the methods below, appends the audit row and commits.</summary>
+    Task<ApplicationTransaction> BeginAsync(Guid applicationId, CancellationToken cancellationToken = default);
+
+    Task GrantMembershipAsync(ApplicationTransaction tx, Guid applicationId, Guid userId,
+        bool creator, bool reviewer, CancellationToken cancellationToken = default);
+
+    /// <summary>Admits a directory group to an Application (issue #174). Idempotent.</summary>
+    Task GrantGroupMembershipAsync(ApplicationTransaction tx, Guid applicationId, string groupName,
+        bool creator, bool reviewer, CancellationToken cancellationToken = default);
+
+    Task RevokeGroupMembershipAsync(ApplicationTransaction tx, Guid applicationId, string groupName,
+        CancellationToken cancellationToken = default);
+
+    Task RemoveMembershipAsync(ApplicationTransaction tx, Guid applicationId, Guid userId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Grants a defined Application Role in the caller's transaction; false when the
+    /// role has no <c>access.application_roles</c> row (issue #174). Idempotent.</summary>
+    Task<bool> GrantRoleToUserAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        Guid userId, CancellationToken cancellationToken = default);
+
+    Task<bool> GrantRoleToGroupAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        string group, CancellationToken cancellationToken = default);
+
+    Task<bool> RevokeRoleFromUserAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        Guid userId, CancellationToken cancellationToken = default);
+
+    Task<bool> RevokeRoleFromGroupAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        string group, CancellationToken cancellationToken = default);
+
+    /// <summary>Every role of one Application with the permissions it holds (issue #174).</summary>
+    Task<IReadOnlyList<RoleSummary>> ListRolesAsync(Guid applicationId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>User and group Memberships of one Application (issue #174).</summary>
+    Task<MembershipList> ListMembershipsAsync(Guid applicationId,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed record Membership(bool Creator, bool Reviewer);
+
+/// <summary>One permission of an Application Role: an action on an Entity, or on one field of
+/// it when <paramref name="Field"/> is non-empty (ADR-0047).</summary>
+public sealed record RolePermission(string Action, string Entity, string Field);
+
+public sealed record RoleSummary(string Name, IReadOnlyList<RolePermission> Permissions);
+
+public sealed record MembershipSummary(Guid UserId, bool Creator, bool Reviewer);
+
+public sealed record GroupMembershipSummary(string Group, bool Creator, bool Reviewer);
+
+public sealed record MembershipList(IReadOnlyList<MembershipSummary> Memberships,
+    IReadOnlyList<GroupMembershipSummary> Groups);
 
 // Runs as egx_access under the target Application's scope, so the RLS isolation policies
 // (001_shared_tables.sql) see exactly the Application being read or granted into.
@@ -100,12 +152,14 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
                     WHERE p.action = $1 AND p.entity = $2 AND p.field = $3
                       AND ((g.grantee_type = 'user' AND g.grantee = $4)
                         OR (g.grantee_type = 'group' AND g.grantee = ANY($5))))
-                -- GLOSSARY: Membership is a prerequisite for any role in an Application.
-                -- shortcut: only user Membership exists; group admission (GLOSSARY allows it)
-                -- needs a grantee column on application_memberships when it is required.
-                AND EXISTS (
-                    SELECT 1 FROM access.application_memberships m
-                    WHERE m.application_id = $6 AND m.user_id = $7)
+                -- GLOSSARY: Membership is a prerequisite for any role in an Application. A
+                -- user Membership or a group Membership (issue #174) admits the actor.
+                AND (EXISTS (
+                        SELECT 1 FROM access.application_memberships m
+                        WHERE m.application_id = $6 AND m.user_id = $7)
+                     OR EXISTS (
+                        SELECT 1 FROM access.group_memberships gm
+                        WHERE gm.application_id = $6 AND gm.group_name = ANY($5)))
                 """,
                 conn);
             cmd.Parameters.AddWithValue(action);
@@ -212,6 +266,203 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
             return 0;
         });
     }
+
+    public Task<ApplicationTransaction> BeginAsync(Guid applicationId,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.BeginAsync(ConnectionString(), "egx_access", applicationId, null, cancellationToken);
+
+    public async Task GrantMembershipAsync(ApplicationTransaction tx, Guid applicationId, Guid userId,
+        bool creator, bool reviewer, CancellationToken cancellationToken = default)
+    {
+        tx.SetRole("egx_access");
+        await using var cmd = new NpgsqlCommand(
+            """
+            INSERT INTO access.application_memberships (application_id, user_id, creator, reviewer)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (application_id, user_id)
+            DO UPDATE SET creator = EXCLUDED.creator, reviewer = EXCLUDED.reviewer
+            """,
+            tx.Connection, tx.Transaction);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(userId);
+        cmd.Parameters.AddWithValue(creator);
+        cmd.Parameters.AddWithValue(reviewer);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task GrantGroupMembershipAsync(ApplicationTransaction tx, Guid applicationId, string groupName,
+        bool creator, bool reviewer, CancellationToken cancellationToken = default)
+    {
+        tx.SetRole("egx_access");
+        await using var cmd = new NpgsqlCommand(
+            """
+            INSERT INTO access.group_memberships (application_id, group_name, creator, reviewer)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (application_id, group_name)
+            DO UPDATE SET creator = EXCLUDED.creator, reviewer = EXCLUDED.reviewer
+            """,
+            tx.Connection, tx.Transaction);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(groupName);
+        cmd.Parameters.AddWithValue(creator);
+        cmd.Parameters.AddWithValue(reviewer);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public Task RevokeGroupMembershipAsync(ApplicationTransaction tx, Guid applicationId, string groupName,
+        CancellationToken cancellationToken = default) =>
+        DeleteAsync(tx, cancellationToken,
+            "DELETE FROM access.group_memberships WHERE application_id = $1 AND group_name = $2",
+            applicationId, groupName);
+
+    public Task RemoveMembershipAsync(ApplicationTransaction tx, Guid applicationId, Guid userId,
+        CancellationToken cancellationToken = default) =>
+        DeleteAsync(tx, cancellationToken,
+            "DELETE FROM access.application_memberships WHERE application_id = $1 AND user_id = $2",
+            applicationId, userId);
+
+    public Task<bool> GrantRoleToUserAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        Guid userId, CancellationToken cancellationToken = default) =>
+        GrantRoleAsync(tx, applicationId, roleName, "user", userId.ToString(), cancellationToken);
+
+    public Task<bool> GrantRoleToGroupAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        string group, CancellationToken cancellationToken = default) =>
+        GrantRoleAsync(tx, applicationId, roleName, "group", group, cancellationToken);
+
+    public Task<bool> RevokeRoleFromUserAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        Guid userId, CancellationToken cancellationToken = default) =>
+        RevokeRoleAsync(tx, applicationId, roleName, "user", userId.ToString(), cancellationToken);
+
+    public Task<bool> RevokeRoleFromGroupAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        string group, CancellationToken cancellationToken = default) =>
+        RevokeRoleAsync(tx, applicationId, roleName, "group", group, cancellationToken);
+
+    // A grant on an undefined role is refused, not created: the routes answer 404 unknown_role.
+    private async Task<bool> GrantRoleAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        string granteeType, string grantee, CancellationToken cancellationToken)
+    {
+        tx.SetRole("egx_access");
+        if (!await RoleExistsAsync(tx, applicationId, roleName, cancellationToken))
+            return false;
+        await using var cmd = new NpgsqlCommand(
+            """
+            INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+            VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
+            """,
+            tx.Connection, tx.Transaction);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(roleName);
+        cmd.Parameters.AddWithValue(granteeType);
+        cmd.Parameters.AddWithValue(grantee);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+        return true;
+    }
+
+    private async Task<bool> RevokeRoleAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        string granteeType, string grantee, CancellationToken cancellationToken)
+    {
+        tx.SetRole("egx_access");
+        if (!await RoleExistsAsync(tx, applicationId, roleName, cancellationToken))
+            return false;
+        await using var cmd = new NpgsqlCommand(
+            """
+            DELETE FROM access.role_grants
+            WHERE application_id = $1 AND role_name = $2 AND grantee_type = $3 AND grantee = $4
+            """,
+            tx.Connection, tx.Transaction);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(roleName);
+        cmd.Parameters.AddWithValue(granteeType);
+        cmd.Parameters.AddWithValue(grantee);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+        return true;
+    }
+
+    private static async Task<bool> RoleExistsAsync(ApplicationTransaction tx, Guid applicationId,
+        string roleName, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            "SELECT 1 FROM access.application_roles WHERE application_id = $1 AND role_name = $2",
+            tx.Connection, tx.Transaction);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(roleName);
+        return await cmd.ExecuteScalarAsync(cancellationToken) is not null;
+    }
+
+    private static async Task DeleteAsync(ApplicationTransaction tx, CancellationToken cancellationToken,
+        string sql, Guid applicationId, object key)
+    {
+        tx.SetRole("egx_access");
+        await using var cmd = new NpgsqlCommand(sql, tx.Connection, tx.Transaction);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(key);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public Task<IReadOnlyList<RoleSummary>> ListRolesAsync(Guid applicationId,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.RunAsync<IReadOnlyList<RoleSummary>>(ConnectionString(), applicationId, null,
+            async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(
+                    """
+                    SELECT r.role_name, p.action, p.entity, p.field
+                    FROM access.application_roles r
+                    LEFT JOIN access.role_permissions p
+                      ON p.application_id = r.application_id AND p.role_name = r.role_name
+                    WHERE r.application_id = $1
+                    ORDER BY r.role_name, p.action, p.entity, p.field
+                    """, conn);
+                cmd.Parameters.AddWithValue(applicationId);
+                var roles = new List<RoleSummary>();
+                await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    var name = reader.GetString(0);
+                    var permission = reader.IsDBNull(1)
+                        ? null
+                        : new RolePermission(reader.GetString(1), reader.GetString(2), reader.GetString(3));
+                    if (roles.Count == 0 || roles[^1].Name != name)
+                        roles.Add(new RoleSummary(name, new List<RolePermission>()));
+                    if (permission is not null)
+                        ((List<RolePermission>)roles[^1].Permissions).Add(permission);
+                }
+                return roles;
+            });
+
+    public Task<MembershipList> ListMembershipsAsync(Guid applicationId,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            var memberships = new List<MembershipSummary>();
+            await using (var users = new NpgsqlCommand(
+                """
+                SELECT user_id, creator, reviewer FROM access.application_memberships
+                WHERE application_id = $1 ORDER BY user_id
+                """, conn))
+            {
+                users.Parameters.AddWithValue(applicationId);
+                await using var reader = await users.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                    memberships.Add(new MembershipSummary(reader.GetGuid(0), reader.GetBoolean(1),
+                        reader.GetBoolean(2)));
+            }
+
+            var groups = new List<GroupMembershipSummary>();
+            await using (var groupRows = new NpgsqlCommand(
+                """
+                SELECT group_name, creator, reviewer FROM access.group_memberships
+                WHERE application_id = $1 ORDER BY group_name
+                """, conn))
+            {
+                groupRows.Parameters.AddWithValue(applicationId);
+                await using var reader = await groupRows.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                    groups.Add(new GroupMembershipSummary(reader.GetString(0), reader.GetBoolean(1),
+                        reader.GetBoolean(2)));
+            }
+            return new MembershipList(memberships, groups);
+        });
 }
 
 public static class AccessModuleRegistration
