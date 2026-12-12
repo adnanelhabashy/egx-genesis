@@ -36,7 +36,9 @@ public sealed class EvaluateRuleActivityTests : IClassFixture<SharedTablesFixtur
         var services = new ServiceCollection();
         services.AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"));
         services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
-        services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"));
+        // Publish materialises RolePermissions as egx_access inside the egx_app transaction (ADR-0053).
+        services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"),
+            _ => SharedTablesFixture.ConnectionStringFor("app"));
         var provider = services.BuildServiceProvider();
         applications = provider.GetRequiredService<IApplications>();
         records = provider.GetRequiredService<IRecords>();
@@ -163,7 +165,9 @@ public sealed class EvaluateRuleActivityTests : IClassFixture<SharedTablesFixtur
         services.AddLogging();
         services.AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"));
         services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
-        services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"));
+        // Publish materialises RolePermissions as egx_access inside the egx_app transaction (ADR-0053).
+        services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"),
+            _ => SharedTablesFixture.ConnectionStringFor("app"));
         services.AddRulesModule();
         services.AddElsa(elsa => elsa.AddPlatformActivities());
         return services.BuildServiceProvider();
