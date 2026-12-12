@@ -129,7 +129,8 @@ public static class FormioSchema
         if (form is not JsonObject root)
             return [];
 
-        var entity = root["entity"]?.GetValue<string>() ?? "";
+        var entity = root["entity"] is JsonValue entityValue && entityValue.TryGetValue<string>(out var name)
+            ? name : "";
         var errors = new List<string>();
         WalkModel(root["components"], entity, entityFields, errors);
         return errors;
@@ -141,7 +142,8 @@ public static class FormioSchema
         switch (node)
         {
             case JsonObject component:
-                var type = component["type"]?.GetValue<string>();
+                var type = component["type"] is JsonValue typeValue && typeValue.TryGetValue<string>(out var name)
+                    ? name : null;
                 if (type is not null && IsLayout(type))
                 {
                     WalkModel(component["components"], entity, entityFields, errors);
@@ -202,13 +204,14 @@ public static class FormioSchema
     }
 
     private static void CheckBound<T>(List<string> errors, string key, string rule, T? limit, T? actual,
-        string entity, string fieldKey, bool below) where T : struct, IComparable<T>
+        string entity, string fieldKey, bool below) where T : struct, IComparable<T>, IFormattable
     {
         if (limit is not { } bound) return;
+        var expected = bound.ToString(null, CultureInfo.InvariantCulture);
         if (actual is not { } value)
-            errors.Add(LooserError(key, rule, null, entity, fieldKey, Convert.ToString(bound, CultureInfo.InvariantCulture)!));
+            errors.Add(LooserError(key, rule, null, entity, fieldKey, expected));
         else if (below ? value.CompareTo(bound) < 0 : value.CompareTo(bound) > 0)
-            errors.Add(LooserError(key, rule, Convert.ToString(value, CultureInfo.InvariantCulture), entity, fieldKey, Convert.ToString(bound, CultureInfo.InvariantCulture)!));
+            errors.Add(LooserError(key, rule, value.ToString(null, CultureInfo.InvariantCulture), entity, fieldKey, expected));
     }
 
     private static bool Flag(JsonObject? settings, string name) =>

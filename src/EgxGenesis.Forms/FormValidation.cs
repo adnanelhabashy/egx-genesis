@@ -88,7 +88,8 @@ public static class FormioValidation
         switch (node)
         {
             case JsonObject component:
-                var type = component["type"]?.GetValue<string>();
+                var type = component["type"] is JsonValue typeValue && typeValue.TryGetValue<string>(out var name)
+                    ? name : null;
                 if (type is not null && FormioSchema.IsLayout(type))
                 {
                     WalkSubmission(component["components"], data, errors);
