@@ -80,6 +80,36 @@ public sealed class MigrationsTests
     }
 
     [Fact]
+    public async Task Crlf_and_lf_copies_of_a_migration_have_the_same_checksum()
+    {
+        await using var db = await ThrowawayDatabase.CreateAsync();
+        var root = Path.Combine(Path.GetTempPath(), $"egx-migrations-{Guid.NewGuid():N}");
+        var lfDir = Path.Combine(root, "lf");
+        var crlfDir = Path.Combine(root, "crlf");
+        Directory.CreateDirectory(lfDir);
+        Directory.CreateDirectory(crlfDir);
+        try
+        {
+            const string lfSql = "-- comment\nCREATE TABLE platform.line_ending_probe (id integer)\n";
+            await File.WriteAllTextAsync(Path.Combine(lfDir, "001_probe.sql"), lfSql);
+            await File.WriteAllTextAsync(
+                Path.Combine(crlfDir, "001_probe.sql"), lfSql.Replace("\n", "\r\n"));
+
+            await MigrationRunner.ApplyAsync(db.DeployConnectionString, lfDir);
+            await MigrationRunner.ApplyAsync(db.DeployConnectionString, crlfDir);
+
+            var expected = Convert.ToHexString(
+                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(lfSql)));
+            Assert.Equal(expected, await db.ScalarAsync<string>(
+                "SELECT checksum FROM platform.schema_migrations WHERE version = 1"));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
     public async Task Checksum_mismatch_fails()
     {
         await using var db = await ThrowawayDatabase.CreateAsync();

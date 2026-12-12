@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using Npgsql;
 
 namespace EgxGenesis.Worker;
@@ -93,9 +94,8 @@ public static class MigrationRunner
 
         public async Task LoadAsync()
         {
-            var bytes = await File.ReadAllBytesAsync(path);
-            Checksum = Convert.ToHexString(SHA256.HashData(bytes));
-            Sql = await File.ReadAllTextAsync(path);
+            Sql = (await File.ReadAllTextAsync(path)).Replace("\r\n", "\n");
+            Checksum = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Sql)));
         }
     }
 }
