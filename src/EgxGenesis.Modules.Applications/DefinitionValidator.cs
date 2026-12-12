@@ -15,7 +15,7 @@ public sealed class InvalidDefinitionException(IReadOnlyList<string> errors)
 public static class DefinitionValidator
 {
     public static async Task<IReadOnlyList<string>> ValidateAsync(Guid applicationId,
-        IReadOnlyList<DraftDefinition> drafts, IRecords records,
+        IReadOnlyList<DraftDefinition> drafts, IRecords records, IApplications applications,
         CancellationToken cancellationToken = default)
     {
         var errors = new List<string>();
@@ -44,6 +44,9 @@ public static class DefinitionValidator
                 case DefinitionKind.Workflow:
                     if (HasScheduledStart(draft.Content))
                         errors.Add($"Workflow/{draft.Key}: scheduled starts come from an EntryPoint cron (#178)");
+                    foreach (var error in await ValidateEvaluateRuleAsync(
+                                 applicationId, draft.Content, drafts, applications, cancellationToken))
+                        errors.Add($"Workflow/{draft.Key}: {error}");
                     break;
             }
         }
@@ -54,7 +57,8 @@ public static class DefinitionValidator
     {
         if (errors.Count == 0)
             return;
-        if (errors.Any(error => error.StartsWith("Form/", StringComparison.Ordinal)))
+        if (errors.Any(error => error.StartsWith("Form/", StringComparison.Ordinal)
+                                || error.StartsWith("Workflow/", StringComparison.Ordinal)))
             throw new InvalidFormSchemaException(errors);
         throw new InvalidDefinitionException(errors);
     }
@@ -119,6 +123,156 @@ public static class DefinitionValidator
             }
         }
         return errors;
+    }
+
+    // #72: an Evaluate Rule step reads a Rule from the Release being published, so Publish
+    // rejects a missing Rule, a data key the Rule does not read, or a blank result variable.
+    private static async Task<IReadOnlyList<string>> ValidateEvaluateRuleAsync(Guid applicationId,
+        string content, IReadOnlyList<DraftDefinition> drafts, IApplications applications,
+        CancellationToken cancellationToken)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(content);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+        using (document)
+        {
+            var activities = new List<JsonElement>();
+            FindEvaluateRuleActivities(document.RootElement, activities);
+            if (activities.Count == 0)
+                return [];
+
+            // The Rule may be a changed Draft of this Publish or a Version the Release carries.
+            var rules = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var rule in await applications.GetActiveDefinitionsAsync(
+                         applicationId, DefinitionKind.Rule, cancellationToken))
+                rules[rule.Key] = rule.Content;
+            foreach (var rule in drafts.Where(draft => draft.Kind == DefinitionKind.Rule))
+                rules[rule.Key] = rule.Content;
+
+            var errors = new List<string>();
+            foreach (var activity in activities)
+            {
+                var ruleKey = InputValue(activity, "ruleKey");
+                var resultVariable = InputValue(activity, "resultVariable");
+                if (string.IsNullOrWhiteSpace(resultVariable))
+                    errors.Add("ResultVariable is required.");
+                if (string.IsNullOrWhiteSpace(ruleKey))
+                {
+                    errors.Add("RuleKey is required.");
+                    continue;
+                }
+                if (!rules.TryGetValue(ruleKey, out var ruleContent))
+                {
+                    errors.Add($"""RuleKey "{ruleKey}" is not a Rule Definition in this Release.""");
+                    continue;
+                }
+                var dataJson = InputValue(activity, "dataJson");
+                if (string.IsNullOrWhiteSpace(dataJson))
+                    continue;
+                JsonDocument data;
+                try
+                {
+                    data = JsonDocument.Parse(dataJson);
+                }
+                catch (JsonException)
+                {
+                    continue;
+                }
+                using (data)
+                {
+                    if (data.RootElement.ValueKind != JsonValueKind.Object)
+                        continue;
+                    var fields = RuleFields(ruleContent);
+                    foreach (var key in data.RootElement.EnumerateObject().Select(property => property.Name))
+                        if (!fields.Contains(key))
+                            errors.Add($"""Data key "{key}" is not a field Rule "{ruleKey}" reads.""");
+                }
+            }
+            return errors;
+        }
+    }
+
+    private static void FindEvaluateRuleActivities(JsonElement node, List<JsonElement> activities)
+    {
+        switch (node.ValueKind)
+        {
+            case JsonValueKind.Object:
+                if (node.TryGetProperty("type", out var type)
+                    && type.ValueKind == JsonValueKind.String
+                    && type.GetString() is { } typeName
+                    && (typeName == "EvaluateRuleActivity"
+                        || typeName.EndsWith(".EvaluateRuleActivity", StringComparison.Ordinal)))
+                {
+                    activities.Add(node);
+                    return;
+                }
+                foreach (var property in node.EnumerateObject())
+                    FindEvaluateRuleActivities(property.Value, activities);
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in node.EnumerateArray())
+                    FindEvaluateRuleActivities(item, activities);
+                break;
+        }
+    }
+
+    // The Studio stores an Input as {expression:{value:...}}; a hand-written Draft may use
+    // the literal itself. A non-literal expression is checked at run time, not here.
+    private static string? InputValue(JsonElement activity, string name)
+    {
+        if (!activity.TryGetProperty(name, out var value))
+            return null;
+        if (value.ValueKind == JsonValueKind.String)
+            return value.GetString();
+        return value.ValueKind == JsonValueKind.Object
+               && value.TryGetProperty("expression", out var expression)
+               && expression.ValueKind == JsonValueKind.Object
+               && expression.TryGetProperty("value", out var literal)
+               && literal.ValueKind == JsonValueKind.String
+            ? literal.GetString()
+            : null;
+    }
+
+    private static HashSet<string> RuleFields(string ruleJson)
+    {
+        var fields = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            using var document = JsonDocument.Parse(ruleJson);
+            CollectFields(document.RootElement, fields);
+        }
+        catch (JsonException)
+        {
+            // An unparseable Rule is the Rules module's error to report, not this check's.
+        }
+        return fields;
+    }
+
+    private static void CollectFields(JsonElement node, HashSet<string> fields)
+    {
+        switch (node.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var property in node.EnumerateObject())
+                {
+                    if (property.Name == "field" && property.Value.ValueKind == JsonValueKind.String
+                        && property.Value.GetString() is { Length: > 0 } field)
+                        fields.Add(field.Split('.')[0]);
+                    else
+                        CollectFields(property.Value, fields);
+                }
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in node.EnumerateArray())
+                    CollectFields(item, fields);
+                break;
+        }
     }
 
     private static bool NonEmptyString(JsonElement element, string property) =>

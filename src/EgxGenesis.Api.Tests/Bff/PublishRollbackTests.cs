@@ -941,7 +941,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var actor = Guid.NewGuid();
         var drafts = await applications.GetChangedDraftsAsync(applicationId);
         var records = fixture.Factory.Services.GetRequiredService<IRecords>();
-        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(applicationId, drafts, records));
+        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(applicationId, drafts, records, applications));
         return await applications.PublishAsync(applicationId, actor, "test", drafts, []);
     }
 

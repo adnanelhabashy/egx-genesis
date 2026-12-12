@@ -32,14 +32,14 @@ public sealed class ManifestTests(SharedTablesFixture db) : IClassFixture<Shared
         const string formV1 = """{"display":"form","components":[{"type":"textfield","key":"name"}]}""";
         await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.Form, "main", formV1, 0);
         var changed = await applications.GetChangedDraftsAsync(application.Id);
-        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(application.Id, changed, records));
+        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(application.Id, changed, records, applications));
         Assert.Equal(1, await applications.PublishAsync(application.Id, actor, "sara", changed, []));
 
         await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.Form, "main", formV1, 1);
         await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.DataModel, "Disclosure",
             """{"fields":[{"name":"amount","type":"number","min":0}]}""", 0);
         var secondChanged = await applications.GetChangedDraftsAsync(application.Id);
-        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(application.Id, secondChanged, records));
+        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(application.Id, secondChanged, records, applications));
         Assert.Equal(2, await applications.PublishAsync(application.Id, actor, "sara", secondChanged,
             [new WorkflowReleasePin("intake", 3, "0b5f3c2e-8a4d-4f6e-9c1a-2d7e5b9f0a13")]));
 

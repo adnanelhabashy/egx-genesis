@@ -335,7 +335,7 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         await applications.SaveDraftAsync(hr, actor, DefinitionKind.DataModel, entity, DisclosureModel, 0);
         var drafts = await applications.GetChangedDraftsAsync(hr);
         DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(hr, drafts,
-            fixture.Factory.Services.GetRequiredService<IRecords>()));
+            fixture.Factory.Services.GetRequiredService<IRecords>(), applications));
         await applications.PublishAsync(hr, actor, AdminUsername, drafts, []);
     }
 
