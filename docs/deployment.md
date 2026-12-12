@@ -36,6 +36,7 @@ deployment's secret provider and never committed (ADR-0039).
 |---|---|
 | `PLATFORM_DOMAIN`, `ASPNETCORE_ENVIRONMENT` | the platform domain Applications are subdomains of (ADR-0020) |
 | `ACCESS_CONNECTION_STRING`, `APPLICATIONS_CONNECTION_STRING`, `AUDIT_CONNECTION_STRING`, `RECORDS_CONNECTION_STRING` | the corresponding module runtime roles (ADR-0005) |
+| `APPLICATIONS_APP_CONNECTION_STRING` | the `egx_app` login for the one Publish transaction across modules (ADR-0053) |
 | `WORKFLOWS_CONNECTION_STRING` | the Workflows runtime role on the shared PostgreSQL database, using the same database on every host |
 | `MIGRATIONS_CONNECTION_STRING` | the `egx_deploy` login used only by `scripts/deploy.sh`'s one-shot `worker migrate` run (`SET ROLE egx_migrator`) |
 | `MIGRATIONS_WORKFLOWS_CONNECTION_STRING` | optional migration-capable connection for the Elsa and Quartz schemas; defaults to `WORKFLOWS_CONNECTION_STRING` |
