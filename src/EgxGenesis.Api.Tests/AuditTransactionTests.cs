@@ -68,6 +68,7 @@ public sealed class AuditTransactionTests(AuditTransactionFixture db) : IClassFi
             "SET ROLE egx_audit",
             "INSERT INTO audit.audit_records (event_type, actor, details) VALUES ('probe', 'probe', '{}'::jsonb)",
             "SELECT count(*) FROM audit.audit_records",
+            "SELECT audit.append('probe', 'probe', '{}'::jsonb)",
         })
         {
             var denied = await Assert.ThrowsAsync<PostgresException>(
