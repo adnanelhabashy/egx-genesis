@@ -678,7 +678,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
     private string ConnectionString() => resolved ??= connectionString();
 }
 
-public static class WorkflowsModuleRegistration
+public static partial class WorkflowsModuleRegistration
 {
     public static IServiceCollection AddWorkflowsModule(
         this IServiceCollection services, Func<IServiceProvider, string> connectionString)

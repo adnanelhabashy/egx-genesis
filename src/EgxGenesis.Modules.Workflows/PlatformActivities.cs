@@ -1,0 +1,20 @@
+using Elsa.Extensions;
+using Elsa.Features.Services;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace EgxGenesis.Modules.Workflows;
+
+/// <summary>Records that AddPlatformActivities ran on a host.</summary>
+public sealed record PlatformActivitiesRegistered(IReadOnlyList<Type> Activities)
+{
+    public static PlatformActivitiesRegistered Instance { get; } = new([typeof(HumanTaskActivity)]);
+}
+
+public static partial class WorkflowsModuleRegistration
+{
+    public static void AddPlatformActivities(this IModule elsa)
+    {
+        elsa.AddActivity<HumanTaskActivity>();
+        elsa.Services.AddSingleton(PlatformActivitiesRegistered.Instance);
+    }
+}
