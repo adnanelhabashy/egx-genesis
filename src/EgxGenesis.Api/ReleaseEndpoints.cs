@@ -33,6 +33,30 @@ public static class ReleaseEndpoints
             .RequireAuthenticatedUser().Build();
         var design = app.MapGroup("/api/design/applications/{slug}").RequireAuthorization(sessionRequired);
 
+        // The Studio's Application picker (#214, ADR-0015): Admin sees every Application;
+        // everyone else sees only where they hold Creator or Reviewer Membership.
+        app.MapGet("/api/design/applications", async (HttpContext context,
+            IApplications applications, IAccess access) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var visible = new List<object>();
+            foreach (var application in (await applications.ListAsync(context.RequestAborted))
+                         .OrderBy(application => application.Name, StringComparer.Ordinal))
+            {
+                if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId,
+                        membership => membership.Creator || membership.Reviewer))
+                    continue;
+                var membership = await access.GetMembershipAsync(application.Id, actorId, context.RequestAborted);
+                string[] roles = membership is null
+                    ? ["admin"]
+                    : new[] { membership.Creator ? "creator" : null, membership.Reviewer ? "reviewer" : null }
+                        .Where(role => role is not null).Select(role => role!).ToArray();
+                visible.Add(new { id = application.Id, slug = application.Slug, name = application.Name, roles });
+            }
+            return Results.Ok(new { applications = visible });
+        }).RequireAuthorization(sessionRequired);
+
         design.MapPut("/draft", async (string slug, DraftRequest body, HttpContext context,
             IApplications applications, IAccess access) =>
         {
