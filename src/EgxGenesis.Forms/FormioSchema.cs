@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -110,6 +111,116 @@ public static class FormioSchema
 
     /// <summary>Whether the component type is a layout node or button that carries no data key.</summary>
     public static bool IsLayout(string type) => LayoutTypes.Contains(type);
+
+    /// <summary>Constraints where a bound Form component is looser than its Data Model field
+    /// (ADR-0017): a Form may only be stricter than the Data Model, never looser.</summary>
+    public static IReadOnlyList<string> LooserThanModel(
+        string content, IReadOnlyDictionary<string, FormModelField> entityFields)
+    {
+        JsonNode? form;
+        try
+        {
+            form = JsonNode.Parse(content, documentOptions: new JsonDocumentOptions { MaxDepth = 64 });
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+        if (form is not JsonObject root)
+            return [];
+
+        var entity = root["entity"]?.GetValue<string>() ?? "";
+        var errors = new List<string>();
+        WalkModel(root["components"], entity, entityFields, errors);
+        return errors;
+    }
+
+    private static void WalkModel(JsonNode? node, string entity,
+        IReadOnlyDictionary<string, FormModelField> entityFields, List<string> errors)
+    {
+        switch (node)
+        {
+            case JsonObject component:
+                var type = component["type"]?.GetValue<string>();
+                if (type is not null && IsLayout(type))
+                {
+                    WalkModel(component["components"], entity, entityFields, errors);
+                    if (type == "columns" && component["columns"] is JsonArray columns)
+                        foreach (var column in columns)
+                            if (column is JsonObject columnObject)
+                                WalkModel(columnObject["components"], entity, entityFields, errors);
+                }
+                else if (component["key"] is JsonValue keyValue
+                    && keyValue.TryGetValue<string>(out var key)
+                    && entityFields.TryGetValue(key, out var field))
+                {
+                    CheckComponent(component, type, key, entity, field, errors);
+                }
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                    WalkModel(item, entity, entityFields, errors);
+                break;
+        }
+    }
+
+    private static void CheckComponent(JsonObject component, string? type, string key,
+        string entity, FormModelField field, List<string> errors)
+    {
+        var settings = component["validate"] as JsonObject;
+        var componentType = type switch
+        {
+            "textfield" or "textarea" or "email" or "day" or "select" or "radio" or "attachment" => "string",
+            "number" => Flag(settings, "integer") ? "integer" : "number",
+            "checkbox" => "boolean",
+            _ => null,
+        };
+
+        if (componentType is null)
+        {
+            errors.Add($"""component "{key}": type {type} has no Data Model equivalent for field "{field.Key}" type {field.Type}""");
+            return;
+        }
+
+        var compatible = field.Type switch
+        {
+            "string" => componentType == "string",
+            "number" => componentType is "number" or "integer",
+            "integer" => componentType == "integer",
+            "boolean" => componentType == "boolean",
+            _ => false,
+        };
+        if (!compatible)
+            errors.Add($"""component "{key}": type {componentType} is looser than Entity "{entity}" field "{field.Key}" type {field.Type}""");
+
+        if (field.Required && !Flag(settings, "required"))
+            errors.Add(LooserError(key, "required", "false", entity, field.Key, "true"));
+        CheckBound(errors, key, "minLength", field.MinLength, Number<int>(settings, "minLength"), entity, field.Key, below: true);
+        CheckBound(errors, key, "maxLength", field.MaxLength, Number<int>(settings, "maxLength"), entity, field.Key, below: false);
+        CheckBound(errors, key, "min", field.Min, Number<decimal>(settings, "min"), entity, field.Key, below: true);
+        CheckBound(errors, key, "max", field.Max, Number<decimal>(settings, "max"), entity, field.Key, below: false);
+    }
+
+    private static void CheckBound<T>(List<string> errors, string key, string rule, T? limit, T? actual,
+        string entity, string fieldKey, bool below) where T : struct, IComparable<T>
+    {
+        if (limit is not { } bound) return;
+        if (actual is not { } value)
+            errors.Add(LooserError(key, rule, null, entity, fieldKey, Convert.ToString(bound, CultureInfo.InvariantCulture)!));
+        else if (below ? value.CompareTo(bound) < 0 : value.CompareTo(bound) > 0)
+            errors.Add(LooserError(key, rule, Convert.ToString(value, CultureInfo.InvariantCulture), entity, fieldKey, Convert.ToString(bound, CultureInfo.InvariantCulture)!));
+    }
+
+    private static bool Flag(JsonObject? settings, string name) =>
+        settings?[name] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+
+    private static T? Number<T>(JsonObject? settings, string name) where T : struct =>
+        settings?[name] is JsonValue value && value.TryGetValue<T>(out var number) ? number : null;
+
+    private static string LooserError(string key, string rule, string? actual,
+        string entity, string fieldKey, string expected) => actual is null
+        ? $"""component "{key}": {rule} absent is looser than Entity "{entity}" field "{fieldKey}" {rule} {expected}"""
+        : $"""component "{key}": {rule} {actual} is looser than Entity "{entity}" field "{fieldKey}" {rule} {expected}""";
 
     private static void CollectTypes(JsonNode? node, Dictionary<string, string> types)
     {
@@ -228,3 +339,8 @@ public sealed class InvalidFormSchemaException(IReadOnlyList<string> errors)
 
 /// <summary>A Form's Entity binding: the Entity name and the component keys carrying data.</summary>
 public sealed record FormBinding(string? Entity, IReadOnlyList<string> Keys);
+
+/// <summary>The Data Model field constraints a bound Form component is checked against.</summary>
+public sealed record FormModelField(
+    string Key, string Type, bool Required,
+    decimal? Min, decimal? Max, int? MinLength, int? MaxLength, string? Format);

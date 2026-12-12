@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -29,6 +30,7 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     private readonly SharedTablesFixture db;
     private readonly IAccess access;
     private readonly IRecords records;
+    private readonly IApplications applications;
 
     public FormValidationSubmissionTests(SharedTablesFixture db)
     {
@@ -40,7 +42,10 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
         var services = new ServiceCollection();
         services.AddSingleton(access);
         services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
-        records = services.BuildServiceProvider().GetRequiredService<IRecords>();
+        services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"));
+        var provider = services.BuildServiceProvider();
+        records = provider.GetRequiredService<IRecords>();
+        applications = provider.GetRequiredService<IApplications>();
     }
 
     private async Task SeedClerkAsync(Guid app, Guid user)
@@ -99,5 +104,76 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
         Assert.Equal(RecordOutcome.Invalid, result.Outcome);
         var error = Assert.Single(result.Errors!);
         Assert.Equal(("reason", "maxLength"), (error.Field, error.Message));
+    }
+
+    [Theory]
+    [InlineData(
+        """{"name":"reason","type":"string","required":true}""",
+        """{"type":"textfield","key":"reason","validate":{"required":false}}""",
+        """component "reason": required false is looser than Entity "Disclosure" field "reason" required true""")]
+    [InlineData(
+        """{"name":"reason","type":"string","minLength":3}""",
+        """{"type":"textfield","key":"reason","validate":{"minLength":2}}""",
+        """component "reason": minLength 2 is looser than Entity "Disclosure" field "reason" minLength 3""")]
+    [InlineData(
+        """{"name":"reason","type":"string","maxLength":10}""",
+        """{"type":"textfield","key":"reason","validate":{"maxLength":20}}""",
+        """component "reason": maxLength 20 is looser than Entity "Disclosure" field "reason" maxLength 10""")]
+    [InlineData(
+        """{"name":"reason","type":"string","maxLength":10}""",
+        """{"type":"textfield","key":"reason"}""",
+        """component "reason": maxLength absent is looser than Entity "Disclosure" field "reason" maxLength 10""")]
+    [InlineData(
+        """{"name":"amount","type":"number","min":10}""",
+        """{"type":"number","key":"amount","validate":{"min":5}}""",
+        """component "amount": min 5 is looser than Entity "Disclosure" field "amount" min 10""")]
+    [InlineData(
+        """{"name":"amount","type":"number","max":100}""",
+        """{"type":"number","key":"amount","validate":{"max":200}}""",
+        """component "amount": max 200 is looser than Entity "Disclosure" field "amount" max 100""")]
+    [InlineData(
+        """{"name":"copies","type":"integer"}""",
+        """{"type":"number","key":"copies"}""",
+        """component "copies": type number is looser than Entity "Disclosure" field "copies" type integer""")]
+    [InlineData(
+        """{"name":"reason","type":"string"}""",
+        """{"type":"selectboxes","key":"reason"}""",
+        """component "reason": type selectboxes has no Data Model equivalent for field "reason" type string""")]
+    public async Task Looser_form_fails_publish(string fieldDefinition, string component, string expectedError)
+    {
+        await db.ResetDataAsync();
+        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", $$"""{"fields":[{{fieldDefinition}}]}""");
+        var actor = Guid.NewGuid();
+        await applications.SaveDraftAsync(AppA, actor,
+            $$"""{"entity":"Disclosure","components":[{{component}}]}""");
+
+        var error = await Assert.ThrowsAsync<InvalidFormSchemaException>(
+            () => applications.PublishAsync(AppA, actor));
+
+        Assert.Contains(expectedError, error.Errors);
+        Assert.Null(await applications.GetActiveReleaseNoAsync(AppA));
+    }
+
+    [Fact]
+    public async Task Stricter_form_publishes()
+    {
+        await db.ResetDataAsync();
+        await records.PublishDataModelAsync(AppA, UserU, "Disclosure", """
+            {"fields":[
+              {"name":"reason","type":"string","required":true,"minLength":2,"maxLength":10},
+              {"name":"amount","type":"number","min":0,"max":1000},
+              {"name":"copies","type":"integer"}
+            ]}
+            """);
+        var actor = Guid.NewGuid();
+        await applications.SaveDraftAsync(AppA, actor, """
+            {"entity":"Disclosure","components":[
+              {"type":"textfield","key":"reason","validate":{"required":true,"minLength":3,"maxLength":5}},
+              {"type":"number","key":"amount","validate":{"min":1,"max":100}},
+              {"type":"number","key":"copies","validate":{"integer":true}}
+            ]}
+            """);
+
+        Assert.Equal(1, await applications.PublishAsync(AppA, actor));
     }
 }

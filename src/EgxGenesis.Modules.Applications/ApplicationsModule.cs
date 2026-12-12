@@ -139,15 +139,22 @@ internal sealed class ApplicationsModule(Func<string> connectionString, IRecords
                 var binding = FormioSchema.Binding(content);
                 if (binding.Entity is not null)
                 {
-                    var fields = await records.GetFieldNamesAsync(applicationId, binding.Entity, cancellationToken);
+                    var fields = await records.GetFieldDefinitionsAsync(applicationId, binding.Entity, cancellationToken);
                     if (fields is null)
                         throw new InvalidFormSchemaException(
                             [$"""entity: no published Data Model Version for "{binding.Entity}" """]);
-                    var known = new HashSet<string>(fields, StringComparer.Ordinal);
-                    var unknown = binding.Keys.Where(key => !known.Contains(key)).Distinct().ToArray();
+                    var known = fields.ToDictionary(
+                        field => field.Name,
+                        field => new FormModelField(field.Name, field.Type, field.Required,
+                            field.Min, field.Max, field.MinLength, field.MaxLength, field.Format),
+                        StringComparer.Ordinal);
+                    var unknown = binding.Keys.Where(key => !known.ContainsKey(key)).Distinct().ToArray();
                     if (unknown.Length > 0)
                         throw new InvalidFormSchemaException(unknown.Select(key =>
                             $"""component key "{key}" is not a field of Entity "{binding.Entity}" """).ToList());
+                    var looser = FormioSchema.LooserThanModel(content, known);
+                    if (looser.Count > 0)
+                        throw new InvalidFormSchemaException(looser);
                 }
             }
 

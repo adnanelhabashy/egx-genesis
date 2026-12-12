@@ -31,11 +31,15 @@ public interface IRecords
     Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
         string entity, CancellationToken cancellationToken = default);
 
-    /// <summary>The field names of the Entity's latest published Data Model Version, or null
-    /// when the Entity has none (the Form Publish binding check, issue #69).</summary>
-    Task<IReadOnlyList<string>?> GetFieldNamesAsync(Guid applicationId, string entity,
-        CancellationToken cancellationToken = default);
+    /// <summary>The field definitions of the Entity's latest published Data Model Version,
+    /// or null when the Entity has none (the Form Publish binding check, issue #69, #70).</summary>
+    Task<IReadOnlyList<DataModelField>?> GetFieldDefinitionsAsync(
+        Guid applicationId, string entity, CancellationToken cancellationToken = default);
 }
+
+public sealed record DataModelField(
+    string Name, string Type, bool Required,
+    decimal? Min, decimal? Max, int? MinLength, int? MaxLength, string? Format);
 
 public enum RecordOutcome
 {
@@ -228,13 +232,15 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     private static RecordWriteResult Invalid(params RecordError[] errors) =>
         new(RecordOutcome.Invalid, Errors: errors);
 
-    public async Task<IReadOnlyList<string>?> GetFieldNamesAsync(Guid applicationId, string entity,
-        CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<DataModelField>?> GetFieldDefinitionsAsync(
+        Guid applicationId, string entity, CancellationToken cancellationToken = default)
         => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {
             var model = await LatestVersionAsync(conn, applicationId, entity, cancellationToken);
-            IReadOnlyList<string>? names = model?.Fields.Select(field => field.Name).ToArray();
-            return names;
+            IReadOnlyList<DataModelField>? definitions = model?.Fields.Select(field => new DataModelField(
+                field.Name, field.Type, field.Required,
+                field.Min, field.Max, field.MinLength, field.MaxLength, null)).ToArray();
+            return definitions;
         });
 
     // The latest published Data Model Version of the Entity (issue #63 assumption: "the
