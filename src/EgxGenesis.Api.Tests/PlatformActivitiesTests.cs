@@ -23,6 +23,27 @@ public class PlatformActivitiesTests
     }
 
     [Fact]
+    public async Task EvaluateRule_is_registered_in_the_palette()
+    {
+        var design = new ServiceCollection();
+        design.AddSingleton<IAccess>(new RoleAccess(new Dictionary<Guid, string[]>()));
+        design.AddWorkflowDesignHost(PostgresTestSettings.AdminConnectionString, _ => { });
+        await using var services = design.BuildServiceProvider();
+        Assert.Contains(typeof(EvaluateRuleActivity),
+            services.GetRequiredService<PlatformActivitiesRegistered>().Activities);
+
+        var registry = services.GetRequiredService<IActivityRegistry>();
+        await registry.RegisterAsync(typeof(EvaluateRuleActivity));
+        var descriptor = registry.Find(typeof(EvaluateRuleActivity).FullName!);
+
+        Assert.NotNull(descriptor);
+        Assert.Equal("Evaluate Rule", descriptor.DisplayName);
+        Assert.Equal("Rules", descriptor.Category);
+        Assert.Equal("Evaluates a published Rule and stores the tagged result in a Workflow variable.",
+            descriptor.Description);
+    }
+
+    [Fact]
     public async Task Input_labels_and_role_dropdown()
     {
         var applicationA = Guid.NewGuid();
