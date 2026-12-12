@@ -215,7 +215,7 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
         await seed.ExecuteNonQueryAsync();
 
         var drafts = await applications.GetChangedDraftsAsync(applicationId);
-        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(applicationId, drafts, records));
+        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(applicationId, drafts, records, applications));
         return await applications.PublishAsync(applicationId, actor, "test", drafts, []);
     }
 

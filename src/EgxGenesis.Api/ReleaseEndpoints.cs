@@ -259,7 +259,7 @@ public static class ReleaseEndpoints
                 // Every changed Draft is validated before any Elsa Version is published (#210).
                 var drafts = await applications.GetChangedDraftsAsync(application.Id, context.RequestAborted);
                 var errors = await DefinitionValidator.ValidateAsync(
-                    application.Id, drafts, records, context.RequestAborted);
+                    application.Id, drafts, records, applications, context.RequestAborted);
                 DefinitionValidator.ThrowIfInvalid(errors);
 
                 var workflows = await workflowReleases.PublishAsync(application.Id, context.RequestAborted);
