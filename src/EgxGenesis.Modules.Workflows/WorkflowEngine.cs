@@ -53,6 +53,8 @@ public static class WorkflowEngineRegistration
         services.AddElsa(elsa =>
         {
             UsePersistentWorkflows(elsa, connection, distributed: false);
+            // Registers Timer/Cron activity types so Publish can reject scheduled starts (#210).
+            elsa.UseScheduling(_ => { });
             elsa.AddPlatformActivities();
             configure(elsa);
         });

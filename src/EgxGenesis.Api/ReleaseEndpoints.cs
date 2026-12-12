@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Records;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 
@@ -45,7 +46,17 @@ public static class ReleaseEndpoints
             if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, m => m.Creator))
                 return Results.Forbid();
 
-            await applications.SaveDraftAsync(application.Id, actorId, body.Content, context.RequestAborted);
+            var current = await applications.GetDraftAsync(application.Id,
+                new DefinitionKey(DefinitionKind.Form, "main"), context.RequestAborted);
+            try
+            {
+                await applications.SaveDraftAsync(application.Id, actorId, DefinitionKind.Form, "main",
+                    body.Content, current?.Revision ?? 0, context.RequestAborted);
+            }
+            catch (RevisionConflictException)
+            {
+                return Results.Conflict(new { error = "stale_revision" });
+            }
             return Results.NoContent();
         });
 
@@ -61,16 +72,17 @@ public static class ReleaseEndpoints
                     m => m.Creator || m.Reviewer))
                 return Results.Forbid();
 
-            var content = await applications.GetDraftAsync(application.Id, context.RequestAborted);
-            return content is null
+            var draft = await applications.GetDraftAsync(application.Id,
+                new DefinitionKey(DefinitionKind.Form, "main"), context.RequestAborted);
+            return draft is null
                 ? Results.NotFound(new { error = "no_draft" })
-                : Results.Ok(new { content });
+                : Results.Ok(new { content = draft.Content });
         });
 
         // Per-Definition Drafts (#209, ADR-0006): an Application holds several Forms, models,
         // workflows and role sets, each addressed by kind and a stable key, with an optimistic
         // revision so two Creators cannot silently overwrite each other. Creators save and
-        // discard; Creators and Reviewers read. /draft above stays until #210 moves Publish.
+        // discard; Creators and Reviewers read. /draft above aliases Form/main for the Studio.
         design.MapGet("/definitions", async (string slug, string? kind, HttpContext context,
             IApplications applications, IDefinitions definitions, IAccess access) =>
         {
@@ -203,8 +215,8 @@ public static class ReleaseEndpoints
         });
 
         design.MapPost("/publish", async (string slug, HttpContext context,
-            IApplications applications, IAccess access, ActiveReleaseCache cache, ReleaseRefreshClient refresh,
-            WorkflowReleaseClient workflowReleases) =>
+            IApplications applications, IRecords records, IAccess access, ActiveReleaseCache cache,
+            ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -215,22 +227,35 @@ public static class ReleaseEndpoints
                 return Results.Forbid();
 
             int? releaseNo;
-            IReadOnlyList<WorkflowReleasePin> workflows;
             try
             {
-                // shortcut: Elsa versions are published before Form validation; an invalid Form leaves them published but unpinned. Validate first if unpinned published versions ever matter.
-                workflows = await workflowReleases.PublishAsync(application.Id, context.RequestAborted);
-                releaseNo = await applications.PublishAsync(application.Id, actorId, workflows,
+                // Every changed Draft is validated before any Elsa Version is published (#210).
+                var drafts = await applications.GetChangedDraftsAsync(application.Id, context.RequestAborted);
+                var errors = await DefinitionValidator.ValidateAsync(
+                    application.Id, drafts, records, context.RequestAborted);
+                DefinitionValidator.ThrowIfInvalid(errors);
+
+                var workflows = await workflowReleases.PublishAsync(application.Id, context.RequestAborted);
+                var username = context.User.FindFirst("preferred_username")?.Value ?? "unknown";
+                releaseNo = await applications.PublishAsync(application.Id, actorId, username, drafts, workflows,
                     context.RequestAborted);
             }
             catch (WorkflowReleaseClient.InvalidWorkflowException exception)
             {
-                return Results.BadRequest(new { error = "invalid_workflow", errors = exception.Errors });
+                return Results.BadRequest(new { error = exception.Error, errors = exception.Errors });
             }
             catch (EgxGenesis.Forms.InvalidFormSchemaException exception)
             {
                 // ADR-0017: the unsupported Form stays a Draft; nothing was released.
                 return Results.BadRequest(new { error = "invalid_form", errors = exception.Errors });
+            }
+            catch (InvalidDefinitionException exception)
+            {
+                return Results.BadRequest(new { error = "invalid_definition", errors = exception.Errors });
+            }
+            catch (DuplicateReleaseNumberException)
+            {
+                return Results.Conflict(new { error = "duplicate_release_number" });
             }
             catch (HttpRequestException exception)
             {
@@ -245,13 +270,6 @@ public static class ReleaseEndpoints
             if (releaseNo is null)
                 return Results.Conflict(new { error = "no_draft", message = "Save a Draft before Publishing." });
 
-            // ADR-0023 / ADR-0015: every Publish is audited with the acting user.
-            await BffEndpoints.RecordAuditAsync(context, context.User, "release.published",
-                new Dictionary<string, string?>
-                {
-                    ["application"] = application.Slug,
-                    ["release"] = releaseNo.Value.ToString(),
-                });
             return await RefreshHostsAsync(application.Id, releaseNo.Value, applications, cache, refresh,
                 context.RequestAborted)
                 ?? Results.Ok(new { release = releaseNo.Value });

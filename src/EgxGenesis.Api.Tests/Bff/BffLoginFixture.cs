@@ -152,6 +152,7 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Platform:StudioUrl"] = "",
                     ["Access:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("access"),
                     ["Applications:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("applications"),
+                    ["Applications:AppConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("app"),
                     ["Records:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("records"),
                     ["Workflows:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("workflows"),
                     ["Audit:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("audit"),

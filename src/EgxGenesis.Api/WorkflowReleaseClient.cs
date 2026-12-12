@@ -29,7 +29,7 @@ public sealed class WorkflowReleaseClient(HttpClient http, string? studioUrl, st
         {
             var failure = await response.Content.ReadFromJsonAsync<StudioPublishFailure>(
                 new JsonSerializerOptions(JsonSerializerDefaults.Web), cancellationToken);
-            throw new InvalidWorkflowException(failure?.Errors ?? []);
+            throw new InvalidWorkflowException(failure?.Errors ?? [], failure?.Error ?? "invalid_workflow");
         }
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"Studio Publish returned {(int)response.StatusCode}.");
@@ -37,9 +37,10 @@ public sealed class WorkflowReleaseClient(HttpClient http, string? studioUrl, st
             new JsonSerializerOptions(JsonSerializerDefaults.Web), cancellationToken) ?? [];
     }
 
-    public sealed class InvalidWorkflowException(IReadOnlyList<string> errors) : Exception
+    public sealed class InvalidWorkflowException(IReadOnlyList<string> errors, string error = "invalid_workflow") : Exception
     {
         public IReadOnlyList<string> Errors { get; } = errors;
+        public string Error { get; } = error;
     }
 
     private sealed record StudioPublishFailure(string Error, string[] Errors);

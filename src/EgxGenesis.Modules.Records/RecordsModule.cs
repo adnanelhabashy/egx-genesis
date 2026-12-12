@@ -19,6 +19,11 @@ public interface IRecords
     Task<int> PublishDataModelAsync(Guid applicationId, Guid actorId, string entity, string definition,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Appends an Entity's Data Model Version inside the caller's Publish transaction
+    /// under the same Definition Version number (#210).</summary>
+    Task SaveDataModelVersionAsync(Guid applicationId, Guid actorId, string entity, int version,
+        string definition, ApplicationTransaction transaction, CancellationToken cancellationToken = default);
+
     /// <summary>Creates a Business Record validated against the Entity's latest Data Model
     /// Version; the stored record names the Version it was validated against (ADR-0009).</summary>
     /// <param name="formContent">The active Release's Form when the write came through a
@@ -70,11 +75,6 @@ public sealed record RecordQueryResult(RecordOutcome Outcome, IReadOnlyList<Busi
 // host never requires database configuration.
 internal sealed class RecordsModule(Func<string> connectionString, IAccess access) : IRecords
 {
-    private static readonly string[] FieldTypes = ["string", "number", "integer", "boolean"];
-    private static readonly string[] StringFormats = ["email", "date", "url"];
-    // Any other key (e.g. "pattern") would be stored but never enforced.
-    private static readonly string[] FieldKeys = ["name", "type", "required", "min", "max", "minLength", "maxLength", "format"];
-
     private string? resolved;
 
     private string ConnectionString() => resolved ??= connectionString();
@@ -84,7 +84,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     {
         if (string.IsNullOrWhiteSpace(entity))
             throw new ArgumentException("An Entity needs a name.", nameof(entity));
-        ParseDefinition(definition); // an invalid Data Model never reaches the store
+        DataModelDefinition.Parse(definition); // an invalid Data Model never reaches the store
         return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {
             // shortcut: two concurrent publishes race on the primary key and one fails
@@ -103,6 +103,26 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             cmd.Parameters.AddWithValue(actorId);
             return (int)(await cmd.ExecuteScalarAsync(cancellationToken))!;
         });
+    }
+
+    public async Task SaveDataModelVersionAsync(Guid applicationId, Guid actorId, string entity, int version,
+        string definition, ApplicationTransaction transaction, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(entity))
+            throw new ArgumentException("An Entity needs a name.", nameof(entity));
+        DataModelDefinition.Parse(definition);
+        transaction.SetRole("egx_records");
+        await using var cmd = new NpgsqlCommand(
+            """
+            INSERT INTO records.data_model_versions (application_id, entity, version, definition, published_by)
+            VALUES ($1, $2, $3, $4::jsonb, $5)
+            """, transaction.Connection, transaction.Transaction);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(entity);
+        cmd.Parameters.AddWithValue(version);
+        cmd.Parameters.AddWithValue(definition);
+        cmd.Parameters.AddWithValue(actorId);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public async Task<RecordWriteResult> CreateAsync(Guid applicationId, Guid actorId,
@@ -246,7 +266,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
     // The latest published Data Model Version of the Entity (issue #63 assumption: "the
     // Version" is the newest; Release-pinned Data Models arrive with Definition keys).
-    private static async Task<(int Version, IReadOnlyList<FieldDefinition> Fields)?> LatestVersionAsync(
+    private static async Task<(int Version, IReadOnlyList<DataModelField> Fields)?> LatestVersionAsync(
         NpgsqlConnection conn, Guid applicationId, string entity, CancellationToken cancellationToken)
     {
         await using var cmd = new NpgsqlCommand(
@@ -261,85 +281,10 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
             return null;
-        return (reader.GetInt32(0), ParseDefinition(reader.GetString(1)));
+        return (reader.GetInt32(0), DataModelDefinition.Parse(reader.GetString(1)));
     }
 
-    // Data Model constraints (ADR-0017): type, required, range, length and format on the field.
-    private sealed record FieldDefinition(
-        string Name, string Type, bool Required,
-        decimal? Min, decimal? Max, int? MinLength, int? MaxLength, string? Format);
-
-    private static IReadOnlyList<FieldDefinition> ParseDefinition(string definition)
-    {
-        JsonElement root;
-        try
-        {
-            using var document = JsonDocument.Parse(definition);
-            root = document.RootElement.Clone();
-        }
-        catch (JsonException ex)
-        {
-            throw new ArgumentException($"The Data Model is not valid JSON: {ex.Message}", nameof(definition));
-        }
-        if (root.ValueKind != JsonValueKind.Object
-            || !root.TryGetProperty("fields", out var fields)
-            || fields.ValueKind != JsonValueKind.Array)
-            throw new ArgumentException("""A Data Model is an object with a "fields" array.""", nameof(definition));
-
-        var parsed = new List<FieldDefinition>();
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var field in fields.EnumerateArray())
-        {
-            if (field.ValueKind != JsonValueKind.Object
-                || !field.TryGetProperty("name", out var name)
-                || name.ValueKind != JsonValueKind.String
-                || string.IsNullOrWhiteSpace(name.GetString())
-                || !field.TryGetProperty("type", out var type)
-                || type.ValueKind != JsonValueKind.String
-                || type.GetString() is not { } fieldType
-                || !FieldTypes.Contains(fieldType))
-                throw new ArgumentException(
-                    $"""Every field needs a "name" and a "type" of {string.Join(", ", FieldTypes)}.""",
-                    nameof(definition));
-            var fieldName = name.GetString()!;
-            if (!names.Add(fieldName))
-                throw new ArgumentException($"""Field "{fieldName}" is defined twice.""", nameof(definition));
-            // A stored-but-unenforced constraint would lie to the Creator; reject unknown keys.
-            if (field.EnumerateObject().Select(p => p.Name).FirstOrDefault(key => !FieldKeys.Contains(key)) is { } unknown)
-                throw new ArgumentException(
-                    $"""Field "{fieldName}": "{unknown}" constraints are not enforced yet.""", nameof(definition));
-            parsed.Add(new FieldDefinition(fieldName, fieldType,
-                field.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.True,
-                OptionalDecimal(field, "min", fieldName), OptionalDecimal(field, "max", fieldName),
-                OptionalInt(field, "minLength", fieldName), OptionalInt(field, "maxLength", fieldName),
-                OptionalFormat(field, fieldType, fieldName)));
-        }
-        return parsed;
-    }
-
-    // A constraint that is present must be usable; "10" or 2.5 as a length is rejected, not ignored.
-    private static decimal? OptionalDecimal(JsonElement field, string property, string fieldName) =>
-        !field.TryGetProperty(property, out var value) ? null
-        : value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) ? number
-        : throw new ArgumentException($"""Field "{fieldName}": "{property}" must be a number.""", "definition");
-
-    private static int? OptionalInt(JsonElement field, string property, string fieldName) =>
-        !field.TryGetProperty(property, out var value) ? null
-        : value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number >= 0 ? number
-        : throw new ArgumentException($"""Field "{fieldName}": "{property}" must be a whole number.""", "definition");
-
-    private static string? OptionalFormat(JsonElement field, string fieldType, string fieldName)
-    {
-        if (!field.TryGetProperty("format", out var value)) return null;
-        if (fieldType == "string" && value.ValueKind == JsonValueKind.String
-            && value.GetString() is { } format && StringFormats.Contains(format))
-            return format;
-        throw new ArgumentException(
-            $"""Field "{fieldName}": "format" must be one of {string.Join(", ", StringFormats)} on a string field.""",
-            "definition");
-    }
-
-    private static List<RecordError> Validate(IReadOnlyList<FieldDefinition> model, JsonElement payload)
+    private static List<RecordError> Validate(IReadOnlyList<DataModelField> model, JsonElement payload)
     {
         var errors = new List<RecordError>();
         foreach (var property in payload.EnumerateObject())
@@ -392,7 +337,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         return errors;
     }
 
-    private static void CheckRange(List<RecordError> errors, FieldDefinition field, decimal value)
+    private static void CheckRange(List<RecordError> errors, DataModelField field, decimal value)
     {
         if (field.Min is { } min && value < min)
             errors.Add(new RecordError(field.Name, $"Must be at least {min}."));
