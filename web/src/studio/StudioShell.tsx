@@ -52,7 +52,7 @@ function readRoute(pathname: string, initialSlug?: string): Route {
   return slug ? { slug, kind: kind ? normalizeKind(kind) : undefined, key: rest.join('/') } : { slug: initialSlug }
 }
 
-export function definitionHref(slug: string, kind: string, key: string): string {
+function definitionHref(slug: string, kind: string, key: string): string {
   if (kind === 'Workflow') return `/workflows/definitions/${encodeURIComponent(key)}/edit`
   const segment = kind === 'Form' ? 'form' : kind
   return `/studio/${encodeURIComponent(slug)}/${segment}/${encodeURIComponent(key)}`
@@ -81,7 +81,7 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
   const { t } = useLocale()
   const [route, setRoute] = useState<Route>(() => readRoute(location.pathname, initialSlug))
   const [applications, setApplications] = useState<ApplicationEntry[]>([])
-  const [definitions, setDefinitions] = useState<DefinitionEntry[] | null>(null)
+  const [loadedList, setLoadedList] = useState<{ slug: string; items: DefinitionEntry[] } | null>(null)
   const [listVersion, setListVersion] = useState(0)
   const [notice, setNotice] = useState<Notice | null>(null)
 
@@ -109,13 +109,10 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
   }, [])
 
   useEffect(() => {
-    if (!route.slug) {
-      setDefinitions(null)
-      return
-    }
+    if (!route.slug) return
     let active = true
-    setDefinitions(null)
-    void fetch(`/api/design/applications/${encodeURIComponent(route.slug)}/definitions`, { credentials: 'same-origin' })
+    const requestedSlug = route.slug
+    void fetch(`/api/design/applications/${encodeURIComponent(requestedSlug)}/definitions`, { credentials: 'same-origin' })
       .then(async (response) => {
         if (!active) return
         if (!response.ok) {
@@ -123,8 +120,9 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
           return
         }
         const body: unknown = await response.json()
-        setDefinitions(typeof body === 'object' && body !== null && 'definitions' in body && Array.isArray(body.definitions)
-          ? body.definitions as DefinitionEntry[] : [])
+        const items = typeof body === 'object' && body !== null && 'definitions' in body && Array.isArray(body.definitions)
+          ? body.definitions as DefinitionEntry[] : []
+        setLoadedList({ slug: requestedSlug, items })
       })
       .catch(() => { if (active) setNotice({ key: 'studio.loadFailed' }) })
     return () => { active = false }
@@ -136,6 +134,7 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
   }
 
   const slug = route.slug
+  const definitions = slug && loadedList?.slug === slug ? loadedList.items : null
 
   return (
     <div className="egx-studio-shell">

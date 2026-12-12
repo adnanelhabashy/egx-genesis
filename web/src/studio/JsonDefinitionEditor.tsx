@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
+import type { StringKey } from '../i18n/strings'
 
 export interface JsonDefinitionEditorProps {
   application: string
@@ -31,6 +32,7 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
+  const [loadError, setLoadError] = useState<{ key: StringKey; detail?: string } | null>(null)
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
@@ -40,7 +42,7 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
         const response = await fetch(url, { credentials: 'same-origin' })
         if (!active) return
         if (!response.ok) {
-          setErrors([`${t('studio.loadFailed')} (${response.status})`])
+          setLoadError({ key: 'studio.loadFailed', detail: `${response.status}` })
           return
         }
         const body: unknown = await response.json()
@@ -52,11 +54,11 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
         }
         setLoaded(true)
         if (editable) {
-          const published = await fetch(`${url}/active`, { credentials: 'same-origin' })
-          if (active) setHasActive(published.ok)
+          const published = await fetch(`${url}/active`, { credentials: 'same-origin' }).catch(() => undefined)
+          if (active) setHasActive(published?.ok === true)
         }
-      } catch (error: unknown) {
-        if (active) setErrors([String(error)])
+      } catch {
+        if (active) setLoadError({ key: 'studio.loadFailed' })
       }
     })()
     return () => { active = false }
@@ -163,6 +165,7 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
         </>
       )}
       <p role="status" aria-live="polite">{notice}</p>
+      {loadError && <p role="alert">{t(loadError.key)}{loadError.detail ? ` (${loadError.detail})` : ''}</p>}
       {errors.length > 0 && (
         <ul role="alert">
           {errors.map((error) => <li key={error}>{error}</li>)}

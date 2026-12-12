@@ -42,6 +42,8 @@ function stubJsonEditor(put: (body: Record<string, unknown>) => Response) {
       requests.push({ url, body })
       return put(body)
     }
+    if (url === '/api/design/applications/claims/definitions/Rule/intake/active')
+      return json({ content: '{"when":true}', version: 1 })
     if (url === '/api/design/applications/claims/definitions/Rule/intake')
       return json({ content: '{"when":true}', revision: 2, canEdit: true })
     return Promise.reject(new Error(`unexpected ${url}`))
