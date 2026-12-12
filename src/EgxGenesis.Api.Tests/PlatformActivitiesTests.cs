@@ -1,5 +1,9 @@
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Workflows;
+using Elsa.Common.Multitenancy;
 using Elsa.Workflows;
+using Elsa.Workflows.UIHints;
+using Elsa.Workflows.UIHints.Dropdown;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EgxGenesis.Api.Tests;
@@ -21,9 +25,19 @@ public class PlatformActivitiesTests
     [Fact]
     public async Task Input_labels_and_role_dropdown()
     {
+        var applicationA = Guid.NewGuid();
+        var applicationB = Guid.NewGuid();
+        var access = new RoleAccess(new Dictionary<Guid, string[]>
+        {
+            [applicationA] = ["approver", "reviewer"],
+            [applicationB] = ["application-b-role"],
+        });
         var design = new ServiceCollection();
+        design.AddSingleton<IAccess>(access);
         design.AddWorkflowDesignHost(PostgresTestSettings.AdminConnectionString, _ => { });
         await using var services = design.BuildServiceProvider();
+        var tenants = services.GetRequiredService<ITenantAccessor>();
+        using var tenant = tenants.PushContext(new Tenant { Id = applicationA.ToString(), Name = "Application A" });
         var registry = services.GetRequiredService<IActivityRegistry>();
         await registry.RegisterAsync(typeof(HumanTaskActivity));
 
@@ -49,5 +63,45 @@ public class PlatformActivitiesTests
         Assert.Equal("Escalation role", inputs[nameof(HumanTaskActivity.EscalationRole)].DisplayName);
         Assert.Equal("The Application Role that receives the task when nobody is eligible.",
             inputs[nameof(HumanTaskActivity.EscalationRole)].Description);
+
+        foreach (var property in new[] { nameof(HumanTaskActivity.AssignmentRole), nameof(HumanTaskActivity.EscalationRole) })
+        {
+            var input = inputs[property];
+            Assert.Equal(InputUIHints.DropDown, input.UIHint);
+            var specifications = Assert.IsAssignableFrom<IDictionary<string, object>>(input.UISpecifications);
+            var props = Assert.IsType<DropDownProps>(specifications[InputUIHints.DropDown]);
+            var selectList = Assert.IsType<SelectList>(props.SelectList);
+            Assert.Equal(["approver", "reviewer"], selectList.Items.Select(item => item.Value));
+            Assert.DoesNotContain(selectList.Items, item => item.Value == "application-b-role");
+        }
+        Assert.Equal([applicationA, applicationA], access.RequestedApplications);
+    }
+
+    private sealed class RoleAccess(IReadOnlyDictionary<Guid, string[]> roles) : IAccess
+    {
+        public List<Guid> RequestedApplications { get; } = [];
+
+        public Task<IReadOnlyList<string>> ListRoleNamesAsync(Guid applicationId,
+            CancellationToken cancellationToken = default)
+        {
+            RequestedApplications.Add(applicationId);
+            return Task.FromResult<IReadOnlyList<string>>(roles[applicationId]);
+        }
+
+        public Task<Membership?> GetMembershipAsync(Guid applicationId, Guid actorId,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> CanAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+            string action, string resource, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public string ScopeFilter(Guid actorId, string entity) => throw new NotImplementedException();
+        public Task DefineRoleAsync(Guid applicationId, string roleName,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task GrantRoleToUserAsync(Guid applicationId, string roleName, Guid userId,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task GrantRoleToGroupAsync(Guid applicationId, string roleName, string group,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task GrantPermissionAsync(Guid applicationId, string roleName, string action, string entity,
+            string? field = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task GrantMembershipAsync(Guid applicationId, Guid userId, bool creator, bool reviewer,
+            CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 }

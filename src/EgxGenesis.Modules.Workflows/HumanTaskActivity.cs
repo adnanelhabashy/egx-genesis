@@ -3,6 +3,7 @@ using Elsa.Workflows;
 using Elsa.Workflows.Activities.Flowchart.Attributes;
 using Elsa.Workflows.Attributes;
 using Elsa.Workflows.Models;
+using Elsa.Workflows.UIHints;
 
 namespace EgxGenesis.Modules.Workflows;
 
@@ -23,7 +24,8 @@ public sealed class HumanTaskActivity : Activity
 
     /// <summary>A Task Queue Assignment: the Application Role any holder may claim from.</summary>
     [Input(DisplayName = "Assignment role",
-        Description = "A Task Queue Assignment: the Application Role any holder may claim.")]
+        Description = "A Task Queue Assignment: the Application Role any holder may claim.",
+        UIHint = InputUIHints.DropDown, UIHandler = typeof(RoleOptionsProvider))]
     public Input<string> AssignmentRole { get; set; } = default!;
 
     /// <summary>The rule that produced the resolved Assignment: 'user', 'role', or a later
@@ -44,7 +46,8 @@ public sealed class HumanTaskActivity : Activity
     /// leaves nobody eligible (ADR-0034, ADR-0049). Required when DistinctFrom is set, so
     /// a stranded task is never hidden in silence.</summary>
     [Input(DisplayName = "Escalation role",
-        Description = "The Application Role that receives the task when nobody is eligible.")]
+        Description = "The Application Role that receives the task when nobody is eligible.",
+        UIHint = InputUIHints.DropDown, UIHandler = typeof(RoleOptionsProvider))]
     public Input<string> EscalationRole { get; set; } = default!;
 
     protected override async ValueTask ExecuteAsync(ActivityExecutionContext context)

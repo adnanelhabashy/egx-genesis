@@ -22,9 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
+    <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
   </ItemGroup>
 

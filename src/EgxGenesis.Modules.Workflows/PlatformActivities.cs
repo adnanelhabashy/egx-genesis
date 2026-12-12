@@ -1,5 +1,6 @@
 using Elsa.Extensions;
 using Elsa.Features.Services;
+using Elsa.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EgxGenesis.Modules.Workflows;
@@ -15,6 +16,7 @@ public static partial class WorkflowsModuleRegistration
     public static void AddPlatformActivities(this IModule elsa)
     {
         elsa.AddActivity<HumanTaskActivity>();
+        elsa.Services.AddScoped<IPropertyUIHandler, RoleOptionsProvider>();
         elsa.Services.AddSingleton(PlatformActivitiesRegistered.Instance);
     }
 }
