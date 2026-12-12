@@ -160,6 +160,9 @@ public static class ReleaseEndpoints
             if (!ValidDefinition(kind, key, out var parsed) || !IsJsonObject(body.Content)
                 || body.ExpectedRevision is not { } expectedRevision || expectedRevision < 0)
                 return Results.BadRequest(new { error = "invalid_definition" });
+            if (parsed == DefinitionKind.DataModel && DataModelDefinition.Validate(body.Content) is { Count: > 0 } errors)
+                return Results.ValidationProblem(errors.ToDictionary(error => error.Path,
+                    error => new[] { error.Message }));
 
             Draft saved;
             try

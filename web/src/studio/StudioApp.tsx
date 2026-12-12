@@ -10,6 +10,7 @@ import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { readRuleSet, type RuleDefinition } from '../rules/definition'
+import DataModelDesigner from './DataModelDesigner'
 import RuleEditor from './RuleEditor'
 
 type Notice = { key: StringKey; detail?: string }
@@ -18,7 +19,8 @@ type Status =
   | { kind: 'ready'; schema: FormSchema }
   | { kind: 'error'; message: Notice }
 
-const application = new URLSearchParams(location.search).get('application')
+const search = new URLSearchParams(location.search)
+const application = search.get('application')
 const emptyForm: FormSchema = { display: 'form', components: [] }
 
 function readContent(body: unknown): string | undefined {
@@ -33,6 +35,12 @@ function parseForm(content: string): FormSchema {
 }
 
 export default function StudioApp() {
+  return search.get('screen') === 'data-model'
+    ? <DataModelDesigner application={application ?? ''} entity={search.get('entity') ?? ''} />
+    : <FormBuilderScreen />
+}
+
+function FormBuilderScreen() {
   const { t } = useLocale()
   const notFound = location.pathname !== '/' && location.pathname !== '/studio.html'
   const url = application ? `/api/design/applications/${encodeURIComponent(application)}` : null
