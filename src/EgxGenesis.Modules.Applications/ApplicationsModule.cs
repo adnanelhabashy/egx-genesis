@@ -347,6 +347,10 @@ public static class ApplicationsModuleRegistration
 {
     public static IServiceCollection AddApplicationsModule(
         this IServiceCollection services, Func<IServiceProvider, string> connectionString)
-        => services.AddSingleton<IApplications>(sp => new ApplicationsModule(
+    {
+        services.AddSingleton<IApplications>(sp => new ApplicationsModule(
             () => connectionString(sp), sp.GetRequiredService<IRecords>()));
+        services.AddSingleton<IDefinitions>(sp => new DefinitionsModule(() => connectionString(sp)));
+        return services;
+    }
 }
