@@ -611,7 +611,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var slug = await CreateApplicationAsync(admin);
         var applicationId = await ApplicationIdAsync(slug);
 
-        await PublishDataModelAsync(admin, slug, applicationId, "Disclosure", """
+        await PublishModelAsync(admin, slug, applicationId, "Disclosure", """
             {"fields":[
               {"name":"kind","type":"string","required":true},
               {"name":"amount","type":"number"},
@@ -755,7 +755,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var applicationId = await ApplicationIdAsync(slug);
 
         // The Entity exists only after a Data Model Version is published (#63, #211).
-        await PublishDataModelAsync(admin, slug, applicationId, "Disclosure", """
+        await PublishModelAsync(admin, slug, applicationId, "Disclosure", """
             {"fields":[
               {"name":"amount","type":"number","required":true},
               {"name":"reason","type":"string"}
@@ -829,7 +829,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
     // #211: a Data Model reaches the Runtime only through Release Publish, and Form Publish
     // validation reads the published row — so the model gets its own Release first.
-    private async Task PublishDataModelAsync(HttpClient admin, string slug, Guid applicationId,
+    private async Task PublishModelAsync(HttpClient admin, string slug, Guid applicationId,
         string entity, string content)
     {
         var applications = fixture.Factory.Services.GetRequiredService<IApplications>();

@@ -28,9 +28,10 @@ public interface IRecords
         string entity, int dataModelVersion, string data, string? formContent = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>The Entity's Business Records with unreadable fields stripped (ADR-0047).</summary>
+    /// <summary>The Entity's Business Records with unreadable fields stripped (ADR-0047),
+    /// under the Data Model Version the caller resolved from the active Release (#211).</summary>
     Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
-        string entity, CancellationToken cancellationToken = default);
+        string entity, int dataModelVersion, CancellationToken cancellationToken = default);
 
     /// <summary>The field definitions of the Entity's latest published Data Model Version,
     /// or null when the Entity has none (the Form Publish binding check, issue #69, #70).</summary>
@@ -176,23 +177,24 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     }
 
     public async Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId,
-        IReadOnlyCollection<string> groups, string entity, CancellationToken cancellationToken = default)
+        IReadOnlyCollection<string> groups, string entity, int dataModelVersion,
+        CancellationToken cancellationToken = default)
     {
         if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
             return new RecordQueryResult(RecordOutcome.Denied);
 
         return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {
-            var model = await LatestVersionAsync(conn, applicationId, entity, cancellationToken);
-            if (model is null)
+            var fields = await VersionFieldsAsync(conn, applicationId, entity, dataModelVersion,
+                cancellationToken);
+            if (fields is null)
                 return new RecordQueryResult(RecordOutcome.UnknownEntity);
 
-            // ADR-0047: a field the actor holds no read grant for never leaves Records —
-            // including fields only older Versions defined.
+            // ADR-0047: a field the actor holds no read grant for never leaves Records.
             // shortcut: one permission round trip per model field; batch CanAsync when a
             // wide Entity makes it measurable.
             var visible = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var field in model.Value.Fields)
+            foreach (var field in fields)
                 if (await access.CanAsync(applicationId, actorId, groups, "read",
                         $"{entity}.{field.Name}", cancellationToken))
                     visible.Add(field.Name);
@@ -254,8 +256,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             : null;
     }
 
-    // The latest published Data Model Version of the Entity (issue #63 assumption: "the
-    // Version" is the newest; Release-pinned Data Models arrive with Definition keys).
+    // The newest stored Data Model Version: QueryAsync uses it to decide which fields can be
+    // read, and Publish validation checks a Form against it (#63). Writes never use it (#211).
     private static async Task<(int Version, IReadOnlyList<DataModelField> Fields)?> LatestVersionAsync(
         NpgsqlConnection conn, Guid applicationId, string entity, CancellationToken cancellationToken)
     {

@@ -72,8 +72,14 @@ public static class RecordsEndpoints
                 if (ActorAuthorization.ActorId(context) is not { } actorId)
                     return Results.Forbid();
 
+                // ADR-0006/#211: reads use the same Release-pinned Version as writes.
+                var model = await applications.GetActiveDefinitionAsync(application.Id,
+                    DefinitionKind.DataModel, entity, context.RequestAborted);
+                if (model is null)
+                    return Results.NotFound(new { error = "unknown_entity" });
+
                 var result = await records.QueryAsync(application.Id, actorId, Groups(context), entity,
-                    context.RequestAborted);
+                    model.Version, context.RequestAborted);
                 return result.Outcome switch
                 {
                     RecordOutcome.Ok => Results.Ok(result.Records!.Select(record =>

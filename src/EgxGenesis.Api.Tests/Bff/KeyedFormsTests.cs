@@ -178,6 +178,20 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
         Assert.Equal("first", data.GetProperty("reason").GetString());
         Assert.False(data.TryGetProperty("notes", out _));
         Assert.Single(records, record => record.GetProperty("dataModelVersion").GetInt32() == 2);
+
+        // Rollback re-pins Version 1: the newer Version's field is unknown to that Release.
+        using var rolledBack = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "rollback"),
+            new { releaseNo = 1 });
+        Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);
+        using var reread = await clerk.GetAsync(recordUrl);
+        var rereadRecords = JsonDocument.Parse(await reread.Content.ReadAsStringAsync())
+            .RootElement.EnumerateArray().ToList();
+        Assert.Equal(1m, Assert.Single(rereadRecords,
+            record => record.GetProperty("dataModelVersion").GetInt32() == 1)
+            .GetProperty("data").GetProperty("amount").GetDecimal());
+        Assert.False(Assert.Single(rereadRecords,
+            record => record.GetProperty("dataModelVersion").GetInt32() == 2)
+            .GetProperty("data").TryGetProperty("notes", out _));
     }
 
     [Fact]
