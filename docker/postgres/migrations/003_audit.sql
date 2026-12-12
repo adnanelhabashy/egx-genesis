@@ -7,24 +7,6 @@
 -- (ADR-0023's reason for existing).
 -- Idempotent; applied by the test fixtures and reused by provisioning later.
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-
--- Same PostgreSQL 19 rule as shared-tables.sql: the migrator joins the schema-owning
--- module role to create (and index) tables in the audit schema.
-GRANT egx_audit TO egx_migrator;
-
--- The reader role serves the verification job and the forwarder; like every runtime
--- role it is NOBYPASSRLS and owns nothing.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'egx_audit_reader') THEN
-        CREATE ROLE egx_audit_reader LOGIN PASSWORD 'egx-audit-reader-dev-only' NOBYPASSRLS;
-    END IF;
-    EXECUTE format('GRANT CONNECT ON DATABASE %I TO egx_audit_reader', current_database());
-END $$;
-
-SET ROLE egx_migrator;
-
 CREATE TABLE IF NOT EXISTS audit.audit_records (
     seq         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     occurred_at timestamptz NOT NULL DEFAULT now(),
@@ -99,8 +81,6 @@ BEGIN
         expected_prev := r.hash;
     END LOOP;
 END $$;
-
-RESET ROLE;
 
 DROP TRIGGER IF EXISTS chain_insert ON audit.audit_records;
 CREATE TRIGGER chain_insert BEFORE INSERT ON audit.audit_records

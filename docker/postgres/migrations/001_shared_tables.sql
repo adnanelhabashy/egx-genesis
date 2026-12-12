@@ -4,13 +4,6 @@
 -- transaction; the policies fail closed when a setting is missing.
 -- Idempotent; applied by SharedTablesFixture and reused by provisioning later.
 
--- Module schemas are owned by their module roles (#55). The migrator joins those
--- roles because PostgreSQL 19 accepts the schema CREATE ACL for CREATE TABLE but
--- requires schema *ownership* (direct or inherited) for CREATE INDEX.
-GRANT egx_records, egx_workflows, egx_access, egx_applications TO egx_migrator;
-
-SET ROLE egx_migrator;
-
 -- Business Records carry their Entity and the Data Model Version they were validated
 -- against (ADR-0009, issue #63). The defaults only serve rows that predate the columns.
 CREATE TABLE IF NOT EXISTS records.business_records (
@@ -201,8 +194,6 @@ CREATE TABLE IF NOT EXISTS applications.releases (
     PRIMARY KEY (application_id, release_no)
 );
 
-RESET ROLE;
-
 ALTER TABLE records.business_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE records.business_records FORCE ROW LEVEL SECURITY;
 ALTER TABLE records.data_model_versions ENABLE ROW LEVEL SECURITY;
@@ -321,6 +312,7 @@ CREATE POLICY own_memberships ON access.application_memberships FOR SELECT
 -- Each module reaches only its own tables. The one cross-schema grant (workflows
 -- reading memberships) is confined to the current user's rows by own_memberships.
 GRANT SELECT, INSERT, UPDATE, DELETE ON records.business_records TO egx_records;
+GRANT SELECT (application_id, entity, data, id) ON records.business_records TO egx_ddl;
 -- Immutable Data Model Versions (ADR-0009): SELECT and INSERT only, never UPDATE or DELETE.
 GRANT SELECT, INSERT ON records.data_model_versions TO egx_records;
 GRANT SELECT, INSERT, UPDATE, DELETE ON workflows.human_tasks TO egx_workflows;
