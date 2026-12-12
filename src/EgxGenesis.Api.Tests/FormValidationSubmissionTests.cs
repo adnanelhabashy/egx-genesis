@@ -43,7 +43,9 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
         var services = new ServiceCollection();
         services.AddSingleton(access);
         services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
-        services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"));
+        // Publish materialises RolePermissions as egx_access inside the egx_app transaction (ADR-0053).
+        services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"),
+            _ => SharedTablesFixture.ConnectionStringFor("app"));
         var provider = services.BuildServiceProvider();
         records = provider.GetRequiredService<IRecords>();
         applications = provider.GetRequiredService<IApplications>();
