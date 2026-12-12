@@ -41,7 +41,7 @@ public sealed class FormAccessTests(BffLoginFixture fixture) : IClassFixture<Bff
         Assert.Equal(HttpStatusCode.NoContent, granted.StatusCode);
 
         // Membership alone is no longer runtime access.
-        using var denied = await member.GetAsync(new Uri(origin, "/api/forms/active"));
+        using var denied = await member.GetAsync(new Uri(origin, "/api/runtime/forms/main"));
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
 
         // Granting the view permission opens the route; there is no Release yet.
@@ -50,9 +50,9 @@ public sealed class FormAccessTests(BffLoginFixture fixture) : IClassFixture<Bff
         await access.GrantPermissionAsync(applicationId, "viewer", "view", "Form");
         await access.GrantRoleToUserAsync(applicationId, "viewer", memberSub);
 
-        using var allowed = await member.GetAsync(new Uri(origin, "/api/forms/active"));
+        using var allowed = await member.GetAsync(new Uri(origin, "/api/runtime/forms/main"));
         Assert.Equal(HttpStatusCode.NotFound, allowed.StatusCode);
-        Assert.Equal("no_form", JsonDocument.Parse(await allowed.Content.ReadAsStringAsync())
+        Assert.Equal("form_not_found", JsonDocument.Parse(await allowed.Content.ReadAsStringAsync())
             .RootElement.GetProperty("error").GetString());
     }
 
