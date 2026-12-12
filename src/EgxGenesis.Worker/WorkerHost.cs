@@ -19,7 +19,10 @@ public static class WorkerHost
         await MigrationRunner.ApplyAsync(
             connectionString,
             app.Configuration["Migrations:Directory"] ?? "docker/postgres/migrations");
-        await MigrateWorkflowsAsync(args);
+        var workflowConnection = app.Configuration["Migrations:WorkflowsConnectionString"];
+        await MigrateWorkflowsAsync(string.IsNullOrWhiteSpace(workflowConnection)
+            ? args
+            : [.. args, $"--Workflows:ConnectionString={workflowConnection}"]);
     }
 
     public static async Task MigrateWorkflowsAsync(string[] args)
