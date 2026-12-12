@@ -13,8 +13,8 @@ Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues
 
 | Lane | First | Also free |
 |---|---|---|
-| A | #174 (next on the critical path) | #172, #181, #184, #211, #213 |
-| B | #72 | #214; help Lane A with #172, which #176 needs |
+| A | #174 (next on the critical path) | #181, #184, #212, #213 |
+| B | #176 | none; help Lane A with #174 or #212 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -81,9 +81,9 @@ Dependency decisions from the review:
 | ~~#58 Tamper-evident audit~~ | M | ~~#59 Applications and Membership (needs A's #56, #58)~~ | M |
 | ~~#60 Permissions in Access~~ | L | ~~#61 Publish and Rollback~~ | L |
 
-## Phase 2: Core workflow (A 27 · B 22) — current
+## Phase 2: Core workflow (A 22 · B 18) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #151, #166, #173, #175, #180, #190, #193, #195, #199, #209, #210, #220, #221.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #175, #180, #190, #193, #195, #199, #209, #210, #211, #214, #220, #221.
 
 **Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → #174 → #176/#178 → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
@@ -94,11 +94,11 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#220 One transaction across modules, audit included~~ | L | ~~#166 Requester's manager assignment~~ | M |
 | ~~#209 Definition tables and Drafts~~ | L | ~~#70 Server-side Form validation~~ | L |
 | ~~#210 Manifest v2, one atomic Publish~~ | L | ~~#180 Arabic/English screens, accessibility CI~~ | M |
-| #172 Records: read one, update with revision (needs #210, #220, #221) | M | #72 Evaluate Rule Activity (needs #173, #209, #210) | S |
+| ~~#172 Records: read one, update with revision~~ | M | ~~#72 Evaluate Rule Activity~~ | S |
 | #174 Application Roles and permissions (needs #209, #210, #220, #221) | L | #176 Human Task step: Form, record, outcomes (needs #70, #166, #172, #173, #210, #220, #221) | L |
-| #181 Audit in the action's transaction (needs #210, #220) | M | #214 Studio shell and Drafts (needs #180, #209, #210) | L |
+| #181 Audit in the action's transaction (needs #210, #220) | M | ~~#214 Studio shell and Drafts~~ | L |
 | ~~#175 Data Model designer~~ | M | #177 Task Inbox page (needs #176, #180, #221) | L |
-| #211 Runtime reads Definitions by key (needs #210) | L | #215 Admin area in the Runtime (needs #166, #174, #177, #180, #209) | L |
+| ~~#211 Runtime reads Definitions by key~~ | L | #215 Admin area in the Runtime (needs #166, #174, #177, #180, #209) | L |
 | #184 Field types: date, date-time, decimal | M | #178 Entry Points: Form and schedule (needs #166, #172, #174, #176, #177, #209, #210, #221) | L |
 | #213 Additive-only model changes at Publish (needs #210) | M | #216 Review screen (needs #210, #212, #214) | M |
 | #212 Rollback across every kind (needs #210, #211) | M | #217 Releases and Rollback screen (needs #181, #212, #215) | M |
