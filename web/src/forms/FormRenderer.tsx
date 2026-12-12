@@ -27,7 +27,7 @@ interface WebformInstance {
   setAlert?: (type: string, message: string) => void
 }
 
-type SubmissionError = { path?: string; message: string; fromServer?: boolean }
+type SubmissionError = { path?: string; message: string; fromServer: true }
 type SaveResult = { id: string } | { errors: SubmissionError[] }
 
 function readId(body: unknown): string | undefined {

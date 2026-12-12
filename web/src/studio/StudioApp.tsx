@@ -171,7 +171,9 @@ export default function StudioApp() {
             <button type="button" onClick={publish} disabled={status.kind !== 'ready'}>{t('studio.publish')}</button>
           </div>
           <p role="status" aria-live="polite">
-            {notice ? `${t(notice.key)}${notice.detail ? ` (${notice.detail})` : ''}` : ''}
+            {notice && (notice.key === 'studio.published'
+              ? t(notice.key).replace('{release}', notice.detail ?? '')
+              : `${t(notice.key)}${notice.detail ? ` (${notice.detail})` : ''}`)}
           </p>
           {status.kind === 'loading' && <p>{t('common.loading')}</p>}
           {status.kind === 'error' && (

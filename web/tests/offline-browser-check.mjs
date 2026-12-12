@@ -32,7 +32,7 @@ async function stubPlatformApis(page) {
   }));
 }
 
-test("Offline_no_external_requests", async (t) => {
+test("Offline_no_external_requests", async () => {
   await withDistServer(async (origin) => {
     const offline = offlineReport();
     await withOfflineBrowser(origin, offline, async (page) => {

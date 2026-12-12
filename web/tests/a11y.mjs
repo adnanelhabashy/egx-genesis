@@ -72,7 +72,7 @@ test("a11y_baseline", async (t) => {
   });
 });
 
-test("a11y_detects_violation", async (t) => {
+test("a11y_detects_violation", async () => {
   const baseline = JSON.parse(await readFile(new URL("./a11y-baseline.json", import.meta.url), "utf8"));
   await withDistServer(async (origin) => {
     const offline = offlineReport();

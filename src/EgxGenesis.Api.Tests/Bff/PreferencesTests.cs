@@ -80,8 +80,8 @@ public sealed class PreferencesTests(BffLoginFixture fixture) : IClassFixture<Bf
 
         var amiraId = await SubOfAsync(KeycloakRealm.Username);
         var otherId = Guid.NewGuid();
-        var store = new PostgresUserPreferencesStore(
-            NpgsqlDataSource.Create(ModuleSchemaFixture.ConnectionStringFor("access")));
+        await using var source = NpgsqlDataSource.Create(ModuleSchemaFixture.ConnectionStringFor("access"));
+        var store = new PostgresUserPreferencesStore(source);
         await store.SetLanguageAsync(otherId, "en");
 
         await using var conn = new NpgsqlConnection(ModuleSchemaFixture.ConnectionStringFor("access"));
