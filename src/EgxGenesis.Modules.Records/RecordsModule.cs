@@ -40,6 +40,13 @@ public interface IRecords
     Task<RecordReadResult> GetAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
         string entity, Guid id, CancellationToken cancellationToken = default);
 
+    /// <summary>Merges submitted fields into a Business Record after checking its revision and
+    /// validating against the asking Release's Data Model Version (ADR-0009 amendment).</summary>
+    Task<RecordWriteResult> UpdateAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+        string entity, Guid id, int revision, string data, int dataModelVersion,
+        string? formContent = null, ApplicationTransaction? tx = null,
+        CancellationToken cancellationToken = default);
+
     /// <summary>The field definitions of the Entity's latest published Data Model Version,
     /// or null when the Entity has none (the Form Publish binding check, issue #69, #70).</summary>
     Task<IReadOnlyList<DataModelField>?> GetFieldDefinitionsAsync(
@@ -61,6 +68,8 @@ public enum RecordOutcome
     Invalid,
     /// <summary>No record with that id exists in this Application for the Entity.</summary>
     NotFound,
+    /// <summary>The record changed since the caller read it.</summary>
+    StaleRevision,
 }
 
 public sealed record RecordError(string Field, string Message);
@@ -70,7 +79,9 @@ public sealed record RecordWriteResult(
     Guid? Id = null,
     int? DataModelVersion = null,
     IReadOnlyList<RecordError>? Errors = null,
-    IReadOnlyList<string>? UnwritableFields = null);
+    IReadOnlyList<string>? UnwritableFields = null,
+    BusinessRecord? Record = null,
+    int? CurrentRevision = null);
 
 public sealed record BusinessRecord(Guid Id, int DataModelVersion, JsonObject Data, int Revision);
 
@@ -289,6 +300,134 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         });
     }
 
+    public async Task<RecordWriteResult> UpdateAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, Guid id, int revision, string data,
+        int dataModelVersion, string? formContent = null, ApplicationTransaction? tx = null,
+        CancellationToken cancellationToken = default)
+    {
+        JsonElement payload;
+        try
+        {
+            using var document = JsonDocument.Parse(data);
+            payload = document.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return Invalid(new RecordError("$", "The record is not valid JSON."));
+        }
+        if (payload.ValueKind != JsonValueKind.Object)
+            return Invalid(new RecordError("$", "A Business Record is a JSON object."));
+
+        if (tx is not null)
+        {
+            tx.SetRole("egx_records");
+            return await UpdateInTransactionAsync(tx.Connection, tx.Transaction, applicationId, actorId,
+                groups, entity, id, revision, payload, dataModelVersion, formContent, cancellationToken);
+        }
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+            await UpdateInTransactionAsync(conn, null, applicationId, actorId,
+                groups, entity, id, revision, payload, dataModelVersion, formContent, cancellationToken));
+    }
+
+    private async Task<RecordWriteResult> UpdateInTransactionAsync(
+        NpgsqlConnection conn, NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, Guid id, int revision, JsonElement payload,
+        int dataModelVersion, string? formContent, CancellationToken cancellationToken)
+    {
+        await using var select = new NpgsqlCommand(
+            """
+            SELECT data, revision FROM records.business_records
+            WHERE id = $1 AND entity = $2
+            """, conn, transaction);
+        select.Parameters.AddWithValue(id);
+        select.Parameters.AddWithValue(entity);
+        JsonObject stored;
+        int storedRevision;
+        await using (var reader = await select.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken))
+                return new RecordWriteResult(RecordOutcome.NotFound);
+            stored = JsonNode.Parse(reader.GetString(0))!.AsObject();
+            storedRevision = reader.GetInt32(1);
+        }
+
+        if (storedRevision != revision)
+            return new RecordWriteResult(RecordOutcome.StaleRevision, CurrentRevision: storedRevision);
+
+        await using var modelCmd = new NpgsqlCommand(
+            """
+            SELECT version, definition FROM records.data_model_versions
+            WHERE application_id = $1 AND entity = $2 AND version = $3
+            """, conn, transaction);
+        modelCmd.Parameters.AddWithValue(applicationId);
+        modelCmd.Parameters.AddWithValue(entity);
+        modelCmd.Parameters.AddWithValue(dataModelVersion);
+        (int Version, IReadOnlyList<DataModelField> Fields) model;
+        await using (var reader = await modelCmd.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken))
+                return new RecordWriteResult(RecordOutcome.UnknownEntity);
+            model = (reader.GetInt32(0), DataModelDefinition.Parse(reader.GetString(1)));
+        }
+
+        if (formContent is not null
+            && string.Equals(FormioSchema.Binding(formContent).Entity, entity, StringComparison.Ordinal))
+        {
+            var rules = FormRules.Apply(formContent, JsonNode.Parse(payload.GetRawText())!.AsObject());
+            if (rules.Errors.Count > 0)
+                return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
+            using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
+            payload = filtered.RootElement.Clone();
+        }
+
+        var unwritable = new List<string>();
+        foreach (var property in payload.EnumerateObject())
+            if (model.Fields.Any(field => field.Name == property.Name)
+                && !await access.CanAsync(applicationId, actorId, groups, "write",
+                    $"{entity}.{property.Name}", cancellationToken))
+                unwritable.Add(property.Name);
+        if (unwritable.Count > 0)
+            return new RecordWriteResult(RecordOutcome.Denied, UnwritableFields: unwritable);
+
+        var merged = stored.DeepClone().AsObject();
+        foreach (var property in payload.EnumerateObject())
+            merged[property.Name] = JsonNode.Parse(property.Value.GetRawText());
+
+        var errors = Validate(model.Fields, payload, merged);
+        if (errors.Count > 0)
+            return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
+
+        await using var update = new NpgsqlCommand(
+            """
+            UPDATE records.business_records
+            SET data = $1::jsonb, revision = revision + 1, data_model_version = greatest(data_model_version, $2)
+            WHERE id = $3 AND revision = $4
+            RETURNING revision, data_model_version
+            """, conn, transaction);
+        update.Parameters.AddWithValue(merged.ToJsonString());
+        update.Parameters.AddWithValue(dataModelVersion);
+        update.Parameters.AddWithValue(id);
+        update.Parameters.AddWithValue(revision);
+        (int Revision, int Version)? updated;
+        await using (var reader = await update.ExecuteReaderAsync(cancellationToken))
+            updated = await reader.ReadAsync(cancellationToken)
+                ? (reader.GetInt32(0), reader.GetInt32(1))
+                : null;
+        if (updated is not { } row)
+        {
+            await using var current = new NpgsqlCommand(
+                "SELECT revision FROM records.business_records WHERE id = $1 AND entity = $2", conn, transaction);
+            current.Parameters.AddWithValue(id);
+            current.Parameters.AddWithValue(entity);
+            var latest = (int)(await current.ExecuteScalarAsync(cancellationToken))!;
+            return new RecordWriteResult(RecordOutcome.StaleRevision, CurrentRevision: latest);
+        }
+        var (newRevision, storedVersion) = row;
+
+        var record = new BusinessRecord(id, storedVersion, merged, newRevision);
+        return new RecordWriteResult(RecordOutcome.Ok, id, storedVersion, Record: record);
+    }
+
     private static RecordWriteResult Invalid(params RecordError[] errors) =>
         new(RecordOutcome.Invalid, Errors: errors);
 
@@ -323,7 +462,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         return (reader.GetInt32(0), DataModelDefinition.Parse(reader.GetString(1)));
     }
 
-    private static List<RecordError> Validate(IReadOnlyList<DataModelField> model, JsonElement payload)
+    private static List<RecordError> Validate(
+        IReadOnlyList<DataModelField> model, JsonElement payload, JsonObject? merged = null)
     {
         var errors = new List<RecordError>();
         foreach (var property in payload.EnumerateObject())
@@ -332,7 +472,15 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
         foreach (var field in model)
         {
-            if (!payload.TryGetProperty(field.Name, out var value) || value.ValueKind == JsonValueKind.Null)
+            if (!payload.TryGetProperty(field.Name, out var value))
+            {
+                var missing = merged is null
+                    || !merged.TryGetPropertyValue(field.Name, out var existing) || existing is null;
+                if (field.Required && missing)
+                    errors.Add(new RecordError(field.Name, "Required."));
+                continue;
+            }
+            if (value.ValueKind == JsonValueKind.Null)
             {
                 if (field.Required)
                     errors.Add(new RecordError(field.Name, "Required."));

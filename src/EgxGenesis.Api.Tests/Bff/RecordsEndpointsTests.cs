@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Records;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -35,19 +37,22 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
 
     // Admin publishes the Entity on hr, and a clerk (create + write amount/reason) and a
     // partner (read amount only) are admitted with their Application Roles.
-    private async Task<(HttpClient Clerk, HttpClient Partner, string Entity)> SeedAsync()
+    private async Task<(HttpClient Clerk, HttpClient Partner, string Entity)> SeedAsync(bool publishLegacyModel = true)
     {
         using var admin = fixture.CreateBrowser();
         await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
 
         // Unique per test: the hr Application is shared, and nothing here may collide.
         var entity = "Disc" + Guid.NewGuid().ToString("N")[..8];
-        using var published = await SendAsync(admin, HttpMethod.Post,
-            new Uri(PlatformOrigin, $"/api/design/applications/hr/entities/{entity}"),
-            JsonDocument.Parse(DisclosureModel).RootElement);
-        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
-        Assert.Equal(1, JsonDocument.Parse(await published.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("version").GetInt32());
+        if (publishLegacyModel)
+        {
+            using var published = await SendAsync(admin, HttpMethod.Post,
+                new Uri(PlatformOrigin, $"/api/design/applications/hr/entities/{entity}"),
+                JsonDocument.Parse(DisclosureModel).RootElement);
+            Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+            Assert.Equal(1, JsonDocument.Parse(await published.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("version").GetInt32());
+        }
 
         var access = fixture.Factory.Services.GetRequiredService<IAccess>();
         var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
@@ -208,6 +213,90 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         Assert.Equal(0L, await AdminScalarAsync<long>(
             $"SELECT count(*) FROM records.data_model_versions WHERE entity = '{entity}'"));
+    }
+
+    [Fact]
+    public async Task Stale_revision_is_409()
+    {
+        var (clerk, partner, entity) = await SeedAsync(publishLegacyModel: false);
+        using var _clerk = clerk; using var _partner = partner;
+        await PublishDataModelReleaseAsync(entity);
+
+        using var created = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 500, reason = "fees" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var url = new Uri(BffLoginFixture.HrOrigin, created.Headers.Location!);
+
+        using var first = await SendAsync(clerk, HttpMethod.Put, url, new { revision = 1, data = new { amount = 600 } });
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(2, JsonDocument.Parse(await first.Content.ReadAsStringAsync()).RootElement.GetProperty("revision").GetInt32());
+
+        using var stale = await SendAsync(clerk, HttpMethod.Put, url, new { revision = 1, data = new { amount = 700 } });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("application/problem+json", stale.Content.Headers.ContentType?.MediaType);
+        var problem = JsonDocument.Parse(await stale.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(409, problem.GetProperty("status").GetInt32());
+        Assert.Equal("stale_revision", problem.GetProperty("title").GetString());
+        Assert.Equal("stale_revision", problem.GetProperty("error").GetString());
+        Assert.Equal(2, problem.GetProperty("currentRevision").GetInt32());
+    }
+
+    [Fact]
+    public async Task Unwritable_field_is_403()
+    {
+        var (clerk, partner, entity) = await SeedAsync(publishLegacyModel: false);
+        using var _clerk = clerk; using var _partner = partner;
+        await PublishDataModelReleaseAsync(entity);
+
+        using var created = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 500, reason = "fees" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var url = new Uri(BffLoginFixture.HrOrigin, created.Headers.Location!);
+
+        using var unwritable = await SendAsync(clerk, HttpMethod.Put, url,
+            new { revision = 1, data = new { examinerNotes = "sneaky" } });
+        Assert.Equal(HttpStatusCode.Forbidden, unwritable.StatusCode);
+        Assert.Equal("application/problem+json", unwritable.Content.Headers.ContentType?.MediaType);
+        var problem = JsonDocument.Parse(await unwritable.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(403, problem.GetProperty("status").GetInt32());
+        Assert.Equal("unwritable_fields", problem.GetProperty("error").GetString());
+        Assert.Equal("examinerNotes", problem.GetProperty("fields").EnumerateArray().Single().GetString());
+
+        // A user with no entity-level write grant at all is refused before existence leaks.
+        using var noGrant = await SendAsync(partner, HttpMethod.Put, url, new { revision = 1, data = new { amount = 1 } });
+        Assert.Equal(HttpStatusCode.Forbidden, noGrant.StatusCode);
+    }
+
+    [Fact]
+    public async Task Unknown_field_is_400()
+    {
+        var (clerk, partner, entity) = await SeedAsync(publishLegacyModel: false);
+        using var _clerk = clerk; using var _partner = partner;
+        await PublishDataModelReleaseAsync(entity);
+
+        using var created = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 500, reason = "fees" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var url = new Uri(BffLoginFixture.HrOrigin, created.Headers.Location!);
+
+        using var unknown = await SendAsync(clerk, HttpMethod.Put, url, new { revision = 1, data = new { bogus = 1 } });
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        Assert.Equal("application/problem+json", unknown.Content.Headers.ContentType?.MediaType);
+        var problem = JsonDocument.Parse(await unknown.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(400, problem.GetProperty("status").GetInt32());
+        Assert.True(problem.GetProperty("errors").TryGetProperty("bogus", out _));
+    }
+
+    private async Task PublishDataModelReleaseAsync(string entity)
+    {
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
+        var actor = await SubOfAsync(AdminUsername);
+        await applications.SaveDraftAsync(hr, actor, DefinitionKind.DataModel, entity, DisclosureModel, 0);
+        var drafts = await applications.GetChangedDraftsAsync(hr);
+        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(hr, drafts,
+            fixture.Factory.Services.GetRequiredService<IRecords>()));
+        await applications.PublishAsync(hr, actor, AdminUsername, drafts, []);
     }
 
     private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)
