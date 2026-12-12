@@ -33,4 +33,5 @@ else
   dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName!~.Spikes.&Suite!=All"
 fi
 npm test --prefix web
+node --test web/tests/formio-offline.mjs
 node --test scripts/tests/*.test.mjs

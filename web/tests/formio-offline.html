@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Form.io validation parity corpus</title>
+</head>
+<body>
+  <script type="module">
+    import { enableNoEval } from '../src/forms/options'
+    import { runValidationCase } from '../src/forms/validationHarness.ts'
+    import corpus from '../../forms/validation-cases.json'
+
+    enableNoEval()
+
+    window.runCorpus = async () => Promise.all(corpus.cases.map(async (testCase) => ({
+      name: testCase.name,
+      got: (await runValidationCase(testCase.component, testCase.value)).sort(),
+      want: [...testCase.expect.errors].sort(),
+    })))
+  </script>
+</body>
+</html>
