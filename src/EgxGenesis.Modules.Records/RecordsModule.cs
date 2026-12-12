@@ -138,6 +138,11 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 var rules = FormRules.Apply(formContent, JsonNode.Parse(payload.GetRawText())!.AsObject());
                 if (rules.Errors.Count > 0)
                     return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
+
+                var formErrors = FormioValidation.ValidateSubmission(formContent, rules.Data);
+                if (formErrors.Count > 0)
+                    return Invalid(formErrors.Select(e => new RecordError(e.Key, e.Rule)).ToArray());
+
                 using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
                 payload = filtered.RootElement.Clone();
             }

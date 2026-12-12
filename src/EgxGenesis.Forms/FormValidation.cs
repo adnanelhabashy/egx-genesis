@@ -1,8 +1,11 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace EgxGenesis.Forms;
+
+public sealed record FormValidationError(string Key, string Rule);
 
 /// <summary>Evaluates the Form.io validation subset from ADR-0017.</summary>
 public static class FormioValidation
@@ -57,6 +60,54 @@ public static class FormioValidation
             errors.Add("invalid_day");
 
         return [.. errors];
+    }
+
+    /// <summary>Validates every data component of the given Form content against the
+    /// submitted data (ADR-0017). The caller supplies the step's Form content.</summary>
+    public static IReadOnlyList<FormValidationError> ValidateSubmission(string formContent, JsonObject data)
+    {
+        JsonNode? form;
+        try
+        {
+            form = JsonNode.Parse(formContent, documentOptions: new JsonDocumentOptions { MaxDepth = 64 });
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+        if (form is not JsonObject root)
+            return [];
+
+        var errors = new List<FormValidationError>();
+        WalkSubmission(root["components"], data, errors);
+        return errors;
+    }
+
+    private static void WalkSubmission(JsonNode? node, JsonObject data, List<FormValidationError> errors)
+    {
+        switch (node)
+        {
+            case JsonObject component:
+                var type = component["type"]?.GetValue<string>();
+                if (type is not null && FormioSchema.IsLayout(type))
+                {
+                    WalkSubmission(component["components"], data, errors);
+                    if (type == "columns" && component["columns"] is JsonArray columns)
+                        foreach (var column in columns)
+                            if (column is JsonObject columnObject)
+                                WalkSubmission(columnObject["components"], data, errors);
+                }
+                else if (component["key"] is JsonValue keyValue && keyValue.TryGetValue<string>(out var key))
+                {
+                    foreach (var rule in Validate(component, data[key]))
+                        errors.Add(new FormValidationError(key, rule));
+                }
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                    WalkSubmission(item, data, errors);
+                break;
+        }
     }
 
     private static bool HasRequiredValue(string? type, JsonNode? value) =>

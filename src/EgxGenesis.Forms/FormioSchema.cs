@@ -108,6 +108,9 @@ public static class FormioSchema
     private static readonly HashSet<string> LayoutTypes =
         new(StringComparer.Ordinal) { "columns", "panel", "fieldset", "button" };
 
+    /// <summary>Whether the component type is a layout node or button that carries no data key.</summary>
+    public static bool IsLayout(string type) => LayoutTypes.Contains(type);
+
     private static void CollectTypes(JsonNode? node, Dictionary<string, string> types)
     {
         switch (node)
