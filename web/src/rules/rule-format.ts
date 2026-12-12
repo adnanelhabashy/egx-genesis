@@ -10,6 +10,7 @@ export type TaggedValue =
   | { t: 'decimal'; v: string }
   | { t: 'string'; v: string }
   | { t: 'date'; v: string }
+  | { t: 'datetime'; v: string }
   | { t: 'list'; v: TaggedValue[] }
 
 export function isJsonObject(value: unknown): value is JsonObject {
@@ -27,6 +28,7 @@ export function isTaggedValue(value: unknown): value is TaggedValue {
       return typeof value.v === 'string' && /^-?\d+(\.\d+)?$/.test(value.v)
     case 'string':
     case 'date':
+    case 'datetime':
       return typeof value.v === 'string'
     case 'list':
       return Array.isArray(value.v) && value.v.every(isTaggedValue)

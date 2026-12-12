@@ -42,7 +42,7 @@ public static class FormRules
     /// evaluator's agreement with the browser-recorded test expectations.</summary>
     public static IReadOnlyList<string> Validate(string content)
     {
-        var (rules, errors) = Parse(content, out _);
+        var (rules, errors) = Parse(content, out _, out _);
         if (errors.Count > 0) return errors;
         return RuleDefinitions.RunTests(rules);
     }
@@ -52,7 +52,7 @@ public static class FormRules
     public static IReadOnlyList<FormPublishWarning> PublishWarnings(
         string content, IReadOnlyCollection<string> requiredDataModelFields)
     {
-        var (rules, errors) = Parse(content, out _);
+        var (rules, errors) = Parse(content, out _, out _);
         if (errors.Count > 0) return [];
 
         var warnings = new List<FormPublishWarning>();
@@ -76,22 +76,22 @@ public static class FormRules
     /// <summary>The Rules' decision for one submission, without deciding what to store.</summary>
     public static FormRuleEffects Effects(string content, JsonObject submitted)
     {
-        var (rules, errors) = Parse(content, out var componentTypes);
+        var (rules, errors) = Parse(content, out var componentTypes, out var dayFirst);
         if (errors.Count > 0) return FailedEffects(new FormRuleError("$", string.Join("; ", errors)));
-        return Compute(rules, componentTypes, submitted).Effects;
+        return Compute(rules, componentTypes, dayFirst, submitted).Effects;
     }
 
     /// <summary>Recomputes a submission server-side. Returns the filtered/calculated data
     /// and any Rule errors; an error means nothing is stored (fail closed).</summary>
     public static FormRuleResult Apply(string content, JsonObject submitted)
     {
-        var (rules, errors) = Parse(content, out var componentTypes);
+        var (rules, errors) = Parse(content, out var componentTypes, out var dayFirst);
         if (errors.Count > 0)
             return new FormRuleResult(new JsonObject(), [new FormRuleError("$", string.Join("; ", errors))]);
         // No Rules: nothing to recompute, and no reason to re-tag or reject field values.
         if (rules.Count == 0) return new FormRuleResult((JsonObject)submitted.DeepClone(), []);
 
-        var (effects, working) = Compute(rules, componentTypes, submitted);
+        var (effects, working) = Compute(rules, componentTypes, dayFirst, submitted);
         if (effects.Errors.Count > 0)
             return new FormRuleResult(new JsonObject(),
                 [.. effects.Errors.Select(error => new FormRuleError(error.Rule, $"rule \"{error.Rule}\": {error.Message}"))]);
@@ -126,12 +126,13 @@ public static class FormRules
     private static (FormRuleEffects Effects, JsonObject? Working) Compute(
         IReadOnlyList<RuleDefinition> rules,
         IReadOnlyDictionary<string, string> componentTypes,
+        IReadOnlyDictionary<string, bool> dayFirst,
         JsonObject submitted)
     {
         if (rules.Count == 0)
             return (new FormRuleEffects(Set(), Set(), new Dictionary<string, JsonNode?>(), []), null);
 
-        var tagged = TagData(submitted, componentTypes);
+        var tagged = TagData(submitted, componentTypes, dayFirst);
         if (tagged.Errors.Count > 0) return (FailedEffects([.. tagged.Errors]), null);
 
         var errors = new List<RuleEffectError>();
@@ -225,9 +226,11 @@ public static class FormRules
             [.. errors.Select(error => new RuleEffectError(error.Field, RuleErrorCodes.InvalidDefinition, error.Message))]);
 
     private static (IReadOnlyList<RuleDefinition> Rules, IReadOnlyList<string> Errors) Parse(
-        string content, out IReadOnlyDictionary<string, string> componentTypes)
+        string content, out IReadOnlyDictionary<string, string> componentTypes,
+        out IReadOnlyDictionary<string, bool> dayFirst)
     {
         componentTypes = FormioSchema.ComponentTypes(content);
+        dayFirst = FormioSchema.DayFirstComponents(content);
         JsonNode? root;
         try
         {
@@ -245,7 +248,8 @@ public static class FormRules
         return (parsed, errors);
     }
 
-    private static TaggedData TagData(JsonObject submitted, IReadOnlyDictionary<string, string> componentTypes)
+    private static TaggedData TagData(JsonObject submitted, IReadOnlyDictionary<string, string> componentTypes,
+        IReadOnlyDictionary<string, bool> dayFirst)
     {
         var data = new JsonObject();
         var errors = new List<FormRuleError>();
@@ -253,7 +257,8 @@ public static class FormRules
         {
             try
             {
-                data[key] = RuleValues.ToJson(Tag(submitted[key], type));
+                data[key] = RuleValues.ToJson(Tag(submitted[key], type,
+                    dayFirst.TryGetValue(key, out var dayFirstValue) && dayFirstValue));
             }
             catch (RuleFormatException exception)
             {
@@ -263,16 +268,34 @@ public static class FormRules
         return new TaggedData(data, errors);
     }
 
-    private static RuleValue Tag(JsonNode? value, string componentType)
+    private static RuleValue Tag(JsonNode? value, string componentType, bool dayFirst)
     {
         if (value is null) return new RuleValue.NullValue();
         if (value is JsonValue scalar && scalar.TryGetValue<string>(out var text) && text.Length == 0)
         {
             // Form.io submits an untouched text field as ""; the TypeScript tagger keeps
-            // it as an empty string and only numeric/checkbox empties become null.
-            return componentType is "number" or "integer"
+            // it as an empty string and only numeric, checkbox and calendar empties become null.
+            return componentType is "number" or "integer" or "day" or "datetime"
                 ? new RuleValue.NullValue()
                 : new RuleValue.StringValue(string.Empty);
+        }
+
+        if (componentType == "day")
+        {
+            if (value is JsonValue dayValue && dayValue.TryGetValue<string>(out var dayText))
+            {
+                if (dayText == "00/00/0000") return new RuleValue.NullValue();
+                if (FormioValidation.TryParseDay(dayText, dayFirst, out var day))
+                    return new RuleValue.DateValue(day);
+            }
+            throw new RuleFormatException("a day field must hold a calendar date");
+        }
+        if (componentType == "datetime")
+        {
+            if (value is JsonValue atValue && atValue.TryGetValue<string>(out var timestamp)
+                && FormioValidation.TryParseDateTime(timestamp, out var at))
+                return new RuleValue.DateTimeValue(at.ToUniversalTime());
+            throw new RuleFormatException("a datetime field must hold a date-time with a UTC offset");
         }
 
         if (componentType is "number" or "integer")

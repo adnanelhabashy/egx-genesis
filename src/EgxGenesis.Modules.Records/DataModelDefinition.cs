@@ -12,10 +12,12 @@ public sealed record DataModelValidationError(string Path, string Message);
 /// </summary>
 public static class DataModelDefinition
 {
-    private static readonly string[] FieldTypes = ["string", "number", "integer", "boolean"];
+    private static readonly string[] FieldTypes =
+        ["string", "number", "integer", "boolean", "date", "datetime", "decimal"];
     private static readonly string[] StringFormats = ["email", "date", "url"];
     // Any other key (e.g. "pattern") would be stored but never enforced.
-    private static readonly string[] FieldKeys = ["name", "type", "required", "min", "max", "minLength", "maxLength", "format"];
+    private static readonly string[] FieldKeys =
+        ["name", "type", "required", "min", "max", "minLength", "maxLength", "format", "precision", "scale"];
 
     /// <summary>The fields of a definition, or ArgumentException with the first
     /// <see cref="Validate"/> error. Records and Publish read models through this.</summary>
@@ -34,7 +36,9 @@ public static class DataModelDefinition
                 field.TryGetProperty("max", out var max) ? max.GetDecimal() : null,
                 field.TryGetProperty("minLength", out var minLength) ? minLength.GetInt32() : null,
                 field.TryGetProperty("maxLength", out var maxLength) ? maxLength.GetInt32() : null,
-                field.TryGetProperty("format", out var format) ? format.GetString() : null));
+                field.TryGetProperty("format", out var format) ? format.GetString() : null,
+                field.TryGetProperty("precision", out var precision) ? precision.GetInt32() : null,
+                field.TryGetProperty("scale", out var scale) ? scale.GetInt32() : null));
         return parsed;
     }
 
@@ -89,21 +93,56 @@ public static class DataModelDefinition
                     .FirstOrDefault(key => !FieldKeys.Contains(key)) is { } unknown)
                 errors.Add(new DataModelValidationError($"{path}.{unknown}",
                     $"""Field "{fieldName}": "{unknown}" constraints are not enforced yet."""));
+            // A constraint the field's type does not enforce is rejected, never stored and ignored.
+            var rejected = new HashSet<string>(StringComparer.Ordinal);
+            void NotEnforced(string key)
+            {
+                rejected.Add(key);
+                errors.Add(new DataModelValidationError($"{path}.{key}",
+                    $"""Field "{fieldName}": "{key}" is not enforced for a {fieldType} field."""));
+            }
+            if (fieldType is "date" or "datetime")
+            {
+                foreach (var key in new[] { "min", "max", "minLength", "maxLength", "precision", "scale" })
+                    if (field.TryGetProperty(key, out _))
+                        NotEnforced(key);
+            }
+            else if (fieldType != "decimal")
+            {
+                if (field.TryGetProperty("precision", out _)) NotEnforced("precision");
+                if (field.TryGetProperty("scale", out _)) NotEnforced("scale");
+            }
+            else
+            {
+                // Exact decimal: precision is the total digit count, scale the fraction digits.
+                if (!field.TryGetProperty("precision", out var precision))
+                    errors.Add(new DataModelValidationError($"{path}.precision",
+                        $"""Field "{fieldName}": a decimal field needs "precision"."""));
+                else if (precision.ValueKind != JsonValueKind.Number
+                    || !precision.TryGetInt32(out var digits) || digits is < 1 or > 28)
+                    errors.Add(new DataModelValidationError($"{path}.precision",
+                        $"""Field "{fieldName}": "precision" must be a whole number from 1 to 28."""));
+                else if (field.TryGetProperty("scale", out var scale)
+                    && (scale.ValueKind != JsonValueKind.Number
+                        || !scale.TryGetInt32(out var places) || places < 0 || places > digits))
+                    errors.Add(new DataModelValidationError($"{path}.scale",
+                        $"""Field "{fieldName}": "scale" must be a whole number from 0 to {digits}."""));
+            }
             // A constraint that is present must be usable; "10" or 2.5 as a length is rejected, not ignored.
-            if (field.TryGetProperty("min", out var min)
+            if (!rejected.Contains("min") && field.TryGetProperty("min", out var min)
                 && (min.ValueKind != JsonValueKind.Number || !min.TryGetDecimal(out _)))
                 errors.Add(new DataModelValidationError($"{path}.min",
                     $"""Field "{fieldName}": "min" must be a number."""));
-            if (field.TryGetProperty("max", out var max)
+            if (!rejected.Contains("max") && field.TryGetProperty("max", out var max)
                 && (max.ValueKind != JsonValueKind.Number || !max.TryGetDecimal(out _)))
                 errors.Add(new DataModelValidationError($"{path}.max",
                     $"""Field "{fieldName}": "max" must be a number."""));
-            if (field.TryGetProperty("minLength", out var minLength)
+            if (!rejected.Contains("minLength") && field.TryGetProperty("minLength", out var minLength)
                 && (minLength.ValueKind != JsonValueKind.Number
                     || !minLength.TryGetInt32(out var minimum) || minimum < 0))
                 errors.Add(new DataModelValidationError($"{path}.minLength",
                     $"""Field "{fieldName}": "minLength" must be a whole number."""));
-            if (field.TryGetProperty("maxLength", out var maxLength)
+            if (!rejected.Contains("maxLength") && field.TryGetProperty("maxLength", out var maxLength)
                 && (maxLength.ValueKind != JsonValueKind.Number
                     || !maxLength.TryGetInt32(out var maximum) || maximum < 0))
                 errors.Add(new DataModelValidationError($"{path}.maxLength",

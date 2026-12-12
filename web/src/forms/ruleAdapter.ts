@@ -103,6 +103,7 @@ function toFormioValue(value: TaggedValue, componentType: string): unknown {
       return componentType === 'number' || componentType === 'integer' ? Number(value.v) : value.v
     case 'string':
     case 'date':
+    case 'datetime':
       return value.v
     case 'list':
       return value.v.map((item) => (item.t === 'string' ? item.v : null))

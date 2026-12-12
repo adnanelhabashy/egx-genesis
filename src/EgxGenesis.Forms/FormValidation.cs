@@ -14,6 +14,8 @@ public static class FormioValidation
     private static readonly Regex Email =
         new("""^(([^<>()[\]\\.,;:\s@"]+(\.[^<>()[\]\\.,;:\s@"]+)*)|(".+"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$""",
             RegexOptions.CultureInvariant | RegexOptions.ECMAScript, PatternTimeout);
+    private static readonly Regex UtcOffsetAtEnd =
+        new(@"(Z|[+-]\d{2}:\d{2})$", RegexOptions.CultureInvariant);
 
     /// <summary>Returns the canonical Form.io validation rule keys that failed.</summary>
     public static IReadOnlyList<string> Validate(JsonNode? component, JsonNode? value)
@@ -59,7 +61,51 @@ public static class FormioValidation
             (text is null || !IsValidDay(text, schema["dayFirst"]?.GetValue<bool>() == true)))
             errors.Add("invalid_day");
 
+        if (type == "datetime" && value is not null && text != "" &&
+            (text is null || !TryParseDateTime(text, out _)))
+            errors.Add("invalid_datetime");
+
         return [.. errors];
+    }
+
+    /// <summary>An ISO-8601 date-time that names its offset (Z or ±hh:mm), the only
+    /// datetime text a Data Model accepts (ADR-0007).</summary>
+    public static bool TryParseDateTime(string text, out DateTimeOffset value)
+    {
+        value = default;
+        return UtcOffsetAtEnd.IsMatch(text)
+            && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
+    }
+
+    /// <summary>Parses a Form.io day component's text (dd/MM/yyyy, MM/dd/yyyy when
+    /// <paramref name="dayFirst"/> is false, or YYYY-MM-DD) to a calendar date.</summary>
+    public static bool TryParseDay(string value, bool dayFirst, out DateOnly date)
+    {
+        date = default;
+        if (value.Length == 10 && value[4] == '-' && value[7] == '-'
+            && DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out date))
+            return true;
+
+        var parts = value.Split('/');
+        if (parts.Length != 3
+            || !int.TryParse(parts[dayFirst ? 0 : 1], NumberStyles.None, CultureInfo.InvariantCulture, out var day)
+            || !int.TryParse(parts[dayFirst ? 1 : 0], NumberStyles.None, CultureInfo.InvariantCulture, out var month)
+            || !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var year)
+            || year is < 1 or > 9999 || month is < 1 or > 12
+            || day < 1 || day > DateTime.DaysInMonth(year, month))
+            return false;
+        date = new DateOnly(year, month, day);
+        return true;
+    }
+
+    /// <summary>Rewrites a bound Form's day values to the YYYY-MM-DD the Data Model stores.</summary>
+    public static void CanonicalizeDayValues(string formContent, JsonObject data)
+    {
+        foreach (var (key, dayFirst) in FormioSchema.DayFirstComponents(formContent))
+            if (data[key] is JsonValue value && value.TryGetValue<string>(out var text)
+                && TryParseDay(text, dayFirst, out var date))
+                data[key] = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
     /// <summary>Validates every data component of the given Form content against the

@@ -386,6 +386,18 @@
       "expect": { "error": { "code": "invalid_definition" } }
     },
     {
+      "name": "datetime-eq-utc",
+      "rule": { "op": "eq", "args": [ { "lit": { "t": "datetime", "v": "2026-12-11T12:30:00Z" } }, { "lit": { "t": "datetime", "v": "2026-12-11T12:30:00Z" } } ] },
+      "data": {},
+      "expect": { "value": { "t": "bool", "v": true } }
+    },
+    {
+      "name": "datetime-non-utc-errors",
+      "rule": { "op": "eq", "args": [ { "lit": { "t": "datetime", "v": "2026-12-11T12:30:00+02:00" } }, { "lit": { "t": "datetime", "v": "2026-12-11T10:30:00Z" } } ] },
+      "data": {},
+      "expect": { "error": { "code": "invalid_definition" } }
+    },
+    {
       "name": "op-wrong-arity-errors",
       "rule": { "op": "eq", "args": [ { "lit": { "t": "decimal", "v": "1" } } ] },
       "data": {},

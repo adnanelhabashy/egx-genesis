@@ -6,6 +6,8 @@ import type { JsonObject, TaggedValue } from './rule-format'
 export interface RuleField {
   key: string
   type: string
+  /** A day component's day-first order; Form.io's default is month-first. */
+  dayFirst?: boolean
 }
 
 export interface TaggedFormData {
@@ -16,6 +18,8 @@ export interface TaggedFormData {
 export const NUMERIC_COMPONENT_TYPES: Record<string, true> = { number: true, integer: true }
 
 const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
+const DATETIME_OFFSET = /(Z|[+-]\d{2}:\d{2})$/
 // The .NET evaluator parses into System.Decimal (max 7.9e28, min positive 1e-28).
 // The evaluator bounds every arithmetic result by these too, so the browser never
 // shows a number the server rejects.
@@ -44,10 +48,24 @@ export function tagFormData(fields: readonly RuleField[], data: JsonObject): Tag
 /** Tags one field value; missing and null are the same tagged null. */
 export function tagFieldValue(field: RuleField, value: unknown): TaggedValue {
   if (value === undefined || value === null || value === '') {
-    if (value === '' && field.type !== 'number' && field.type !== 'integer') {
+    if (value === '' && !NUMERIC_COMPONENT_TYPES[field.type]
+      && field.type !== 'day' && field.type !== 'datetime') {
       return { t: 'string', v: '' }
     }
     return { t: 'null' }
+  }
+
+  if (field.type === 'day') {
+    if (value === '00/00/0000') return { t: 'null' }
+    const date = typeof value === 'string' ? dayToIso(value, field.dayFirst === true) : null
+    if (date === null) throw new Error('a day field must hold a calendar date')
+    return { t: 'date', v: date }
+  }
+
+  if (field.type === 'datetime') {
+    const timestamp = typeof value === 'string' ? toUtcDateTime(value) : null
+    if (timestamp === null) throw new Error('a datetime field must hold a date-time with a UTC offset')
+    return { t: 'datetime', v: timestamp }
   }
 
   if (NUMERIC_COMPONENT_TYPES[field.type]) {
@@ -91,6 +109,41 @@ export function tagFieldValue(field: RuleField, value: unknown): TaggedValue {
   if (typeof value === 'number') return { t: 'string', v: new Decimal(value).toFixed() }
   if (typeof value === 'boolean') return { t: 'bool', v: value }
   throw new Error(`cannot tag a ${field.type} field`)
+}
+
+function isValidDate(value: string): boolean {
+  const m = DATE.exec(value)
+  if (!m) return false
+  const year = Number(m[1])
+  const month = Number(m[2])
+  const day = Number(m[3])
+  if (year < 1 || month < 1 || month > 12) return false
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return day >= 1 && day <= daysInMonth[month - 1]
+}
+
+/** dd/MM/yyyy (or MM/dd/yyyy when not day-first), or an already ISO calendar date. */
+function dayToIso(value: string, dayFirst: boolean): string | null {
+  if (isValidDate(value)) return value
+  const parts = value.split('/')
+  if (parts.length !== 3 || parts.some((part) => !/^\d+$/.test(part))) return null
+  const day = Number(parts[dayFirst ? 0 : 1])
+  const month = Number(parts[dayFirst ? 1 : 0])
+  const year = Number(parts[2])
+  const iso = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  return isValidDate(iso) ? iso : null
+}
+
+/** An ISO-8601 text that names its offset, canonicalised to UTC. */
+function toUtcDateTime(value: string): string | null {
+  if (!DATETIME_OFFSET.test(value)) return null
+  const date = value.slice(0, 10)
+  if (!isValidDate(date)) return null
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return null
+  const iso = parsed.toISOString()
+  return iso.endsWith('.000Z') ? `${iso.slice(0, -5)}Z` : iso
 }
 
 /** The field keys referenced anywhere in a Rule expression. */

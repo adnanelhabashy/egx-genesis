@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { condition, conditionToExpression, group } from '../rules/condition'
 import type { RuleDefinition } from '../rules/definition'
 import { attachRuleAdapter, type RuleFormInstance } from './ruleAdapter'
+import { tagFieldValue } from '../rules/formData'
 import type { FormSchema } from './schema'
 
 interface FakeComponent {
@@ -95,6 +96,14 @@ function rules(): RuleDefinition[] {
 }
 
 describe('Form.io Rule adapter', () => {
+  test('Rules tag a day as a date and a datetime as UTC', () => {
+    expect(tagFieldValue({ key: 'eventDate', type: 'day', dayFirst: true }, '15/03/2026'))
+      .toEqual({ t: 'date', v: '2026-03-15' })
+    expect(tagFieldValue({ key: 'at', type: 'datetime' }, '2026-12-11T14:30:00+02:00'))
+      .toEqual({ t: 'datetime', v: '2026-12-11T12:30:00Z' })
+    expect(() => tagFieldValue({ key: 'at', type: 'datetime' }, '2026-12-11T14:30:00')).toThrow()
+  })
+
   test('hides, clears, requires and calculates through the component API', () => {
     const data: Record<string, unknown> = { kind: 'clerk', amount: 500, reason: '', total: 0 }
     const form = fakeForm(data)

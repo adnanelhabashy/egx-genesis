@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Persistence;
@@ -52,7 +54,8 @@ public interface IRecords
 
 public sealed record DataModelField(
     string Name, string Type, bool Required,
-    decimal? Min, decimal? Max, int? MinLength, int? MaxLength, string? Format);
+    decimal? Min, decimal? Max, int? MinLength, int? MaxLength, string? Format,
+    int? Precision = null, int? Scale = null);
 
 public enum RecordOutcome
 {
@@ -159,6 +162,9 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 if (formErrors.Count > 0)
                     return Invalid(formErrors.Select(e => new RecordError(e.Key, e.Rule)).ToArray());
 
+                // A Form.io day component submits dd/MM/yyyy (or MM/dd/yyyy); the Data Model
+                // stores the calendar date as YYYY-MM-DD.
+                FormioValidation.CanonicalizeDayValues(formContent, rules.Data);
                 using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
                 payload = filtered.RootElement.Clone();
             }
@@ -178,6 +184,9 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             if (errors.Count > 0)
                 return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
 
+            // Dates and decimals are stored as canonical text (ADR-0007): datetime in UTC,
+            // decimal as the plain decimal it was sent as.
+            var canonical = Canonicalize(fields, payload);
             var id = Guid.NewGuid();
             await using var cmd = new NpgsqlCommand(
                 """
@@ -189,7 +198,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             cmd.Parameters.AddWithValue(applicationId);
             cmd.Parameters.AddWithValue(entity);
             cmd.Parameters.AddWithValue(dataModelVersion);
-            cmd.Parameters.AddWithValue(payload.GetRawText());
+            cmd.Parameters.AddWithValue(canonical.ToJsonString());
             await cmd.ExecuteNonQueryAsync(cancellationToken);
             return new RecordWriteResult(RecordOutcome.Ok, id, dataModelVersion);
         });
@@ -435,7 +444,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             var model = await LatestVersionAsync(conn, applicationId, entity, cancellationToken);
             IReadOnlyList<DataModelField>? definitions = model?.Fields.Select(field => new DataModelField(
                 field.Name, field.Type, field.Required,
-                field.Min, field.Max, field.MinLength, field.MaxLength, field.Format)).ToArray();
+                field.Min, field.Max, field.MinLength, field.MaxLength, field.Format,
+                field.Precision, field.Scale)).ToArray();
             return definitions;
         });
 
@@ -535,10 +545,90 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                     if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                         errors.Add(new RecordError(field.Name, "Must be a boolean."));
                     break;
+                case "date":
+                    if (value.ValueKind != JsonValueKind.String
+                        || value.GetString() is not { } date
+                        || !FormioValidation.MatchesFormat("date", date))
+                        errors.Add(new RecordError(field.Name, "Must be a date in YYYY-MM-DD format."));
+                    break;
+                case "datetime":
+                    if (value.ValueKind != JsonValueKind.String
+                        || value.GetString() is not { } timestamp
+                        || !FormioValidation.TryParseDateTime(timestamp, out _))
+                        errors.Add(new RecordError(field.Name, "Must be a date-time with a UTC offset."));
+                    break;
+                case "decimal":
+                    // A string or a JSON number; both carry plain decimal text (never a double).
+                    var decimalText = value.ValueKind switch
+                    {
+                        JsonValueKind.String => value.GetString(),
+                        JsonValueKind.Number => value.GetRawText(),
+                        _ => null,
+                    };
+                    if (decimalText is null || !PlainDecimal.IsMatch(decimalText)
+                        || !decimal.TryParse(decimalText, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount))
+                    {
+                        errors.Add(new RecordError(field.Name, "Must be a plain decimal number."));
+                        break;
+                    }
+                    var dot = decimalText.IndexOf('.');
+                    var fraction = dot >= 0 ? decimalText.Length - dot - 1 : 0;
+                    var scale = field.Scale ?? 0;
+                    if (fraction > scale)
+                    {
+                        errors.Add(new RecordError(field.Name, $"Must have at most {scale} decimal places."));
+                        break;
+                    }
+                    var wholeDigits = (field.Precision ?? 28) - scale;
+                    var limit = 1m;
+                    for (var digit = 0; digit < wholeDigits; digit++)
+                        limit = limit > decimal.MaxValue / 10 ? decimal.MaxValue : limit * 10;
+                    if (wholeDigits <= 0 ? amount != 0 : amount >= limit || amount <= -limit)
+                    {
+                        errors.Add(new RecordError(field.Name, "Must be a plain decimal number."));
+                        break;
+                    }
+                    CheckRange(errors, field, amount);
+                    break;
             }
         }
         return errors;
     }
+
+    // Plain decimal only: no exponent, no leading +, no bare decimal point.
+    private static readonly Regex PlainDecimal = new(@"^-?\d+(\.\d+)?$", RegexOptions.CultureInvariant);
+
+    // The stored form of the typed values (ADR-0007): datetime in UTC, decimal as the
+    // plain text it was sent as, trailing zeros kept; other types are copied unchanged.
+    private static JsonObject Canonicalize(IReadOnlyList<DataModelField> model, JsonElement payload)
+    {
+        var canonical = new JsonObject();
+        foreach (var property in payload.EnumerateObject())
+        {
+            var field = model.FirstOrDefault(candidate => candidate.Name == property.Name);
+            canonical[property.Name] = CanonicalValue(field, property.Value);
+        }
+        return canonical;
+    }
+
+    private static JsonNode? CanonicalValue(DataModelField? field, JsonElement value) => field?.Type switch
+    {
+        "datetime" when value.ValueKind == JsonValueKind.String
+            && FormioValidation.TryParseDateTime(value.GetString()!, out var timestamp) =>
+            JsonValue.Create(timestamp.ToUniversalTime()
+                .ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture)),
+        "decimal" when DecimalText(value) is { } text
+            && decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) =>
+            JsonValue.Create(amount.ToString(CultureInfo.InvariantCulture)),
+        _ => JsonNode.Parse(value.GetRawText()),
+    };
+
+    private static string? DecimalText(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString(),
+        JsonValueKind.Number => value.GetRawText(),
+        _ => null,
+    };
 
     private static void CheckRange(List<RecordError> errors, DataModelField field, decimal value)
     {
