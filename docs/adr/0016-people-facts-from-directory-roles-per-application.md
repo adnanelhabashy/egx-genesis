@@ -72,13 +72,18 @@ stays the explicit, audited `ReassignTask` action.
   provisioned with it as a default client scope; without it every admin call answers 401.
 - **User search.** Keycloak 26's `q=` parameter searches user **attributes**, so in a realm
   whose users carry the `manager` attribute it matches all of them. The CN lookup uses
-  `search=` (username, first/last name, email) with `max=2`: exactly one result resolves the
-  DN, zero or several do not.
+  `search=` (username, first/last name, email), which is a substring match; it fetches up to
+  ten candidates and keeps only those whose full `firstName lastName` or username equals the
+  CN exactly (ordinal, case-insensitive, trimmed). Exactly one such match resolves the DN;
+  zero or several do not, so a CN like "Ali" can never resolve to "Alice Ahmed".
 - **Unresolved is visible.** No DN, an unknown DN, a manager without Membership, a manager
   equal to the requester, or an unreachable directory (connection refused, timeout, 5xx)
   never assigns the task to the requester. With an Escalation Role the task starts
   `Escalated` in that Application Role's queue with no assignee and an `assignment_unresolved`
   history event; without one the Activity faults and #95 surfaces the Incident.
+- **An outage is logged.** When the directory call throws, the Activity logs a warning with
+  the CN only — never the rest of the DN, never the client secret — so operators see the
+  outage instead of only its escalated tasks.
 
 **Decision (issue #166):** department-manager and directory-group assignment are **not** in
 the MVP. The requester's manager plus Task Queues cover assignment routing; adding either

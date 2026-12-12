@@ -18,7 +18,7 @@ public sealed record DirectoryProfile(string? Name, string? Username, string? De
 
     /// <summary>The first <c>CN=</c> component of a distinguished name, unescaped; the raw value
     /// when it is not a DN we understand (an empty CN). The directory lookup (#166) searches by it.</summary>
-    internal static string? CommonName(string? distinguishedName)
+    public static string? CommonName(string? distinguishedName)
     {
         if (string.IsNullOrWhiteSpace(distinguishedName))
             return null;

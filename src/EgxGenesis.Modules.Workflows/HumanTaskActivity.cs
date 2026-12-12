@@ -1,5 +1,6 @@
 using EgxGenesis.Modules.Access;
 using Elsa.Extensions;
+using Microsoft.Extensions.Logging;
 using Elsa.Workflows;
 using Elsa.Workflows.Activities.Flowchart.Attributes;
 using Elsa.Workflows.Attributes;
@@ -136,6 +137,12 @@ public sealed class HumanTaskActivity : Activity
         catch (Exception exception) when (exception is not OperationCanceledException
             || !context.CancellationToken.IsCancellationRequested)
         {
+            // An outage must reach operators, not only an escalated task. Log the CN alone:
+            // the rest of the DN describes the directory's structure, and the secret never
+            // appears in the message.
+            context.GetService<ILogger<HumanTaskActivity>>()?.LogWarning(exception,
+                "The directory lookup for the requester's manager failed (CN '{CommonName}').",
+                DirectoryProfile.CommonName(managerDn));
             return null;
         }
         if (managerId is null || managerId == requesterId)

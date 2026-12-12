@@ -37,12 +37,18 @@ public sealed class DirectoryService(
     public async Task<Guid?> FindByDistinguishedNameAsync(string distinguishedName,
         CancellationToken cancellationToken = default)
     {
-        var name = DirectoryProfile.CommonName(distinguishedName);
+        var name = DirectoryProfile.CommonName(distinguishedName)?.Trim();
         // Not a DN with a CN: searching the raw value could match anything, so fail closed.
-        if (string.IsNullOrWhiteSpace(name) || name == distinguishedName)
+        if (string.IsNullOrWhiteSpace(name) || string.Equals(name, distinguishedName, StringComparison.Ordinal))
             return null;
-        var users = await SearchAsync(name, 2, cancellationToken);
-        return users.Count == 1 ? users[0].Id : null;
+        // Keycloak's search= is a substring match, so the CN must equal the whole display
+        // name or username: "Ali" must never resolve to "Alice Ahmed" and disclose the task
+        // to her. Several exact matches are ambiguous and stay unresolved too.
+        var users = await SearchAsync(name, 10, cancellationToken);
+        var matches = users.Where(user =>
+            string.Equals(user.Name?.Trim(), name, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(user.Username.Trim(), name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return matches.Length == 1 ? matches[0].Id : null;
     }
 
     public async Task<Guid?> FindByIdAsync(Guid userId, CancellationToken cancellationToken = default)

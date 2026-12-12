@@ -9,6 +9,7 @@ using Elsa.Workflows.Memory;
 using Elsa.Workflows.Models;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace EgxGenesis.Api.Tests.Workflows;
@@ -190,10 +191,17 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
             await AddMemberAsync(managerId);
 
             // A stopped directory: the connection is refused, so nobody is resolved.
+            var logs = new CapturedLogs();
             await StartManagerTaskAsync(realm, requesterId, ManagerDn, escalationRole: Escalation,
-                directoryUrl: "http://127.0.0.1:1");
+                directoryUrl: "http://127.0.0.1:1", logs: logs);
 
             await AssertUnresolvedAsync();
+            var warning = Assert.Single(logs.Messages, message =>
+                message.StartsWith("Warning:", StringComparison.Ordinal)
+                && message.Contains("requester's manager", StringComparison.Ordinal));
+            Assert.Contains("Manager One", warning);
+            Assert.DoesNotContain("OU=EGX", warning);
+            Assert.DoesNotContain(realm.DirectoryClientSecret!, warning);
         }
         finally
         {
@@ -238,11 +246,38 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
             var directory = Directory(realm, secret);
 
             Assert.Equal(managerId, await directory.FindByDistinguishedNameAsync(ManagerDn));
+            // search= is a substring match: a prefix must not stand for the whole name.
+            Assert.Null(await directory.FindByDistinguishedNameAsync("CN=Manager,OU=EGX"));
             Assert.Null(await directory.FindByDistinguishedNameAsync("CN=Nobody In The Directory,OU=EGX"));
             Assert.Equal(managerId, await directory.FindByIdAsync(managerId));
             Assert.Null(await directory.FindByIdAsync(Guid.NewGuid()));
             var found = await directory.SearchAsync("Manager One", 10);
             Assert.Contains(found, user => user.Id == managerId && user.Name == "Manager One");
+        }
+        finally
+        {
+            await realm.DeleteAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Prefix_of_a_name_is_not_the_manager()
+    {
+        await db.ResetDataAsync();
+        var realm = new KeycloakRealm();
+        try
+        {
+            await realm.InitializeAsync();
+            await realm.EnsureDirectoryClientAsync();
+            var managerId = await realm.CreateUserAsync("manager.one", "Manager One");
+            var requesterId = await realm.CreateUserAsync("requester.one", "Requester One");
+            await AddMemberAsync(managerId);
+
+            // "Manager" is a prefix of the manager's name, not her manager; search= finds her,
+            // so the exact-name check must either find nobody or the wrong person gets the task.
+            await StartManagerTaskAsync(realm, requesterId, "CN=Manager,OU=EGX", escalationRole: Escalation);
+
+            await AssertUnresolvedAsync();
         }
         finally
         {
@@ -268,19 +303,20 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
     }
 
     private async Task<Guid> StartManagerTaskAsync(KeycloakRealm realm, Guid requesterId, string? managerDn,
-        string? escalationRole = null, string? directoryUrl = null)
+        string? escalationRole = null, string? directoryUrl = null, CapturedLogs? logs = null)
     {
-        await RunManagerTaskAsync(realm, requesterId, managerDn, escalationRole, directoryUrl);
+        await RunManagerTaskAsync(realm, requesterId, managerDn, escalationRole, directoryUrl, logs);
         return await db.AdminQuerySingleAsync<Guid>(
             $"SELECT id FROM workflows.human_tasks WHERE application_id = '{App}'");
     }
 
     private static async Task<RunWorkflowResult> RunManagerTaskAsync(KeycloakRealm realm, Guid requesterId,
-        string? managerDn, string? escalationRole = null, string? directoryUrl = null)
+        string? managerDn, string? escalationRole = null, string? directoryUrl = null,
+        CapturedLogs? logs = null)
     {
         await using var provider = Provider(realm,
             realm.DirectoryClientSecret ?? throw new InvalidOperationException("Call EnsureDirectoryClientAsync first."),
-            directoryUrl ?? KeycloakRealm.BaseUrl);
+            directoryUrl ?? KeycloakRealm.BaseUrl, logs);
         var activity = new HumanTaskActivity
         {
             TaskName = new Input<string>("Approve the request"),
@@ -296,7 +332,8 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
         return await provider.GetRequiredService<IWorkflowRunner>().RunAsync(workflow);
     }
 
-    private static ServiceProvider Provider(KeycloakRealm realm, string directorySecret, string directoryUrl)
+    private static ServiceProvider Provider(KeycloakRealm realm, string directorySecret, string directoryUrl,
+        CapturedLogs? logs = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -312,6 +349,11 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
         services.AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"));
         services.AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"));
         services.AddDirectory(configuration);
+        services.AddLogging(builder =>
+        {
+            if (logs is not null)
+                builder.AddProvider(logs);
+        });
         services.AddElsa(elsa => elsa.AddPlatformActivities());
         return services.BuildServiceProvider();
     }
@@ -333,6 +375,23 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
         Assert.Equal(Rule, task.Rule);
         Assert.Equal("Escalated", task.State);
         Assert.Contains("assignment_unresolved", await EventsAsync());
+    }
+
+    private sealed class CapturedLogs : ILoggerProvider
+    {
+        private readonly List<string> messages = [];
+        public IReadOnlyList<string> Messages => messages;
+        public ILogger CreateLogger(string categoryName) => new Logger(messages);
+        public void Dispose() { }
+
+        private sealed class Logger(List<string> messages) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter) =>
+                messages.Add($"{logLevel}: {formatter(state, exception)} {exception?.Message}");
+        }
     }
 
     private sealed record TaskSnapshot(Guid? AssigneeId, string? AssignmentRole, string Rule, string State);
