@@ -297,4 +297,50 @@ public class FormRulesTests
         Assert.Empty(shown.Errors);
         Assert.Equal(15m, shown.Data["total"]!.GetValue<decimal>());
     }
+
+    [Fact]
+    public void Result_scale_cap_rejects_a_result_with_more_than_8_decimals()
+    {
+        const string wide = """
+            {"display":"form","components":[{"type":"number","key":"total"}],
+             "rules":[{"key":"total","kind":"calculation","target":"total",
+               "expression":{"op":"mul","args":[{"lit":{"t":"decimal","v":"1.23456789"}},{"lit":{"t":"decimal","v":"1.23456789"}}]},
+               "tests":[{"name":"v","data":{},"expect":{"value":{"t":"decimal","v":"1.5241578750190521"}}}]}]}
+            """;
+        Assert.Contains(FormRules.Validate(wide), error => error.Contains("result scale 16 exceeds 8"));
+
+        const string narrow = """
+            {"display":"form","components":[{"type":"number","key":"total"}],
+             "rules":[{"key":"total","kind":"calculation","target":"total",
+               "expression":{"op":"div","args":[{"lit":{"t":"decimal","v":"1"}},{"lit":{"t":"decimal","v":"3"}}]},
+               "tests":[{"name":"v","data":{},"expect":{"value":{"t":"decimal","v":"0.33333333"}}}]}]}
+            """;
+        Assert.DoesNotContain(FormRules.Validate(narrow), error => error.Contains("result scale"));
+    }
+
+    [Fact]
+    public void Publish_warns_when_a_visibility_rule_can_hide_a_required_data_model_field()
+    {
+        const string hidden = """
+            {"display":"form","components":[{"type":"select","key":"kind"},{"type":"number","key":"amount"}],
+             "rules":[{"key":"hide-amount","kind":"visibility","target":"amount",
+               "expression":{"op":"eq","args":[{"field":"kind"},{"lit":{"t":"string","v":"clerk"}}]},
+               "tests":[{"name":"clerk","data":{"kind":{"t":"string","v":"clerk"}},"expect":{"value":{"t":"bool","v":true}}}]}]}
+            """;
+        var warning = Assert.Single(FormRules.PublishWarnings(hidden, ["amount"]));
+        Assert.Equal("hidden_required_field", warning.Code);
+        Assert.Equal("hide-amount", warning.Rule);
+        Assert.Equal("amount", warning.Field);
+
+        // A constant false can never hide the field; a constant true always does.
+        var never = hidden.Replace(
+            """{"op":"eq","args":[{"field":"kind"},{"lit":{"t":"string","v":"clerk"}}]}""",
+            """{"lit":{"t":"bool","v":false}}""");
+        Assert.Empty(FormRules.PublishWarnings(never, ["amount"]));
+        var always = never.Replace("""{"t":"bool","v":false}""", """{"t":"bool","v":true}""");
+        Assert.Single(FormRules.PublishWarnings(always, ["amount"]));
+
+        // A field that is not required in the Data Model is never a warning.
+        Assert.Empty(FormRules.PublishWarnings(hidden, []));
+    }
 }

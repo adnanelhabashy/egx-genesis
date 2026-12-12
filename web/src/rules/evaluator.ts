@@ -1,4 +1,6 @@
 import Decimal from 'decimal.js'
+import type { RuleErrorCode } from './errorCodes'
+import { DECIMAL_MAX, DECIMAL_MIN } from './formData'
 import type { JsonObject } from './rule-format'
 
 // Semantics (ADR-0007, gate P5): docs/research/rule-evaluator-parity.md.
@@ -14,7 +16,11 @@ export type RuleValue =
   | { t: 'date'; v: string }
   | { t: 'list'; v: RuleValue[] }
 
-export type RuleResult = { ok: true; value: RuleValue } | { ok: false; error: string }
+export type RuleResult = { ok: true; value: RuleValue } | { ok: false; code: RuleErrorCode; message: string }
+
+/** ADR-0007 AST caps, enforced by both evaluators: the shared corpus pins the boundary. */
+export const MAX_EXPRESSION_DEPTH = 32
+export const MAX_EXPRESSION_NODES = 256
 
 /**
  * Trusted Rule functions are pure: they receive already-evaluated arguments. The .NET
@@ -56,53 +62,73 @@ export function ruleFunctionInfo(name: string): RuleFunctionInfo | null {
 
 export function evaluateRule(rule: unknown, data: JsonObject): RuleResult {
   try {
-    return { ok: true, value: evalNode(rule, data) }
+    return { ok: true, value: evalNode(rule, data, { nodes: 0 }, 1) }
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    if (error instanceof RuleFailure) return { ok: false, code: error.code, message: error.message }
+    // An unexpected throw is still a rule error, never a value the server would not compute.
+    return { ok: false, code: 'invalid_definition', message: error instanceof Error ? error.message : String(error) }
   }
 }
 
-function fail(message: string): never {
-  throw new Error(message)
+class RuleFailure extends Error {
+  readonly code: RuleErrorCode
+
+  constructor(code: RuleErrorCode, message: string) {
+    super(message)
+    this.code = code
+  }
 }
 
-function evalNode(node: unknown, data: JsonObject): RuleValue {
+function fail(code: RuleErrorCode, message: string): never {
+  throw new RuleFailure(code, message)
+}
+
+interface EvaluationBudget {
+  nodes: number
+}
+
+function evalNode(node: unknown, data: JsonObject, budget: EvaluationBudget, depth: number): RuleValue {
+  budget.nodes++
+  if (depth > MAX_EXPRESSION_DEPTH) fail('too_deep', `expression is too deep (max ${MAX_EXPRESSION_DEPTH})`)
+  if (budget.nodes > MAX_EXPRESSION_NODES) fail('too_many_nodes', `expression has too many nodes (max ${MAX_EXPRESSION_NODES})`)
   if (typeof node !== 'object' || node === null || Array.isArray(node)) {
-    fail('rule node must be an object')
+    fail('invalid_definition', 'rule node must be an object')
   }
   const n = node as JsonObject
   if ('lit' in n) return parseValue(n.lit)
   if (typeof n.field === 'string') return resolveField(data, n.field)
-  if (typeof n.op === 'string') return evalOp(n.op, n.args, data)
-  fail('rule node must have lit, field or op')
+  if (typeof n.op === 'string') return evalOp(n.op, n.args, data, budget, depth)
+  fail('invalid_definition', 'rule node must have lit, field or op')
 }
 
 const DECIMAL_PATTERN = /^-?\d+(\.\d+)?$/
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
+// `P[nD][T[nH][nM][n(.n)S]]`; years, months and weeks are rejected (issue #199).
+const DURATION_PATTERN = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d{1,8})?)S)?)?$/
 
 function parseValue(json: unknown): RuleValue {
-  if (typeof json !== 'object' || json === null || Array.isArray(json)) fail('value must be an object')
+  if (typeof json !== 'object' || json === null || Array.isArray(json)) fail('invalid_definition', 'value must be an object')
   const v = json as JsonObject
   switch (v.t) {
     case 'null':
       return { t: 'null' }
     case 'bool':
-      if (typeof v.v !== 'boolean') fail('bool value must be a boolean')
+      if (typeof v.v !== 'boolean') fail('invalid_definition', 'bool value must be a boolean')
       return { t: 'bool', v: v.v }
     case 'decimal':
-      if (typeof v.v !== 'string' || !DECIMAL_PATTERN.test(v.v)) fail('decimal value must be a plain decimal string')
+      if (typeof v.v !== 'string' || !DECIMAL_PATTERN.test(v.v)) fail('invalid_definition', 'decimal value must be a plain decimal string')
       return { t: 'decimal', v: new Decimal(v.v) }
     case 'string':
-      if (typeof v.v !== 'string') fail('string value must be a string')
+      if (typeof v.v !== 'string') fail('invalid_definition', 'string value must be a string')
       return { t: 'string', v: v.v }
     case 'date':
-      if (typeof v.v !== 'string' || !isValidDate(v.v)) fail('date value must be a YYYY-MM-DD calendar date')
+      if (typeof v.v !== 'string' || !isValidDate(v.v)) fail('invalid_definition', 'date value must be a YYYY-MM-DD calendar date')
       return { t: 'date', v: v.v }
     case 'list':
-      if (!Array.isArray(v.v)) fail('list value must be an array')
+      if (!Array.isArray(v.v)) fail('invalid_definition', 'list value must be an array')
       return { t: 'list', v: v.v.map(parseValue) }
     default:
-      fail(`unknown value type: ${String(v.t)}`)
+      fail('invalid_definition', `unknown value type: ${String(v.t)}`)
   }
 }
 
@@ -126,7 +152,7 @@ function resolveField(data: JsonObject, path: string): RuleValue {
   for (const segment of path.split('.')) {
     if (current === null || isNullValue(current)) return { t: 'null' }
     if (typeof current !== 'object' || Array.isArray(current) || isTagged(current)) {
-      fail(`cannot traverse field path "${path}" through a non-object`)
+      fail('missing_field', `cannot traverse field path "${path}" through a non-object`)
     }
     if (!(segment in current)) return { t: 'null' }
     current = (current as JsonObject)[segment]
@@ -150,20 +176,20 @@ function isNullValue(json: unknown): boolean {
   return isTagged(json) && (json as JsonObject).t === 'null'
 }
 
-function evalOp(op: string, args: unknown, data: JsonObject): RuleValue {
-  if (!Array.isArray(args)) fail(`op "${op}" requires an args array`)
+function evalOp(op: string, args: unknown, data: JsonObject, budget: EvaluationBudget, depth: number): RuleValue {
+  if (!Array.isArray(args)) fail('invalid_definition', `op "${op}" requires an args array`)
   if (op === 'if') {
     // Branches are lazy: only the taken branch is evaluated.
-    if (args.length !== 3) fail('op "if" requires exactly 3 args')
-    const cond = evalNode(args[0], data)
-    return evalNode(asBool(cond) ? args[1] : args[2], data)
+    if (args.length !== 3) fail('arity', 'op "if" requires exactly 3 args')
+    const cond = evalNode(args[0], data, budget, depth + 1)
+    return evalNode(asBool(cond) ? args[1] : args[2], data, budget, depth + 1)
   }
   // Strict like `and`/`or`: every argument is evaluated before the function runs.
-  const values = args.map((a) => evalNode(a, data))
+  const values = args.map((a) => evalNode(a, data, budget, depth + 1))
   const definition = functions.get(op)
-  if (!definition) fail(`unknown op: ${op}`)
+  if (!definition) fail('missing_function', `unknown op: ${op}`)
   if (definition.arity !== undefined && values.length !== definition.arity) {
-    fail(`op "${op}" requires exactly ${definition.arity} arg${definition.arity === 1 ? '' : 's'}`)
+    fail('arity', `op "${op}" requires exactly ${definition.arity} arg${definition.arity === 1 ? '' : 's'}`)
   }
   return definition.fn(values)
 }
@@ -188,25 +214,91 @@ registerRuleFunction('empty', 1, (v) => ({
 registerRuleFunction('in', 2, (v) => {
   const item = v[0]
   const list = v[1]
-  if (item.t === 'list' || list.t !== 'list') fail('op "in" requires a scalar item and a list')
+  if (item.t === 'list' || list.t !== 'list') fail('type', 'op "in" requires a scalar item and a list')
   return { t: 'bool', v: list.v.some((element) => compareEq(item, element)) }
 })
-registerRuleFunction('add', 2, (v) => ({ t: 'decimal', v: asDecimal(v[0]).add(asDecimal(v[1])) }))
-registerRuleFunction('sub', 2, (v) => ({ t: 'decimal', v: asDecimal(v[0]).sub(asDecimal(v[1])) }))
-registerRuleFunction('mul', 2, (v) => ({ t: 'decimal', v: asDecimal(v[0]).mul(asDecimal(v[1])) }))
+registerRuleFunction('add', 2, (v) => ({ t: 'decimal', v: applyBounds(asDecimal(v[0]).add(asDecimal(v[1]))) }))
+registerRuleFunction('sub', 2, (v) => ({ t: 'decimal', v: applyBounds(asDecimal(v[0]).sub(asDecimal(v[1]))) }))
+registerRuleFunction('mul', 2, (v) => ({ t: 'decimal', v: applyBounds(asDecimal(v[0]).mul(asDecimal(v[1]))) }))
 registerRuleFunction('div', 2, (v) => {
   const divisor = asDecimal(v[1])
-  if (divisor.isZero()) fail('division by zero')
+  if (divisor.isZero()) fail('divide_by_zero', 'division by zero')
   return {
     t: 'decimal',
-    v: asDecimal(v[0]).div(divisor).toDecimalPlaces(8, Decimal.ROUND_HALF_EVEN),
+    v: applyBounds(asDecimal(v[0]).div(divisor).toDecimalPlaces(8, Decimal.ROUND_HALF_EVEN)),
   }
 })
+registerRuleFunction('duration', 1, (v) => ({ t: 'decimal', v: durationSeconds(asString(v[0])) }))
+registerRuleFunction('date_add', 2, (v) => {
+  const seconds = asDecimal(v[1])
+  if (!seconds.mod(86400).isZero()) fail('type', 'date_add requires a whole number of days')
+  return { t: 'date', v: shiftDate(asDate(v[0]), seconds.div(86400).toNumber()) }
+})
+registerRuleFunction('date_diff', 2, (v) => ({
+  t: 'decimal',
+  v: new Decimal(dayNumber(asDate(v[1])) - dayNumber(asDate(v[0]))).mul(86400),
+}))
+
+// System.Decimal rounds away results below its smallest scale and throws on overflow;
+// the browser must fail or round identically or it shows a value the server rejects.
+function applyBounds(value: Decimal): Decimal {
+  if (value.isZero()) return value
+  if (value.abs().gt(DECIMAL_MAX)) fail('decimal_overflow', 'decimal overflow')
+  if (value.abs().lt(DECIMAL_MIN)) return new Decimal(0)
+  return value
+}
+
+function durationSeconds(text: string): Decimal {
+  const match = DURATION_PATTERN.exec(text)
+  if (!match || match.slice(1).every((part) => part === undefined)) fail('type', `cannot parse duration "${text}"`)
+  const [, days, hours, minutes, seconds] = match
+  return applyBounds(
+    new Decimal(days ?? 0).mul(86400)
+      .add(new Decimal(hours ?? 0).mul(3600))
+      .add(new Decimal(minutes ?? 0).mul(60))
+      .add(seconds ?? 0),
+  )
+}
+
+// Proleptic Gregorian day numbers (Hinnant's days_from_civil and civil_from_days): years
+// below 1000 and the local time zone never enter date arithmetic, unlike Date.UTC.
+const MIN_DAY = dayNumber('0001-01-01')
+const MAX_DAY = dayNumber('9999-12-31')
+
+function dayNumber(s: string): number {
+  const [year, month, day] = s.split('-').map(Number)
+  const y = month <= 2 ? year - 1 : year
+  const era = Math.floor(y / 400)
+  const yearOfEra = y - era * 400
+  const dayOfYear = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1
+  const dayOfEra = yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear
+  return era * 146097 + dayOfEra - 719468
+}
+
+function civilDate(days: number): string {
+  const shifted = days + 719468
+  const era = Math.floor(shifted / 146097)
+  const dayOfEra = shifted - era * 146097
+  const yearOfEra = Math.floor((dayOfEra - Math.floor(dayOfEra / 1460) + Math.floor(dayOfEra / 36524)
+    - Math.floor(dayOfEra / 146096)) / 365)
+  const dayOfYear = dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100))
+  const mp = Math.floor((5 * dayOfYear + 2) / 153)
+  const day = dayOfYear - Math.floor((153 * mp + 2) / 5) + 1
+  const month = mp + (mp < 10 ? 3 : -9)
+  const year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0)
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+function shiftDate(date: string, days: number): string {
+  const shifted = dayNumber(date) + days
+  if (shifted < MIN_DAY || shifted > MAX_DAY) fail('type', 'date arithmetic is outside years 0001-9999')
+  return civilDate(shifted)
+}
 
 // eq/ne are null-aware and never error on type mismatch: null equals only
 // null, and values of different types are simply not equal.
 function compareEq(a: RuleValue, b: RuleValue): boolean {
-  if (a.t === 'list' || b.t === 'list') fail('eq/ne are not defined on lists')
+  if (a.t === 'list' || b.t === 'list') fail('type', 'eq/ne are not defined on lists')
   if (a.t === 'null' || b.t === 'null') return a.t === 'null' && b.t === 'null'
   if (a.t !== b.t) return false
   if (a.t === 'bool' && b.t === 'bool') return a.v === b.v
@@ -218,9 +310,9 @@ function compareEq(a: RuleValue, b: RuleValue): boolean {
 // Ordered comparison requires the same non-null scalar type: decimal numeric,
 // string ordinal (UTF-16 code units, no case folding), date chronological.
 function compareOrder(op: string, a: RuleValue, b: RuleValue): boolean {
-  if (a.t === 'null' || b.t === 'null') fail('ordered comparison with null')
-  if (a.t !== b.t) fail('ordered comparison across different types')
-  if (a.t === 'bool' || a.t === 'list') fail(`ordered comparison is not defined on ${a.t}`)
+  if (a.t === 'null' || b.t === 'null') fail('type', 'ordered comparison with null')
+  if (a.t !== b.t) fail('type', 'ordered comparison across different types')
+  if (a.t === 'bool' || a.t === 'list') fail('type', `ordered comparison is not defined on ${a.t}`)
   const cmp = a.t === 'decimal' && b.t === 'decimal'
     ? a.v.cmp(b.v)
     : a.v < b.v ? -1 : a.v > b.v ? 1 : 0
@@ -237,11 +329,21 @@ function compareOrder(op: string, a: RuleValue, b: RuleValue): boolean {
 }
 
 function asBool(v: RuleValue): boolean {
-  if (v.t !== 'bool') fail(`expected bool, got ${v.t}`)
+  if (v.t !== 'bool') fail('type', `expected bool, got ${v.t}`)
   return v.v
 }
 
 function asDecimal(v: RuleValue): Decimal {
-  if (v.t !== 'decimal') fail(`expected decimal, got ${v.t}`)
+  if (v.t !== 'decimal') fail('type', `expected decimal, got ${v.t}`)
+  return v.v
+}
+
+function asString(v: RuleValue): string {
+  if (v.t !== 'string') fail('type', `expected string, got ${v.t}`)
+  return v.v
+}
+
+function asDate(v: RuleValue): string {
+  if (v.t !== 'date') fail('type', `expected date, got ${v.t}`)
   return v.v
 }

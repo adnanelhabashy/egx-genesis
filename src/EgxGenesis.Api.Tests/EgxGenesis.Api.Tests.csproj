@@ -53,6 +53,8 @@
   <ItemGroup>
     <!-- Shared Rule conformance corpus (ADR-0007, gate P5); the same file runs against the TypeScript evaluator. -->
     <Content Include="..\..\rules\conformance-cases.json" Link="conformance-cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Shared Rule effects corpus (issue #199); the same file runs against the browser in web/src/rules. -->
+    <Content Include="..\..\rules\effects-cases.json" Link="effects-cases.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Shared Form.io validation parity corpus (ADR-0017, gate P4); the same file runs against Form.io in Chromium. -->
     <Content Include="..\..\forms\validation-cases.json" Link="validation-cases.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- The DBA bootstrap and the same numbered migrations used by the worker. -->

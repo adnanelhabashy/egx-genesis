@@ -1,0 +1,162 @@
+{
+  "description": "Shared effects corpus (ADR-0007, issue #199): one Form schema and submission runs through the browser (web/src/rules/effects.ts) and the server (EgxGenesis.Forms/FormRules.Effects). Hidden/required are compared as sets, calculated as tagged values, errors as {rule, code} only; messages may differ.",
+  "cases": [
+    {
+      "name": "visibility-hides-amount",
+      "fields": [
+        { "key": "kind", "type": "select" },
+        { "key": "amount", "type": "number" }
+      ],
+      "rules": [
+        {
+          "key": "hide-amount",
+          "kind": "visibility",
+          "target": "amount",
+          "expression": { "op": "eq", "args": [ { "field": "kind" }, { "lit": { "t": "string", "v": "senior" } } ] },
+          "tests": [ { "name": "clerk", "data": { "kind": { "t": "string", "v": "clerk" } }, "expect": { "value": { "t": "bool", "v": false } } } ]
+        }
+      ],
+      "data": { "kind": "clerk", "amount": "500" },
+      "expect": { "hidden": ["amount"], "required": [], "calculated": {}, "errors": [] }
+    },
+    {
+      "name": "calculation-is-exact",
+      "fields": [
+        { "key": "amount", "type": "number" },
+        { "key": "fee", "type": "number" },
+        { "key": "total", "type": "number" }
+      ],
+      "rules": [
+        {
+          "key": "total-markup",
+          "kind": "calculation",
+          "target": "total",
+          "expression": { "op": "mul", "args": [ { "op": "add", "args": [ { "field": "amount" }, { "field": "fee" } ] }, { "lit": { "t": "decimal", "v": "1.1" } } ] },
+          "tests": [ { "name": "markup", "data": { "amount": { "t": "decimal", "v": "0.1" }, "fee": { "t": "decimal", "v": "0.2" } }, "expect": { "value": { "t": "decimal", "v": "0.33" } } } ]
+        }
+      ],
+      "data": { "amount": "0.1", "fee": "0.2" },
+      "expect": { "hidden": [], "required": [], "calculated": { "total": { "t": "decimal", "v": "0.33" } }, "errors": [] }
+    },
+    {
+      "name": "required-when-amount-large",
+      "fields": [
+        { "key": "amount", "type": "number" },
+        { "key": "reason", "type": "textfield" }
+      ],
+      "rules": [
+        {
+          "key": "reason-required",
+          "kind": "required",
+          "target": "reason",
+          "expression": { "op": "gt", "args": [ { "field": "amount" }, { "lit": { "t": "decimal", "v": "100" } } ] },
+          "tests": [ { "name": "large", "data": { "amount": { "t": "decimal", "v": "500" } }, "expect": { "value": { "t": "bool", "v": true } } } ]
+        }
+      ],
+      "data": { "amount": "500" },
+      "expect": { "hidden": [], "required": ["reason"], "calculated": {}, "errors": [] }
+    },
+    {
+      "name": "hidden-input-nulls-calculation",
+      "fields": [
+        { "key": "amount", "type": "number" },
+        { "key": "fee", "type": "number" },
+        { "key": "total", "type": "number" },
+        { "key": "hasFee", "type": "checkbox" }
+      ],
+      "rules": [
+        {
+          "key": "fee-visible",
+          "kind": "visibility",
+          "target": "fee",
+          "expression": { "op": "eq", "args": [ { "field": "hasFee" }, { "lit": { "t": "bool", "v": true } } ] },
+          "tests": [ { "name": "a", "data": { "hasFee": { "t": "bool", "v": true } }, "expect": { "value": { "t": "bool", "v": true } } } ]
+        },
+        {
+          "key": "total",
+          "kind": "calculation",
+          "target": "total",
+          "expression": { "op": "if", "args": [
+            { "op": "or", "args": [ { "op": "is_null", "args": [ { "field": "amount" } ] }, { "op": "is_null", "args": [ { "field": "fee" } ] } ] },
+            { "lit": { "t": "null" } },
+            { "op": "add", "args": [ { "field": "amount" }, { "field": "fee" } ] }
+          ] },
+          "tests": [ { "name": "both", "data": { "amount": { "t": "decimal", "v": "1" }, "fee": { "t": "decimal", "v": "2" } }, "expect": { "value": { "t": "decimal", "v": "3" } } } ]
+        }
+      ],
+      "data": { "amount": "10", "fee": "5", "hasFee": false, "total": "999" },
+      "expect": { "hidden": ["fee"], "required": [], "calculated": { "total": { "t": "null" } }, "errors": [] }
+    },
+    {
+      "name": "hidden-parent-is-null-for-child-rule",
+      "fields": [
+        { "key": "kind", "type": "select" },
+        { "key": "amount", "type": "number" },
+        { "key": "urgent", "type": "checkbox" }
+      ],
+      "rules": [
+        {
+          "key": "show-kind",
+          "kind": "visibility",
+          "target": "kind",
+          "expression": { "op": "is_null", "args": [ { "field": "urgent" } ] },
+          "tests": [ { "name": "no urgent", "data": {}, "expect": { "value": { "t": "bool", "v": true } } } ]
+        },
+        {
+          "key": "show-amount",
+          "kind": "visibility",
+          "target": "amount",
+          "expression": { "op": "eq", "args": [ { "field": "kind" }, { "lit": { "t": "string", "v": "senior" } } ] },
+          "tests": [ { "name": "senior", "data": { "kind": { "t": "string", "v": "senior" } }, "expect": { "value": { "t": "bool", "v": true } } } ]
+        }
+      ],
+      "data": { "urgent": true, "kind": "senior", "amount": "500" },
+      "expect": { "hidden": ["kind", "amount"], "required": [], "calculated": {}, "errors": [] }
+    },
+    {
+      "name": "rule-error-carries-its-code",
+      "fields": [ { "key": "amount", "type": "number" } ],
+      "rules": [
+        {
+          "key": "bad",
+          "kind": "visibility",
+          "target": "amount",
+          "expression": { "op": "div", "args": [ { "lit": { "t": "decimal", "v": "1" } }, { "lit": { "t": "decimal", "v": "0" } } ] },
+          "tests": [ { "name": "zero", "data": {}, "expect": { "value": { "t": "bool", "v": false } } } ]
+        }
+      ],
+      "data": {},
+      "expect": { "hidden": [], "required": [], "calculated": {}, "errors": [ { "rule": "bad", "code": "divide_by_zero" } ] }
+    },
+    {
+      "name": "non-bool-visibility-is-a-type-error",
+      "fields": [ { "key": "amount", "type": "number" } ],
+      "rules": [
+        {
+          "key": "bad",
+          "kind": "visibility",
+          "target": "amount",
+          "expression": { "op": "add", "args": [ { "lit": { "t": "decimal", "v": "1" } }, { "lit": { "t": "decimal", "v": "2" } } ] },
+          "tests": [ { "name": "sum", "data": {}, "expect": { "value": { "t": "decimal", "v": "3" } } } ]
+        }
+      ],
+      "data": {},
+      "expect": { "hidden": [], "required": [], "calculated": {}, "errors": [ { "rule": "bad", "code": "type" } ] }
+    },
+    {
+      "name": "unreadable-field-fails-closed",
+      "fields": [ { "key": "amount", "type": "number" } ],
+      "rules": [
+        {
+          "key": "show-amount",
+          "kind": "visibility",
+          "target": "amount",
+          "expression": { "op": "is_null", "args": [ { "field": "amount" } ] },
+          "tests": [ { "name": "empty", "data": {}, "expect": { "value": { "t": "bool", "v": true } } } ]
+        }
+      ],
+      "data": { "amount": "not a number" },
+      "expect": { "hidden": [], "required": [], "calculated": {}, "errors": [ { "rule": "amount", "code": "invalid_definition" } ] }
+    }
+  ]
+}

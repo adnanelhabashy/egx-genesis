@@ -45,8 +45,8 @@ describe('Rule Definitions', () => {
 
   test('the function registry matches the .NET side', () => {
     expect(ruleFunctionNames()).toEqual([
-      'add', 'and', 'div', 'empty', 'eq', 'gt', 'gte', 'in',
-      'is_null', 'lt', 'lte', 'mul', 'ne', 'not', 'or', 'sub',
+      'add', 'and', 'date_add', 'date_diff', 'div', 'duration', 'empty', 'eq', 'gt', 'gte',
+      'in', 'is_null', 'lt', 'lte', 'mul', 'ne', 'not', 'or', 'sub',
     ])
   })
 

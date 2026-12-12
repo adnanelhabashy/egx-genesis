@@ -7,7 +7,7 @@ namespace EgxGenesis.Modules.Rules;
 
 /// <summary>The result of evaluating one Rule expression: the canonical tagged value, or
 /// an error. Callers compare values; error messages are not part of the contract.</summary>
-public sealed record RuleEvaluation(bool Ok, string? Value, string? Error);
+public sealed record RuleEvaluation(bool Ok, string? Value, string? Code, string? Error);
 
 /// <summary>The Rules module seam (ADR-0001, ADR-0007). The evaluator itself is
 /// EgxGenesis.Rules, shared with Publish validation and the browser conformance corpus.</summary>
@@ -32,15 +32,15 @@ internal sealed class RulesModule : IRules
             var rule = JsonNode.Parse(ruleJson);
             var data = JsonNode.Parse(dataJson);
             if (rule is null || data is null)
-                return new RuleEvaluation(false, null, "rule and data must be JSON values");
+                return new RuleEvaluation(false, null, null, "rule and data must be JSON values");
             var result = RuleEvaluator.Evaluate(rule, data);
             return result.Ok
-                ? new RuleEvaluation(true, RuleValues.Canonical(result.Value!), null)
-                : new RuleEvaluation(false, null, result.Error);
+                ? new RuleEvaluation(true, RuleValues.Canonical(result.Value!), null, null)
+                : new RuleEvaluation(false, null, result.Code, result.Message);
         }
         catch (JsonException exception)
         {
-            return new RuleEvaluation(false, null, $"invalid JSON: {exception.Message}");
+            return new RuleEvaluation(false, null, null, $"invalid JSON: {exception.Message}");
         }
     }
 }

@@ -9,6 +9,24 @@ public sealed record FormRuleError(string Field, string Message);
 
 public sealed record FormRuleResult(JsonObject Data, IReadOnlyList<FormRuleError> Errors);
 
+/// <summary>One effect error with a stable Rule error code; the shared effects corpus
+/// (rules/effects-cases.json) compares {rule, code} and never the message.</summary>
+public sealed record RuleEffectError(string Rule, string Code, string Message);
+
+/// <summary>What the Rules decide for one submission. The browser adapter applies this
+/// (web/src/rules/effects.ts); the server computes the same result to filter a write.
+/// <see cref="Calculated"/> holds each visible calculation's tagged result, null when it
+/// cannot compute yet.</summary>
+public sealed record FormRuleEffects(
+    IReadOnlySet<string> Hidden,
+    IReadOnlySet<string> Required,
+    IReadOnlyDictionary<string, JsonNode?> Calculated,
+    IReadOnlyList<RuleEffectError> Errors);
+
+/// <summary>A Publish warning, never a blocker: a visibility Rule can hide a field the Data
+/// Model requires, which would make the Form impossible to submit (issue #199).</summary>
+public sealed record FormPublishWarning(string Rule, string Field, string Code, string Message);
+
 /// <summary>
 /// Form Rules (ADR-0007, issue #71): visibility, conditional required and calculations
 /// stored at the Form schema root. The visual editor writes the JSON; the browser adapter
@@ -29,6 +47,40 @@ public static class FormRules
         return RuleDefinitions.RunTests(rules);
     }
 
+    /// <summary>Publish warnings when a visibility Rule can hide a field the Data Model
+    /// requires. The Release validation result (#179) appends them; Publish never blocks.</summary>
+    public static IReadOnlyList<FormPublishWarning> PublishWarnings(
+        string content, IReadOnlyCollection<string> requiredDataModelFields)
+    {
+        var (rules, errors) = Parse(content, out _);
+        if (errors.Count > 0) return [];
+
+        var warnings = new List<FormPublishWarning>();
+        foreach (var rule in rules)
+        {
+            if (rule.Kind != RuleKind.Visibility || !requiredDataModelFields.Contains(rule.Target))
+                continue;
+            // A field-free expression is decidable now: a constant false never hides the field.
+            // Anything else can hide it, so it warns (deny by default).
+            if (!RuleAst.ContainsField(rule.Expression))
+            {
+                var result = RuleEvaluator.Evaluate(rule.Expression, new JsonObject());
+                if (result.Ok && result.Value is RuleValue.BoolValue constant && !constant.V) continue;
+            }
+            warnings.Add(new FormPublishWarning(rule.Key, rule.Target, "hidden_required_field",
+                $"Rule \"{rule.Key}\" can hide \"{rule.Target}\", which the Data Model requires"));
+        }
+        return warnings;
+    }
+
+    /// <summary>The Rules' decision for one submission, without deciding what to store.</summary>
+    public static FormRuleEffects Effects(string content, JsonObject submitted)
+    {
+        var (rules, errors) = Parse(content, out var componentTypes);
+        if (errors.Count > 0) return FailedEffects(new FormRuleError("$", string.Join("; ", errors)));
+        return Compute(rules, componentTypes, submitted).Effects;
+    }
+
     /// <summary>Recomputes a submission server-side. Returns the filtered/calculated data
     /// and any Rule errors; an error means nothing is stored (fail closed).</summary>
     public static FormRuleResult Apply(string content, JsonObject submitted)
@@ -39,33 +91,81 @@ public static class FormRules
         // No Rules: nothing to recompute, and no reason to re-tag or reject field values.
         if (rules.Count == 0) return new FormRuleResult((JsonObject)submitted.DeepClone(), []);
 
-        var tagged = TagData(submitted, componentTypes);
-        if (tagged.Errors.Count > 0) return new FormRuleResult(new JsonObject(), tagged.Errors);
+        var (effects, working) = Compute(rules, componentTypes, submitted);
+        if (effects.Errors.Count > 0)
+            return new FormRuleResult(new JsonObject(),
+                [.. effects.Errors.Select(error => new FormRuleError(error.Rule, $"rule \"{error.Rule}\": {error.Message}"))]);
 
+        foreach (var rule in rules.Where(rule => rule.Kind == RuleKind.Required))
+        {
+            if (!effects.Required.Contains(rule.Target)) continue;
+            var value = ParseTagged(working![rule.Target]);
+            var type = componentTypes.TryGetValue(rule.Target, out var componentType) ? componentType : "textfield";
+            if (value is null)
+                return new FormRuleResult(new JsonObject(),
+                    [new FormRuleError("$", $"rule \"{rule.Key}\": field \"{rule.Target}\" cannot be read")]);
+            if (IsMissing(value, type))
+                return new FormRuleResult(new JsonObject(),
+                    [new FormRuleError(rule.Target, "Required.")]);
+        }
+
+        var data = (JsonObject)submitted.DeepClone();
+        foreach (var key in effects.Hidden) data.Remove(key);
+        foreach (var (target, node) in effects.Calculated)
+        {
+            // Never keep a client-sent value for a calculated field, even when the result is null.
+            data.Remove(target);
+            if (ParseTagged(node) is RuleValue.DecimalValue calculated)
+                data[target] = calculated.V;
+        }
+        return new FormRuleResult(data, []);
+    }
+
+    // The hide → null → settle → calculate → required loop. The browser runs the same one
+    // (web/src/rules/effects.ts). Working is the settled snapshot the caller checks and stores.
+    private static (FormRuleEffects Effects, JsonObject? Working) Compute(
+        IReadOnlyList<RuleDefinition> rules,
+        IReadOnlyDictionary<string, string> componentTypes,
+        JsonObject submitted)
+    {
+        if (rules.Count == 0)
+            return (new FormRuleEffects(Set(), Set(), new Dictionary<string, JsonNode?>(), []), null);
+
+        var tagged = TagData(submitted, componentTypes);
+        if (tagged.Errors.Count > 0) return (FailedEffects([.. tagged.Errors]), null);
+
+        var errors = new List<RuleEffectError>();
         var visibility = rules.Where(rule => rule.Kind == RuleKind.Visibility).ToList();
         var required = rules.Where(rule => rule.Kind == RuleKind.Required).ToList();
         var calculations = rules.Where(rule => rule.Kind == RuleKind.Calculation).ToList();
         var maxIterations = Math.Max(2, rules.Count + 1);
 
-        var hidden = new HashSet<string>(StringComparer.Ordinal);
-        JsonObject working = null!;
+        var hidden = Set();
+        JsonObject? working = null;
         var settled = false;
         for (var iteration = 0; iteration < maxIterations && !settled; iteration++)
         {
             working = (JsonObject)tagged.Data.DeepClone();
             foreach (var key in hidden) working[key] = NullTagged.DeepClone();
 
-            if (!ApplyCalculations(calculations, working, hidden, out var calculationError))
-                return new FormRuleResult(new JsonObject(), [calculationError!]);
+            if (!ApplyCalculations(calculations, working, hidden, errors))
+                return (WithErrors(errors), working);
 
-            var nextHidden = new HashSet<string>(StringComparer.Ordinal);
+            var nextHidden = Set();
             foreach (var rule in visibility)
             {
                 var result = RuleEvaluator.Evaluate(rule.Expression, working);
                 if (!result.Ok)
-                    return Failed(rule.Key, result.Error!);
+                {
+                    errors.Add(new RuleEffectError(rule.Key, result.Code!, result.Message!));
+                    return (WithErrors(errors), working);
+                }
                 if (result.Value is not RuleValue.BoolValue visibilityValue)
-                    return Failed(rule.Key, "visibility condition must produce a boolean");
+                {
+                    errors.Add(new RuleEffectError(rule.Key, RuleErrorCodes.Type,
+                        "visibility condition must produce a boolean"));
+                    return (WithErrors(errors), working);
+                }
                 if (!visibilityValue.V) nextHidden.Add(rule.Target);
             }
 
@@ -73,40 +173,56 @@ public static class FormRules
             hidden = nextHidden;
         }
         if (!settled)
-            return Failed("$", "visibility and calculations do not settle");
+        {
+            errors.Add(new RuleEffectError("$", RuleErrorCodes.InvalidDefinition,
+                "visibility and calculations do not settle"));
+            return (WithErrors(errors), working);
+        }
 
-        foreach (var key in hidden) working[key] = NullTagged.DeepClone();
+        foreach (var key in hidden) working![key] = NullTagged.DeepClone();
 
+        var conditionallyRequired = Set();
         foreach (var rule in required)
         {
             if (hidden.Contains(rule.Target)) continue;
-            var result = RuleEvaluator.Evaluate(rule.Expression, working);
+            var result = RuleEvaluator.Evaluate(rule.Expression, working!);
             if (!result.Ok)
-                return Failed(rule.Key, result.Error!);
+            {
+                errors.Add(new RuleEffectError(rule.Key, result.Code!, result.Message!));
+                return (WithErrors(hidden, conditionallyRequired, errors), working);
+            }
             if (result.Value is not RuleValue.BoolValue requiredValue)
-                return Failed(rule.Key, "required condition must produce a boolean");
-            if (!requiredValue.V) continue;
-            var value = ParseTagged(working[rule.Target]);
-            var type = componentTypes.TryGetValue(rule.Target, out var componentType) ? componentType : "textfield";
-            if (value is null)
-                return Failed(rule.Key, $"field \"{rule.Target}\" cannot be read");
-            if (IsMissing(value, type))
-                return new FormRuleResult(new JsonObject(),
-                    [new FormRuleError(rule.Target, "Required.")]);
+            {
+                errors.Add(new RuleEffectError(rule.Key, RuleErrorCodes.Type,
+                    "required condition must produce a boolean"));
+                return (WithErrors(hidden, conditionallyRequired, errors), working);
+            }
+            if (requiredValue.V) conditionallyRequired.Add(rule.Target);
         }
 
-        var data = (JsonObject)submitted.DeepClone();
-        foreach (var key in hidden) data.Remove(key);
+        var calculated = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
         foreach (var rule in calculations)
         {
             if (hidden.Contains(rule.Target)) continue;
-            // Never keep a client-sent value for a calculated field, even when the result is null.
-            data.Remove(rule.Target);
-            if (ParseTagged(working[rule.Target]) is RuleValue.DecimalValue calculated)
-                data[rule.Target] = calculated.V;
+            calculated[rule.Target] = working![rule.Target]?.DeepClone();
         }
-        return new FormRuleResult(data, []);
+
+        return (new FormRuleEffects(hidden, conditionallyRequired, calculated, []), working);
     }
+
+    private static HashSet<string> Set() => new(StringComparer.Ordinal);
+
+    // A failing computation reports exactly the parts the browser has settled at that point.
+    private static FormRuleEffects WithErrors(List<RuleEffectError> errors) =>
+        new(Set(), Set(), new Dictionary<string, JsonNode?>(), errors);
+
+    private static FormRuleEffects WithErrors(
+        IReadOnlySet<string> hidden, IReadOnlySet<string> required, List<RuleEffectError> errors) =>
+        new(hidden, required, new Dictionary<string, JsonNode?>(), errors);
+
+    private static FormRuleEffects FailedEffects(params FormRuleError[] errors) =>
+        new(Set(), Set(), new Dictionary<string, JsonNode?>(),
+            [.. errors.Select(error => new RuleEffectError(error.Field, RuleErrorCodes.InvalidDefinition, error.Message))]);
 
     private static (IReadOnlyList<RuleDefinition> Rules, IReadOnlyList<string> Errors) Parse(
         string content, out IReadOnlyDictionary<string, string> componentTypes)
@@ -206,9 +322,8 @@ public static class FormRules
     }
 
     private static bool ApplyCalculations(IReadOnlyList<RuleDefinition> rules, JsonObject working,
-        IReadOnlySet<string> hidden, out FormRuleError? error)
+        IReadOnlySet<string> hidden, List<RuleEffectError> errors)
     {
-        error = null;
         foreach (var rule in rules)
         {
             if (hidden.Contains(rule.Target))
@@ -219,13 +334,14 @@ public static class FormRules
             var result = RuleEvaluator.Evaluate(rule.Expression, working);
             if (!result.Ok)
             {
-                error = new FormRuleError("$", $"rule \"{rule.Key}\": {result.Error}");
+                errors.Add(new RuleEffectError(rule.Key, result.Code!, result.Message!));
                 return false;
             }
             // Null is a guarded "cannot compute yet" (an empty or hidden input): the field stays empty.
             if (result.Value is not (RuleValue.DecimalValue or RuleValue.NullValue))
             {
-                error = new FormRuleError("$", $"rule \"{rule.Key}\": calculation must produce a decimal or null");
+                errors.Add(new RuleEffectError(rule.Key, RuleErrorCodes.Type,
+                    "calculation must produce a decimal or null"));
                 return false;
             }
             working[rule.Target] = RuleValues.ToJson(result.Value);
@@ -256,9 +372,6 @@ public static class FormRules
         RuleValue.BoolValue boolean => componentType == "checkbox" && !boolean.V,
         _ => false,
     };
-
-    private static FormRuleResult Failed(string rule, string message) =>
-        new(new JsonObject(), [new FormRuleError("$", $"rule \"{rule}\": {message}")]);
 
     private sealed record TaggedData(JsonObject Data, IReadOnlyList<FormRuleError> Errors);
 }
