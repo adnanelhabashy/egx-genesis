@@ -2,9 +2,9 @@
 
 Read this once. Then follow the issue, not the repository.
 
-1. `git fetch origin && git switch -c <issue>-<short-slug> origin/main`. Work in that worktree.
+1. `git fetch origin && git switch -c <issue>-<short-slug> origin/main`. Work in that worktree. Bring the CodeGraph index up to date (see [CodeGraph](#codegraph)).
 2. For every id on the issue's **Blocked by** line, confirm its GitHub issue is closed (`gh issue view <id>`). Any open blocker: stop and comment.
-3. Open only the files under **Open these files** plus what the compiler points to.
+3. Open only the files under **Open these files** plus what the compiler points to. Read and find code with CodeGraph first, not grep.
 4. Run the issue's **First failing test**. See it fail for the reason the issue names. If it fails for another reason, fix that first.
 5. Write the smallest code that makes that test pass. Run only the issue's filter, never the whole suite.
 6. Commit. Repeat step 4 for the next numbered step.
@@ -12,6 +12,16 @@ Read this once. Then follow the issue, not the repository.
 8. Two failed attempts at the same failure: use skill `diagnosing-bugs`; still failing, stop and comment on the issue with the exact error.
 9. Before the PR: the issue's filter, `scripts/test.sh` once, skill `code-review`. PR title ends `(fixes #N)`.
 10. CI green. Never merge, never push to `main`, never weaken or delete a test to pass.
+
+## CodeGraph
+
+CodeGraph is an index of every symbol, caller and file. It answers "where is X", "who calls X" and "what breaks if I change X" in one call. Use it for the whole issue, not only at the start.
+
+- **Start:** if the worktree has a `.codegraph/` folder, run `codegraph sync`. If not, run `codegraph init -y`. The folder is excluded in `.git/info/exclude`; never commit it.
+- **Before you read or edit code:** `codegraph explore "<symbols or question>"` returns the line-numbered source of the matching symbols and the calls between them. If your agent has the `codegraph_explore` tool, use it; it gives the same output. Use grep and plain reads only for what CodeGraph does not index (SQL, JSON, Markdown, YAML) or when it finds nothing.
+- **Before you change a public method, interface or record:** run `codegraph callers <symbol>` and `codegraph impact <symbol>`. Update every caller and test fake in the same PR (see the fakes trap below).
+- **After each commit:** run `codegraph sync`, so the next query sees your changes.
+- If CodeGraph is not installed or a command fails, say so once in the PR and go on with grep.
 
 ## Skills
 
