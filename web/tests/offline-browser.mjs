@@ -88,7 +88,8 @@ export async function withDistServer(run) {
   const server = createServer(async (request, response) => {
     const pathname = new URL(request.url, "http://127.0.0.1").pathname;
     // Like the nginx bundle (try_files): extensionless SPA routes fall back to the entry document.
-    const target = extname(pathname) ? pathname : "/runtime.html";
+    const target = extname(pathname) ? pathname
+      : pathname.startsWith("/studio/") ? "/studio.html" : "/runtime.html";
     try {
       const body = await readFile(join(dist, normalize(target).replace(/^[/\\]+/, "")));
       response.writeHead(200, { "Content-Type": contentTypes[extname(target)] ?? "application/octet-stream" });

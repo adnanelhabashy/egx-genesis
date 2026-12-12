@@ -71,13 +71,28 @@ test("Language_switch_keeps_state", async (t) => {
         contentType: "application/json",
         body: JSON.stringify({ language: "en" }),
       }));
-      await page.route("**/api/design/applications/disclosure/draft", (route) => route.fulfill({
+      await page.route("**/api/design/applications", (route) => route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ content: JSON.stringify(schema) }),
+        body: JSON.stringify({ applications: [
+          { id: "5eed0000-0000-4000-8000-000000000001", slug: "disclosure", name: "Disclosure", roles: ["creator"] },
+        ] }),
+      }));
+      await page.route("**/api/design/applications/disclosure/definitions", (route) => route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ definitions: [
+          { kind: "Form", key: "main", draftRevision: 1, activeVersion: null, differsFromActive: false },
+        ] }),
+      }));
+      await page.route("**/api/design/applications/disclosure/definitions/Form/main", (route) => route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ content: JSON.stringify(schema), revision: 1, canEdit: true }),
       }));
 
       await page.goto(`${origin}/studio.html?application=disclosure`);
+      await page.getByRole("link", { name: "Form · main" }).click();
       await page.locator(".egx-builder").waitFor();
       await page.getByLabel("Entity").fill("DraftEntity");
 
@@ -87,7 +102,7 @@ test("Language_switch_keeps_state", async (t) => {
       await expect(page.locator(".form-area")).toHaveAttribute("dir", "rtl");
       await expect(page.getByRole("button", { name: "حفظ المسودة" })).toBeVisible();
       await expect(page.getByLabel("الكيان")).toHaveValue("DraftEntity");
-      assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, "/studio.html?application=disclosure");
+      assert.equal(new URL(page.url()).pathname, "/studio/disclosure/form/main");
       await page.close();
     });
   });

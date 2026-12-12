@@ -135,6 +135,8 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
     setRoute(readRoute(location.pathname, initialSlug))
   }
 
+  const slug = route.slug
+
   return (
     <div className="egx-studio-shell">
       <header>
@@ -156,18 +158,18 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
       </nav>
       <main>
         {notice && <p role="alert">{t(notice.key)}{notice.detail ? ` (${notice.detail})` : ''}</p>}
-        {!route.slug ? (
+        {!slug ? (
           <p>{t('studio.pickApplication')}</p>
         ) : route.kind && route.key !== undefined ? (
           <>
             <h2>{route.kind} · {route.key}</h2>
             {route.kind === 'Form' ? (
-              <StudioApp key={`${route.slug}/${route.key}`} application={route.slug} definitionKey={route.key} />
+              <StudioApp key={`${slug}/${route.key}`} application={slug} definitionKey={route.key} />
             ) : route.kind === 'DataModel' ? (
-              <DataModelDesigner application={route.slug} entity={route.key} />
+              <DataModelDesigner application={slug} entity={route.key} />
             ) : (
-              <JsonDefinitionEditor key={`${route.slug}/${route.kind}/${route.key}`}
-                application={route.slug} kind={route.kind} definitionKey={route.key}
+              <JsonDefinitionEditor key={`${slug}/${route.kind}/${route.key}`}
+                application={slug} kind={route.kind} definitionKey={route.key}
                 onSaved={() => setListVersion((version) => version + 1)} />
             )}
           </>
@@ -189,9 +191,9 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
                       <td>{definition.kind}</td>
                       <td>
                         {definition.kind === 'Workflow' ? (
-                          <a href={definitionHref(route.slug, definition.kind, definition.key)}>{definition.key}</a>
+                          <a href={definitionHref(slug, definition.kind, definition.key)}>{definition.key}</a>
                         ) : (
-                          <ShellLink href={definitionHref(route.slug, definition.kind, definition.key)} onNavigate={navigate}>
+                          <ShellLink href={definitionHref(slug, definition.kind, definition.key)} onNavigate={navigate}>
                             {definition.kind} · {definition.key}
                           </ShellLink>
                         )}
