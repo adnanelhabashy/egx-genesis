@@ -1,0 +1,208 @@
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { LanguageSwitch } from '../i18n/LanguageSwitch'
+import { useLocale } from '../i18n/LocaleProvider'
+import type { StringKey } from '../i18n/strings'
+import DataModelDesigner from './DataModelDesigner'
+import StudioApp from './StudioApp'
+
+export interface StudioShellProps {
+  initialSlug?: string
+}
+
+interface ApplicationEntry {
+  id: string
+  slug: string
+  name: string
+  roles: string[]
+}
+
+interface DefinitionEntry {
+  kind: string
+  key: string
+  draftRevision: number
+  activeVersion: number | null
+  differsFromActive: boolean
+}
+
+interface Route {
+  slug?: string
+  kind?: string
+  key?: string
+}
+
+type Notice = { key: StringKey; detail?: string }
+
+const definitionKinds = [
+  'Form', 'DataModel', 'Workflow', 'RolePermissions', 'Rule', 'EntryPoint', 'Endpoint',
+  'Grid', 'ReportingView', 'Page', 'Dashboard', 'Theme', 'Layout', 'Menu',
+]
+
+function normalizeKind(kind: string): string {
+  return definitionKinds.find((known) => known.toLowerCase() === kind.toLowerCase()) ?? kind
+}
+
+function readRoute(pathname: string, initialSlug?: string): Route {
+  const search = new URLSearchParams(location.search)
+  if (search.get('screen') === 'data-model')
+    return { slug: initialSlug, kind: 'DataModel', key: search.get('entity') ?? '' }
+  if (pathname === '/studio.html') return { slug: initialSlug }
+  const path = pathname.startsWith('/studio/') ? pathname.slice('/studio'.length) : pathname
+  const [slug, kind, ...rest] = path.split('/').filter(Boolean).map(decodeURIComponent)
+  return slug ? { slug, kind: kind ? normalizeKind(kind) : undefined, key: rest.join('/') } : { slug: initialSlug }
+}
+
+export function definitionHref(slug: string, kind: string, key: string): string {
+  if (kind === 'Workflow') return `/workflows/definitions/${encodeURIComponent(key)}/edit`
+  const segment = kind === 'Form' ? 'form' : kind
+  return `/studio/${encodeURIComponent(slug)}/${segment}/${encodeURIComponent(key)}`
+}
+
+function ShellLink({ href, current, onNavigate, children }: {
+  href: string
+  current?: boolean
+  onNavigate: (href: string) => void
+  children: ReactNode
+}) {
+  return (
+    <a href={href} aria-current={current ? 'page' : undefined}
+      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return
+        event.preventDefault()
+        onNavigate(href)
+      }}>
+      {children}
+    </a>
+  )
+}
+
+export default function StudioShell({ initialSlug }: StudioShellProps) {
+  const { t } = useLocale()
+  const [route, setRoute] = useState<Route>(() => readRoute(location.pathname, initialSlug))
+  const [applications, setApplications] = useState<ApplicationEntry[]>([])
+  const [definitions, setDefinitions] = useState<DefinitionEntry[] | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
+
+  useEffect(() => {
+    const onPopState = () => setRoute(readRoute(location.pathname, initialSlug))
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [initialSlug])
+
+  useEffect(() => {
+    let active = true
+    void fetch('/api/design/applications', { credentials: 'same-origin' })
+      .then(async (response) => {
+        if (!active) return
+        if (!response.ok) {
+          setNotice({ key: 'studio.loadFailed', detail: `${response.status}` })
+          return
+        }
+        const body: unknown = await response.json()
+        setApplications(typeof body === 'object' && body !== null && 'applications' in body && Array.isArray(body.applications)
+          ? body.applications as ApplicationEntry[] : [])
+      })
+      .catch(() => { if (active) setNotice({ key: 'studio.loadFailed' }) })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (!route.slug) {
+      setDefinitions(null)
+      return
+    }
+    let active = true
+    setDefinitions(null)
+    void fetch(`/api/design/applications/${encodeURIComponent(route.slug)}/definitions`, { credentials: 'same-origin' })
+      .then(async (response) => {
+        if (!active) return
+        if (!response.ok) {
+          setNotice({ key: 'studio.loadFailed', detail: `${response.status}` })
+          return
+        }
+        const body: unknown = await response.json()
+        setDefinitions(typeof body === 'object' && body !== null && 'definitions' in body && Array.isArray(body.definitions)
+          ? body.definitions as DefinitionEntry[] : [])
+      })
+      .catch(() => { if (active) setNotice({ key: 'studio.loadFailed' }) })
+    return () => { active = false }
+  }, [route.slug])
+
+  function navigate(href: string) {
+    history.pushState(null, '', href)
+    setRoute(readRoute(location.pathname, initialSlug))
+  }
+
+  return (
+    <div className="egx-studio-shell">
+      <header>
+        <h1>{t('studio.shellTitle')}</h1>
+        <LanguageSwitch />
+      </header>
+      <nav aria-label={t('studio.applications')}>
+        <h2>{t('studio.applications')}</h2>
+        {applications.length === 0
+          ? <p>{t('studio.noApplications')}</p>
+          : <ul>{applications.map((application) => (
+              <li key={application.id}>
+                <ShellLink href={`/studio/${encodeURIComponent(application.slug)}`}
+                  current={application.slug === route.slug} onNavigate={navigate}>
+                  {application.name}
+                </ShellLink>
+              </li>
+            ))}</ul>}
+      </nav>
+      <main>
+        {notice && <p role="alert">{t(notice.key)}{notice.detail ? ` (${notice.detail})` : ''}</p>}
+        {!route.slug ? (
+          <p>{t('studio.pickApplication')}</p>
+        ) : route.kind && route.key !== undefined ? (
+          <>
+            <h2>{route.kind} · {route.key}</h2>
+            {route.kind === 'Form' ? (
+              <StudioApp key={`${route.slug}/${route.key}`} application={route.slug} definitionKey={route.key} />
+            ) : route.kind === 'DataModel' ? (
+              <DataModelDesigner application={route.slug} entity={route.key} />
+            ) : null}
+          </>
+        ) : (
+          <>
+            <h2>{t('studio.definitions')}</h2>
+            {definitions === null ? (
+              <p>{t('common.loading')}</p>
+            ) : definitions.length === 0 ? (
+              <p>{t('studio.noDefinitions')}</p>
+            ) : (
+              <table>
+                <thead>
+                  <tr><th>{t('studio.kind')}</th><th>{t('studio.key')}</th><th>{t('studio.draft')}</th><th>{t('studio.active')}</th><th>{t('studio.status')}</th></tr>
+                </thead>
+                <tbody>
+                  {definitions.map((definition) => (
+                    <tr key={`${definition.kind}/${definition.key}`}>
+                      <td>{definition.kind}</td>
+                      <td>
+                        {definition.kind === 'Workflow' ? (
+                          <a href={definitionHref(route.slug, definition.kind, definition.key)}>{definition.key}</a>
+                        ) : (
+                          <ShellLink href={definitionHref(route.slug, definition.kind, definition.key)} onNavigate={navigate}>
+                            {definition.kind} · {definition.key}
+                          </ShellLink>
+                        )}
+                      </td>
+                      <td>{t('studio.draftRevision').replace('{revision}', String(definition.draftRevision))}</td>
+                      <td>{definition.activeVersion === null
+                        ? t('studio.noActiveVersion')
+                        : t('studio.activeVersion').replace('{version}', String(definition.activeVersion))}</td>
+                      <td>{t(definition.differsFromActive ? 'studio.differsFromActive' : 'studio.matchesActive')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  )
+}
