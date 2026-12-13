@@ -46,6 +46,8 @@ function shell(page, store, user) {
 
   page.route("**/bff/preferences", (route) => route.fulfill(json({ language: user.locale })));
   page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
+  // #215: the shell reads the session's groups to decide whether to show the Admin nav.
+  page.route("**/bff/user", (route) => route.fulfill(json({ groups: user.groups ?? [] })));
   page.route("**/api/runtime/context", (route) => route.fulfill(json({
     applicationId, slug: "hr", name: "HR", partnerMode: "internal",
   })));

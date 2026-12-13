@@ -36,6 +36,11 @@ test("Language_switch_keeps_state", async (t) => {
         contentType: "application/json",
         body: JSON.stringify({ token: "test-token" }),
       }));
+      await page.route("**/bff/user", (route) => route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ groups: [] }),
+      }));
       await page.route("**/api/runtime/context", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
