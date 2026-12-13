@@ -1,0 +1,56 @@
+name: nightly-drills
+
+# The backup and failover drills (issues #228, #227). They run on throwaway containers of their
+# own, never against a deployed database; the cipher key is generated into a temporary directory,
+# so no production secret is needed to prove the mechanics.
+on:
+  schedule: [{cron: "0 3 * * *"}]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # scripts/drills/restore.sh --restore: a full backup, one more transaction, then a
+  # point-in-time restore that has to satisfy RPO 15 min and RTO 4 h.
+  Restore_drill_meets_targets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      EGX_REGISTRY: egx
+      EGX_IMAGE_TAG: local
+      POSTGRES_PASSWORD: drill-only
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the database image
+        run: docker build -t egx/egx-genesis-postgres:local -f deploy/images/postgres.Dockerfile .
+
+      - name: Start a throwaway primary with a repository and a backup
+        run: |
+          set -euo pipefail
+          key_dir=$(mktemp -d)
+          printf '%s' "$(openssl rand -hex 32)" > "$key_dir/egx_backup_cipher_key"
+          chmod 0400 "$key_dir/egx_backup_cipher_key"
+          echo "EGX_BACKUP_CIPHER_KEY_FILE=$key_dir/egx_backup_cipher_key" >> "$GITHUB_ENV"
+          export EGX_BACKUP_CIPHER_KEY_FILE="$key_dir/egx_backup_cipher_key"
+          compose=(docker compose -p egx-drill -f deploy/postgres/compose.yml)
+          "${compose[@]}" up -d --wait postgres
+          pass=$(cat "$key_dir/egx_backup_cipher_key")
+          run() { "${compose[@]}" exec -T -u postgres -e PGBACKREST_REPO1_CIPHER_PASS="$pass" \
+                    -e PGBACKREST_REPO2_CIPHER_PASS="$pass" postgres "$@"; }
+          run pgbackrest --stanza=egx stanza-create
+          run pgbackrest --stanza=egx --type=full backup
+          run psql -U egx -d egx_genesis -c \
+            'create table drill_row(id int); insert into drill_row values (1); select pg_switch_wal();'
+
+      - name: The drill restores within RPO and RTO
+        run: |
+          set -euo pipefail
+          compose=(docker compose -p egx-drill -f deploy/postgres/compose.yml)
+          "${compose[@]}" up -d egx-restore-drill
+          scripts/drills/restore.sh --restore --scratch "$("${compose[@]}" ps -q egx-restore-drill)"
+
+      - name: Remove the drill stack
+        if: always()
+        run: docker compose -p egx-drill -f deploy/postgres/compose.yml down -v --remove-orphans
