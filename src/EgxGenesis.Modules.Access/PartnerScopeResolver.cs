@@ -17,49 +17,55 @@ internal sealed class PartnerScopeResolver(Func<string> connectionString) : IPar
 {
     private string? resolved;
 
-    public Task<PartnerScope> ResolveAsync(Guid applicationId, Guid actorId,
+    public async Task<PartnerScope> ResolveAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
-        => ApplicationScope.RunAsync(resolved ??= connectionString(), applicationId, actorId,
-            PartnerScope.Internal, async conn =>
-            {
-                await using var user = new NpgsqlCommand(
-                    "SELECT partner_id FROM access.partner_users WHERE user_id = $1", conn);
-                user.Parameters.AddWithValue(actorId);
-                if (await user.ExecuteScalarAsync(cancellationToken) is not Guid partnerId)
-                    return PartnerScope.Internal;
+    {
+        // BeginAsync sets LOCAL ROLE egx_access, so this works both for the egx_access login
+        // and for the shared NOINHERIT egx_app login (ADR-0053).
+        await using var tx = await ApplicationScope.BeginAsync(
+            resolved ??= connectionString(), "egx_access", applicationId, actorId,
+            PartnerScope.Internal, cancellationToken, groups);
+        var conn = tx.Connection;
 
-                string? crossRole;
-                await using (var role = new NpgsqlCommand(
-                    """
-                    SELECT r.role_name
-                    FROM access.role_grants g
-                    JOIN access.application_roles r
-                      ON r.application_id = g.application_id AND r.role_name = g.role_name
-                    WHERE g.application_id = $1 AND r.cross_partner
-                      AND ((g.grantee_type = 'user' AND g.grantee = $2)
-                        OR (g.grantee_type = 'group' AND g.grantee = ANY($3)))
-                    ORDER BY r.role_name
-                    LIMIT 1
-                    """, conn))
-                {
-                    role.Parameters.AddWithValue(applicationId);
-                    role.Parameters.AddWithValue(actorId.ToString());
-                    role.Parameters.AddWithValue(groups.ToArray());
-                    crossRole = await role.ExecuteScalarAsync(cancellationToken) as string;
-                }
-                if (crossRole is null)
-                    return PartnerScope.ForPartner(partnerId);
+        await using var user = new NpgsqlCommand(
+            "SELECT partner_id FROM access.partner_users WHERE user_id = $1", conn);
+        user.Parameters.AddWithValue(actorId);
+        if (await user.ExecuteScalarAsync(cancellationToken) is not Guid partnerId)
+            return PartnerScope.Internal;
 
-                await using var audit = new NpgsqlCommand(
-                    """
-                    SELECT audit.append('partner.cross_access', $1, jsonb_build_object(
-                        'application', $2::text, 'partner', $3::text, 'role', $4))
-                    """, conn);
-                audit.Parameters.AddWithValue(actorId.ToString());
-                audit.Parameters.AddWithValue(applicationId);
-                audit.Parameters.AddWithValue(partnerId);
-                audit.Parameters.AddWithValue(crossRole);
-                await audit.ExecuteScalarAsync(cancellationToken);
-                return PartnerScope.Internal;
-            }, groups);
+        string? crossRole;
+        await using (var role = new NpgsqlCommand(
+            """
+            SELECT r.role_name
+            FROM access.role_grants g
+            JOIN access.application_roles r
+              ON r.application_id = g.application_id AND r.role_name = g.role_name
+            WHERE g.application_id = $1 AND r.cross_partner
+              AND ((g.grantee_type = 'user' AND g.grantee = $2)
+                OR (g.grantee_type = 'group' AND g.grantee = ANY($3)))
+            ORDER BY r.role_name
+            LIMIT 1
+            """, conn))
+        {
+            role.Parameters.AddWithValue(applicationId);
+            role.Parameters.AddWithValue(actorId.ToString());
+            role.Parameters.AddWithValue(groups.ToArray());
+            crossRole = await role.ExecuteScalarAsync(cancellationToken) as string;
+        }
+        if (crossRole is null)
+            return PartnerScope.ForPartner(partnerId);
+
+        await using var audit = new NpgsqlCommand(
+            """
+            SELECT audit.append('partner.cross_access', $1, jsonb_build_object(
+                'application', $2::text, 'partner', $3::text, 'role', $4))
+            """, conn);
+        audit.Parameters.AddWithValue(actorId.ToString());
+        audit.Parameters.AddWithValue(applicationId);
+        audit.Parameters.AddWithValue(partnerId);
+        audit.Parameters.AddWithValue(crossRole);
+        await audit.ExecuteScalarAsync(cancellationToken);
+        await tx.Transaction.CommitAsync(cancellationToken);
+        return PartnerScope.Internal;
+    }
 }

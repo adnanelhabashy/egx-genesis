@@ -205,7 +205,9 @@ public sealed class AuditTransactionTests(AuditTransactionFixture db) : IClassFi
         {
             await conn.OpenAsync();
             await using var tx = await conn.BeginTransactionAsync();
-            await using (var scope = new NpgsqlCommand("SELECT set_config('app.application_id', $1, true)", conn, tx))
+            await using (var scope = new NpgsqlCommand(
+                "SELECT set_config('app.application_id', $1, true), set_config('app.partner_mode', 'internal', true)",
+                conn, tx))
             {
                 scope.Parameters.AddWithValue(applicationId.ToString());
                 await scope.ExecuteNonQueryAsync();
