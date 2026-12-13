@@ -23,6 +23,8 @@ x-runner: &runner
     UNSET_CONFIG_VARS: "true"
     LABELS: egx-local
     RUNNER_WORKDIR: /_work
+    # npm's cache on the persistent work volume: the workflows skip GitHub's cache here.
+    npm_config_cache: /_work/.npm
     DOCKER_HOST: tcp://127.0.0.1:2375
     # Every job starts with an empty engine, like a GitHub-hosted runner.
     ACTIONS_RUNNER_HOOK_JOB_STARTED: /hooks/job-started.sh
