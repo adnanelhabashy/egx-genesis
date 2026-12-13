@@ -55,6 +55,22 @@ Making an earlier Release active again for new work; it never reverts completed 
 **Application Package**:
 An exported, credential-free bundle of an Application's Definitions and manifest, used to promote between environments.
 
+**Plugin**:
+A packaged extension of EGX Genesis, delivered as a Content Plugin or a Code Plugin and enabled per Application.
+_Avoid_: extension, add-on, app store
+
+**Content Plugin**:
+A Plugin that contains Definitions only (Forms, Workflows, Pages, Grids, Dashboards, Reports, Rules, Data Models, Endpoints, Themes, Layout Templates, Menus), installed from an Application Package (#108) and activated by a Release (#165).
+_Avoid_: template, template pack, shared template, starter app
+
+**Code Plugin**:
+A Plugin that contains compiled .NET code built into the platform image by CI (#163), contributes only to the four extension points in ADR-0056, and is enabled per Application (#164).
+_Avoid_: binary plugin, extension module, runtime upload
+
+**Plugin Manifest**:
+The static JSON file in a Code Plugin package that declares `id`, `version`, `licence`, `minimumPlatformVersion` and `contributions`; it contains no secrets.
+_Avoid_: plugin config, descriptor, manifest.json (in prose)
+
 ### Process
 
 **Workflow**:

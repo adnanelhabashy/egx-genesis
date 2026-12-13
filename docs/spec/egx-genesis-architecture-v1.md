@@ -119,7 +119,7 @@ Every capability is **MVP** unless marked **Future**.
 - Isolation through `application_id` + RLS on all shared tables and Managed Tables; Managed Tables in per-Application schemas; transactional `SET LOCAL`; deny-when-missing; FORCE RLS (ADR-0005).
 - Cross-Application interaction only through Endpoints and Service Identities (ADR-0012, ADR-0032).
 - External Applications whose Runtime is internet-facing, with MFA (ADR-0027).
-- **Future:** explicit cross-Application grants and shared templates; database-per-organisation isolation.
+- **Future:** explicit cross-Application grants and Content Plugins; database-per-organisation isolation.
 
 ### 3.2 Workflows (Elsa)
 
@@ -351,7 +351,16 @@ Each phase builds on the previous one. The Disclosure pilot goes live at the end
 - **Depends on:** Phases 1–5.
 - **Exit:** AC-15, AC-16, AC-18 and AC-19 pass, all MVP acceptance criteria (§5) pass in production, and the pilot is live.
 
-### After Phase 6: Future capabilities
+### Phase 7: Plugins
+
+- **Goal:** EGX Genesis is extended without runtime code upload: content plugins add Definitions, and code plugins ship in the platform image through CI and are enabled per Application.
+- **Work:**
+  1. Content plugins: install an Application template as Definitions through the Application Package import (#108, #165).
+  2. Code plugins: manifest, registry and per-Application enablement (#163); Activity, Connector, trusted Rule function and Form component contributions (#164).
+- **Depends on:** Phase 6.
+- **Exit:** one content plugin and one code plugin are installed, enabled and disabled in a test Application; the code plugin passes the ADR-0050 licence check and the audit shows the enable and disable.
+
+### After Phase 7: Future capabilities
 
 These are prioritised from pilot feedback (§9) and become new phases.
 
@@ -418,7 +427,7 @@ These are prioritised from pilot feedback (§9) and become new phases.
 - Polls and committee voting
 - Parallel fork/join, sub-workflows, event and webhook waits
 - Explicit migration of running Workflow Instances and compatible patches
-- Cross-Application grants and shared templates; isolation for separate organisations
+- Content Plugins; isolation for separate organisations
 - Endpoint callbacks, inbound webhooks, queue triggers, OAuth authorization-code callers
 - Connectors: SOAP, Kafka and message queues, Oracle stored procedures; SMS
 - Reverse Storage Mode switch; BI analytics beyond Telerik reports
