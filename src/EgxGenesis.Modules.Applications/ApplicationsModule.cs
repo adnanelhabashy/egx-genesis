@@ -147,6 +147,10 @@ public interface IApplications
 
     /// <summary>Creates the Application; null when the slug is already taken.</summary>
     Task<ApplicationInfo?> CreateAsync(string slug, string name, CancellationToken cancellationToken = default);
+
+    /// <summary>Changes the slug; null when the new slug is already taken (#218).</summary>
+    Task<ApplicationInfo?> RenameAsync(Guid applicationId, string slug,
+        CancellationToken cancellationToken = default);
 }
 
 // Reads and writes the applications schema as egx_applications (001_shared_tables.sql): the
@@ -902,6 +906,31 @@ internal sealed class ApplicationsModule(
         cmd.Parameters.AddWithValue(name);
         var id = await cmd.ExecuteScalarAsync(cancellationToken);
         return id is Guid applicationId ? new ApplicationInfo(applicationId, slug, name) : null;
+    }
+
+    public async Task<ApplicationInfo?> RenameAsync(Guid applicationId, string slug,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var cmd = new NpgsqlCommand(
+            """
+            UPDATE applications.applications SET slug = $2 WHERE id = $1
+            RETURNING slug, name
+            """,
+            connection);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(slug);
+        try
+        {
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken)
+                ? new ApplicationInfo(applicationId, reader.GetString(0), reader.GetString(1))
+                : null;
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            return null;
+        }
     }
 
     private async Task<NpgsqlConnection> OpenAsync(CancellationToken cancellationToken)

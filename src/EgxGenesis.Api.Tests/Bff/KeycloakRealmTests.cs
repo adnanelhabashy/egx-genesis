@@ -13,7 +13,10 @@ public sealed class KeycloakRealmTests
     public async Task Disposable_realms_can_coexist_without_using_dev_user_ids()
     {
         using var definition = JsonDocument.Parse(await File.ReadAllTextAsync("egx-genesis-realm.json"));
+        // Only the directory users carry a fixed dev id; a service-account user (#218) has none,
+        // because Keycloak creates it with the client.
         var users = definition.RootElement.GetProperty("users").EnumerateArray()
+            .Where(user => user.TryGetProperty("id", out _))
             .ToDictionary(user => user.GetProperty("username").GetString()!, user => user.GetProperty("id").GetGuid());
         var devIds = users.Values.ToHashSet();
 

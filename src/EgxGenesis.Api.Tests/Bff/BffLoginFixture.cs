@@ -148,6 +148,8 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Auth:Authority"] = authority,
                     ["Auth:ClientId"] = KeycloakRealm.ClientId,
                     ["Auth:ClientSecret"] = KeycloakRealm.ClientSecret,
+                    ["Auth:AdminClientId"] = KeycloakRealm.AdminClientId,
+                    ["Auth:AdminClientSecret"] = KeycloakRealm.AdminClientSecret,
                     ["Auth:RequireHttpsMetadata"] = "false", // throwaway dev realm over http
                     ["Platform:Domain"] = PlatformDomain,
                     ["Platform:StudioUrl"] = "",

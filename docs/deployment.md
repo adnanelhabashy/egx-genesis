@@ -44,6 +44,7 @@ deployment's secret provider and never committed (ADR-0039).
 | `MIGRATIONS_WORKFLOWS_CONNECTION_STRING` | optional migration-capable connection for the Elsa and Quartz schemas; defaults to `WORKFLOWS_CONNECTION_STRING` |
 | `PLATFORM_HOSTS`, `PLATFORM_INTERNAL_TOKEN` | the private API addresses for Release refresh and the shared internal credential (ADR-0045) |
 | `AUTH_AUTHORITY`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` | the Keycloak realm and the BFF's confidential client (ADR-0014) |
+| `AUTH_ADMIN_CLIENT_ID`, `AUTH_ADMIN_CLIENT_SECRET` | a dedicated confidential client with only `realm-management` `view-clients` and `manage-clients`, used to register each Application's redirect URI (#218). The BFF client needs no realm role |
 | `AUTH_SESSION_EXTERNALIDLEMINUTES`, `AUTH_SESSION_INTERNALIDLEHOURS` | idle session timeouts: 30 minutes on Application subdomains, 8 hours on the platform host (#192) |
 | `AUTH_KEYRING_DIR`, `AUTH_KEYRING_CERTIFICATE_PASSWORD` | Data Protection key ring shared by every host, holding `egx-keyring.pfx`. The directory must be writable and the certificate readable by the API's uid 1654 |
 | `EGX_ASSETS_DIR` | shared filesystem directory mounted on every host, separate from the key ring. Bundle containers publish content-hashed assets here before serving HTML. Keep assets for HTML still in use, including rollback versions. Studio and Runtime use separate directories |
