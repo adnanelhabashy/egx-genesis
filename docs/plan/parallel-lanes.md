@@ -7,13 +7,13 @@ Two developers work in parallel. GitHub labels `lane:a` and `lane:b` are the sou
 
 Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is balanced, so neither lane waits long at a phase boundary.
 
-## Start now (2026-12-12)
+## Start now (2026-12-13)
 
 Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues are `ready-for-agent`. These Phase 2 issues have no open blocker:
 
 | Lane | First | Also free |
 |---|---|---|
-| A | #181 | #184, #212, #213 |
+| A | #212 | #184 |
 | B | #176 (next on the critical path) | none; help Lane A with #212 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
@@ -96,11 +96,11 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#210 Manifest v2, one atomic Publish~~ | L | ~~#180 Arabic/English screens, accessibility CI~~ | M |
 | ~~#172 Records: read one, update with revision~~ | M | ~~#72 Evaluate Rule Activity~~ | S |
 | ~~#174 Application Roles and permissions~~ | L | #176 Human Task step: Form, record, outcomes (needs #70, #166, #172, #173, #210, #220, #221) | L |
-| #181 Audit in the action's transaction (needs #210, #220) | M | ~~#214 Studio shell and Drafts~~ | L |
+| ~~#181 Audit in the action's transaction~~ | M | ~~#214 Studio shell and Drafts~~ | L |
 | ~~#175 Data Model designer~~ | M | #177 Task Inbox page (needs #176, #180, #221) | L |
 | ~~#211 Runtime reads Definitions by key~~ | L | #215 Admin area in the Runtime (needs #166, #174, #177, #180, #209) | L |
 | #184 Field types: date, date-time, decimal | M | #178 Entry Points: Form and schedule (needs #166, #172, #174, #176, #177, #209, #210, #221) | L |
-| #213 Additive-only model changes at Publish (needs #210) | M | #216 Review screen (needs #210, #212, #214) | M |
+| ~~#213 Additive-only model changes at Publish~~ | M | #216 Review screen (needs #210, #212, #214) | M |
 | #212 Rollback across every kind (needs #210, #211) | M | #217 Releases and Rollback screen (needs #181, #212, #215) | M |
 | #74 Pinning and Admin bulk actions (needs #178, #210, #221) | M | #249 Read Record and Update Record Activities (needs #172, #173, #176, #178) | M |
 | ~~#199 Rules parity follow-ups~~ | M |  |  |
@@ -114,8 +114,8 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| #185 Security headers and CSP | M | #79 Attachments (needs #77) | L |
-| #192 End sessions when access ends | L | #82 Notifications | M |
+| ~~#185 Security headers and CSP~~ | M | #79 Attachments (needs #77) | L |
+| ~~#192 End sessions when access ends~~ | L | #82 Notifications | M |
 | #77 Partners and Partner Owner scoping | L | #84 Delegation (needs #77, #192) | M |
 | #241 Submissions and Attachment downloads on the record page (needs #79, #80) | M | #80 Submission Points and Receipts (needs #79) | M |
 | #81 Localised Text | M | #83 Due Times, Reminders, Escalation (needs #82, #192) | M |
