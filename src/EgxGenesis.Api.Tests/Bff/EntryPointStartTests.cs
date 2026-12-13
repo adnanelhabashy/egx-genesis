@@ -87,6 +87,11 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
         Assert.Equal(1L, await fixture.ScalarAsync<long>("SELECT count(*) FROM records.business_records"));
 
         await fixture.Processor.ProcessPendingAsync();
+        // The worker's 0.2s start poll may hold the claim while the instance is being
+        // created; wait for its commit instead of reading between the claim and the write.
+        await Eventually.WaitAsync(async () =>
+                (await fixture.InstancesAsync($"{first.RecordId}:{startId}")).Count == 1,
+            "the start's Workflow Instance");
         Assert.Single(await fixture.InstancesAsync($"{first.RecordId}:{startId}"));
         Assert.Equal(1L, await fixture.ScalarAsync<long>(
             "SELECT count(*) FROM workflows.workflow_instances WHERE instance_id = $1",
