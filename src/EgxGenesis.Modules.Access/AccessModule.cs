@@ -470,5 +470,6 @@ public static class AccessModuleRegistration
     public static IServiceCollection AddAccessModule(
         this IServiceCollection services, Func<IServiceProvider, string> connectionString)
         => services.AddSingleton<IAccess>(sp => new AccessModule(() => connectionString(sp)))
-            .AddSingleton<IPartnerScope>(sp => new PartnerScopeResolver(() => connectionString(sp)));
+            .AddSingleton<IPartnerScope>(sp => new PartnerScopeResolver(() => connectionString(sp)))
+            .AddSingleton<IDelegations>(sp => new DelegationModule(() => connectionString(sp)));
 }

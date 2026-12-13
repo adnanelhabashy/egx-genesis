@@ -17,6 +17,7 @@ export interface HumanTaskInfo {
   assigneeId: string | null
   assignmentRole: string | null
   claimedBy: string | null
+  onBehalfOf: string | null
   recordId?: string | null
   entity?: string | null
 }
@@ -125,6 +126,9 @@ export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord }: T
                       event.preventDefault()
                       onOpenTask(task.id)
                     }}>{task.name}</a>
+                    {task.onBehalfOf && (
+                      <span> · {t('runtime.onBehalfOf')} {task.onBehalfOf}</span>
+                    )}
                   </td>
                   <td>{label ? t(label) : task.state}</td>
                   <td>
