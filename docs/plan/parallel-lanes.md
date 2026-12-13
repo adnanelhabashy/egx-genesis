@@ -16,7 +16,7 @@ Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues
 | Lane | First | Also free |
 |---|---|---|
 | A (Adnan) | #239 in progress | #227 (Phase 6) and #162 (Phase 7) in progress. Other Lane A rows wait on Lane B's #178, #215 and #82 |
-| B (Hossam) | #178 (next on the critical path) | #215, #82 (Phase 3), #84 (Phase 3), #186, #203, #206 |
+| B (Hossam) | #178 in progress (critical path) | #215, #82 (Phase 3) and #84 (Phase 3) in progress. Migrations reserved: 017 (#178), 018 (#82), 019 (#84); Lane A takes 020 onward. Free: #186, #203, #206 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
