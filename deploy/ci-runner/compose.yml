@@ -11,6 +11,10 @@ x-engine: &engine
   restart: unless-stopped
   environment:
     DOCKER_TLS_CERTDIR: ""
+  # Containers inside the engine (docker build, the job's Compose stack) otherwise fall back to
+  # 8.8.8.8, which some networks block (NU1301 in two-host-deploy). 192.168.65.7 is Docker
+  # Desktop's own DNS on Windows and macOS; set CI_ENGINE_DNS on other hosts.
+  command: ["--dns", "${CI_ENGINE_DNS:-192.168.65.7}"]
 
 x-runner: &runner
   image: myoung34/github-runner:ubuntu-noble
