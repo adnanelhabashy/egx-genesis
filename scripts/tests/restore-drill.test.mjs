@@ -12,7 +12,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 test("Restore_requires_key", () => {
   const env = { ...process.env, EGX_BACKUP_CIPHER_KEY_FILE: "/nonexistent/egx_backup_cipher_key" };
   delete env.PGBACKREST_REPO1_CIPHER_PASS;
-  const result = spawnSync(script, ["--check"], { encoding: "utf8", env });
+  const result = spawnSync("bash", [script, "--check"], { encoding: "utf8", env });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /backup_cipher_key_missing/);
 });
@@ -41,15 +41,15 @@ test("Wal_archiving_configured", () => {
 });
 
 test("Backup_age_alert", () => {
-  const result = spawnSync(backupAge,
-    ["--now", "2026-12-11T10:16:00Z", "--last-archive", "2026-12-11T10:00:00Z"],
+  const result = spawnSync("bash",
+    [backupAge, "--now", "2026-12-11T10:16:00Z", "--last-archive", "2026-12-11T10:00:00Z"],
     { encoding: "utf8" });
   assert.equal(result.status, 1);
   assert.match(result.stdout, /backup_age_seconds=960/);
   assert.match(result.stderr, /backup_age_exceeded/);
 
-  const fresh = spawnSync(backupAge,
-    ["--now", "2026-12-11T10:10:00Z", "--last-archive", "2026-12-11T10:00:00Z"],
+  const fresh = spawnSync("bash",
+    [backupAge, "--now", "2026-12-11T10:10:00Z", "--last-archive", "2026-12-11T10:00:00Z"],
     { encoding: "utf8" });
   assert.equal(fresh.status, 0, fresh.stderr);
   assert.match(fresh.stdout, /backup_age_seconds=600/);
@@ -58,17 +58,17 @@ test("Backup_age_alert", () => {
 test("Restore_rejects_slow_drill", () => {
   // --score needs neither the key nor a repository.
   const env = { ...process.env, EGX_BACKUP_CIPHER_KEY_FILE: "/nonexistent/egx_backup_cipher_key" };
-  const slow = spawnSync(script, ["--score", "--rpo-minutes", "16", "--rto-minutes", "240"],
+  const slow = spawnSync("bash", [script, "--score", "--rpo-minutes", "16", "--rto-minutes", "240"],
     { encoding: "utf8", env });
   assert.equal(slow.status, 1);
   assert.match(slow.stderr, /rpo_exceeded/);
 
-  const slowRto = spawnSync(script, ["--score", "--rpo-minutes", "15", "--rto-minutes", "241"],
+  const slowRto = spawnSync("bash", [script, "--score", "--rpo-minutes", "15", "--rto-minutes", "241"],
     { encoding: "utf8", env });
   assert.equal(slowRto.status, 1);
   assert.match(slowRto.stderr, /rto_exceeded/);
 
-  const within = spawnSync(script, ["--score", "--rpo-minutes", "15", "--rto-minutes", "240"],
+  const within = spawnSync("bash", [script, "--score", "--rpo-minutes", "15", "--rto-minutes", "240"],
     { encoding: "utf8", env });
   assert.equal(within.status, 0, within.stderr);
   assert.match(within.stdout, /rpo_minutes=15 rto_minutes=240/);

@@ -123,6 +123,10 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
             INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
             VALUES ($1, 'examiner', 'user', $2) ON CONFLICT DO NOTHING
             """, actor.ToString());
+        // The 'reassign' right this test grants below outlives the run in the shared database;
+        // remove it so the refusal is checked on a rerun too.
+        await ExecuteAccess(application.Id,
+            "DELETE FROM access.role_permissions WHERE application_id = $1 AND role_name = 'examiner' AND action = 'reassign'");
         var id = await AddQueuedAsync(application.Id, "examiner");
 
         using var claim = await SendTaskAsync(browser, id, "claim", new { applicationId = application.Id, revision = 1 });

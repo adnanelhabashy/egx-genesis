@@ -33,7 +33,7 @@ function scan(files, removeBeforeScan = false) {
       git(source, "rm", "--quiet", ...Object.keys(files));
       commit(source);
     }
-    return spawnSync(script, ["--source", source], { encoding: "utf8" });
+    return spawnSync("bash", [script, "--source", source], { encoding: "utf8" });
   } finally {
     rmSync(source, { recursive: true, force: true });
   }
