@@ -9,6 +9,7 @@ import { isFormSchema, type FormSchema } from '../forms/schema'
 import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import { NotificationsBell, type NotificationItem } from './Notifications'
 import TaskInbox from './TaskInbox'
 import TaskScreen from './TaskScreen'
 
@@ -29,6 +30,18 @@ function readContent(body: unknown): string | undefined {
 }
 
 const TASK_PATH = /^\/tasks\/([^/]+)$/
+
+function readNotifications(body: unknown): NotificationItem[] | undefined {
+  if (typeof body !== 'object' || body === null || !('items' in body)) return undefined
+  const items = (body as { items?: unknown }).items
+  return Array.isArray(items) ? items.filter(isNotificationItem) : undefined
+}
+
+function isNotificationItem(value: unknown): value is NotificationItem {
+  if (typeof value !== 'object' || value === null) return false
+  const item = value as Partial<NotificationItem>
+  return typeof item.id === 'string' && typeof item.message === 'string' && typeof item.link === 'string'
+}
 
 function StartSection({ formKey }: { formKey: string }) {
   const { t } = useLocale()
@@ -81,10 +94,62 @@ function StartSection({ formKey }: { formKey: string }) {
 }
 
 export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const [path, setPath] = useState(location.pathname)
   const [context, setContext] = useState<RuntimeContext | null>(null)
   const [contextMessage, setContextMessage] = useState<StringKey | null>(null)
+  const [notifications, setNotifications] = useState<NotificationItem[]>([])
+  const [notificationsMessage, setNotificationsMessage] = useState<StringKey | null>(null)
+
+  // #82: the shell fetches the bell's list; the component itself never fetches.
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch(`/api/notifications?take=50&lang=${locale}`, {
+          credentials: 'same-origin',
+        })
+        if (!active) return
+        if (!response.ok) {
+          if (response.status !== 401 && response.status !== 403) setNotificationsMessage('notifications.loadFailed')
+          return
+        }
+        const items = readNotifications(await response.json())
+        if (items) {
+          setNotifications(items)
+          setNotificationsMessage(null)
+        }
+      } catch {
+        if (active) setNotificationsMessage('notifications.loadFailed')
+      }
+    })()
+    return () => { active = false }
+  }, [locale])
+
+  const markNotificationRead = async (id: string) => {
+    try {
+      const token = await csrfToken()
+      const response = await fetch(`/api/notifications/${encodeURIComponent(id)}/read`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-CSRF-Token': token },
+      })
+      if (response.ok) {
+        setNotifications((items) => items.map((item) =>
+          item.id === id ? { ...item, readAt: new Date().toISOString() } : item))
+      }
+    } catch {
+      // Marking read is best effort; the next refresh shows the server's state.
+    }
+  }
+
+  const openNotification = (item: NotificationItem) => {
+    if (!item.readAt) void markNotificationRead(item.id)
+    if (item.link.startsWith('/') && !item.link.startsWith('//')) {
+      history.pushState(null, '', item.link)
+      setPath(location.pathname)
+    }
+  }
 
   useEffect(() => {
     let active = true
@@ -171,6 +236,13 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
     <main className="egx-page">
       <header>
         <h1>{context?.name ?? 'EGX Genesis'}</h1>
+        <NotificationsBell
+          items={notifications}
+          unreadCount={notifications.filter((item) => !item.readAt).length}
+          onOpen={openNotification}
+          onMarkRead={(id) => void markNotificationRead(id)}
+        />
+        {notificationsMessage && <p role="status">{t(notificationsMessage)}</p>}
         <LanguageSwitch />
         <button type="button" onClick={() => void signOut()}>{t('runtime.signOut')}</button>
       </header>

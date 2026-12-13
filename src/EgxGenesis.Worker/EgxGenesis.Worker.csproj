@@ -20,4 +20,9 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The outbox tests run one claim/send pass directly on OutboxWorker (#82). -->
+    <InternalsVisibleTo Include="EgxGenesis.Api.Tests" />
+  </ItemGroup>
+
 </Project>

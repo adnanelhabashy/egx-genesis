@@ -16,7 +16,7 @@ public sealed record AuditEvent(
 public sealed class AuditUnavailableException(Exception innerException)
     : Exception("The audit trail is unavailable.", innerException);
 
-// Audit & Outbox module. The outbox half (Enqueue) is refined on its own ticket.
+// Audit & Outbox module.
 public interface IAudit
 {
     // Standalone login/logout path: opens its own egx_audit transaction and inserts directly
@@ -29,7 +29,32 @@ public interface IAudit
         NpgsqlTransaction transaction,
         AuditEvent auditEvent,
         CancellationToken cancellationToken = default);
-    Task Enqueue(string message);
+}
+
+/// <summary>The only write path into <c>audit.outbox_messages</c> (ADR-0037, #82): writes in
+/// the caller's transaction through <c>audit.enqueue_outbox</c>, so the action and its
+/// notification commit or roll back together (ADR-0053). A repeated
+/// <paramref name="dedupKey"/> for one Application and kind inserts nothing.</summary>
+public interface IOutbox
+{
+    Task Enqueue(string kind, object payload, string? dedupKey);
+}
+
+public sealed class Outbox : IOutbox
+{
+    public async Task Enqueue(string kind, object payload, string? dedupKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(kind);
+        ArgumentNullException.ThrowIfNull(payload);
+        var scope = ApplicationScope.Current ?? throw new InvalidOperationException(
+            "IOutbox.Enqueue needs an active ApplicationScope transaction (ADR-0053).");
+        await using var cmd = new NpgsqlCommand(
+            "SELECT audit.enqueue_outbox($1, $2::jsonb, $3)", scope.Connection, scope.Transaction);
+        cmd.Parameters.AddWithValue(kind);
+        cmd.Parameters.AddWithValue(JsonSerializer.Serialize(payload, payload.GetType()));
+        cmd.Parameters.AddWithValue(dedupKey is null ? DBNull.Value : dedupKey);
+        await cmd.ExecuteNonQueryAsync();
+    }
 }
 
 // Appends to the hash-chained audit.audit_records as the insert-only egx_audit role
@@ -80,12 +105,16 @@ internal sealed class AuditModule(Func<string> connectionString) : IAudit
         }
     }
 
-    public Task Enqueue(string message) => throw new NotImplementedException();
 }
 
 public static class AuditModuleRegistration
 {
     public static IServiceCollection AddAuditModule(
         this IServiceCollection services, Func<IServiceProvider, string> connectionString)
-        => services.AddSingleton<IAudit>(sp => new AuditModule(() => connectionString(sp)));
+    {
+        services.AddSingleton<IAudit>(sp => new AuditModule(() => connectionString(sp)));
+        services.AddSingleton<IOutbox, Outbox>();
+        services.AddSingleton<INotifications>(sp => new Notifications(() => connectionString(sp)));
+        return services;
+    }
 }

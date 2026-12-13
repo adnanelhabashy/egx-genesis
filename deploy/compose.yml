@@ -89,6 +89,13 @@ services:
       DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       Workflows__ListenUrl: http://0.0.0.0:8080
       Platform__InternalToken: ${PLATFORM_INTERNAL_TOKEN:?PLATFORM_INTERNAL_TOKEN is required}
+      # Notifications outbox (#82, ADR-0037). Unset RelayHost disables the relay worker; the
+      # password stays a secret reference resolved at send time, never a value in the host file.
+      Outbox__RelayHost: ${OUTBOX_RELAY_HOST:-}
+      Outbox__RelayPort: ${OUTBOX_RELAY_PORT:-587}
+      Outbox__FromAddress: ${OUTBOX_FROM_ADDRESS:-}
+      Outbox__RelayUsername: ${OUTBOX_RELAY_USERNAME:-}
+      Outbox__RelayPasswordSecret: ${OUTBOX_RELAY_PASSWORD_SECRET:-}
     healthcheck:
       test:
         - CMD

@@ -11,6 +11,9 @@ public interface IDirectory
 {
     Task<Guid?> FindByDistinguishedNameAsync(string distinguishedName, CancellationToken cancellationToken = default);
     Task<Guid?> FindByIdAsync(Guid userId, CancellationToken cancellationToken = default);
+    /// <summary>The user's email address, or null when the user is unknown or has none. The
+    /// relay worker resolves it at send time; it is never stored on the outbox (#82).</summary>
+    Task<string?> FindEmailByIdAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<DirectoryUser>> SearchAsync(string query, int take, CancellationToken cancellationToken = default);
 }
 
@@ -53,14 +56,27 @@ public sealed class DirectoryService(
 
     public async Task<Guid?> FindByIdAsync(Guid userId, CancellationToken cancellationToken = default)
     {
+        using var document = await UserAsync(userId, cancellationToken);
+        return document is not null
+            && Guid.TryParse(document.RootElement.GetProperty("id").GetString(), out var id) ? id : null;
+    }
+
+    public async Task<string?> FindEmailByIdAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        using var document = await UserAsync(userId, cancellationToken);
+        var email = document is null ? null : Text(document.RootElement, "email")?.Trim();
+        return string.IsNullOrWhiteSpace(email) ? null : email;
+    }
+
+    private async Task<JsonDocument?> UserAsync(Guid userId, CancellationToken cancellationToken)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{AdminBase}/users/{userId}");
         request.Headers.Authorization = new("Bearer", await TokenAsync(cancellationToken));
         using var response = await http.SendAsync(request, cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
         response.EnsureSuccessStatusCode();
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        return Guid.TryParse(document.RootElement.GetProperty("id").GetString(), out var id) ? id : null;
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
     }
 
     public async Task<IReadOnlyList<DirectoryUser>> SearchAsync(string query, int take,

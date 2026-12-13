@@ -21,6 +21,8 @@ public sealed class ApplicationTransaction : IAsyncDisposable
     public NpgsqlConnection Connection { get; }
     public NpgsqlTransaction Transaction { get; }
 
+    internal ApplicationScope.ScopeSlot? AmbientPrevious { get; set; }
+
     public void SetRole(string role)
     {
         EnsureModuleRole(role);
@@ -37,6 +39,7 @@ public sealed class ApplicationTransaction : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        ApplicationScope.Exit(this, AmbientPrevious);
         await Transaction.DisposeAsync();
         await Connection.DisposeAsync();
     }

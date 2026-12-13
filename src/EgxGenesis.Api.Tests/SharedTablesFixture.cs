@@ -25,7 +25,8 @@ public sealed class SharedTablesFixture : IAsyncLifetime
             "access.group_memberships, access.role_grants, access.role_permissions, access.application_roles, " +
             "access.partner_users, access.partners, " +
             "applications.drafts, applications.releases, applications.definitions, applications.definition_versions, " +
-            "applications.review_notes, applications.review_submissions", conn);
+            "applications.review_notes, applications.review_submissions, " +
+            "audit.notifications, audit.outbox_messages", conn);
         await cmd.ExecuteNonQueryAsync();
     }
 

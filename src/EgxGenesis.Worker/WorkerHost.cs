@@ -60,8 +60,16 @@ public static class WorkerHost
         builder.Services.AddSingleton<ISecretStore, ConfigurationSecretStore>();
         builder.Services.AddDirectory(builder.Configuration);
         builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<IRelaySender>(sp => new SmtpRelaySender(
+            builder.Configuration["Outbox:RelayHost"] ?? "",
+            builder.Configuration.GetValue("Outbox:RelayPort", 587),
+            builder.Configuration["Outbox:FromAddress"] ?? "",
+            builder.Configuration["Outbox:RelayUsername"],
+            builder.Configuration["Outbox:RelayPasswordSecret"],
+            sp.GetRequiredService<ISecretStore>()));
         builder.Services.AddHostedService<Worker>();
         builder.Services.AddHostedService<AuditJobs>();
+        builder.Services.AddHostedService<OutboxWorker>();
         if (!string.IsNullOrWhiteSpace(builder.Configuration["Access:ConnectionString"]))
         {
             builder.Services.AddBffSessionStore(_ => builder.Configuration["Access:ConnectionString"]!);
