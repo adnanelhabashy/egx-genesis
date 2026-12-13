@@ -21,12 +21,12 @@ internal sealed class BackchannelLogoutValidator(
         var clientId = configuration["Auth:ClientId"]
             ?? throw new InvalidOperationException("Auth:ClientId is required.");
 
-        var parts = logoutToken.Split('.');
-        if (parts.Length != 3)
-            return null;
-
         try
         {
+            var parts = logoutToken.Split('.');
+            if (parts.Length != 3)
+                return null;
+
             using var header = JsonDocument.Parse(Base64UrlEncoder.Decode(parts[0]));
             if (!header.RootElement.TryGetProperty("alg", out var alg)
                 || alg.GetString() != "RS256"

@@ -217,6 +217,20 @@ public sealed class SessionEndingTests(BffLoginFixture fixture) : IClassFixture<
     }
 
     [Fact]
+    public async Task Backchannel_logout_rate_limited()
+    {
+        using var rsa = RSA.Create(2048);
+        using var host = CreateSignedTokenHost(rsa, new FakeTimeProvider(DateTimeOffset.UtcNow));
+        using var browser = fixture.CreateBrowser(host);
+
+        for (var i = 0; i < 10; i++)
+            using (var response = await PostLogoutTokenAsync(browser, "not-a-jwt"))
+                Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var limited = await PostLogoutTokenAsync(browser, "not-a-jwt");
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+    }
+
+    [Fact]
     public async Task Logout_ends_all()
     {
         using var host = fixture.CreateHost();
