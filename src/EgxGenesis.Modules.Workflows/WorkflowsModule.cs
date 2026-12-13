@@ -1407,6 +1407,14 @@ public static partial class WorkflowsModuleRegistration
         // #239: the Record page's history. The Partner scope resolves the caller per request.
         services.AddSingleton<IWorkflowHistory>(sp =>
             new WorkflowHistory(() => connectionString(sp), sp.GetRequiredService<IPartnerScope>()));
+        // #178: one instance serves the API's reserve/list and the worker's claim/sweep/cron.
+        services.AddSingleton(sp => new EntryPointStarts(() => connectionString(sp),
+            appConnectionString is null ? null : () => appConnectionString(sp),
+            sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
+            sp.GetService<IPartnerScope>(), sp));
+        services.AddSingleton<IEntryPointStarts>(sp => sp.GetRequiredService<EntryPointStarts>());
+        services.AddSingleton<IWorkflowStartProcessor>(sp => sp.GetRequiredService<EntryPointStarts>());
+        services.AddSingleton<IEntryPointSchedule>(sp => sp.GetRequiredService<EntryPointStarts>());
         return services;
     }
 }

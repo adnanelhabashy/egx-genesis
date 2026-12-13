@@ -17,7 +17,8 @@ using Npgsql;
 namespace EgxGenesis.Api.Tests.Workflows;
 
 internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, bool emptyPeerToken = false,
-    string? resumePollInterval = null, int lockAcquisitionTimeoutSeconds = 10)
+    string? resumePollInterval = null, int lockAcquisitionTimeoutSeconds = 10,
+    string? applicationsRole = null)
     : IAsyncDisposable
 {
     private readonly string databaseName = $"egx_p3_{Guid.NewGuid():N}";
@@ -74,6 +75,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
             grant usage on schema workflows, access to {runtimeRole};
             grant select, insert, update, delete on workflows.human_tasks, workflows.resume_outbox to {runtimeRole};
             grant select, insert on workflows.human_task_events to {runtimeRole};
+            grant select, insert, update on workflows.workflow_starts, workflows.workflow_instances to {runtimeRole};
             grant usage, select on all sequences in schema workflows to {runtimeRole};
             grant select on access.application_memberships, access.application_roles, access.role_grants, access.group_memberships, access.delegations to {runtimeRole};
             -- #82: OpenTask writes its notification in the task transaction.
@@ -94,11 +96,19 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         if (hostA != null || hostB != null)
             throw new InvalidOperationException("Stop both hosts before starting the cluster.");
 
+        // #178: a worker that must read the registry of this throwaway database uses the
+        // egx_applications role against it, not the shared development database.
+        var registryConnection = applicationsRole is null ? applicationsConnection
+            : new NpgsqlConnectionStringBuilder(connection)
+            {
+                Username = $"egx_{applicationsRole}",
+                Password = $"egx-{applicationsRole.Replace('_', '-')}-dev-only",
+            }.ConnectionString;
         // Start one at a time, as in a rolling deployment.
         hostA = await ClusterHost.StartAsync("host-a", runtimeConnection, connection, InternalToken,
-            applicationsConnection, resumePollInterval, lockAcquisitionTimeoutSeconds);
+            registryConnection, resumePollInterval, lockAcquisitionTimeoutSeconds);
         hostB = await ClusterHost.StartAsync("host-b", runtimeConnection, connection,
-            emptyPeerToken ? "" : InternalToken, applicationsConnection, resumePollInterval,
+            emptyPeerToken ? "" : InternalToken, registryConnection, resumePollInterval,
             lockAcquisitionTimeoutSeconds);
         Assert.NotEqual(HostA.SchedulerId, HostB.SchedulerId);
         await Eventually.WaitAsync(async () =>
@@ -178,8 +188,10 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         QueryAsync("select activity, host from p3_activity_log where instance_id = @id",
             row => (row.GetString(0), row.GetString(1)), ("id", instanceId));
 
+    /// <summary>Elsa's persisted triggers; the platform's own Entry Point cron dispatcher
+    /// (#178) is registered in the 'egx' group and is not an Elsa Workflow trigger.</summary>
     public Task<List<(string Name, string Group)>> PendingTriggersAsync() =>
-        QueryAsync("select trigger_name, trigger_group from quartz.qrtz_triggers",
+        QueryAsync("select trigger_name, trigger_group from quartz.qrtz_triggers where trigger_group <> 'egx'",
             row => (row.GetString(0), row.GetString(1)));
 
     public Task<List<string>> FiringsAsync((string Name, string Group) trigger) =>
@@ -243,6 +255,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     {
         await ExecuteAsync("""
             truncate workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks,
+                     workflows.workflow_starts, workflows.workflow_instances,
                      access.application_memberships, access.role_grants, access.role_permissions,
                      access.application_roles, applications.drafts, applications.releases,
                      p3_activity_log, p3_trigger_log
@@ -319,6 +332,62 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
                 VALUES (@app, 'step-clerk', 'user', @grantee) ON CONFLICT DO NOTHING
                 """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("grantee", assignee.ToString()));
     }
+
+    /// <summary>#178: a second Release of the cluster's Application pins an Entry Point whose
+    /// five-field cron fires on a leap day, a minute no test run crosses by itself. The Release
+    /// also pins the exact Elsa Workflow Version the start must use (ADR-0006).</summary>
+    public async Task SeedScheduledEntryPointAsync(string workflowKey, int workflowVersion,
+        string workflowVersionId)
+    {
+        var actor = Guid.NewGuid();
+        await ExecuteAsync("""
+            INSERT INTO applications.definition_versions
+                (application_id, kind, key, version, draft_revision, content, published_by)
+            VALUES (@app, 'EntryPoint', 'scheduled', 1, 0,
+                    jsonb_build_object('formKey', 'review', 'workflowKey', @workflow,
+                                       'recordEntity', 'Disclosure', 'cron', '5 4 29 2 *'),
+                    @actor)
+            ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor),
+            ("workflow", workflowKey));
+        await ExecuteAsync("""
+            INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
+            VALUES (@app, 2,
+                    jsonb_build_object(
+                        'schemaVersion', 2,
+                        'definitions', '[
+                            {"kind":"Form","key":"approval","version":1},
+                            {"kind":"Form","key":"review","version":1},
+                            {"kind":"EntryPoint","key":"scheduled","version":1}]'::jsonb,
+                        'workflows', jsonb_build_array(jsonb_build_object(
+                            'definitionId', @workflow, 'version', @version, 'versionId', @versionId))),
+                    @actor)
+            ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor),
+            ("workflow", workflowKey), ("version", workflowVersion), ("versionId", workflowVersionId));
+        await ExecuteAsync("""
+            UPDATE applications.applications SET active_release = 2, activation_seq = activation_seq + 1
+            WHERE id = @app
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId));
+    }
+
+    /// <summary>Every Entry Point start row of the cluster's Application, oldest first.</summary>
+    public Task<List<(Guid RequesterId, Guid StartId, string EntryPoint, string State, string? InstanceId,
+        Guid? RecordId, int ReleaseNo)>> WorkflowStartsAsync() => QueryAsync(
+        """
+        select requester_id, start_id, entry_point, state, instance_id, record_id, release_no
+        from workflows.workflow_starts order by created_at
+        """,
+        row => (row.GetGuid(0), row.GetGuid(1), row.GetString(2), row.GetString(3),
+            row.IsDBNull(4) ? null : row.GetString(4),
+            row.IsDBNull(5) ? (Guid?)null : row.GetGuid(5), row.GetInt32(6)));
+
+    public async Task<long> WorkflowInstanceCountAsync() => (await QueryAsync(
+        "select count(*) from workflows.workflow_instances", row => row.GetInt64(0))).Single();
+
+    public async Task<List<string>> InstanceIdsForCorrelationAsync(string correlationId) => await QueryAsync(
+        """select "Id" from "Elsa"."WorkflowInstances" where "CorrelationId" = @correlation""",
+        row => row.GetString(0), ("correlation", correlationId));
 
     /// <summary>The step as its assignee reads it (#176), through the real modules.</summary>
     /// <summary>The cluster's one Business Record, after a step wrote it (#177).</summary>
@@ -580,7 +649,16 @@ internal sealed class ClusterHost : IAsyncDisposable
 
     private async Task<string> ReadAsync()
     {
-        var line = await process.StandardOutput.ReadLineAsync().WaitAsync(Timeout);
+        string? line;
+        try
+        {
+            line = await process.StandardOutput.ReadLineAsync().WaitAsync(Timeout);
+        }
+        catch (TimeoutException)
+        {
+            throw new InvalidOperationException(
+                $"P3 worker did not answer within {Timeout.TotalSeconds}s. {Diagnostics}");
+        }
         return line ?? throw new InvalidOperationException($"P3 worker stopped unexpectedly. {Diagnostics}");
     }
 

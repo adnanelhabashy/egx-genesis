@@ -86,6 +86,11 @@ public interface IApplications
     Task<IReadOnlyList<WorkflowReleasePin>> GetActiveReleaseWorkflowsAsync(Guid applicationId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>One Release's exact Workflow Versions (#178), so a start uses the Release it
+    /// reserved under even after a Rollback activated a newer one.</summary>
+    Task<IReadOnlyList<WorkflowReleasePin>> GetReleaseWorkflowsAsync(Guid applicationId, int releaseNo,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Every Definition Version the active Release pins, ordered by kind then key;
     /// every kind when <paramref name="kind"/> is null (#210, #212).</summary>
     Task<IReadOnlyList<ActiveDefinition>> GetActiveDefinitionsAsync(Guid applicationId,
@@ -549,12 +554,30 @@ internal sealed class ApplicationsModule(
                 WHERE a.id = $1
                 """, conn);
             command.Parameters.AddWithValue(applicationId);
-            var json = await command.ExecuteScalarAsync(cancellationToken) as string;
-            return json is null
-                ? (IReadOnlyList<WorkflowReleasePin>)[]
-                : JsonSerializer.Deserialize<WorkflowReleasePin[]>(json,
-                    new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? [];
+            return await ReadWorkflowPinsAsync(command, cancellationToken);
         });
+
+    public async Task<IReadOnlyList<WorkflowReleasePin>> GetReleaseWorkflowsAsync(Guid applicationId,
+        int releaseNo, CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT manifest->'workflows' FROM applications.releases WHERE application_id = $1 AND release_no = $2",
+                conn);
+            command.Parameters.AddWithValue(applicationId);
+            command.Parameters.AddWithValue(releaseNo);
+            return await ReadWorkflowPinsAsync(command, cancellationToken);
+        });
+
+    private static async Task<IReadOnlyList<WorkflowReleasePin>> ReadWorkflowPinsAsync(NpgsqlCommand command,
+        CancellationToken cancellationToken)
+    {
+        var json = await command.ExecuteScalarAsync(cancellationToken) as string;
+        return json is null
+            ? (IReadOnlyList<WorkflowReleasePin>)[]
+            : JsonSerializer.Deserialize<WorkflowReleasePin[]>(json,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? [];
+    }
 
     public async Task<bool> RollbackAsync(Guid applicationId, int releaseNo,
         CancellationToken cancellationToken = default)

@@ -1,0 +1,350 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Access;
+
+namespace EgxGenesis.Api.Tests.Bff;
+
+/// <summary>#178 over HTTP and the real worker module: a Business User starts an Entry Point's
+/// Workflow exactly once, from the active Release, with a record linked by CorrelationId; one
+/// startId is one record and one instance even on a double-click or a crash; a caller without
+/// the start permission gets 403 and nothing is written.</summary>
+[Collection("Postgres")]
+public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
+    : IClassFixture<EntryPointStartFixture>, IAsyncLifetime
+{
+    private static readonly Uri HrOrigin = BffLoginFixture.HrOrigin;
+
+    public async Task InitializeAsync() => await fixture.ResetAsync();
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    private sealed record StartBody(Guid StartId, Guid RecordId);
+
+    [Fact]
+    public async Task Start_links_record_and_instance()
+    {
+        using var browser = await LoginAsync();
+        var startId = Guid.NewGuid();
+
+        using var response = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId, data = new { amount = 100, reason = "disclosure" } });
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var outcome = await ReadAsync<StartBody>(response);
+        Assert.Equal(startId, outcome.StartId);
+        Assert.NotEqual(Guid.Empty, outcome.RecordId);
+        // The API only reserved the start; nothing has run yet.
+        Assert.Equal("Reserved", await StartStateAsync(startId));
+        Assert.Empty(await fixture.InstancesAsync($"{outcome.RecordId}:{startId}"));
+
+        Assert.True(await fixture.Processor.ProcessAsync(fixture.Application.Id, fixture.ActorId, startId));
+
+        Assert.Equal("Started", await StartStateAsync(startId));
+        var instance = await fixture.StartInstanceIdAsync(startId);
+        Assert.NotNull(instance);
+        // The record and the instance are linked by CorrelationId, and the row names them.
+        var instances = await fixture.InstancesAsync($"{outcome.RecordId}:{startId}");
+        Assert.Single(instances);
+        Assert.Equal(instance, instances[0].Id);
+        Assert.Equal("Finished", instances[0].State);
+        var linked = await fixture.AdminQueryAsync(
+            """
+            SELECT instance_id, definition_key, release_no, record_id, started_by
+            FROM workflows.workflow_instances WHERE application_id = $1 AND instance_id = $2
+            """, reader => (Instance: reader.GetString(0), Key: reader.GetString(1),
+                Release: reader.GetInt32(2), Record: reader.GetGuid(3), StartedBy: reader.GetString(4)),
+            fixture.Application.Id, instance);
+        var row = Assert.Single(linked);
+        Assert.Equal(instance, row.Instance);
+        Assert.Equal(fixture.WorkflowKey, row.Key);
+        Assert.Equal(1, row.Release);
+        Assert.Equal(outcome.RecordId, row.Record);
+        Assert.Equal(fixture.ActorId.ToString(), row.StartedBy);
+        Assert.Equal(100, await fixture.ScalarAsync<int>(
+            "SELECT (data->>'amount')::int FROM records.business_records WHERE id = $1", outcome.RecordId));
+    }
+
+    [Fact]
+    public async Task Same_start_id_twice_creates_one_record_and_one_instance()
+    {
+        using var clerk = await LoginAsync();
+        using var retry = await LoginAsync();
+        var startId = Guid.NewGuid();
+        var body = new { startId, data = new { amount = 100, reason = "disclosure" } };
+
+        var responses = await Task.WhenAll(
+            StartAsync(clerk, EntryPointStartFixture.EntryPointKey, body),
+            StartAsync(retry, EntryPointStartFixture.EntryPointKey, body));
+
+        Assert.All(responses, response => Assert.Equal(HttpStatusCode.Accepted, response.StatusCode));
+        var first = await ReadAsync<StartBody>(responses[0]);
+        var second = await ReadAsync<StartBody>(responses[1]);
+        Assert.Equal(first, second);
+        Assert.Equal(1L, await fixture.ScalarAsync<long>("SELECT count(*) FROM workflows.workflow_starts"));
+        Assert.Equal(1L, await fixture.ScalarAsync<long>("SELECT count(*) FROM records.business_records"));
+
+        await fixture.Processor.ProcessPendingAsync();
+        Assert.Single(await fixture.InstancesAsync($"{first.RecordId}:{startId}"));
+        Assert.Equal(1L, await fixture.ScalarAsync<long>(
+            "SELECT count(*) FROM workflows.workflow_instances WHERE instance_id = $1",
+            await fixture.StartInstanceIdAsync(startId) ?? ""));
+    }
+
+    [Fact]
+    public async Task Claim_race_one_winner()
+    {
+        using var browser = await LoginAsync();
+        var startId = Guid.NewGuid();
+        using var reserved = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId, data = new { amount = 100, reason = "disclosure" } });
+        Assert.Equal(HttpStatusCode.Accepted, reserved.StatusCode);
+        var outcome = await ReadAsync<StartBody>(reserved);
+
+        var claims = await Task.WhenAll(
+            fixture.Processor.ProcessAsync(fixture.Application.Id, fixture.ActorId, startId),
+            fixture.Processor.ProcessAsync(fixture.Application.Id, fixture.ActorId, startId));
+
+        // One Reserved -> Starting UPDATE decides: the loser never touches Elsa.
+        Assert.Equal(1, claims.Count(claimed => claimed));
+        Assert.Single(await fixture.InstancesAsync($"{outcome.RecordId}:{startId}"));
+        Assert.Equal(1L, await fixture.ScalarAsync<long>(
+            "SELECT count(*) FROM workflows.workflow_instances WHERE record_id = $1", outcome.RecordId));
+
+        // The sweep sees a Started row, not a claim it may take again.
+        await fixture.Starts.ReconcileStartsAsync();
+        await fixture.Processor.ProcessPendingAsync();
+        Assert.Single(await fixture.InstancesAsync($"{outcome.RecordId}:{startId}"));
+    }
+
+    [Fact]
+    public async Task Reconcile_adopts_or_starts_once()
+    {
+        using var browser = await LoginAsync();
+        var startId = Guid.NewGuid();
+        using var response = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId, data = new { amount = 100, reason = "disclosure" } });
+        var outcome = await ReadAsync<StartBody>(response);
+        Assert.True(await fixture.Processor.ProcessAsync(fixture.Application.Id, fixture.ActorId, startId));
+        var instance = Assert.Single(await fixture.InstancesAsync($"{outcome.RecordId}:{startId}"));
+
+        // The crash: Elsa committed the instance, but the host died before the Started write.
+        await fixture.ExecuteAsync(
+            "DELETE FROM workflows.workflow_instances WHERE instance_id = $1", instance.Id);
+        await fixture.ExecuteAsync(
+            """
+            UPDATE workflows.workflow_starts
+            SET state = 'Starting', instance_id = NULL, claimed_at = now() - interval '3 minutes'
+            WHERE start_id = $1
+            """, startId);
+
+        await fixture.Starts.ReconcileStartsAsync();
+
+        // Adopted by CorrelationId: the same instance, not a second start.
+        var reconciled = Assert.Single(await fixture.InstancesAsync($"{outcome.RecordId}:{startId}"));
+        Assert.Equal(instance.Id, reconciled.Id);
+        Assert.Equal(instance.Id, await fixture.StartInstanceIdAsync(startId));
+        Assert.Equal("Started", await StartStateAsync(startId));
+        Assert.Equal(1L, await fixture.ScalarAsync<long>(
+            "SELECT count(*) FROM workflows.workflow_instances WHERE instance_id = $1", instance.Id));
+    }
+
+    [Fact]
+    public async Task Start_without_permission_is_403()
+    {
+        using var browser = await LoginAsync();
+        await fixture.ExecuteAsync(
+            "DELETE FROM access.role_grants WHERE application_id = $1 AND grantee = $2",
+            fixture.Application.Id, fixture.ActorId.ToString());
+
+        using var response = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId = Guid.NewGuid(), data = new { amount = 100, reason = "disclosure" } });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("forbidden", body.GetProperty("error").GetString());
+        Assert.Equal(0L, await fixture.ScalarAsync<long>("SELECT count(*) FROM workflows.workflow_starts"));
+        Assert.Equal(0L, await fixture.ScalarAsync<long>("SELECT count(*) FROM records.business_records"));
+    }
+
+    [Fact]
+    public async Task Start_uses_active_release()
+    {
+        using var browser = await LoginAsync();
+        var applications = fixture.Applications;
+        using var first = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId = Guid.NewGuid(), data = new { amount = 100, reason = "release one" } });
+        Assert.True(first.StatusCode == HttpStatusCode.Accepted, await first.Content.ReadAsStringAsync());
+        var firstOutcome = await ReadAsync<StartBody>(first);
+        Assert.Equal(1, await ReleaseOfAsync(firstOutcome.StartId));
+        Assert.Equal(1, await RecordModelVersionAsync(firstOutcome.RecordId));
+
+        // Release 2 changes the Form and the Data Model additively; new starts use it.
+        var second = await fixture.PublishNextAsync(
+            (DefinitionKind.DataModel, EntryPointStartFixture.Entity,
+                """{"fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string"},{"name":"notes","type":"string"}]}""", 1),
+            (DefinitionKind.Form, EntryPointStartFixture.FormKey,
+                """
+                {"title":"Disclosure v2","name":"Disclosure","entity":"Disclosure","components":[
+                  {"type":"number","key":"amount","label":"Amount","validate":{"required":true}},
+                  {"type":"textfield","key":"reason","label":"Reason"},
+                  {"type":"textfield","key":"notes","label":"Notes"}
+                ]}
+                """, 1),
+            (DefinitionKind.EntryPoint, EntryPointStartFixture.EntryPointKey,
+                $$"""{"formKey":"{{EntryPointStartFixture.FormKey}}","workflowKey":"{{fixture.WorkflowKey}}","recordEntity":"{{EntryPointStartFixture.Entity}}"}""", 1),
+            // The new Form writes a field the earlier Release's permissions did not know.
+            (DefinitionKind.RolePermissions, "clerk",
+                $$"""
+                {"permissions":[
+                  {"action":"start","entity":"Workflow","field":"{{fixture.WorkflowKey}}"},
+                  {"action":"create","entity":"Disclosure","field":""},
+                  {"action":"write","entity":"Disclosure","field":"amount"},
+                  {"action":"write","entity":"Disclosure","field":"reason"},
+                  {"action":"write","entity":"Disclosure","field":"notes"}
+                ]}
+                """, 1));
+        Assert.Equal(2, second);
+        using var secondStart = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId = Guid.NewGuid(), data = new { amount = 200, reason = "release two", notes = "v2" } });
+        Assert.True(secondStart.StatusCode == HttpStatusCode.Accepted, await secondStart.Content.ReadAsStringAsync());
+        var secondOutcome = await ReadAsync<StartBody>(secondStart);
+        Assert.Equal(2, await ReleaseOfAsync(secondOutcome.StartId));
+        Assert.Equal(2, await RecordModelVersionAsync(secondOutcome.RecordId));
+
+        // A Rollback changes only new starts: the earlier record keeps its Version.
+        Assert.True(await applications.RollbackAsync(fixture.Application.Id, 1));
+        using var third = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId = Guid.NewGuid(), data = new { amount = 300, reason = "back to one" } });
+        Assert.True(third.StatusCode == HttpStatusCode.Accepted, await third.Content.ReadAsStringAsync());
+        var thirdOutcome = await ReadAsync<StartBody>(third);
+        Assert.Equal(1, await ReleaseOfAsync(thirdOutcome.StartId));
+        Assert.Equal(1, await RecordModelVersionAsync(thirdOutcome.RecordId));
+        Assert.Equal(2, await RecordModelVersionAsync(secondOutcome.RecordId));
+    }
+
+    [Fact]
+    public async Task Invalid_start_leaves_nothing()
+    {
+        using var browser = await LoginAsync();
+
+        using var response = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId = Guid.NewGuid(), data = new { reason = "missing the required amount" } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("invalid_data", body.GetProperty("error").GetString());
+        Assert.True(body.GetProperty("errors").TryGetProperty("amount", out _),
+            await response.Content.ReadAsStringAsync());
+        Assert.Equal(0L, await fixture.ScalarAsync<long>("SELECT count(*) FROM workflows.workflow_starts"));
+        Assert.Equal(0L, await fixture.ScalarAsync<long>("SELECT count(*) FROM records.business_records"));
+    }
+
+    [Fact]
+    public async Task Start_id_of_another_user_is_not_replayed()
+    {
+        using var browser = await LoginAsync();
+        var startId = Guid.NewGuid();
+        using var response = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId, data = new { amount = 100, reason = "clerk" } });
+        var clerk = await ReadAsync<StartBody>(response);
+
+        // The same startId is this principal's own attempt, never another caller's row.
+        var second = await fixture.Starts.ReserveAsync(fixture.Application.Id, fixture.SecondActorId, [],
+            EntryPointStartFixture.EntryPointKey, startId,
+            JsonSerializer.SerializeToElement(new { amount = 7, reason = "second" }));
+
+        Assert.Equal(startId, second.StartId);
+        Assert.NotEqual(clerk.RecordId, second.RecordId);
+        Assert.Equal(2L, await fixture.ScalarAsync<long>("SELECT count(*) FROM workflows.workflow_starts"));
+        Assert.Equal(2L, await fixture.ScalarAsync<long>("SELECT count(*) FROM records.business_records"));
+        Assert.Equal(fixture.SecondActorId, await fixture.ScalarAsync<Guid>(
+            "SELECT requester_id FROM workflows.workflow_starts WHERE start_id = $1 AND record_id = $2",
+            startId, second.RecordId));
+        Assert.Equal(100, await fixture.ScalarAsync<int>(
+            "SELECT (data->>'amount')::int FROM records.business_records WHERE id = $1", clerk.RecordId));
+    }
+
+    [Fact]
+    public async Task Entry_point_list_is_filtered()
+    {
+        using var browser = await LoginAsync();
+
+        using var response = await browser.GetAsync(new Uri(HrOrigin, "/api/runtime/entry-points"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var items = body.GetProperty("items").EnumerateArray().ToArray();
+        var item = Assert.Single(items);
+        Assert.Equal(EntryPointStartFixture.EntryPointKey, item.GetProperty("key").GetString());
+        Assert.Equal(EntryPointStartFixture.FormKey, item.GetProperty("formKey").GetString());
+        Assert.Equal(fixture.WorkflowKey, item.GetProperty("workflowKey").GetString());
+        Assert.Equal(EntryPointStartFixture.Entity, item.GetProperty("recordEntity").GetString());
+    }
+
+    [Fact]
+    public async Task Entry_point_publish_is_validated()
+    {
+        using var browser = await LoginAsync();
+        var access = fixture.Bff.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantMembershipAsync(fixture.Application.Id, fixture.ActorId, creator: false, reviewer: true);
+        var before = await fixture.ActiveReleaseNoAsync();
+        await fixture.SaveDraftAsync(DefinitionKind.EntryPoint, "broken", """{"formKey":"disclosure"}""");
+
+        using var csrf = await browser.GetAsync(new Uri(HrOrigin, "/bff/csrf"));
+        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("token").GetString()!;
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            new Uri(HrOrigin, $"/api/design/applications/{fixture.Application.Slug}/publish"))
+        {
+            Content = JsonContent.Create(new { }),
+        };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        using var response = await browser.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("entry_point_invalid", body.GetProperty("error").GetString());
+        Assert.Equal("EntryPoint", body.GetProperty("kind").GetString());
+        Assert.Equal(before, await fixture.ActiveReleaseNoAsync());
+        Assert.Null(await fixture.Applications.GetDefinitionVersionAsync(fixture.Application.Id,
+            DefinitionKind.EntryPoint, "broken", 1));
+    }
+
+    private Task<int> ReleaseOfAsync(Guid startId) => fixture.ScalarAsync<int>(
+        "SELECT release_no FROM workflows.workflow_starts WHERE start_id = $1", startId);
+
+    private Task<int> RecordModelVersionAsync(Guid recordId) => fixture.ScalarAsync<int>(
+        "SELECT data_model_version FROM records.business_records WHERE id = $1", recordId);
+
+    private Task<string> StartStateAsync(Guid startId) => fixture.ScalarAsync<string>(
+        "SELECT state FROM workflows.workflow_starts WHERE start_id = $1", startId);
+
+    private async Task<HttpClient> LoginAsync()
+    {
+        var browser = fixture.Bff.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(browser, new Uri(HrOrigin, "/bff/login"),
+            KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(login.LoggedIn);
+        return browser;
+    }
+
+    private static async Task<HttpResponseMessage> StartAsync(HttpClient browser, string key, object body)
+    {
+        using var csrf = await browser.GetAsync(new Uri(HrOrigin, "/bff/csrf"));
+        csrf.EnsureSuccessStatusCode();
+        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("token").GetString()!;
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            new Uri(HrOrigin, $"/api/runtime/entry-points/{key}/start"))
+        {
+            Content = JsonContent.Create(body),
+        };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        return await browser.SendAsync(request);
+    }
+
+    private static async Task<T> ReadAsync<T>(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<T>())!;
+}

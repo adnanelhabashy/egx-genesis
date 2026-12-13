@@ -593,6 +593,9 @@ public sealed class OutboxTests(SharedTablesFixture db) : IClassFixture<SharedTa
         public Task<string?> FindEmailByIdAsync(Guid userId, CancellationToken cancellationToken = default) =>
             Task.FromResult(emails.GetValueOrDefault(userId));
 
+        public Task<string?> FindManagerDistinguishedNameAsync(Guid userId,
+            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+
         public Task<IReadOnlyList<DirectoryUser>> SearchAsync(string query, int take,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<DirectoryUser>>([]);

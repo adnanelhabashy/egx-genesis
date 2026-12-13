@@ -225,6 +225,51 @@ internal static class TwoHostElsaWorker
                 await services.GetRequiredService<IWorkflowResumeProcessor>().ReconcileAsync();
                 return null;
 
+            // #178: fire an Entry Point's cron at a fixed minute, and drive the start claim.
+            case "fire-schedule":
+                await services.GetRequiredService<IEntryPointSchedule>().FireAsync(
+                    DateTimeOffset.Parse(command[1], System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.RoundtripKind));
+                return null;
+
+            case "publish-entry-point-workflow":
+            {
+                var entryPointTenants = services.GetRequiredService<Elsa.Common.Multitenancy.ITenantScopeFactory>();
+                await using var entryPointTenant = entryPointTenants.CreateScope(new Elsa.Common.Multitenancy.Tenant
+                {
+                    Id = command[1],
+                    Name = command[1],
+                });
+                var entryPointPublisher = entryPointTenant.ServiceProvider
+                    .GetRequiredService<IWorkflowDefinitionPublisher>();
+                var entryPointDraft = await entryPointPublisher.NewAsync(new Elsa.Workflows.Activities.Sequence());
+                var entryPointPublished = await entryPointPublisher.PublishAsync(entryPointDraft);
+                if (!entryPointPublished.Succeeded)
+                    throw new InvalidOperationException(string.Join("; ",
+                        entryPointPublished.ValidationErrors.Select(error => error.Message)));
+                var entryPointDefinition = await entryPointTenant.ServiceProvider
+                    .GetRequiredService<IWorkflowDefinitionStore>()
+                    .FindAsync(new WorkflowDefinitionFilter
+                    {
+                        DefinitionId = entryPointDraft.DefinitionId,
+                        VersionOptions = Elsa.Common.Models.VersionOptions.Published,
+                    }) ?? throw new InvalidOperationException("The Entry Point workflow did not publish.");
+                return JsonSerializer.Serialize(new
+                {
+                    definitionId = entryPointDefinition.DefinitionId,
+                    version = entryPointDefinition.Version,
+                    versionId = entryPointDefinition.Id,
+                });
+            }
+
+            case "process-starts":
+                await services.GetRequiredService<IWorkflowStartProcessor>().ProcessPendingAsync();
+                return null;
+
+            case "reconcile-starts":
+                await services.GetRequiredService<IEntryPointStarts>().ReconcileStartsAsync();
+                return null;
+
             case "bookmark":
                 var bookmarks = await services.GetRequiredService<IBookmarkStore>().FindManyAsync(
                     new BookmarkFilter { WorkflowInstanceId = command[1] });

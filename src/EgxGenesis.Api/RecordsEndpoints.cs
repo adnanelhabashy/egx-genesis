@@ -44,7 +44,7 @@ public static class RecordsEndpoints
                 // fields and calculations never rely on the browser.
                 var form = await PinnedFormContentAsync(applications, application.Id, entity, context.RequestAborted);
                 var result = await records.CreateAsync(application.Id, actorId, Groups(context), entity,
-                    model.Version, body.GetRawText(), form, context.RequestAborted);
+                    model.Version, body.GetRawText(), form, cancellationToken: context.RequestAborted);
                 return result.Outcome switch
                 {
                     RecordOutcome.Ok => Results.Created($"/api/records/{entity}/{result.Id}",

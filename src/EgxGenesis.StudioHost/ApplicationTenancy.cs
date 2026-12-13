@@ -7,18 +7,6 @@ using Microsoft.AspNetCore.Http;
 
 namespace EgxGenesis.StudioHost;
 
-internal sealed class ApplicationTenantsProvider(IApplications applications) : ITenantsProvider
-{
-    public async Task<IEnumerable<Tenant>> ListAsync(CancellationToken cancellationToken = default) =>
-        (await applications.ListAsync(cancellationToken))
-        .Select(application => new Tenant { Id = application.Id.ToString(), Name = application.Name })
-        .ToArray();
-
-    public async Task<Tenant?> FindAsync(TenantFilter filter, CancellationToken cancellationToken = default) =>
-        (await ListAsync(cancellationToken)).FirstOrDefault(tenant =>
-            tenant.Id == filter.Id.NormalizeTenantId());
-}
-
 /// <summary>Only the server-resolved Application host selects a tenant; request headers are ignored.</summary>
 internal sealed class ApplicationTenantResolver(IHttpContextAccessor http) : TenantResolverBase
 {

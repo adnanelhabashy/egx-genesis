@@ -175,6 +175,7 @@ app.MapRecordsEndpoints();
 app.MapHistoryEndpoints();
 app.MapFormEndpoints();
 app.MapTaskInboxEndpoints();
+app.MapEntryPointEndpoints();
 app.MapNotificationEndpoints();
 app.MapDelegationEndpoints();
 app.MapRazorPages();

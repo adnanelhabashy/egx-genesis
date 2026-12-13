@@ -90,8 +90,17 @@ public static class WorkerHost
                 ? seconds
                 : 10;
             builder.Services.AddWorkflowEngine(connection, TimeSpan.FromSeconds(lockTimeoutSeconds));
+            // #178: the worker claims the reserved starts, sweeps abandoned ones and fires each
+            // Entry Point cron. No ITenantsProvider here: Elsa 3.7.1's startup store populator
+            // seeds every registered workflow per tenant, so a registry with thousands of
+            // Applications costs O(applications) at every restart (the shared dev database's
+            // 2404 Applications hung a cluster host past its 60s ready timeout). Starts create
+            // the Application's Elsa tenant scope explicitly instead.
             builder.Services.AddHostedService<WorkflowReleaseSync>();
             builder.Services.AddHostedService<HumanTaskResumeWorker>();
+            builder.Services.AddHostedService<EntryPointStartWorker>();
+            builder.Services.AddHostedService<EntryPointStartReconcileWorker>();
+            builder.Services.AddHostedService<EntryPointScheduleRegistrar>();
         }
         configureServices?.Invoke(builder.Services);
 
