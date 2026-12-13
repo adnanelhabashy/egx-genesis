@@ -16,7 +16,7 @@ permissions:
 jobs:
   # Issue #193: no committed credentials, no high or critical dependency vulnerabilities (ADR-0039).
   security-scans:
-    runs-on: ${{ fromJSON(vars[format('CI_RUNS_ON_{0}', github.actor)] || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          cache: npm
           cache-dependency-path: web/package-lock.json
       - run: scripts/scan-secrets.sh
       - run: scripts/scan-dependencies.sh

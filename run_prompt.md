@@ -11,13 +11,11 @@ Act as a **Principal Software Architect and Senior Engineering Team Lead**. Take
 - Run independent tasks in parallel using isolated worktrees.
 - Never start dependent issues until their prerequisites are completed and verified.
 
-### CI on this computer (saves GitHub minutes)
+### CI
 
-- CI runs on two self-hosted runners on this PC, not on GitHub-hosted runners (the repo is private; its free minutes are limited).
-- Before starting workers: run `scripts/ci-runner.sh status`. Both runners `egx-local-1` and `egx-local-2` must be `online`, and `CI_RUNS_ON` must be set. If not: Docker Desktop running, then `scripts/ci-runner.sh start` and `gh variable set CI_RUNS_ON --body '["self-hosted","egx-local"]'`.
-- If the runners cannot run (PC busy or away): `gh variable delete CI_RUNS_ON` sends CI back to GitHub-hosted runners. Tell me first, because that uses paid minutes.
-- A job stuck in "Queued" means the runners are off; fix the runners, do not re-run the job.
-- Workers never start, stop or change the runners or `runs-on`.
+- CI runs on GitHub-hosted runners; the repository is public, so minutes are free.
+- No self-hosted runners: on a public repository a pull request from anyone could run code on them.
+- Workers never change `runs-on`.
 
 ### Instructions for every worker brief
 
