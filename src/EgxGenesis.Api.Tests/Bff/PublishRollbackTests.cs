@@ -1030,8 +1030,35 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
             applicationId));
     }
 
-    // #211: a Data Model reaches the Runtime only through Release Publish, and Form Publish
-    // validation reads the published row — so the model gets its own Release first.
+    // #178 walkthrough: a Creator may introduce an Entity and the Form bound to it in one
+    // Release; the Form validates against that Release's own Data Model Draft.
+    [Fact]
+    public async Task A_data_model_and_its_bound_form_publish_in_one_release()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var actor = await SubOfAsync(AdminUsername);
+
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.DataModel, "Disclosure",
+            """{"fields":[{"name":"amount","type":"decimal","precision":18,"scale":2,"required":true}]}""", 0);
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.Form, "disclosure",
+            """{"display":"form","entity":"Disclosure","components":[{"type":"number","key":"amount","validate":{"required":true}}]}""",
+            0);
+
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+        var form = await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.Form, "disclosure");
+        Assert.NotNull(form);
+        Assert.Equal(1, form!.Version);
+        Assert.Equal(1, (await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.DataModel,
+            "Disclosure"))!.Version);
+    }
+
+    // #211: a Data Model reaches the Runtime only through Release Publish; the Form validation
+    // also reads the Release's own changed Data Model Drafts.
     private async Task PublishModelAsync(HttpClient admin, string slug, Guid applicationId,
         string entity, string content)
     {

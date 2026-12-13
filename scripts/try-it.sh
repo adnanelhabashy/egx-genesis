@@ -87,6 +87,10 @@ FROM applications.applications WHERE slug = 'hr'
 ON CONFLICT (application_id, kind, key) DO NOTHING;
 SQL
 
+# Walkthrough state for checkpoint-02 (#178): the Disclosure Drafts Sara publishes at C0, the
+# Elsa Workflow Draft they pin, and the Memberships and Roles the two review users act with.
+psql -d "$db" -v manager_id="$manager_id" -f - < docker/postgres/try-it-checkpoint-02.sql > /dev/null
+
 echo "4/4 Start"
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT

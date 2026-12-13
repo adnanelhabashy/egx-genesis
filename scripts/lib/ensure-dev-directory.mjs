@@ -3,6 +3,8 @@
 // Prints the manager's Keycloak user id so try-it.sh can grant his Application Membership.
 //
 // usage: node scripts/lib/ensure-dev-directory.mjs
+import { readFileSync } from "node:fs"
+
 const base = (process.env.KEYCLOAK_URL ?? "http://127.0.0.1:8080").replace(/\/+$/, "");
 const realm = process.env.KEYCLOAK_REALM ?? "egx-genesis";
 const adminUser = process.env.KEYCLOAK_ADMIN_USER ?? "admin";
@@ -98,4 +100,36 @@ if (!manager) {
   await admin("/users", { method: "POST", body: JSON.stringify(managerSpec) });
   [manager] = await admin("/users?username=ahmed.mahmoud&exact=true");
 }
-console.log(manager.id);
+
+// An already-imported realm keeps Amira's users array from before the manager claim existed,
+// so #166's "requester's manager" would never resolve. Converge the attribute from the
+// checked-in realm, the same source the first boot imports.
+const realmFile = JSON.parse(readFileSync(
+  new URL("../../docker/keycloak/egx-genesis-realm.json", import.meta.url), "utf8"))
+const managerDn = realmFile.users.find((user) => user.username === "amira.hassan")?.attributes
+  ?.manager?.[0]
+if (managerDn) {
+  // Keycloak 26's declarative user profile drops an attribute it does not declare, so an
+  // already-imported realm never stored the claim the token mapper and #166 read.
+  const profile = await admin("/users/profile")
+  if (!profile.attributes.some((attribute) => attribute.name === "manager")) {
+    profile.attributes.push({
+      name: "manager",
+      displayName: "manager",
+      multivalued: true,
+      permissions: { view: ["admin", "user"], edit: ["admin", "user"] },
+    })
+    await admin("/users/profile", { method: "PUT", body: JSON.stringify(profile) })
+  }
+  const [amira] = await admin("/users?username=amira.hassan&exact=true")
+  if (amira) {
+    const current = amira.attributes?.manager ?? []
+    if (current.length !== 1 || current[0] !== managerDn) {
+      await admin(`/users/${amira.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ ...amira, attributes: { ...amira.attributes, manager: [managerDn] } }),
+      })
+    }
+  }
+}
+console.log(manager.id)
