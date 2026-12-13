@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build the database image
-        run: docker build -t egx/egx-genesis-postgres:local -f deploy/images/postgres.Dockerfile deploy
+        run: docker build -t egx/egx-genesis-postgres:local -f deploy/images/postgres.Dockerfile .
 
       - name: Start a throwaway primary with a repository and a backup
         run: |

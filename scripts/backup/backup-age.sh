@@ -5,8 +5,9 @@
 #
 #   backup-age.sh [--now <iso>] [--last-archive <iso>]
 #
-# Without --last-archive the newest backup stop is read from `pgbackrest info --output=json`.
-# The two options exist so the test needs no repository.
+# Without --last-archive the last archived WAL time is read from pg_stat_archiver: RPO is bounded
+# by WAL archiving (archive_timeout=60), not by the 4-hourly backups. The two options exist so the
+# test needs no database.
 set -euo pipefail
 
 limit=900
@@ -27,11 +28,11 @@ if [[ -n $last ]]; then
   value=${last%Z}
   last_epoch=$(date -u -d "${value/T/ }" +%s)
 else
-  last_epoch=$(pgbackrest --stanza=egx info --output=json | perl -MJSON::PP -0777 -ne '
-    my ($stanza) = grep { $_->{name} eq "egx" } @{ decode_json($_) };
-    my @stop = sort { $a <=> $b } map { $_->{timestamp}{stop} } @{ $stanza->{backup} // [] };
-    die "backup_missing: stanza egx has no backup\n" unless @stop;
-    print $stop[-1], "\n";')
+  last_epoch=$(psql -U egx -d egx_genesis -tAc "select coalesce(extract(epoch from last_archived_time), 0)::bigint from pg_stat_archiver")
+  if (( last_epoch == 0 )); then
+    echo "archive_missing: no WAL has been archived" >&2
+    exit 1
+  fi
 fi
 
 value=${now%Z}

@@ -96,6 +96,6 @@ passing restore drill before the old repository is retired; the runbook above th
 
 | Signal | Meaning | Action |
 |---|---|---|
-| `backup_age_seconds` above 900 (`backup_age_exceeded`) | no backup finished in 15 minutes: RPO is already broken | check the cron schedule, `pgbackrest info`, disk space on both repositories, and the key mount |
+| `backup_age_seconds` above 900 (`backup_age_exceeded`) | no WAL was archived in 15 minutes (`pg_stat_archiver.last_archived_time`): RPO is already broken | check `archive-push` errors in the PostgreSQL log, `pgbackrest info`, disk space on both repositories, and the key mount |
 | `archive-push` failures in `postgresql.conf` logs | WAL is not reaching the repository | fix archiving before the next failure; the primary keeps WAL until `pg_wal` fills |
 | `restore.sh --check` fails | the stanza, archive or a repository is unusable | drill the surviving repository and open an incident on the other |
