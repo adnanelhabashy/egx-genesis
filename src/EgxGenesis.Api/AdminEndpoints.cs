@@ -23,16 +23,36 @@ public static class AdminEndpoints
     public const string PlatformAdminGroup = DesignTimeAuthorization.AdminGroup;
 
     public sealed record CreateApplicationRequest(string Slug, string Name);
+    public sealed record RenameApplicationRequest(string Slug);
     public sealed record GrantMembershipRequest(bool Creator, bool Reviewer);
+
+    /// <summary>One picker result (#215): a directory user or group. A group's identity is its
+    /// name because grants and the session's <c>groups</c> claim name groups.</summary>
+    public sealed record DirectoryItem(string Kind, string Id, string DisplayName, string? Username);
 
     public static IEndpointRouteBuilder MapAdminEndpoints(this IEndpointRouteBuilder app)
     {
         var admin = app.MapGroup("/api/admin").RequireAuthorization(PlatformAdminPolicy);
 
-        admin.MapPost("/applications", async (
-            CreateApplicationRequest body, HttpContext context, IApplications applications) =>
+        admin.MapGet("/applications", async (HttpContext context, IApplications applications) =>
         {
-            var slug = body.Slug ?? "";
+            var list = await applications.ListAsync(context.RequestAborted);
+            return Results.Ok(new
+            {
+                items = list.OrderBy(application => application.Slug).Select(application => new
+                {
+                    application.Id,
+                    application.Slug,
+                    application.Name,
+                }),
+            });
+        });
+
+        admin.MapPost("/applications", async (
+            CreateApplicationRequest body, HttpContext context, IApplications applications,
+            IKeycloakRedirects redirects) =>
+        {
+            var slug = (body.Slug ?? "").Trim().ToLowerInvariant();
             if (!ApplicationHost.IsValidSlug(slug) || string.IsNullOrWhiteSpace(body.Name))
                 return Results.BadRequest(new
                 {
@@ -40,9 +60,33 @@ public static class AdminEndpoints
                     message = "A lowercase DNS-label slug and a non-empty name are required.",
                 });
 
+            // #218: a taken slug fails before Keycloak; the new subdomain needs its redirect URI.
+            if (await applications.FindBySlugAsync(slug, context.RequestAborted) is not null)
+                return Results.Conflict(new { error = "slug_taken" });
+
+            try
+            {
+                await redirects.EnsureAsync(slug, context.RequestAborted);
+            }
+            catch (KeycloakAdminException)
+            {
+                return KeycloakUnavailable();
+            }
+
             var created = await applications.CreateAsync(slug, body.Name.Trim(), context.RequestAborted);
             if (created is null)
+            {
+                // A race on the slug: undo the URI this request registered, then answer 409.
+                try
+                {
+                    await redirects.RemoveAsync(slug, context.RequestAborted);
+                }
+                catch (KeycloakAdminException)
+                {
+                    return KeycloakUnavailable();
+                }
                 return Results.Conflict(new { error = "slug_taken" });
+            }
 
             await BffEndpoints.RecordAuditAsync(context, context.User, "application.created",
                 new Dictionary<string, string?>
@@ -50,8 +94,73 @@ public static class AdminEndpoints
                     ["application"] = created.Slug,
                     ["name"] = created.Name,
                 });
+            await BffEndpoints.RecordAuditAsync(context, context.User, "application.redirect_uri_registered",
+                RedirectDetails(context, created, created.Slug));
             return Results.Created($"/api/admin/applications/{created.Slug}",
                 new { created.Id, created.Slug, created.Name });
+        });
+
+        admin.MapPatch("/applications/{slug}", async (
+            string slug, RenameApplicationRequest body, HttpContext context, IApplications applications,
+            IKeycloakRedirects redirects) =>
+        {
+            var newSlug = (body.Slug ?? "").Trim().ToLowerInvariant();
+            if (!ApplicationHost.IsValidSlug(newSlug) || newSlug == slug)
+                return Results.BadRequest(new { error = "invalid_application" });
+
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+            if (await applications.FindBySlugAsync(newSlug, context.RequestAborted) is not null)
+                return Results.Conflict(new { error = "slug_taken" });
+
+            try
+            {
+                await redirects.ReplaceAsync(application.Slug, newSlug, context.RequestAborted);
+            }
+            catch (KeycloakAdminException)
+            {
+                return KeycloakUnavailable();
+            }
+
+            var renamed = await applications.RenameAsync(application.Id, newSlug, context.RequestAborted);
+            if (renamed is null)
+            {
+                // A race on the new slug: put the old redirect URI back before answering 409.
+                try
+                {
+                    await redirects.ReplaceAsync(newSlug, application.Slug, context.RequestAborted);
+                }
+                catch (KeycloakAdminException)
+                {
+                    return KeycloakUnavailable();
+                }
+                return Results.Conflict(new { error = "slug_taken" });
+            }
+
+            await BffEndpoints.RecordAuditAsync(context, context.User, "application.redirect_uri_removed",
+                RedirectDetails(context, renamed, application.Slug));
+            await BffEndpoints.RecordAuditAsync(context, context.User, "application.redirect_uri_registered",
+                RedirectDetails(context, renamed, newSlug));
+            return Results.Ok(new { renamed.Id, renamed.Slug, renamed.Name });
+        });
+
+        admin.MapGet("/directory", async (string? q, int? take, HttpContext context, IDirectory directory) =>
+        {
+            var query = (q ?? "").Trim();
+            var limit = take ?? 20;
+            if (query.Length < 2 || limit is < 1 or > 50)
+                return Results.BadRequest(new { error = "invalid_query" });
+
+            var users = await directory.SearchAsync(query, limit, context.RequestAborted);
+            var groups = await directory.SearchGroupsAsync(query, limit, context.RequestAborted);
+            return Results.Ok(new
+            {
+                items = users.Select(user => new DirectoryItem(
+                        "user", user.Id.ToString(), user.Name ?? user.Username, user.Username))
+                    .Concat(groups.Select(group => new DirectoryItem(
+                        "group", group.Name, group.Name, null))),
+            });
         });
 
         admin.MapGet("/applications/{slug}/roles", async (
@@ -198,6 +307,20 @@ public static class AdminEndpoints
 
         return app;
     }
+
+    private static IResult KeycloakUnavailable() =>
+        Results.Json(new { error = "keycloak_unavailable" }, statusCode: StatusCodes.Status502BadGateway);
+
+    // #218: the audit names the Application by id with the slug and exact URI alongside.
+    private static Dictionary<string, string?> RedirectDetails(HttpContext context,
+        ApplicationInfo application, string slug) => new()
+    {
+        ["application"] = application.Id.ToString(),
+        ["application_slug"] = slug,
+        ["uri"] = KeycloakRedirects.RedirectUri(slug,
+            context.RequestServices.GetRequiredService<IConfiguration>()["Platform:Domain"]
+            ?? throw new InvalidOperationException("Platform:Domain is required (ADR-0020).")),
+    };
 
     // PUT and DELETE share one handler: a grant or revocation on an undefined role is 404.
     private static async Task<IResult> ChangeRoleGrantAsync(string slug, string roleName,

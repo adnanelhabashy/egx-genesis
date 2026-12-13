@@ -153,6 +153,19 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
       "defaultClientScopes": ["kc-admin-api"]
+    },
+    {
+      "clientId": "egx-keycloak-admin",
+      "name": "EGX Genesis Keycloak admin (redirect URIs, #218)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "egx-keycloak-admin-dev-only",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": ["kc-admin-api"]
     }
   ],
   "users": [
@@ -212,6 +225,12 @@
           "temporary": false
         }
       ]
+    },
+    {
+      "username": "service-account-egx-keycloak-admin",
+      "enabled": true,
+      "serviceAccountClientId": "egx-keycloak-admin",
+      "clientRoles": { "realm-management": ["view-clients", "manage-clients"] }
     }
   ]
 }

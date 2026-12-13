@@ -56,6 +56,8 @@ builder.Services
     .AddEndpointsModule()
     .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
         ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
+// #218: a dedicated least-privileged Keycloak client manages the BFF client's redirect URIs.
+builder.Services.AddKeycloakRedirects(builder.Configuration);
 
 // One Elsa tenant per Application (#178): the Studio already resolves it from the server-side
 // host; the Runtime hosts name it in cache keys and instance starts the same way.
@@ -171,6 +173,7 @@ app.MapBffEndpoints();
 app.MapAdminEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
+app.MapHistoryEndpoints();
 app.MapFormEndpoints();
 app.MapTaskInboxEndpoints();
 app.MapEntryPointEndpoints();

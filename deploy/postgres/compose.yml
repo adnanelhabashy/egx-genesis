@@ -3,6 +3,27 @@
 # environment; deploy/.env.example lists the keys.
 name: egx-postgres
 
+x-patroni-node: &patroni-node
+  image: ${EGX_REGISTRY:-egx}/egx-genesis-postgres:${EGX_IMAGE_TAG:-local}
+  profiles: ["patroni"]
+  restart: unless-stopped
+  stop_grace_period: 60s
+  entrypoint: ["sh", "/opt/egx/patroni-entrypoint.sh"]
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres && wget -q -O /dev/null http://127.0.0.1:8008/health"]
+    interval: 5s
+    timeout: 3s
+    retries: 24
+
+x-patroni-environment: &patroni-environment
+  # Compose interpolates top-level anchors even for the non-Patroni services, so these stay optional here.
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+  REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:-}
+  PATRONI_POSTGRESQL_AUTHENTICATION_SUPERUSER_PASSWORD: ${POSTGRES_PASSWORD:-}
+  PATRONI_POSTGRESQL_AUTHENTICATION_REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:-}
+  APP_SUBNET: ${EGX_APP_SUBNET:-10.0.0.0/24}
+  DB_SUBNET: ${EGX_DB_SUBNET:-10.0.1.0/24}
+
 services:
   postgres:
     image: ${EGX_REGISTRY:-egx}/egx-genesis-postgres:${EGX_IMAGE_TAG:-local}
@@ -60,9 +81,115 @@ services:
       - ../postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
       - ${EGX_BACKUP_CIPHER_KEY_FILE:?EGX_BACKUP_CIPHER_KEY_FILE must point to the backup cipher key}:/run/secrets/egx_backup_cipher_key:ro
 
+  pg-1:
+    <<: *patroni-node
+    networks:
+      db:
+        aliases: [pg-1.db]
+      clients: {}
+    environment:
+      <<: *patroni-environment
+      PATRONI_NAME: pg-1
+    volumes:
+      - type: volume
+        source: pg1-data
+        target: /var/lib/postgresql
+      - type: volume
+        source: pg1-etcd
+        target: /var/lib/etcd
+      - type: volume
+        source: pgbackrest-repo
+        target: /var/lib/pgbackrest
+      - type: volume
+        source: pgbackrest-offsite
+        target: /mnt/backup-offsite
+      - type: volume
+        source: pgbackrest-log
+        target: /var/log/pgbackrest
+      - ../postgres/patroni.yml:/etc/egx/patroni.yml:ro
+      - ../postgres/patroni-entrypoint.sh:/opt/egx/patroni-entrypoint.sh:ro
+      - ../postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
+      - ${EGX_BACKUP_CIPHER_KEY_FILE:?EGX_BACKUP_CIPHER_KEY_FILE must point to the backup cipher key}:/run/secrets/egx_backup_cipher_key:ro
+
+  pg-2:
+    <<: *patroni-node
+    networks:
+      db:
+        aliases: [pg-2.db]
+      clients: {}
+    environment:
+      <<: *patroni-environment
+      PATRONI_NAME: pg-2
+    volumes:
+      - type: volume
+        source: pg2-data
+        target: /var/lib/postgresql
+      - type: volume
+        source: pg2-etcd
+        target: /var/lib/etcd
+      - type: volume
+        source: pgbackrest-repo
+        target: /var/lib/pgbackrest
+      - type: volume
+        source: pgbackrest-offsite
+        target: /mnt/backup-offsite
+      - type: volume
+        source: pgbackrest-log
+        target: /var/log/pgbackrest
+      - ../postgres/patroni.yml:/etc/egx/patroni.yml:ro
+      - ../postgres/patroni-entrypoint.sh:/opt/egx/patroni-entrypoint.sh:ro
+      - ../postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
+      - ${EGX_BACKUP_CIPHER_KEY_FILE:?EGX_BACKUP_CIPHER_KEY_FILE must point to the backup cipher key}:/run/secrets/egx_backup_cipher_key:ro
+
+  pg-3:
+    <<: *patroni-node
+    networks:
+      db:
+        aliases: [pg-3.db]
+      clients: {}
+    environment:
+      <<: *patroni-environment
+      PATRONI_NAME: pg-3
+    volumes:
+      - type: volume
+        source: pg3-data
+        target: /var/lib/postgresql
+      - type: volume
+        source: pg3-etcd
+        target: /var/lib/etcd
+      - type: volume
+        source: pgbackrest-repo
+        target: /var/lib/pgbackrest
+      - type: volume
+        source: pgbackrest-offsite
+        target: /mnt/backup-offsite
+      - type: volume
+        source: pgbackrest-log
+        target: /var/log/pgbackrest
+      - ../postgres/patroni.yml:/etc/egx/patroni.yml:ro
+      - ../postgres/patroni-entrypoint.sh:/opt/egx/patroni-entrypoint.sh:ro
+      - ../postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
+      - ${EGX_BACKUP_CIPHER_KEY_FILE:?EGX_BACKUP_CIPHER_KEY_FILE must point to the backup cipher key}:/run/secrets/egx_backup_cipher_key:ro
+
 volumes:
   postgres-data:
   pgbackrest-repo:
   pgbackrest-offsite:
   pgbackrest-log:
   drill-data:
+  pg1-data:
+  pg2-data:
+  pg3-data:
+  pg1-etcd:
+  pg2-etcd:
+  pg3-etcd:
+
+networks:
+  db:
+    ipam:
+      config:
+        - subnet: ${EGX_DB_SUBNET:-10.0.1.0/24}
+  clients:
+    ipam:
+      config:
+        - subnet: ${EGX_APP_SUBNET:-10.0.0.0/24}
