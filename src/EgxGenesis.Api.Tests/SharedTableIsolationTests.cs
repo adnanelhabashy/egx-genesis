@@ -89,13 +89,15 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
     // workflows.human_task_events are immutable by grant (SELECT, INSERT only — ADR-0006,
     // ADR-0009, #67, #209), so the write theories would hit a 42501 grant error instead of
     // "0 rows changed". access.delegations has no DELETE grant either: revocation is an
-    // UPDATE (revoked_at, #84). They run over the mutable tables; the *_AreImmutable tests
+    // UPDATE (revoked_at, #84). The Entry Point start ledger is SELECT, INSERT, UPDATE (#178):
+    // a start is never deleted. They run over the mutable tables; the *_AreImmutable tests
     // (and DefinitionsTests.Versions_are_insert_only) prove the grant denial explicitly.
     public static IEnumerable<object[]> MutableTables =>
         Tables.Where(t => (string)t[0] is not
             ("applications.releases" or "applications.definition_versions"
                 or "records.data_model_versions" or "workflows.human_task_events"
-                or "access.delegations"));
+                or "access.delegations" or "workflows.workflow_starts"
+                or "workflows.workflow_instances"));
 
     [Theory]
     [MemberData(nameof(Tables))]
@@ -107,6 +109,26 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
 
         var visible = await ScopedAsync<long>(role, AppA, $"SELECT count(*) FROM {table}");
         Assert.Equal(1L, visible);
+    }
+
+    // The Entry Point start ledger (#178) is SELECT, INSERT, UPDATE: a start is never deleted,
+    // so its cross-Application isolation is proven here without the delete half.
+    [Theory]
+    [InlineData("workflows.workflow_starts",
+        "INSERT INTO workflows.workflow_starts (application_id, requester_id, start_id, entry_point, release_no) VALUES ($1, gen_random_uuid(), gen_random_uuid(), 'disclosure', 1)")]
+    [InlineData("workflows.workflow_instances",
+        "INSERT INTO workflows.workflow_instances (application_id, instance_id, definition_key, release_no, started_by, state, record_id) VALUES ($1, 'aa1446ddc16d0776', 'disclosure', 1, 'test', 'Executing', gen_random_uuid())")]
+    public async Task Start_ledger_is_cross_application_isolated_and_never_deleted(string table, string seed)
+    {
+        await db.ResetDataAsync();
+        await SeedAsync("workflows", seed, AppB);
+
+        var updated = await ScopedExecuteAsync("workflows", AppA, $"UPDATE {table} SET application_id = application_id");
+        Assert.Equal(0, updated);
+        var delete = await Assert.ThrowsAsync<PostgresException>(() =>
+            ScopedExecuteAsync("workflows", AppA, $"DELETE FROM {table}"));
+        Assert.Equal("42501", delete.SqlState);
+        Assert.Equal(1L, await db.AdminQuerySingleAsync<long>($"SELECT count(*) FROM {table}"));
     }
 
     [Theory]

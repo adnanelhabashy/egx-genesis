@@ -56,6 +56,10 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
         await Worker.StopAsync(stop.Token);
         await Worker.DisposeAsync();
         await Bff.DisposeAsync();
+        // The in-process engine and the BFF pool their connections per connection string for
+        // the process lifetime; release them so the rest of the shared-database suite keeps
+        // its headroom (100 slots for every agent on this machine).
+        NpgsqlConnection.ClearAllPools();
     }
 
     public IEntryPointStarts Starts => Worker.Services.GetRequiredService<IEntryPointStarts>();

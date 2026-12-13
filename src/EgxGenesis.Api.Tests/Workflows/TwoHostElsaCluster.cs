@@ -188,8 +188,10 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         QueryAsync("select activity, host from p3_activity_log where instance_id = @id",
             row => (row.GetString(0), row.GetString(1)), ("id", instanceId));
 
+    /// <summary>Elsa's persisted triggers; the platform's own Entry Point cron dispatcher
+    /// (#178) is registered in the 'egx' group and is not an Elsa Workflow trigger.</summary>
     public Task<List<(string Name, string Group)>> PendingTriggersAsync() =>
-        QueryAsync("select trigger_name, trigger_group from quartz.qrtz_triggers",
+        QueryAsync("select trigger_name, trigger_group from quartz.qrtz_triggers where trigger_group <> 'egx'",
             row => (row.GetString(0), row.GetString(1)));
 
     public Task<List<string>> FiringsAsync((string Name, string Group) trigger) =>

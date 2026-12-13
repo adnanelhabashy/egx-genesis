@@ -121,22 +121,27 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
         CancellationToken cancellationToken = default)
     {
         groups ??= [];
-        var entryPoint = await ActiveEntryPointAsync(applicationId, key, cancellationToken)
+        // One Release for every read: a Publish that lands mid-request must not mix an
+        // EntryPoint of one Release with a Form or Data Model of the next.
+        var releaseNo = await Applications().GetActiveReleaseNoAsync(applicationId, cancellationToken)
             ?? throw new EntryPointStartRefusedException(StartRefusal.NotFound);
+        var definition = await Applications().GetReleaseDefinitionAsync(applicationId, releaseNo,
+            DefinitionKind.EntryPoint, key, cancellationToken);
+        if (definition is null
+            || !EntryPointDefinition.TryParse(definition.Content, out var entryPoint, out _))
+            throw new EntryPointStartRefusedException(StartRefusal.NotFound);
         if (!await Access().CanAsync(applicationId, actorId, groups, "start",
-                $"Workflow.{entryPoint.WorkflowKey}", cancellationToken))
+                $"Workflow.{entryPoint!.WorkflowKey}", cancellationToken))
             throw new EntryPointStartRefusedException(StartRefusal.Denied);
 
         var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
-        var releaseNo = await Applications().GetActiveReleaseNoAsync(applicationId, cancellationToken)
-            ?? throw new EntryPointStartRefusedException(StartRefusal.NotFound);
-        var model = await Applications().GetActiveDefinitionAsync(applicationId, DefinitionKind.DataModel,
-            entryPoint.RecordEntity, cancellationToken);
+        var model = await Applications().GetReleaseDefinitionAsync(applicationId, releaseNo,
+            DefinitionKind.DataModel, entryPoint.RecordEntity, cancellationToken);
         if (model is null)
             throw Invalid(new RecordError("$",
                 $"""The Release has no Data Model for Entity "{entryPoint.RecordEntity}"."""));
-        var form = await Applications().GetActiveDefinitionAsync(applicationId, DefinitionKind.Form,
-            entryPoint.FormKey, cancellationToken);
+        var form = await Applications().GetReleaseDefinitionAsync(applicationId, releaseNo,
+            DefinitionKind.Form, entryPoint.FormKey, cancellationToken);
 
         await using var scope = await ApplicationScope.BeginAsync(AppConnectionString(),
             "egx_workflows", applicationId, actorId, partner, cancellationToken, groups);
@@ -233,7 +238,15 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
                 if (!EntryPointDefinition.TryParse(definition.Content, out var entryPoint, out _)
                     || entryPoint!.Cron is null)
                     continue;
-                if (!TryQuartzCron(entryPoint.Cron, out var cron) || !cron.IsSatisfiedBy(fireMinute))
+                if (!TryQuartzCron(entryPoint.Cron, out var cron))
+                {
+                    // A typo'd cron would otherwise never fire and never say why (fail visible).
+                    Logger().LogWarning(
+                        "Entry Point {EntryPoint} of Application {ApplicationId} has an invalid cron \"{Cron}\".",
+                        definition.Key, application.Id, entryPoint.Cron);
+                    continue;
+                }
+                if (!cron.IsSatisfiedBy(fireMinute))
                     continue;
                 var startId = DeterministicStartId(
                     $"{application.Id}:{definition.Key}:{fireMinute.ToString("O", CultureInfo.InvariantCulture)}");
@@ -313,14 +326,13 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
             var (instanceId, state, workflowKey) = await CreateInstanceAsync(applicationId, requesterId,
                 startId, attempt.EntryPoint, attempt.RecordId, attempt.ReleaseNo, cancellationToken);
             await MarkStartedAsync(applicationId, requesterId, startId, instanceId, state,
-                workflowKey, attempt.ReleaseNo, attempt.RecordId, cancellationToken);
+                workflowKey, attempt.ReleaseNo, cancellationToken);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             Logger().LogWarning(error,
                 "Entry Point start {StartId} of Application {ApplicationId} failed; the record is kept.",
                 startId, applicationId);
-            File.AppendAllText("/tmp/eps-error.log", $"{startId}: {error}\n");
             await MarkFailedAsync(applicationId, requesterId, startId, cancellationToken);
         }
         return true;
@@ -382,7 +394,7 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
     }
 
     private async Task MarkStartedAsync(Guid applicationId, Guid requesterId, Guid startId,
-        string instanceId, string state, string workflowKey, int releaseNo, Guid? recordId,
+        string instanceId, string state, string workflowKey, int releaseNo,
         CancellationToken cancellationToken) =>
         await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal,
             async conn =>
@@ -498,17 +510,6 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
                 await cmd.ExecuteNonQueryAsync(cancellationToken);
                 return true;
             });
-    }
-
-    private async Task<EntryPointDefinition?> ActiveEntryPointAsync(Guid applicationId, string key,
-        CancellationToken cancellationToken)
-    {
-        var definition = await Applications().GetActiveDefinitionAsync(applicationId,
-            DefinitionKind.EntryPoint, key, cancellationToken);
-        return definition is not null
-            && EntryPointDefinition.TryParse(definition.Content, out var entryPoint, out _)
-                ? entryPoint
-                : null;
     }
 
     // The raw DN the requester's manager claim carries (#166). A directory that is not
