@@ -305,7 +305,7 @@ public static class TaskInboxEndpoints
             if (!await CanReassignAsync(context, application.Value, access))
                 return Results.Forbid();
 
-            var tasks = await workflows.ListTasksAsync(application.Value, assignee, state,
+            var tasks = await workflows.ListTasksAsync(application.Value, assignee, state, null,
                 context.RequestAborted);
             return Results.Ok(tasks.Select(task => new
             {
@@ -356,10 +356,10 @@ public static class TaskInboxEndpoints
 
             var actor = ActorAuthorization.ActorId(context)!.Value;
             var rule = role is null ? "user" : "role";
-            var tasks = await workflows.ListTasksAsync(request.ApplicationId, null, null,
+            var tasks = await workflows.ListTasksAsync(request.ApplicationId, null, null, request.TaskIds,
                 context.RequestAborted);
             var reassigned = 0;
-            foreach (var task in tasks.Where(task => request.TaskIds.Contains(task.Id) && task.State != "Completed"))
+            foreach (var task in tasks.Where(task => task.State != "Completed"))
             {
                 var result = await workflows.ReassignTask(request.ApplicationId, task.Id, actor,
                     request.AssigneeId, role, rule, task.Revision, context.RequestAborted);
@@ -398,6 +398,8 @@ public static class TaskInboxEndpoints
     // ADR-0012: listing tasks across Applications is a deliberate, audited policy. One row per
     // (BFF session, Application), deduped through the SELECT-only audit reader: the runtime
     // writer holds INSERT only, and audit.chain_insert takes a global advisory lock.
+    // shortcut: two concurrent first reads in one session can both audit; the UI lists
+    // once per navigation, so a unique index waits for a migration when a poll lists too.
     private static async Task AuditCrossApplicationReadAsync(HttpContext context,
         IReadOnlyList<HumanTaskInfo> tasks)
     {

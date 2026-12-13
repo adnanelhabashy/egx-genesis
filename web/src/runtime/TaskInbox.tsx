@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import { TASK_STATES, taskStateKey } from './taskState'
 
 export interface HumanTaskInfo {
   id: string
@@ -22,14 +23,6 @@ export interface TaskInboxProps {
   /** Present on an Application host; absent on the platform host. */
   applicationId?: string
   onOpenTask: (id: string) => void
-}
-
-const STATES = ['Pending', 'Queued', 'Claimed', 'Escalated'] as const
-const STATE_KEYS = STATES.map((state) => `runtime.state.${state}` as StringKey)
-
-function stateLabel(state: string): StringKey | null {
-  const key = `runtime.state.${state}` as StringKey
-  return STATE_KEYS.includes(key) ? key : null
 }
 
 export default function TaskInbox({ applicationId, onOpenTask }: TaskInboxProps) {
@@ -98,7 +91,7 @@ export default function TaskInbox({ applicationId, onOpenTask }: TaskInboxProps)
         {t('runtime.filterState')}{' '}
         <select value={state} onChange={(event) => setState(event.target.value)}>
           <option value="">{t('runtime.allStates')}</option>
-          {STATES.map((value) => (
+          {TASK_STATES.map((value) => (
             <option key={value} value={value}>{t(`runtime.state.${value}` as StringKey)}</option>
           ))}
         </select>
@@ -116,7 +109,7 @@ export default function TaskInbox({ applicationId, onOpenTask }: TaskInboxProps)
           </thead>
           <tbody>
             {tasks.map((task) => {
-              const label = stateLabel(task.state)
+              const label = taskStateKey(task.state)
               const href = `/tasks/${encodeURIComponent(task.id)}${applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : ''}`
               return (
                 <tr key={task.id}>

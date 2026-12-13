@@ -8,6 +8,7 @@ import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { taskFormSchema, taskSubmission } from './taskForm'
+import { taskStateKey } from './taskState'
 
 interface TaskStepInfo {
   id: string
@@ -208,7 +209,8 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
   return (
     <section aria-labelledby="task-title">
       <h2 id="task-title">{step.task.name}</h2>
-      <p>{t('runtime.taskTitle')}: {step.task.state}</p>
+      <p>{t('runtime.taskTitle')}: {taskStateKey(step.task.state)
+        ? t(taskStateKey(step.task.state)!) : step.task.state}</p>
       {step.task.state === 'Completed' && step.processing && (
         <p role="status" aria-live="polite">{t('runtime.completedProcessing')}</p>
       )}

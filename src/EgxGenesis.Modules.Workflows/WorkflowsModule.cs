@@ -152,7 +152,7 @@ public interface IWorkflows
     /// authorized it (platform Admin or the 'reassign' permission). It carries no Form,
     /// record or record data — only the assignment and state needed to find a leaver's work.</summary>
     Task<IReadOnlyList<HumanTaskInfo>> ListTasksAsync(Guid applicationId, Guid? assigneeId, string? state,
-        CancellationToken cancellationToken = default);
+        IReadOnlyCollection<Guid>? taskIds = null, CancellationToken cancellationToken = default);
 
     /// <summary>Returns a claimed task to its queue on an Admin's behalf (#177); the history
     /// records the actor, the reason is audited by the caller.</summary>
@@ -1009,7 +1009,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
     }
 
     public async Task<IReadOnlyList<HumanTaskInfo>> ListTasksAsync(Guid applicationId, Guid? assigneeId,
-        string? state, CancellationToken cancellationToken = default)
+        string? state, IReadOnlyCollection<Guid>? taskIds = null, CancellationToken cancellationToken = default)
     {
         var tasks = await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {
@@ -1020,10 +1020,12 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                 FROM workflows.human_tasks
                 WHERE ($1::uuid IS NULL OR assignee_id = $1 OR claimed_by = $1)
                   AND ($2::text IS NULL OR state = $2)
+                  AND ($3::uuid[] IS NULL OR id = ANY($3))
                 ORDER BY name, id
                 """, conn);
             cmd.Parameters.AddWithValue(assigneeId is null ? DBNull.Value : assigneeId.Value);
             cmd.Parameters.AddWithValue(state is null ? DBNull.Value : state);
+            cmd.Parameters.AddWithValue(taskIds is null ? DBNull.Value : taskIds.ToArray());
             var rows = new List<HumanTaskInfo>();
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
