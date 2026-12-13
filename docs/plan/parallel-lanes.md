@@ -5,6 +5,8 @@ Two developers work in parallel. GitHub labels `lane:a` and `lane:b` are the sou
 - **Lane A: Data, security and API.** Isolation, `Records`, Access, Endpoints, Managed Tables, reporting.
 - **Lane B: Workflow, forms and operations.** Elsa, Human Tasks, Form.io, UI builders, integrations, infrastructure.
 
+**Owners:** Adnan (`adnanelhabashy`) takes every Lane A issue; Hossam (`hossamhasanin`) takes every Lane B issue. Don't start an issue from the other lane; help with a blocker there only when its owner agrees (rule 2).
+
 Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is balanced, so neither lane waits long at a phase boundary.
 
 ## Start now (2026-12-13)
@@ -13,8 +15,8 @@ Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues
 
 | Lane | First | Also free |
 |---|---|---|
-| A | #239 (needs #177, now done) | #227 (Phase 6), #162 (Phase 7). Other Lane A rows wait on Lane B's #178, #215 and #82 |
-| B | #178 (next on the critical path) | #215, #82 (Phase 3), #84 (Phase 3), #186, #203, #206 |
+| A (Adnan) | #239 in progress | #227 (Phase 6) and #162 (Phase 7) in progress. Other Lane A rows wait on Lane B's #178, #215 and #82 |
+| B (Hossam) | #178 (next on the critical path) | #215, #82 (Phase 3), #84 (Phase 3), #186, #203, #206 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
