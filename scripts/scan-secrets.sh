@@ -45,6 +45,7 @@ sha256() {
 install_gitleaks() (
   local os arch asset expected staging
   os=$(uname -s | tr '[:upper:]' '[:lower:]')
+  case "$os" in mingw*|msys*) os=windows ;; esac # Git Bash on a Windows developer box
   case "$(uname -m)" in
     x86_64|amd64) arch=x64 ;;
     arm64|aarch64) arch=arm64 ;;
@@ -56,9 +57,11 @@ install_gitleaks() (
     darwin-x64) expected=dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709 ;;
     linux-arm64) expected=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
     linux-x64) expected=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
+    windows-x64) expected=d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e ;;
     *) echo "scan-secrets: unsupported platform $os-$arch" >&2; exit 2 ;;
   esac
   asset="gitleaks_${gitleaks_version}_${os}_${arch}.tar.gz"
+  [[ $os == windows ]] && asset="${asset%.tar.gz}.zip"
 
   mkdir -p "$cache"
   staging=$(mktemp -d "$cache/install.XXXXXX")
@@ -71,8 +74,14 @@ install_gitleaks() (
     echo "scan-secrets: SHA-256 mismatch for $asset" >&2
     exit 2
   fi
-  tar -xzf "$staging/$asset" -C "$staging" gitleaks
-  mv -f "$staging/gitleaks" "$cache/gitleaks"
+  if [[ $os == windows ]]; then
+    # Git Bash runs $cache/gitleaks by finding gitleaks.exe.
+    unzip -q -o "$staging/$asset" gitleaks.exe -d "$staging"
+    mv -f "$staging/gitleaks.exe" "$cache/gitleaks.exe"
+  else
+    tar -xzf "$staging/$asset" -C "$staging" gitleaks
+    mv -f "$staging/gitleaks" "$cache/gitleaks"
+  fi
 )
 
 if [[ -n "${GITLEAKS_BIN:-}" ]]; then
