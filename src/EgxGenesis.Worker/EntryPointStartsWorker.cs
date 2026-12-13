@@ -60,16 +60,18 @@ internal sealed class EntryPointStartReconcileWorker(
 // minute. Every host registers the same job and trigger; the store is shared, so the cluster
 // fires it once, and the startId of each fire is identical on any host that does fire it.
 internal sealed class EntryPointScheduleRegistrar(
-    ISchedulerFactory schedulers, ILogger<EntryPointScheduleRegistrar> logger) : IHostedService
+    ISchedulerFactory schedulers, ILogger<EntryPointScheduleRegistrar> logger) : BackgroundService
 {
     internal static readonly JobKey JobKey = new("entry-point-schedule", "egx");
     internal static readonly TriggerKey TriggerKey = new("entry-point-schedule", "egx");
 
-    public async Task StartAsync(CancellationToken cancellationToken)
+    // A background task, not IHostedService.StartAsync: registering the trigger must never
+    // hold the worker's start (Quartz's scheduler starts in its own hosted service).
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try
         {
-            var scheduler = await schedulers.GetScheduler(cancellationToken);
+            var scheduler = await schedulers.GetScheduler(stoppingToken);
             var job = JobBuilder.Create<EntryPointScheduleJob>()
                 .WithIdentity(JobKey)
                 .WithDescription("Fires each Entry Point's cron (UTC, minute resolution).")
@@ -86,7 +88,7 @@ internal sealed class EntryPointScheduleRegistrar(
                 new Dictionary<IJobDetail, IReadOnlyCollection<ITrigger>>
                 {
                     [job] = [trigger],
-                }, replace: true, cancellationToken);
+                }, replace: true, stoppingToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -96,5 +98,4 @@ internal sealed class EntryPointScheduleRegistrar(
         }
     }
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

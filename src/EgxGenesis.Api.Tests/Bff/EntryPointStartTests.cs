@@ -175,6 +175,7 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
         var applications = fixture.Applications;
         using var first = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
             new { startId = Guid.NewGuid(), data = new { amount = 100, reason = "release one" } });
+        Assert.True(first.StatusCode == HttpStatusCode.Accepted, await first.Content.ReadAsStringAsync());
         var firstOutcome = await ReadAsync<StartBody>(first);
         Assert.Equal(1, await ReleaseOfAsync(firstOutcome.StartId));
         Assert.Equal(1, await RecordModelVersionAsync(firstOutcome.RecordId));
@@ -192,10 +193,22 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
                 ]}
                 """, 1),
             (DefinitionKind.EntryPoint, EntryPointStartFixture.EntryPointKey,
-                $$"""{"formKey":"{{EntryPointStartFixture.FormKey}}","workflowKey":"{{fixture.WorkflowKey}}","recordEntity":"{{EntryPointStartFixture.Entity}}"}""", 1));
+                $$"""{"formKey":"{{EntryPointStartFixture.FormKey}}","workflowKey":"{{fixture.WorkflowKey}}","recordEntity":"{{EntryPointStartFixture.Entity}}"}""", 1),
+            // The new Form writes a field the earlier Release's permissions did not know.
+            (DefinitionKind.RolePermissions, "clerk",
+                $$"""
+                {"permissions":[
+                  {"action":"start","entity":"Workflow","field":"{{fixture.WorkflowKey}}"},
+                  {"action":"create","entity":"Disclosure","field":""},
+                  {"action":"write","entity":"Disclosure","field":"amount"},
+                  {"action":"write","entity":"Disclosure","field":"reason"},
+                  {"action":"write","entity":"Disclosure","field":"notes"}
+                ]}
+                """, 1));
         Assert.Equal(2, second);
         using var secondStart = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
             new { startId = Guid.NewGuid(), data = new { amount = 200, reason = "release two", notes = "v2" } });
+        Assert.True(secondStart.StatusCode == HttpStatusCode.Accepted, await secondStart.Content.ReadAsStringAsync());
         var secondOutcome = await ReadAsync<StartBody>(secondStart);
         Assert.Equal(2, await ReleaseOfAsync(secondOutcome.StartId));
         Assert.Equal(2, await RecordModelVersionAsync(secondOutcome.RecordId));
@@ -204,6 +217,7 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
         Assert.True(await applications.RollbackAsync(fixture.Application.Id, 1));
         using var third = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
             new { startId = Guid.NewGuid(), data = new { amount = 300, reason = "back to one" } });
+        Assert.True(third.StatusCode == HttpStatusCode.Accepted, await third.Content.ReadAsStringAsync());
         var thirdOutcome = await ReadAsync<StartBody>(third);
         Assert.Equal(1, await ReleaseOfAsync(thirdOutcome.StartId));
         Assert.Equal(1, await RecordModelVersionAsync(thirdOutcome.RecordId));

@@ -233,23 +233,41 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
                 if (!EntryPointDefinition.TryParse(definition.Content, out var entryPoint, out _)
                     || entryPoint!.Cron is null)
                     continue;
-                CronExpression cron;
-                try
-                {
-                    // The platform cron is five fields, minute first; Quartz counts seconds first.
-                    cron = new CronExpression("0 " + entryPoint.Cron);
-                }
-                catch (FormatException)
-                {
-                    continue;
-                }
-                if (!cron.IsSatisfiedBy(fireMinute))
+                if (!TryQuartzCron(entryPoint.Cron, out var cron) || !cron.IsSatisfiedBy(fireMinute))
                     continue;
                 var startId = DeterministicStartId(
                     $"{application.Id}:{definition.Key}:{fireMinute.ToString("O", CultureInfo.InvariantCulture)}");
                 await ReserveScheduledAsync(application.Id, startId, definition.Key, releaseNo.Value,
                     cancellationToken);
             }
+        }
+    }
+
+    /// <summary>The Entry Point cron is five UTC fields, minute first (Quartz counts seconds
+    /// first and wants exactly one of day-of-month/day-of-week, so the other becomes '?').</summary>
+    internal static bool TryQuartzCron(string fiveField, out CronExpression cron)
+    {
+        var fields = fiveField.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (fields.Length != 5)
+        {
+            cron = null!;
+            return false;
+        }
+        var dayOfWeek = fields[4] == "*" ? "?" : fields[4];
+        var dayOfMonth = fields[4] == "*" ? fields[2] : "?";
+        try
+        {
+            cron = new CronExpression($"0 {fields[0]} {fields[1]} {dayOfMonth} {fields[3]} {dayOfWeek}")
+            {
+                // The platform's crons are UTC, whatever the host's local zone is.
+                TimeZone = TimeZoneInfo.Utc,
+            };
+            return true;
+        }
+        catch (FormatException)
+        {
+            cron = null!;
+            return false;
         }
     }
 
@@ -332,13 +350,13 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
                 cancellationToken) is { } adopted)
             return (adopted.Id, adopted.SubStatus.ToString(), entryPoint.WorkflowKey);
 
+        // The exact Elsa Version the Release pins (ADR-0006): a later Release never changes
+        // the Workflow a running instance executes.
         var pins = await Applications().GetReleaseWorkflowsAsync(applicationId, releaseNo, cancellationToken);
-        var pin = pins.FirstOrDefault(candidate => candidate.DefinitionId == entryPoint.WorkflowKey);
-        var handle = pin is null
-            // A Release published before the Workflow existed pins nothing for it; the
-            // published definition is the same one the Release would have pinned.
-            ? WorkflowDefinitionHandle.ByDefinitionId(entryPoint.WorkflowKey, Elsa.Common.Models.VersionOptions.Published)
-            : WorkflowDefinitionHandle.ByDefinitionVersionId(pin.VersionId);
+        var pin = pins.FirstOrDefault(candidate => candidate.DefinitionId == entryPoint.WorkflowKey)
+            ?? throw new InvalidOperationException(
+                $"Release {releaseNo} pins no Workflow \"{entryPoint.WorkflowKey}\".");
+        var handle = WorkflowDefinitionHandle.ByDefinitionVersionId(pin.VersionId);
 
         var variables = new Dictionary<string, object>
         {

@@ -59,10 +59,6 @@ builder.Services
 // #218: a dedicated least-privileged Keycloak client manages the BFF client's redirect URIs.
 builder.Services.AddKeycloakRedirects(builder.Configuration);
 
-// One Elsa tenant per Application (#178): the Studio already resolves it from the server-side
-// host; the Runtime hosts name it in cache keys and instance starts the same way.
-builder.Services.AddScoped<Elsa.Common.Multitenancy.ITenantsProvider, ApplicationTenantsProvider>();
-
 // Secrets arrive by reference (#166, shared with #78) and the directory service account
 // resolves a manager DN to a Keycloak user during a Human Task that needs one.
 builder.Services.AddSingleton<ISecretStore, ConfigurationSecretStore>();

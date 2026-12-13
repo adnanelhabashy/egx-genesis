@@ -6,8 +6,11 @@ using EgxGenesis.Persistence;
 using EgxGenesis.Worker;
 using Elsa.Common.Multitenancy;
 using Elsa.Workflows.Runtime.Options;
+using Elsa.Common.Models;
 using Elsa.Workflows;
 using Elsa.Workflows.Activities;
+using Elsa.Workflows.Management;
+using Elsa.Workflows.Management.Filters;
 using Elsa.Workflows.Management;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,9 +35,11 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
     public ApplicationInfo Application { get; private set; } = null!;
     public Guid ActorId { get; private set; }
     public Guid SecondActorId { get; private set; }
-    /// <summary>The Elsa Definition the Start Entry Point names, published into the tenant.</summary>
+    /// <summary>The Elsa Definitions the Entry Points name, published into the tenant and
+    /// pinned by each Release, as the Studio's Publish path pins them.</summary>
     public string WorkflowKey { get; private set; } = "";
     public string SealedWorkflowKey { get; private set; } = "";
+    public IReadOnlyList<WorkflowReleasePin> WorkflowPins { get; private set; } = [];
 
     public async Task InitializeAsync()
     {
@@ -75,8 +80,11 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
         // A real Elsa Definition Version in the Application's tenant, published the way the
         // Studio publishes one. The Entry Point names it, and the Release pins nothing for
         // it, so the start resolves the published Definition (the worker's pattern).
-        WorkflowKey = await PublishWorkflowAsync(Application.Id);
-        SealedWorkflowKey = await PublishWorkflowAsync(Application.Id);
+        var startPin = await PublishWorkflowAsync(Application.Id);
+        var sealedPin = await PublishWorkflowAsync(Application.Id);
+        WorkflowKey = startPin.DefinitionId;
+        SealedWorkflowKey = sealedPin.DefinitionId;
+        WorkflowPins = [startPin, sealedPin];
         await SaveDraftAsync(DefinitionKind.DataModel, Entity, Model);
         await SaveDraftAsync(DefinitionKind.Form, FormKey, Form);
         await SaveDraftAsync(DefinitionKind.EntryPoint, EntryPointKey,
@@ -85,7 +93,7 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
             $$"""{"formKey":"{{FormKey}}","workflowKey":"{{SealedWorkflowKey}}","recordEntity":"{{Entity}}"}""");
         await SaveDraftAsync(DefinitionKind.RolePermissions, "clerk", Roles());
         var drafts = await Applications.GetChangedDraftsAsync(Application.Id);
-        Assert.NotNull(await Applications.PublishAsync(Application.Id, ActorId, "test", drafts, []));
+        Assert.NotNull(await Applications.PublishAsync(Application.Id, ActorId, "test", drafts, WorkflowPins));
 
         var access = Bff.Factory.Services.GetRequiredService<IAccess>();
         foreach (var actor in new[] { ActorId, SecondActorId })
@@ -101,7 +109,7 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
         foreach (var draft in drafts)
             await SaveDraftAsync(draft.Kind, draft.Key, draft.Content, draft.Revision);
         var changed = await Applications.GetChangedDraftsAsync(Application.Id);
-        var release = await Applications.PublishAsync(Application.Id, ActorId, "test", changed, []);
+        var release = await Applications.PublishAsync(Application.Id, ActorId, "test", changed, WorkflowPins);
         Assert.NotNull(release);
         return release!.Value;
     }
@@ -155,7 +163,7 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
 
     /// <summary>Publishes a no-op Workflow Definition into the Application's Elsa tenant and
     /// returns its DefinitionId, the way the Studio publishes a Workflow.</summary>
-    private async Task<string> PublishWorkflowAsync(Guid applicationId)
+    private async Task<WorkflowReleasePin> PublishWorkflowAsync(Guid applicationId)
     {
         await using var tenant = Worker.Services.GetRequiredService<ITenantScopeFactory>().CreateScope(new Tenant
         {
@@ -166,7 +174,13 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
         var draft = await publisher.NewAsync(new Sequence());
         var published = await publisher.PublishAsync(draft);
         Assert.True(published.Succeeded, string.Join("; ", published.ValidationErrors.Select(e => e.Message)));
-        return draft.DefinitionId;
+        var definition = await tenant.ServiceProvider.GetRequiredService<IWorkflowDefinitionStore>()
+            .FindAsync(new WorkflowDefinitionFilter
+            {
+                DefinitionId = draft.DefinitionId,
+                VersionOptions = VersionOptions.Published,
+            }) ?? throw new InvalidOperationException($"Workflow \"{draft.DefinitionId}\" was not published.");
+        return new WorkflowReleasePin(definition.DefinitionId, definition.Version, definition.Id);
     }
 
     private static async Task MigrateWorkflowsAsync()

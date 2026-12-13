@@ -17,7 +17,8 @@ using Npgsql;
 namespace EgxGenesis.Api.Tests.Workflows;
 
 internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, bool emptyPeerToken = false,
-    string? resumePollInterval = null, int lockAcquisitionTimeoutSeconds = 10)
+    string? resumePollInterval = null, int lockAcquisitionTimeoutSeconds = 10,
+    string? applicationsRole = null)
     : IAsyncDisposable
 {
     private readonly string databaseName = $"egx_p3_{Guid.NewGuid():N}";
@@ -92,11 +93,19 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         if (hostA != null || hostB != null)
             throw new InvalidOperationException("Stop both hosts before starting the cluster.");
 
+        // #178: a worker that must read the registry of this throwaway database uses the
+        // egx_applications role against it, not the shared development database.
+        var registryConnection = applicationsRole is null ? applicationsConnection
+            : new NpgsqlConnectionStringBuilder(connection)
+            {
+                Username = $"egx_{applicationsRole}",
+                Password = $"egx-{applicationsRole.Replace('_', '-')}-dev-only",
+            }.ConnectionString;
         // Start one at a time, as in a rolling deployment.
         hostA = await ClusterHost.StartAsync("host-a", runtimeConnection, connection, InternalToken,
-            applicationsConnection, resumePollInterval, lockAcquisitionTimeoutSeconds);
+            registryConnection, resumePollInterval, lockAcquisitionTimeoutSeconds);
         hostB = await ClusterHost.StartAsync("host-b", runtimeConnection, connection,
-            emptyPeerToken ? "" : InternalToken, applicationsConnection, resumePollInterval,
+            emptyPeerToken ? "" : InternalToken, registryConnection, resumePollInterval,
             lockAcquisitionTimeoutSeconds);
         Assert.NotEqual(HostA.SchedulerId, HostB.SchedulerId);
         await Eventually.WaitAsync(async () =>
@@ -320,29 +329,37 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     }
 
     /// <summary>#178: a second Release of the cluster's Application pins an Entry Point whose
-    /// five-field cron fires on a leap day, a minute no test run crosses by itself.</summary>
-    public async Task SeedScheduledEntryPointAsync()
+    /// five-field cron fires on a leap day, a minute no test run crosses by itself. The Release
+    /// also pins the exact Elsa Workflow Version the start must use (ADR-0006).</summary>
+    public async Task SeedScheduledEntryPointAsync(string workflowKey, int workflowVersion,
+        string workflowVersionId)
     {
         var actor = Guid.NewGuid();
         await ExecuteAsync("""
             INSERT INTO applications.definition_versions
                 (application_id, kind, key, version, draft_revision, content, published_by)
             VALUES (@app, 'EntryPoint', 'scheduled', 1, 0,
-                    '{"formKey":"review","workflowKey":"P178StartWorkflow","recordEntity":"Disclosure","cron":"5 4 29 2 *"}'::jsonb,
+                    jsonb_build_object('formKey', 'review', 'workflowKey', @workflow,
+                                       'recordEntity', 'Disclosure', 'cron', '5 4 29 2 *'),
                     @actor)
             ON CONFLICT DO NOTHING
-            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor),
+            ("workflow", workflowKey));
         await ExecuteAsync("""
             INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
             VALUES (@app, 2,
-                    '{"schemaVersion":"2","definitions":[
-                        {"kind":"Form","key":"approval","version":1},
-                        {"kind":"Form","key":"review","version":1},
-                        {"kind":"EntryPoint","key":"scheduled","version":1}],
-                      "workflows":[]}'::jsonb,
+                    jsonb_build_object(
+                        'schemaVersion', 2,
+                        'definitions', '[
+                            {"kind":"Form","key":"approval","version":1},
+                            {"kind":"Form","key":"review","version":1},
+                            {"kind":"EntryPoint","key":"scheduled","version":1}]'::jsonb,
+                        'workflows', jsonb_build_array(jsonb_build_object(
+                            'definitionId', @workflow, 'version', @version, 'versionId', @versionId))),
                     @actor)
             ON CONFLICT DO NOTHING
-            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor),
+            ("workflow", workflowKey), ("version", workflowVersion), ("versionId", workflowVersionId));
         await ExecuteAsync("""
             UPDATE applications.applications SET active_release = 2, activation_seq = activation_seq + 1
             WHERE id = @app
@@ -627,7 +644,16 @@ internal sealed class ClusterHost : IAsyncDisposable
 
     private async Task<string> ReadAsync()
     {
-        var line = await process.StandardOutput.ReadLineAsync().WaitAsync(Timeout);
+        string? line;
+        try
+        {
+            line = await process.StandardOutput.ReadLineAsync().WaitAsync(Timeout);
+        }
+        catch (TimeoutException)
+        {
+            throw new InvalidOperationException(
+                $"P3 worker did not answer within {Timeout.TotalSeconds}s. {Diagnostics}");
+        }
         return line ?? throw new InvalidOperationException($"P3 worker stopped unexpectedly. {Diagnostics}");
     }
 

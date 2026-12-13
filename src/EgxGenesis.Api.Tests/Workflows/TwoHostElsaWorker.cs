@@ -242,12 +242,24 @@ internal static class TwoHostElsaWorker
                 });
                 var entryPointPublisher = entryPointTenant.ServiceProvider
                     .GetRequiredService<IWorkflowDefinitionPublisher>();
-                var entryPointDraft = await entryPointPublisher.NewAsync(new EgxGenesis.Api.Tests.Bff.NoopActivity());
+                var entryPointDraft = await entryPointPublisher.NewAsync(new Elsa.Workflows.Activities.Sequence());
                 var entryPointPublished = await entryPointPublisher.PublishAsync(entryPointDraft);
                 if (!entryPointPublished.Succeeded)
                     throw new InvalidOperationException(string.Join("; ",
                         entryPointPublished.ValidationErrors.Select(error => error.Message)));
-                return entryPointDraft.DefinitionId;
+                var entryPointDefinition = await entryPointTenant.ServiceProvider
+                    .GetRequiredService<IWorkflowDefinitionStore>()
+                    .FindAsync(new WorkflowDefinitionFilter
+                    {
+                        DefinitionId = entryPointDraft.DefinitionId,
+                        VersionOptions = Elsa.Common.Models.VersionOptions.Published,
+                    }) ?? throw new InvalidOperationException("The Entry Point workflow did not publish.");
+                return JsonSerializer.Serialize(new
+                {
+                    definitionId = entryPointDefinition.DefinitionId,
+                    version = entryPointDefinition.Version,
+                    versionId = entryPointDefinition.Id,
+                });
             }
 
             case "process-starts":

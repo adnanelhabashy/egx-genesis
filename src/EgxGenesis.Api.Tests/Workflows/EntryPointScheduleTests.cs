@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using EgxGenesis.Modules.Workflows;
 
 namespace EgxGenesis.Api.Tests.Workflows;
@@ -17,9 +18,13 @@ public sealed class EntryPointScheduleTests
     [Trait("Suite", "All")]
     public async Task Schedule_fires_once()
     {
-        await using var cluster = new TwoHostElsaCluster(ModuleSchemaFixture.ConnectionStringFor("applications"));
+        await using var cluster = new TwoHostElsaCluster(applicationsRole: "applications");
         await cluster.StartAsync();
-        await cluster.SeedScheduledEntryPointAsync();
+        var pin = JsonSerializer.Deserialize<WorkflowPin>(
+            (await cluster.HostA.RunAsync("publish-entry-point-workflow",
+                TwoHostElsaWorker.HumanTaskApplicationId.ToString()))!,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        await cluster.SeedScheduledEntryPointAsync(pin.DefinitionId, pin.Version, pin.VersionId);
 
         var fire = FireTime.ToString("O", CultureInfo.InvariantCulture);
         await Task.WhenAll(cluster.HostA.RunAsync("fire-schedule", fire),
@@ -39,7 +44,9 @@ public sealed class EntryPointScheduleTests
         // A scheduled Workflow has no Business Record; its attempt alone is the CorrelationId.
         var instances = await cluster.InstanceIdsForCorrelationAsync(start.StartId.ToString());
         Assert.Single(instances);
-        Assert.Equal(start.InstanceId.ToString(), instances[0]);
+        Assert.Equal(start.InstanceId, instances[0]);
         Assert.Equal(1L, await cluster.WorkflowInstanceCountAsync());
     }
 }
+
+internal sealed record WorkflowPin(string DefinitionId, int Version, string VersionId);
