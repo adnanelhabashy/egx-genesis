@@ -34,6 +34,8 @@ public static class BffEndpoints
                 person.Username,
                 person.Department,
                 person.Manager,
+                // #215: the Runtime bundle shows the Admin area only to this group (ADR-0015).
+                groups = context.User.FindAll("groups").Select(claim => claim.Value).ToArray(),
                 applicationSlug = ApplicationHost.SlugOf(context),
             });
         }).AllowAnonymous(); // #190 allowlist: the handler answers its own 401 JSON contract.

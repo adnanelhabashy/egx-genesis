@@ -25,9 +25,27 @@ public static class AdminEndpoints
     public sealed record CreateApplicationRequest(string Slug, string Name);
     public sealed record GrantMembershipRequest(bool Creator, bool Reviewer);
 
+    /// <summary>One picker result (#215): a directory user or group. A group's identity is its
+    /// name because grants and the session's <c>groups</c> claim name groups.</summary>
+    public sealed record DirectoryItem(string Kind, string Id, string DisplayName, string? Username);
+
     public static IEndpointRouteBuilder MapAdminEndpoints(this IEndpointRouteBuilder app)
     {
         var admin = app.MapGroup("/api/admin").RequireAuthorization(PlatformAdminPolicy);
+
+        admin.MapGet("/applications", async (HttpContext context, IApplications applications) =>
+        {
+            var list = await applications.ListAsync(context.RequestAborted);
+            return Results.Ok(new
+            {
+                items = list.OrderBy(application => application.Slug).Select(application => new
+                {
+                    application.Id,
+                    application.Slug,
+                    application.Name,
+                }),
+            });
+        });
 
         admin.MapPost("/applications", async (
             CreateApplicationRequest body, HttpContext context, IApplications applications) =>
@@ -52,6 +70,24 @@ public static class AdminEndpoints
                 });
             return Results.Created($"/api/admin/applications/{created.Slug}",
                 new { created.Id, created.Slug, created.Name });
+        });
+
+        admin.MapGet("/directory", async (string? q, int? take, HttpContext context, IDirectory directory) =>
+        {
+            var query = (q ?? "").Trim();
+            var limit = take ?? 20;
+            if (query.Length < 2 || limit is < 1 or > 50)
+                return Results.BadRequest(new { error = "invalid_query" });
+
+            var users = await directory.SearchAsync(query, limit, context.RequestAborted);
+            var groups = await directory.SearchGroupsAsync(query, limit, context.RequestAborted);
+            return Results.Ok(new
+            {
+                items = users.Select(user => new DirectoryItem(
+                        "user", user.Id.ToString(), user.Name ?? user.Username, user.Username))
+                    .Concat(groups.Select(group => new DirectoryItem(
+                        "group", group.Name, group.Name, null))),
+            });
         });
 
         admin.MapGet("/applications/{slug}/roles", async (

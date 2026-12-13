@@ -18,7 +18,8 @@ namespace EgxGenesis.Modules.Workflows;
 // is the Application Role that receives the task when the rule leaves nobody eligible.
 // A step also owns its Form Version, its Business Record and the outcomes it allows (#176).
 public sealed record HumanTaskInfo(Guid Id, Guid ApplicationId, string Name, int Revision, string State,
-    string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy);
+    string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy,
+    Guid? RecordId = null, string? Entity = null);
 
 /// <summary>A Human Task step's task row (#176): its Form Version, its Business Record and
 /// the outcomes it allows.</summary>
@@ -1005,7 +1006,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                     await using var cmd = new NpgsqlCommand(
                         """
                         SELECT id, application_id, name, revision, state, assignment_rule,
-                               assignee_id, assignment_role, claimed_by
+                               assignee_id, assignment_role, claimed_by, form_key, form_version, record_id
                         FROM workflows.human_tasks task
                         WHERE ((task.assignment_role IS NULL AND task.assignee_id = $1
                                AND task.state = 'Pending'
@@ -1032,14 +1033,33 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                     cmd.Parameters.AddWithValue(groups.ToArray());
                     cmd.Parameters.AddWithValue(state is null ? DBNull.Value : state);
                     var rows = new List<HumanTaskInfo>();
+                    // The Record page link needs the Entity; it is the pinned Form's binding,
+                    // resolved once per Form Version (#239).
+                    var entities = new Dictionary<(string, int), string?>();
                     await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
                     while (await reader.ReadAsync(cancellationToken))
+                    {
+                        var formKey = reader.IsDBNull(9) ? null : reader.GetString(9);
+                        int? formVersion = reader.IsDBNull(10) ? null : reader.GetInt32(10);
+                        string? entity = null;
+                        if (applications is not null && formKey is not null && formVersion is { } version)
+                        {
+                            if (!entities.TryGetValue((formKey, version), out entity))
+                            {
+                                var form = await Applications().GetDefinitionVersionAsync(memberOf,
+                                    DefinitionKind.Form, formKey, version, cancellationToken);
+                                entity = form is null ? null : FormioSchema.Binding(form.Content).Entity;
+                                entities[(formKey, version)] = entity;
+                            }
+                        }
                         rows.Add(new HumanTaskInfo(
                             reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetInt32(3),
                             reader.GetString(4), reader.GetString(5),
                             reader.IsDBNull(6) ? null : reader.GetGuid(6),
                             reader.IsDBNull(7) ? null : reader.GetString(7),
-                            reader.IsDBNull(8) ? null : reader.GetGuid(8)));
+                            reader.IsDBNull(8) ? null : reader.GetGuid(8),
+                            reader.IsDBNull(11) ? null : reader.GetGuid(11), entity));
+                    }
                     return rows;
                 }));
         }
@@ -1314,8 +1334,14 @@ public static partial class WorkflowsModuleRegistration
     public static IServiceCollection AddWorkflowsModule(
         this IServiceCollection services, Func<IServiceProvider, string> connectionString,
         Func<IServiceProvider, string?>? appConnectionString = null)
-        => services.AddSingleton<IWorkflows>(sp => new WorkflowsModule(() => connectionString(sp),
+    {
+        services.AddSingleton<IWorkflows>(sp => new WorkflowsModule(() => connectionString(sp),
             sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
             appConnectionString is null ? null : () => appConnectionString(sp),
             sp.GetService<IPartnerScope>(), sp.GetService<IOutbox>()));
+        // #239: the Record page's history. The Partner scope resolves the caller per request.
+        services.AddSingleton<IWorkflowHistory>(sp =>
+            new WorkflowHistory(() => connectionString(sp), sp.GetRequiredService<IPartnerScope>()));
+        return services;
+    }
 }

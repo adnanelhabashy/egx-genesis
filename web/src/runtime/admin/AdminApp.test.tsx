@@ -1,0 +1,122 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { LocaleProvider } from '../../i18n/LocaleProvider'
+import AdminApp from './AdminApp'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+const adminUserId = '8d1c2a3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
+const application = { id: '5b0f6a1e-5c55-4a1e-9b5e-0a4d0f9f1a11', slug: 'hr', name: 'Human Resources' }
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function renderApp() {
+  render(<LocaleProvider initialLocale="en"><AdminApp /></LocaleProvider>)
+}
+
+test('AdminApp_states', async () => {
+  // Not an Admin: the nav is absent and the page refuses, before any Admin request.
+  const denied = vi.fn(async (url: string) => url === '/bff/user' ? json({ groups: [] }) : json({}, 403))
+  vi.stubGlobal('fetch', denied)
+  renderApp()
+  expect((await screen.findByRole('alert')).textContent).toBe('You do not have the Admin role.')
+  expect(denied.mock.calls.map(([url]) => url)).toEqual(['/bff/user'])
+  cleanup()
+
+  // Loading, empty and error states for the Applications table.
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/bff/user'
+    ? json({ groups: ['egx-admins'] })
+    : new Promise<Response>(() => {})))
+  renderApp()
+  expect((await screen.findByRole('status')).textContent).toBe('Loading…')
+  cleanup()
+
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/bff/user'
+    ? json({ groups: ['egx-admins'] })
+    : json({ items: [] })))
+  renderApp()
+  expect(await screen.findByText('No Applications yet.')).toBeTruthy()
+  cleanup()
+
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/bff/user'
+    ? json({ groups: ['egx-admins'] })
+    : json({}, 500)))
+  renderApp()
+  expect((await screen.findByRole('alert')).textContent).toBe('Could not load the Admin data.')
+  cleanup()
+
+  // The full flow: create, open, search the directory, grant/revoke Membership and a Role.
+  type Call = { method: string; url: string; body?: Record<string, unknown> }
+  const calls: Call[] = []
+  let memberships: { userId: string; creator: boolean; reviewer: boolean }[] = []
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    const body: Record<string, unknown> | undefined = init?.body ? JSON.parse(String(init.body)) : undefined
+    calls.push({ method, url, body })
+    if (url === '/bff/csrf') return json({ token: 'test-token' })
+    if (url === '/bff/user') return json({ groups: ['egx-admins'] })
+    if (url === '/api/admin/applications' && method === 'GET') return json({ items: [application] })
+    if (url === '/api/admin/applications' && method === 'POST') return json({}, 201)
+    if (url === '/api/admin/applications/hr/memberships') return json({ memberships, groups: [] })
+    if (url === '/api/admin/applications/hr/roles')
+      return json({ roles: [{ name: 'examiner', permissions: [] }] })
+    if (url.startsWith('/api/admin/directory?'))
+      return json({ items: [{ kind: 'user', id: adminUserId, displayName: 'Sara Adel', username: 'sara.adel' }] })
+    if (url === `/api/admin/applications/hr/memberships/${adminUserId}` && method === 'PUT') {
+      memberships = [{ userId: adminUserId, creator: true, reviewer: true }]
+      return new Response(null, { status: 204 })
+    }
+    if (url === `/api/admin/applications/hr/memberships/${adminUserId}` && method === 'DELETE') {
+      memberships = []
+      return new Response(null, { status: 204 })
+    }
+    if (url.includes('/roles/examiner/grants/user/')) return new Response(null, { status: 204 })
+    return json({}, 404)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  renderApp()
+
+  // Create an Application from the form.
+  fireEvent.change(await screen.findByLabelText('Slug'), { target: { value: 'new-app' } })
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New App' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  await waitFor(() => expect(calls.some(call =>
+    call.method === 'POST' && call.url === '/api/admin/applications'
+      && call.body?.slug === 'new-app')).toBe(true))
+
+  // Open an Application; its Memberships and Roles load.
+  fireEvent.click(await screen.findByRole('button', { name: 'Open' }))
+  expect(await screen.findByText('examiner')).toBeTruthy()
+  expect(screen.getByText('No memberships yet.')).toBeTruthy()
+
+  // Search the directory and grant Creator+Reviewer to the Admin themselves.
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search users and groups' }), { target: { value: 'ad' } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Sara Adel (sara.adel)' }))
+  expect(screen.getByText('Selected: Sara Adel')).toBeTruthy()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Creator' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Reviewer' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Grant' }))
+
+  // The self-grant is visible in the refreshed Membership list.
+  expect(await screen.findByText(adminUserId)).toBeTruthy()
+  expect(calls.some(call => call.method === 'PUT'
+    && call.url === `/api/admin/applications/hr/memberships/${adminUserId}`
+    && JSON.stringify(call.body) === '{"creator":true,"reviewer":true}')).toBe(true)
+
+  // Application Role grants use the same picked directory identity.
+  fireEvent.click(screen.getByRole('button', { name: 'Grant role' }))
+  await waitFor(() => expect(calls.some(call => call.method === 'PUT'
+    && call.url === `/api/admin/applications/hr/roles/examiner/grants/user/${adminUserId}`)).toBe(true))
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke role' }))
+  await waitFor(() => expect(calls.some(call => call.method === 'DELETE'
+    && call.url === `/api/admin/applications/hr/roles/examiner/grants/user/${adminUserId}`)).toBe(true))
+
+  // Revoking Membership removes the row.
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+  expect(await screen.findByText('No memberships yet.')).toBeTruthy()
+})

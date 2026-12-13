@@ -503,5 +503,9 @@ public sealed class OutboxTests(SharedTablesFixture db) : IClassFixture<SharedTa
         public Task<IReadOnlyList<DirectoryUser>> SearchAsync(string query, int take,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<DirectoryUser>>([]);
+
+        public Task<IReadOnlyList<DirectoryGroup>> SearchGroupsAsync(string query, int take,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DirectoryGroup>>([]);
     }
 }
