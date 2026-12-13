@@ -16,7 +16,7 @@ Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues
 | Lane | First | Also free |
 |---|---|---|
 | A (Adnan) | #219, #240 (Phase 2, free) | Phase 6 free: #222, #224, #111, #191, #188. #74 and #75 wait on Lane B's #178; next Lane A migration is 020 |
-| B (Hossam) | #178 in progress (critical path) | #215, #82 (Phase 3) and #84 (Phase 3) in progress. Migrations reserved: 017 (#178), 018 (#82), 019 (#84); Lane A takes 020 onward. Free: #186, #203, #206 |
+| B (Hossam) | Checkpoint 2 walk (gate: #178 merged) | Free after the checkpoint: #249 (critical path toward #75), #217, #83 (Phase 3), #186, #203, #206. Follow-ups to triage: #319, #320, #321 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -85,9 +85,9 @@ Dependency decisions from the review:
 
 ## Phase 2: Core workflow (A 7 · B 7) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #220, #221, #239. Phase 3 done early: #77, #81, #185, #192. Phase 6 done early: #227, #228. Phase 7 done early: #162.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #77, #81, #82, #84, #185, #192. Phase 6 done early: #227, #228. Phase 7 done early: #162.
 
-**Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/#178 (after ~~#177~~) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
+**Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/~~#178~~ (after ~~#177~~) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
@@ -101,7 +101,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#181 Audit in the action's transaction~~ | M | ~~#214 Studio shell and Drafts~~ | L |
 | ~~#175 Data Model designer~~ | M | ~~#177 Task Inbox page~~ | L |
 | ~~#211 Runtime reads Definitions by key~~ | L | ~~#215 Admin area in the Runtime~~ | L |
-| ~~#184 Field types: date, date-time, decimal~~ | M | #178 Entry Points: Form and schedule (needs #166, #172, #174, #176, #177, #209, #210, #221) | L |
+| ~~#184 Field types: date, date-time, decimal~~ | M | ~~#178 Entry Points: Form and schedule~~ | L |
 | ~~#213 Additive-only model changes at Publish~~ | M | ~~#216 Review screen~~ | M |
 | ~~#212 Rollback across every kind~~ | M | #217 Releases and Rollback screen (needs #181, #212, #215) | M |
 | #74 Pinning and Admin bulk actions (needs #178, #210, #221) | M | #249 Read Record and Update Record Activities (needs #172, #173, #176, #178) | M |
@@ -117,8 +117,8 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | Lane A | W | Lane B | W |
 |---|---|---|---|
 | ~~#185 Security headers and CSP~~ | M | #79 Attachments (needs #77) | L |
-| ~~#192 End sessions when access ends~~ | L | #82 Notifications | M |
-| ~~#77 Partners and Partner Owner scoping~~ | L | #84 Delegation (needs #77, #192) | M |
+| ~~#192 End sessions when access ends~~ | L | ~~#82 Notifications~~ | M |
+| ~~#77 Partners and Partner Owner scoping~~ | L | ~~#84 Delegation~~ | M |
 | #241 Submissions and Attachment downloads on the record page (needs #79, #80) | M | #80 Submission Points and Receipts (needs #79) | M |
 | ~~#81 Localised Text~~ | M | #83 Due Times, Reminders, Escalation (needs #82, #192) | M |
 | #76 External Applications (needs #185, #192) | M |  |  |
