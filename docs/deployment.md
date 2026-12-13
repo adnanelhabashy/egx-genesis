@@ -191,8 +191,8 @@ containers. CI runs it on every push to main and every pull request.
 - The static bundles supply entry pages and a link to the BFF sign-in. Studio builders and
   Runtime screens land through their own issues (#69, #101–#105 and the platform roadmap).
 - PostgreSQL backups and point-in-time recovery are `deploy/postgres/` and
-  `docs/runbooks/restore.md` (issue #228). High availability and failover with Patroni are
-  issue #227; the Outage Notice runbook is issue #111.
+  `docs/runbooks/restore.md` (issue #228). High availability and failover with Patroni are in
+  `docs/runbooks/failover.md` (issue #227); the Outage Notice runbook is issue #111.
 - Production deploys run from EGX GitLab CI on EGX runners once the repository moves
   (ADR-0039, issue #112). GitHub CI exercises the scripts on a local engine. The SSH transport
   and infrastructure mounts still need an EGX deployment test.
