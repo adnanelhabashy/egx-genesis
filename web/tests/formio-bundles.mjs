@@ -121,6 +121,13 @@ test("the Runtime bundle renders the active Form offline and holds noeval", asyn
         partnerMode: "internal",
       }),
     }));
+    // #178: the Runtime Home asks for Entry Points first; none here, so it keeps #177's
+    // default Form section below.
+    await page.route("**/api/runtime/entry-points", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items: [] }),
+    }));
     await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -231,6 +238,13 @@ test("the Runtime applies visibility, conditional required and calculations Rule
         partnerMode: "internal",
       }),
     }));
+    // #178: the Runtime Home asks for Entry Points first; none here, so it keeps #177's
+    // default Form section below.
+    await page.route("**/api/runtime/entry-points", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items: [] }),
+    }));
     await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -333,6 +347,13 @@ test("the Runtime shows RFC 9457 field errors from Records", async () => {
         name: "HR",
         partnerMode: "internal",
       }),
+    }));
+    // #178: the Runtime Home asks for Entry Points first; none here, so it keeps #177's
+    // default Form section below.
+    await page.route("**/api/runtime/entry-points", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items: [] }),
     }));
     await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
       status: 200,
