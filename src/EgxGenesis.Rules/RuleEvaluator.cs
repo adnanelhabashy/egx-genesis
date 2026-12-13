@@ -91,6 +91,12 @@ public static class RuleEvaluator
     // yields null, while traversing through a scalar (tagged) value is an error.
     private static RuleValue ResolveField(JsonNode data, string path)
     {
+        // A Localised Text field is tagged as the flat keys `<key>.ar` and `<key>.en`
+        // (ADR-0038), so a dotted path can name a key instead of a nested object.
+        if (data is JsonObject whole && whole.TryGetPropertyValue(path, out var flat))
+            return flat is null || RuleValues.IsNullValue(flat)
+                ? new RuleValue.NullValue()
+                : RuleValues.Parse(flat);
         JsonNode? current = data;
         foreach (var segment in path.Split('.'))
         {
