@@ -9,6 +9,8 @@ import { isFormSchema, type FormSchema } from '../forms/schema'
 import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import AdminApp from './admin/AdminApp'
+import { AdminOffboard } from './admin/OffboardScreen'
 import TaskInbox from './TaskInbox'
 import TaskScreen from './TaskScreen'
 
@@ -85,6 +87,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
   const [path, setPath] = useState(location.pathname)
   const [context, setContext] = useState<RuntimeContext | null>(null)
   const [contextMessage, setContextMessage] = useState<StringKey | null>(null)
+  const [isAdmin, setIsAdmin] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -100,6 +103,24 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           setContext(body as RuntimeContext)
       } catch {
         // A non-JSON answer is the platform host too; the header keeps the platform name.
+      }
+    })()
+    return () => { active = false }
+  }, [])
+
+  // #215: the Admin nav and pages exist only for the egx-admins group (ADR-0015).
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch('/bff/user', { credentials: 'same-origin' })
+        const body: unknown = response.ok ? await response.json() : null
+        const groups = typeof body === 'object' && body !== null && 'groups' in body && Array.isArray(body.groups)
+          ? body.groups as unknown[]
+          : []
+        if (active) setIsAdmin(groups.includes('egx-admins'))
+      } catch {
+        // A guest stays outside the Admin area.
       }
     })()
     return () => { active = false }
@@ -147,6 +168,8 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
       )
       return <StartSection formKey={formKey} />
     }
+    if (path === '/admin') return <AdminApp />
+    if (path === '/admin/offboard') return <AdminOffboard />
     if (path === '/tasks')
       return (
         <TaskInbox applicationId={context?.applicationId} onOpenTask={(id) => {
@@ -177,6 +200,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
       <nav aria-label={t('runtime.home')}>
         <a href="/" onClick={navigate('/')}>{t('runtime.home')}</a>{' '}
         <a href="/tasks" onClick={navigate('/tasks')}>{t('runtime.myTasks')}</a>
+        {isAdmin && <>{' '}<a href="/admin" onClick={navigate('/admin')}>{t('admin.title')}</a></>}
       </nav>
       {screen()}
     </main>
