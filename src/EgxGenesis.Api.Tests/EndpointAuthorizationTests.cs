@@ -32,6 +32,7 @@ public sealed class EndpointAuthorizationTests : IClassFixture<WebApplicationFac
     private static readonly (string Method, string Route)[] Allowlist =
     [
         ("GET", "healthz"),                    // API + Studio + worker: health probes carry no credentials
+        ("POST", "api/csp-report"),            // API: browsers post CSP violations with no session and no CSRF token (#185)
         ("GET", "bff/login"),                  // API: starts the OIDC challenge; the challenge itself is the login
         ("GET", "bff/user"),                   // API: the handler answers its own 401 JSON contract
         ("POST", "internal/releases/refresh"), // API + worker: guarded by the X-Internal-Token check

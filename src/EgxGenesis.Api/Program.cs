@@ -111,6 +111,7 @@ var app = builder.Build();
 
 // Before anything reads the scheme or the client address (the CSRF origin check, the audit).
 app.UseForwardedHeaders();
+app.UseMiddleware<SecurityHeaders>();
 
 app.UseApplicationHost(builder.Configuration["Platform:Domain"]
     ?? throw new InvalidOperationException("Platform:Domain is required (ADR-0020)."));
@@ -154,6 +155,7 @@ app.MapRecordsEndpoints();
 app.MapFormEndpoints();
 app.MapTaskInboxEndpoints();
 app.MapRazorPages();
+app.MapCspReportEndpoints();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" })).AllowAnonymous(); // #190 allowlist: health probes carry no credentials
 
 app.Run();

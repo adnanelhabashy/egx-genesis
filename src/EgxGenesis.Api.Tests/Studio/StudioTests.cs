@@ -497,6 +497,57 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
             definitionId));
     }
 
+    [Fact]
+    public async Task Studio_policy_works()
+    {
+        var userId = await fixture.UserIdAsync();
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: false);
+        var origin = fixture.StudioOrigin(fixture.ApplicationA);
+        using (var probe = fixture.CreateStudioBrowser())
+        using (var health = await probe.GetAsync(new Uri(origin, "/healthz")))
+        {
+            Assert.True(health.IsSuccessStatusCode, await health.Content.ReadAsStringAsync());
+            Assert.Equal(StudioSecurityPolicy.ContentSecurityPolicy,
+                health.Headers.GetValues("Content-Security-Policy").Single());
+            Assert.Contains("frame-ancestors 'none'", StudioSecurityPolicy.ContentSecurityPolicy);
+            Assert.Equal("max-age=31536000; includeSubDomains",
+                health.Headers.GetValues("Strict-Transport-Security").Single());
+        }
+
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "web", "package.json")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+
+        var start = new ProcessStartInfo("node")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+        };
+        start.ArgumentList.Add(Path.Combine(directory.FullName, "web", "tests", "studio-csp.mjs"));
+        using var browser = Process.Start(start)!;
+        var errors = browser.StandardError.ReadToEndAsync();
+        await browser.StandardInput.WriteAsync(JsonSerializer.Serialize(new
+        {
+            studioUrl = new Uri(origin, "/workflows/definitions").ToString(),
+            username = KeycloakRealm.Username,
+            password = KeycloakRealm.UserPassword,
+        }));
+        browser.StandardInput.Close();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try
+        {
+            await browser.WaitForExitAsync(timeout.Token);
+        }
+        finally
+        {
+            if (!browser.HasExited)
+                browser.Kill(entireProcessTree: true);
+        }
+        Assert.True(browser.ExitCode == 0, await errors);
+    }
+
     private sealed class InvalidWorkflowPublisher : IWorkflowReleasePublisher
     {
         public Task<IReadOnlyList<WorkflowReleasePin>> PublishAsync(Guid applicationId,
