@@ -2,6 +2,8 @@
   "realm": "egx-genesis",
   "enabled": true,
   "displayName": "EGX Genesis (dev)",
+  "ssoSessionIdleTimeout": 28800,
+  "ssoSessionMaxLifespan": 28800,
   "groups": [
     {
       "name": "egx-admins",

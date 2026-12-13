@@ -79,22 +79,31 @@ internal sealed class BffTicketStore(
 
         if (now - session.CheckedAt >= TimeSpan.FromMinutes(5))
         {
-            var active = false;
-            try
+            RefreshedTokens? refreshed = null;
+            var refreshToken = ticket.Properties.GetTokenValue("refresh_token");
+            if (!string.IsNullOrEmpty(refreshToken))
             {
-                active = await status.IsActiveAsync(session.Sub,
-                    ticket.Properties.GetTokenValue("access_token") ?? "");
+                try
+                {
+                    refreshed = await status.RefreshAsync(session.Sub, refreshToken);
+                }
+                catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "BFF session refresh failed for subject {Subject}; ending session.", session.Sub);
+                }
             }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
-            {
-                logger.LogWarning(ex, "BFF session status check failed for subject {Subject}; ending session.", session.Sub);
-            }
-            if (!active)
+            if (refreshed is null)
             {
                 await sessions.RemoveAsync(key);
                 return null;
             }
-            await sessions.MarkCheckedAsync(key, now);
+
+            ticket.Properties.UpdateTokenValue("access_token", refreshed.AccessToken);
+            ticket.Properties.UpdateTokenValue("refresh_token", refreshed.RefreshToken);
+            if (refreshed.IdToken is not null)
+                ticket.Properties.UpdateTokenValue("id_token", refreshed.IdToken);
+            // Keep the original absolute ExpiresUtc so token rotation cannot extend the session forever.
+            await sessions.UpdateTicketAsync(key, Serialize(ticket), now);
         }
         else
         {

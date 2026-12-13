@@ -73,10 +73,12 @@ from CSRF, verifies the signature against `{AUTH_AUTHORITY}/protocol/openid-conn
 `iss`, `aud`, `exp`, a two-minute `iat` window, the back-channel `events` claim and a one-time
 `jti`, and rate-limits each caller IP to 10 requests per minute (HTTP 429 above that).
 
-The `bff` client must include itself in the access-token `aud` claim (`oidc-audience-mapper` with
-`access.token.claim: true`, as in `docker/keycloak/egx-genesis-realm.json`): Keycloak 26.6.2+
-rejects token introspection from a client absent from `aud`. Every session re-checks token
-introspection after five minutes (or immediately after an Admin revokes a role or membership), and
+Every five minutes (or immediately after an Admin revokes a role or membership) the BFF exchanges
+the session's `refresh_token` at Keycloak; a valid refresh rotates the stored access, refresh and
+ID tokens without extending the 8-hour absolute session lifetime, and `invalid_grant` or a
+provider outage ends the session. The realm's SSO session idle and max lifetimes
+(`ssoSessionIdleTimeout`, `ssoSessionMaxLifespan`) are 28,800 seconds (8 hours), matching the
+platform host's internal idle limit so Keycloak does not end an active internal session first.
 `/bff/logout` deletes every session sharing the Keycloak `sid`. The worker's
 `BffSessionCleanupService` deletes expired session rows once a minute through
 `access.prune_expired_bff_sessions(now)`.

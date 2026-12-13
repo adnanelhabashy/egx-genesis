@@ -18,6 +18,8 @@ public interface IBffSessionStore
 
     Task MarkCheckedAsync(string key, DateTimeOffset now, CancellationToken cancellationToken = default);
 
+    Task UpdateTicketAsync(string key, byte[] ticket, DateTimeOffset now, CancellationToken cancellationToken = default);
+
     Task TouchAsync(string key, DateTimeOffset now, CancellationToken cancellationToken = default);
 
     Task RemoveAsync(string key, CancellationToken cancellationToken = default);
@@ -73,6 +75,12 @@ public sealed class PostgresBffSessionStore(NpgsqlDataSource source, TimeProvide
         ExecuteForSessionAsync(key,
             "UPDATE access.bff_sessions SET checked_at = $2, last_seen_at = $2 WHERE key = $1",
             cmd => cmd.ExecuteNonQueryAsync(cancellationToken), cancellationToken, now.UtcDateTime);
+
+    public Task UpdateTicketAsync(string key, byte[] ticket, DateTimeOffset now,
+        CancellationToken cancellationToken = default) =>
+        ExecuteForSessionAsync(key,
+            "UPDATE access.bff_sessions SET ticket = $2, checked_at = $3, last_seen_at = $3 WHERE key = $1",
+            cmd => cmd.ExecuteNonQueryAsync(cancellationToken), cancellationToken, ticket, now.UtcDateTime);
 
     public Task TouchAsync(string key, DateTimeOffset now, CancellationToken cancellationToken = default) =>
         ExecuteForSessionAsync(key,

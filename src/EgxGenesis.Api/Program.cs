@@ -1,10 +1,6 @@
 using System.Net;
-<<<<<<< HEAD
 using System.Text.Json;
-||||||| parent of 07ba15d (feat: verify OIDC back-channel logout tokens and end sessions by sid or sub (#192))
-=======
 using System.Threading.RateLimiting;
->>>>>>> 07ba15d (feat: verify OIDC back-channel logout tokens and end sessions by sid or sub (#192))
 using EgxGenesis.Api;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;

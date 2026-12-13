@@ -370,6 +370,58 @@ public sealed class SessionEndingTests(BffLoginFixture fixture) : IClassFixture<
     }
 
     [Fact]
+    public async Task Active_user_survives_real_access_token_expiry()
+    {
+        var shortRealm = new KeycloakRealm();
+        await shortRealm.InitializeAsync(accessTokenLifespanSeconds: 5);
+        try
+        {
+            var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+            using var host = fixture.CreateHost(realm: shortRealm).WithWebHostBuilder(b =>
+                b.ConfigureServices(s => s.AddSingleton<TimeProvider>(clock)));
+            var userSub = (await shortRealm.GetUserIdAsync(KeycloakRealm.Username)).ToString();
+            await host.Services.GetRequiredService<IBffSessionStore>().EndBySubjectAsync(userSub);
+            using var browser = fixture.CreateBrowser(host);
+            await LoginAsync(browser, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+
+            var originalAccessToken = await ReadStoredAccessTokenAsync(host, userSub);
+            var payload = JsonDocument.Parse(Microsoft.IdentityModel.Tokens.Base64UrlEncoder.Decode(
+                originalAccessToken.Split('.')[1])).RootElement;
+            var realExpiry = DateTimeOffset.FromUnixTimeSeconds(payload.GetProperty("exp").GetInt64());
+            var issuedAt = DateTimeOffset.FromUnixTimeSeconds(payload.GetProperty("iat").GetInt64());
+            Assert.True(realExpiry - issuedAt <= TimeSpan.FromSeconds(5),
+                $"Expected a 5s access token, got {realExpiry - issuedAt}.");
+            var wait = realExpiry - DateTimeOffset.UtcNow + TimeSpan.FromSeconds(2);
+            if (wait > TimeSpan.Zero)
+                await Task.Delay(wait);
+
+            clock.Advance(TimeSpan.FromMinutes(5));
+            using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/bff/user"));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.NotEqual(originalAccessToken, await ReadStoredAccessTokenAsync(host, userSub));
+        }
+        finally
+        {
+            await shortRealm.DeleteAsync();
+        }
+    }
+
+    private static async Task<string> ReadStoredAccessTokenAsync(
+        Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> host, string sub)
+    {
+        await using var connection = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await connection.OpenAsync();
+        await using var query = new Npgsql.NpgsqlCommand(
+            "SELECT ticket FROM access.bff_sessions WHERE sub = $1 ORDER BY last_seen_at DESC LIMIT 1", connection);
+        query.Parameters.AddWithValue(sub);
+        var protectedTicket = (byte[])(await query.ExecuteScalarAsync())!;
+        var format = new TicketDataFormat(host.Services.GetRequiredService<IDataProtectionProvider>()
+            .CreateProtector("EgxGenesis.Bff.AuthTickets"));
+        var ticket = format.Unprotect(Encoding.UTF8.GetString(protectedTicket))!;
+        return ticket.Properties.GetTokenValue("access_token")!;
+    }
+
+    [Fact]
     public async Task Idle_timeout_expires()
     {
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
@@ -398,10 +450,13 @@ public sealed class SessionEndingTests(BffLoginFixture fixture) : IClassFixture<
         public bool Active { get; set; } = true;
         public int Calls { get; private set; }
 
-        public Task<bool> IsActiveAsync(string sub, string accessToken, CancellationToken cancellationToken = default)
+        public Task<RefreshedTokens?> RefreshAsync(string sub, string refreshToken,
+            CancellationToken cancellationToken = default)
         {
             Calls++;
-            return Task.FromResult(Active);
+            return Task.FromResult(Active
+                ? new RefreshedTokens("access", "refresh", null, DateTimeOffset.UtcNow.AddMinutes(5))
+                : null);
         }
     }
 

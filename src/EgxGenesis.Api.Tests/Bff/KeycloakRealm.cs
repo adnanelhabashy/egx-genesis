@@ -30,13 +30,15 @@ public sealed class KeycloakRealm
 
     public string Authority => $"{BaseUrl}/realms/{RealmName}";
 
-    public async Task InitializeAsync()
+    public async Task InitializeAsync(int? accessTokenLifespanSeconds = null)
     {
         using var http = new HttpClient();
 
         var adminToken = await AdminTokenAsync(http);
         var realm = JsonNode.Parse(await File.ReadAllTextAsync("egx-genesis-realm.json"))!.AsObject();
         realm["realm"] = RealmName;
+        if (accessTokenLifespanSeconds is { } seconds)
+            realm["accessTokenLifespan"] = seconds;
         // Dev user ids make the local Membership seed deterministic; Keycloak ids are global,
         // so every disposable test realm must generate its own instead.
         foreach (var user in realm["users"]!.AsArray())
