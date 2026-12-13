@@ -1,0 +1,8 @@
+# Backup schedule for the platform database (issue #228), installed as the postgres user's
+# crontab. On a fresh repository run `pgbackrest --stanza=egx stanza-create` and one
+# `--type=full backup` before enabling this file: a differential or incremental backup needs a
+# full parent, and `pgbackrest check` fails without one.
+CRON_TZ=UTC
+0 1 * * 0 PGBACKREST_REPO1_CIPHER_PASS="$(cat /run/secrets/egx_backup_cipher_key)" PGBACKREST_REPO2_CIPHER_PASS="$(cat /run/secrets/egx_backup_cipher_key)" pgbackrest --stanza=egx --type=full backup
+0 1 * * 1-6 PGBACKREST_REPO1_CIPHER_PASS="$(cat /run/secrets/egx_backup_cipher_key)" PGBACKREST_REPO2_CIPHER_PASS="$(cat /run/secrets/egx_backup_cipher_key)" pgbackrest --stanza=egx --type=diff backup
+0 */4 * * * PGBACKREST_REPO1_CIPHER_PASS="$(cat /run/secrets/egx_backup_cipher_key)" PGBACKREST_REPO2_CIPHER_PASS="$(cat /run/secrets/egx_backup_cipher_key)" pgbackrest --stanza=egx --type=incr backup
