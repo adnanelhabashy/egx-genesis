@@ -168,6 +168,13 @@ export const keys = Object.keys(strings) as StringKey[]
 export const t = (locale: Locale, key: StringKey): string => strings[key][locale]
 export const dir = (locale: Locale): 'rtl' | 'ltr' => locale === 'ar' ? 'rtl' : 'ltr'
 
+/** Each content language's own direction and HTML language tag, independent of the UI
+ * locale: Arabic text is always RTL and English always LTR (ADR-0038). */
+export const languageInfo: Record<Locale, { direction: 'rtl' | 'ltr'; tag: Locale }> = {
+  ar: { direction: 'rtl', tag: 'ar' },
+  en: { direction: 'ltr', tag: 'en' },
+}
+
 export function resolveLocale(saved: string | null, languages: readonly string[]): Locale {
   if (saved === 'ar' || saved === 'en') return saved
   const preferred = languages.find((language) => /^(ar|en)(-|$)/i.test(language))

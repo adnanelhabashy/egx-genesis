@@ -16,7 +16,7 @@ public static class FormioSchema
     public static readonly IReadOnlySet<string> SupportedTypes = new HashSet<string>(StringComparer.Ordinal)
     {
         "textfield", "textarea", "number", "checkbox", "select", "selectboxes", "radio",
-        "email", "day", "datetime", "button", "attachment", "columns", "fieldset", "panel",
+        "email", "day", "datetime", "button", "attachment", "localisedText", "columns", "fieldset", "panel",
     };
 
     // Keys that carry the features ADR-0017 excludes: JavaScript (custom validation,
@@ -216,6 +216,7 @@ public static class FormioSchema
             "textfield" or "textarea" or "email" or "select" or "radio" or "attachment" => "string",
             "day" => "date",
             "datetime" => "datetime",
+            "localisedText" => "localisedText",
             "number" => Flag(settings, "integer") ? "integer" : "number",
             "checkbox" => "boolean",
             _ => null,
@@ -236,10 +237,16 @@ public static class FormioSchema
             "date" => componentType == "date",
             "datetime" => componentType == "datetime",
             "decimal" => componentType is "number" or "integer",
+            "localisedText" => componentType == "localisedText",
             _ => false,
         };
         if (!compatible)
             errors.Add($"component key \"{key}\" is a \"{type}\" component but field \"{key}\" is \"{field.Type}\"");
+
+        // requiredLanguages lives on the component schema, not in validate: Records enforces
+        // which languages are filled, so the generic required/length checks do not apply.
+        if (componentType == "localisedText")
+            return;
 
         if (field.Required && !Flag(settings, "required"))
             errors.Add(LooserError(key, "required", "false", entity, field.Key, "true"));

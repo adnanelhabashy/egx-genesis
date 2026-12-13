@@ -13,13 +13,14 @@ public sealed record DataModelValidationError(string Path, string Message);
 public static class DataModelDefinition
 {
     private static readonly string[] FieldTypes =
-        ["string", "number", "integer", "boolean", "date", "datetime", "decimal"];
+        ["string", "number", "integer", "boolean", "date", "datetime", "decimal", "localisedText"];
     private static readonly string[] StringFormats = ["email", "date", "url"];
+    private static readonly string[] RequiredLanguageValues = ["both", "ar", "en", "either"];
     // Any other key (e.g. "pattern") would be stored but never enforced.
     private static readonly string[] FieldKeys =
     [
         "name", "type", "required", "default", "min", "max", "minLength", "maxLength", "format",
-        "precision", "scale",
+        "precision", "scale", "requiredLanguages",
     ];
 
     /// <summary>The fields of a definition, or ArgumentException with the first
@@ -41,7 +42,8 @@ public static class DataModelDefinition
                 field.TryGetProperty("maxLength", out var maxLength) ? maxLength.GetInt32() : null,
                 field.TryGetProperty("format", out var format) ? format.GetString() : null,
                 field.TryGetProperty("precision", out var precision) ? precision.GetInt32() : null,
-                field.TryGetProperty("scale", out var scale) ? scale.GetInt32() : null));
+                field.TryGetProperty("scale", out var scale) ? scale.GetInt32() : null,
+                field.TryGetProperty("requiredLanguages", out var languages) ? languages.GetString() : null));
         return parsed;
     }
 
@@ -110,6 +112,21 @@ public static class DataModelDefinition
                     if (field.TryGetProperty(key, out _))
                         NotEnforced(key);
             }
+            else if (fieldType == "localisedText")
+            {
+                // Lengths apply to each language; a bound on the pair as a whole is not enforced.
+                if (field.TryGetProperty("min", out _)) NotEnforced("min");
+                if (field.TryGetProperty("max", out _)) NotEnforced("max");
+                if (field.TryGetProperty("precision", out _)) NotEnforced("precision");
+                if (field.TryGetProperty("scale", out _)) NotEnforced("scale");
+                if (!field.TryGetProperty("requiredLanguages", out var languages))
+                    errors.Add(new DataModelValidationError($"{path}.requiredLanguages",
+                        $"""Field "{fieldName}": a localisedText field needs "requiredLanguages"."""));
+                else if (languages.ValueKind != JsonValueKind.String
+                    || languages.GetString() is not { } language || !RequiredLanguageValues.Contains(language))
+                    errors.Add(new DataModelValidationError($"{path}.requiredLanguages",
+                        $"""Field "{fieldName}": "requiredLanguages" must be one of {string.Join(", ", RequiredLanguageValues)}."""));
+            }
             else if (fieldType != "decimal")
             {
                 if (field.TryGetProperty("precision", out _)) NotEnforced("precision");
@@ -131,6 +148,8 @@ public static class DataModelDefinition
                     errors.Add(new DataModelValidationError($"{path}.scale",
                         $"""Field "{fieldName}": "scale" must be a whole number from 0 to {digits}."""));
             }
+            if (fieldType != "localisedText" && field.TryGetProperty("requiredLanguages", out _))
+                NotEnforced("requiredLanguages");
             // A constraint that is present must be usable; "10" or 2.5 as a length is rejected, not ignored.
             if (!rejected.Contains("min") && field.TryGetProperty("min", out var min)
                 && (min.ValueKind != JsonValueKind.Number || !min.TryGetDecimal(out _)))

@@ -6,6 +6,7 @@ import { useLocale } from '../i18n/LocaleProvider'
 import { dir as localeDir } from '../i18n/strings'
 import { registerAttachmentComponent } from './attachment'
 import { builderEditFormLockdown, builderPalette } from './builder'
+import { registerLocalisedTextComponent } from './localisedText'
 import { enableNoEval, formioOptions } from './options'
 import { isFormSchema, type FormSchema } from './schema'
 import { defaultTheme, themeVariables, type ThemeTokens } from './themeTokens'
@@ -41,6 +42,7 @@ export default function FormBuilder({ schema, onChange, theme = defaultTheme }: 
   useEffect(() => {
     enableNoEval()
     registerAttachmentComponent()
+    registerLocalisedTextComponent()
     let builder: BuilderInstance | undefined
     let cancelled = false
     // The settings dialog is moved to document.body, so it carries the Theme itself.

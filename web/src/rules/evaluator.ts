@@ -154,6 +154,12 @@ function isValidDate(s: string): boolean {
 // missing key, an untagged or tagged null, or traversal through null yields
 // null, while traversing through a scalar (tagged) value is an error.
 function resolveField(data: JsonObject, path: string): RuleValue {
+  // A Localised Text field is tagged as the flat keys `<key>.ar` and `<key>.en`
+  // (ADR-0038), so a dotted path can name a key instead of a nested object.
+  if (path in data) {
+    const value = data[path]
+    return value === null || isNullValue(value) ? { t: 'null' } : parseValue(value)
+  }
   let current: unknown = data
   for (const segment of path.split('.')) {
     if (current === null || isNullValue(current)) return { t: 'null' }

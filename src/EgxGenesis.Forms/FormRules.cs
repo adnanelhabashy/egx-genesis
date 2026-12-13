@@ -257,6 +257,15 @@ public static class FormRules
         {
             try
             {
+                // A Localised Text field is one record value but two tagged strings for Rules
+                // (ADR-0038): key.ar and key.en. tagFormData makes the same pair.
+                if (type == "localisedText")
+                {
+                    var pair = submitted[key] as JsonObject;
+                    data[$"{key}.ar"] = RuleValues.ToJson(Tag(pair?["ar"], "textfield", false));
+                    data[$"{key}.en"] = RuleValues.ToJson(Tag(pair?["en"], "textfield", false));
+                    continue;
+                }
                 data[key] = RuleValues.ToJson(Tag(submitted[key], type,
                     dayFirst.TryGetValue(key, out var dayFirstValue) && dayFirstValue));
             }
