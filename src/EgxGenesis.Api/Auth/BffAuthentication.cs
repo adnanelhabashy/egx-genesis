@@ -3,10 +3,12 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -21,10 +23,15 @@ namespace EgxGenesis.Api.Auth;
 /// </summary>
 internal sealed class BffTicketStore(
     IBffSessionStore sessions, IDataProtectionProvider dataProtection, TimeProvider time,
-    IBffSessionStatus status, ILogger<BffTicketStore> logger) : ITicketStore
+    IBffSessionStatus status, IHttpContextAccessor httpContextAccessor,
+    IConfiguration configuration, ILogger<BffTicketStore> logger) : ITicketStore
 {
     private readonly TicketDataFormat format =
         new(dataProtection.CreateProtector("EgxGenesis.Bff.AuthTickets"));
+    private readonly TimeSpan externalIdle = TimeSpan.FromMinutes(
+        configuration.GetValue("Auth:Session:ExternalIdleMinutes", 30));
+    private readonly TimeSpan internalIdle = TimeSpan.FromHours(
+        configuration.GetValue("Auth:Session:InternalIdleHours", 8));
 
     public async Task<string> StoreAsync(AuthenticationTicket ticket)
     {
@@ -45,6 +52,16 @@ internal sealed class BffTicketStore(
         var session = await sessions.GetAsync(key, now);
         if (session is null)
             return null;
+
+        var context = httpContextAccessor.HttpContext;
+        var idleLimit = context is not null && ApplicationHost.SlugOf(context) is not null
+            ? externalIdle
+            : internalIdle;
+        if (now - session.LastSeenAt > idleLimit)
+        {
+            await sessions.RemoveAsync(key);
+            return null;
+        }
 
         AuthenticationTicket? ticket;
         try
@@ -105,6 +122,7 @@ public static class BffAuthentication
         this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton(TimeProvider.System);
+        services.AddHttpContextAccessor();
         services.AddHttpClient();
         services.AddMemoryCache();
         services.AddSingleton<BackchannelLogoutValidator>();

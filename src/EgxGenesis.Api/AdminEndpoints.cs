@@ -79,13 +79,15 @@ public static class AdminEndpoints
 
         admin.MapPut("/applications/{slug}/roles/{roleName}/grants/{granteeType}/{grantee}", async (
             string slug, string roleName, string granteeType, string grantee, HttpContext context,
-            IApplications applications, IAccess access, IAudit audit) => await ChangeRoleGrantAsync(
-                slug, roleName, granteeType, grantee, grant: true, context, applications, access, audit));
+            IApplications applications, IAccess access, IAudit audit, IBffSessionStore sessions) =>
+            await ChangeRoleGrantAsync(slug, roleName, granteeType, grantee, grant: true, context,
+                applications, access, audit, sessions));
 
         admin.MapDelete("/applications/{slug}/roles/{roleName}/grants/{granteeType}/{grantee}", async (
             string slug, string roleName, string granteeType, string grantee, HttpContext context,
-            IApplications applications, IAccess access, IAudit audit) => await ChangeRoleGrantAsync(
-                slug, roleName, granteeType, grantee, grant: false, context, applications, access, audit));
+            IApplications applications, IAccess access, IAudit audit, IBffSessionStore sessions) =>
+            await ChangeRoleGrantAsync(slug, roleName, granteeType, grantee, grant: false, context,
+                applications, access, audit, sessions));
 
         admin.MapGet("/applications/{slug}/memberships", async (
             string slug, HttpContext context, IApplications applications, IAccess access) =>
@@ -157,7 +159,8 @@ public static class AdminEndpoints
         });
 
         admin.MapDelete("/applications/{slug}/memberships/{userId:guid}", async (
-            string slug, Guid userId, HttpContext context, IApplications applications, IAccess access, IAudit audit) =>
+            string slug, Guid userId, HttpContext context, IApplications applications, IAccess access,
+            IAudit audit, IBffSessionStore sessions) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -171,6 +174,7 @@ public static class AdminEndpoints
             details["user"] = userId.ToString();
             await AppendAuditAsync(audit, scope, "membership.revoked", actorId, details, context.RequestAborted);
             await scope.Transaction.CommitAsync(context.RequestAborted);
+            await sessions.MarkForRevalidationAsync(userId.ToString(), context.RequestAborted);
             return Results.NoContent();
         });
 
@@ -198,7 +202,7 @@ public static class AdminEndpoints
     // PUT and DELETE share one handler: a grant or revocation on an undefined role is 404.
     private static async Task<IResult> ChangeRoleGrantAsync(string slug, string roleName,
         string granteeType, string grantee, bool grant, HttpContext context,
-        IApplications applications, IAccess access, IAudit audit)
+        IApplications applications, IAccess access, IAudit audit, IBffSessionStore sessions)
     {
         if (ActorAuthorization.ActorId(context) is not { } actorId)
             return Results.Forbid();
@@ -244,6 +248,8 @@ public static class AdminEndpoints
         await AppendAuditAsync(audit, scope, grant ? "role.granted" : "role.revoked", actorId, details,
             context.RequestAborted);
         await scope.Transaction.CommitAsync(context.RequestAborted);
+        if (!grant && userId is { } revokedUser)
+            await sessions.MarkForRevalidationAsync(revokedUser.ToString(), context.RequestAborted);
         return Results.NoContent();
     }
 

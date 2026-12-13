@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
@@ -213,6 +214,192 @@ public sealed class SessionEndingTests(BffLoginFixture fixture) : IClassFixture<
         using var subResponse = await PostLogoutTokenAsync(browser, subToken);
         Assert.Equal(HttpStatusCode.OK, subResponse.StatusCode);
         Assert.Null(await sessions.GetAsync(secondKey, clock.GetUtcNow()));
+    }
+
+    [Fact]
+    public async Task Logout_ends_all()
+    {
+        using var host = fixture.CreateHost();
+        using var browser = fixture.CreateBrowser(host);
+        await LoginAsync(browser, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        await LoginAsync(browser, BffLoginFixture.ProcurementOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+
+        using var logout = await SendWithCsrfAsync(browser, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, "/bff/logout"));
+        Assert.True(logout.StatusCode is HttpStatusCode.OK or HttpStatusCode.Redirect);
+
+        foreach (var origin in new[] { BffLoginFixture.HrOrigin, BffLoginFixture.ProcurementOrigin })
+            using (var response = await browser.GetAsync(new Uri(origin, "/bff/user")))
+                Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Suspended_signed_out()
+    {
+        var status = new FakeSessionStatus();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var host = fixture.CreateHost().WithWebHostBuilder(b =>
+            b.ConfigureServices(s =>
+            {
+                s.AddSingleton<TimeProvider>(clock);
+                s.AddSingleton<IBffSessionStatus>(status);
+            }));
+        using var browser = fixture.CreateBrowser(host);
+        await LoginAsync(browser, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+        status.Active = false;
+        using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/bff/user"));
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.True(status.Calls > 0);
+    }
+
+    [Fact]
+    public async Task Platform_revoke_revalidates()
+    {
+        var status = new FakeSessionStatus();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var host = fixture.CreateHost().WithWebHostBuilder(b =>
+            b.ConfigureServices(s =>
+            {
+                s.AddSingleton<TimeProvider>(clock);
+                s.AddSingleton<IBffSessionStatus>(status);
+            }));
+        var apps = host.Services.GetRequiredService<EgxGenesis.Modules.Applications.IApplications>();
+        var slug = "t" + Guid.NewGuid().ToString("N")[..12];
+        var app = (await apps.CreateAsync(slug, "Revoke Target"))!;
+        var access = host.Services.GetRequiredService<IAccess>();
+        await access.DefineRoleAsync(app.Id, "examiner");
+        var userSub = await SubOfAsync(KeycloakRealm.Username);
+        await access.GrantRoleToUserAsync(app.Id, "examiner", Guid.Parse(userSub));
+
+        using var admin = fixture.CreateBrowser(host);
+        var platform = new Uri($"https://{BffLoginFixture.PlatformDomain}");
+        await LoginAsync(admin, platform, "sara.adel", "sara-dev-only");
+        using var target = fixture.CreateBrowser(host);
+        await LoginAsync(target, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        using var checkedOnce = await target.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/bff/user"));
+        Assert.Equal(HttpStatusCode.OK, checkedOnce.StatusCode);
+        var callsAfterFirstCheck = status.Calls;
+
+        using var revoked = await SendWithCsrfAsync(admin, HttpMethod.Delete,
+            new Uri(platform, $"/api/admin/applications/{slug}/roles/examiner/grants/user/{userSub}"));
+        Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
+
+        status.Active = false;
+        using var afterRevoke = await target.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/bff/user"));
+        Assert.Equal(HttpStatusCode.Unauthorized, afterRevoke.StatusCode);
+        Assert.True(status.Calls > callsAfterFirstCheck, "Revocation must force an immediate re-check inside the 5-minute window.");
+    }
+
+    [Fact]
+    public async Task Expired_rows_removed()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var expiredKey = Guid.NewGuid().ToString("N");
+        var liveKey = Guid.NewGuid().ToString("N");
+        await using (var conn = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString))
+        {
+            await conn.OpenAsync();
+            await using var insert = new Npgsql.NpgsqlCommand(
+                """
+                INSERT INTO access.bff_sessions (key, ticket, expires_at, sub)
+                VALUES ($1, '\x01', $2, 'cleanup-test'), ($3, '\x01', $4, 'cleanup-test')
+                """, conn);
+            insert.Parameters.AddWithValue(expiredKey);
+            insert.Parameters.AddWithValue(clock.GetUtcNow().AddMinutes(-1).UtcDateTime);
+            insert.Parameters.AddWithValue(liveKey);
+            insert.Parameters.AddWithValue(clock.GetUtcNow().AddHours(1).UtcDateTime);
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        await using (var worker = EgxGenesis.Worker.WorkerHost.Build(
+            [
+                $"--Access:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("access")}",
+                "--Workflows:ConnectionString=",
+            ],
+            services => services.AddSingleton<TimeProvider>(clock)))
+        {
+            await worker.StartAsync();
+            clock.Advance(TimeSpan.FromMinutes(1));
+
+            await using var conn = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+            await conn.OpenAsync();
+            for (var attempt = 0; ; attempt++)
+            {
+                await using var count = new Npgsql.NpgsqlCommand(
+                    "SELECT count(*) FROM access.bff_sessions WHERE key = $1", conn);
+                count.Parameters.AddWithValue(expiredKey);
+                if (await count.ExecuteScalarAsync() is 0L)
+                    break;
+                Assert.True(attempt < 100, "The cleanup service did not prune the expired row.");
+                await Task.Delay(TimeSpan.FromMilliseconds(20));
+            }
+
+            await using var live = new Npgsql.NpgsqlCommand(
+                "SELECT count(*) FROM access.bff_sessions WHERE key = $1", conn);
+            live.Parameters.AddWithValue(liveKey);
+            Assert.Equal(1L, await live.ExecuteScalarAsync());
+            await worker.StopAsync();
+        }
+
+        await using (var conn = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString))
+        {
+            await conn.OpenAsync();
+            await using var delete = new Npgsql.NpgsqlCommand(
+                "DELETE FROM access.bff_sessions WHERE key = $1", conn);
+            delete.Parameters.AddWithValue(liveKey);
+            await delete.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Idle_timeout_expires()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var host = fixture.CreateHost().WithWebHostBuilder(b =>
+            b.ConfigureServices(s => s.AddSingleton<TimeProvider>(clock)));
+
+        using var external = fixture.CreateBrowser(host);
+        await LoginAsync(external, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        clock.Advance(TimeSpan.FromMinutes(31));
+        using var expiredExternal = await external.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/bff/user"));
+        Assert.Equal(HttpStatusCode.Unauthorized, expiredExternal.StatusCode);
+
+        using var internalBrowser = fixture.CreateBrowser(host);
+        var platform = new Uri($"https://{BffLoginFixture.PlatformDomain}");
+        await LoginAsync(internalBrowser, platform, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        clock.Advance(TimeSpan.FromMinutes(31));
+        using var activeInternal = await internalBrowser.GetAsync(new Uri(platform, "/bff/user"));
+        Assert.Equal(HttpStatusCode.OK, activeInternal.StatusCode);
+        clock.Advance(TimeSpan.FromHours(8));
+        using var expiredInternal = await internalBrowser.GetAsync(new Uri(platform, "/bff/user"));
+        Assert.Equal(HttpStatusCode.Unauthorized, expiredInternal.StatusCode);
+    }
+
+    private sealed class FakeSessionStatus : IBffSessionStatus
+    {
+        public bool Active { get; set; } = true;
+        public int Calls { get; private set; }
+
+        public Task<bool> IsActiveAsync(string sub, string accessToken, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(Active);
+        }
+    }
+
+    private static async Task<HttpResponseMessage> SendWithCsrfAsync(HttpClient browser, HttpMethod method, Uri url)
+    {
+        using var csrf = await browser.GetAsync(new Uri(url, "/bff/csrf"));
+        csrf.EnsureSuccessStatusCode();
+        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("token").GetString()!;
+        using var request = new HttpRequestMessage(method, url);
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        return await browser.SendAsync(request);
     }
 
     private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> CreateSignedTokenHost(

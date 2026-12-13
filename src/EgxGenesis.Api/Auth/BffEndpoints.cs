@@ -82,9 +82,12 @@ public static class BffEndpoints
 
         // Logout is a write, so antiforgery gates it like every other cookie-authenticated API
         // call (CsrfMiddleware); it ends the server-side session and Keycloak's SSO session.
-        app.MapPost("/bff/logout", async (HttpContext context) =>
+        app.MapPost("/bff/logout", async (HttpContext context, IBffSessionStore sessions,
+            CancellationToken cancellationToken) =>
         {
             await RecordAuditAsync(context, context.User, "logout");
+            if (context.User.FindFirst("sid")?.Value is { Length: > 0 } sid)
+                await sessions.EndBySidAsync(sid, cancellationToken);
             return Results.SignOut(
                 new AuthenticationProperties { RedirectUri = "/" },
                 [CookieAuthenticationDefaults.AuthenticationScheme, BffAuthentication.OidcScheme]);
