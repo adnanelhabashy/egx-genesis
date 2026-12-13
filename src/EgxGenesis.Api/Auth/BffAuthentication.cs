@@ -154,7 +154,9 @@ public static class BffAuthentication
         }
 
         // The antiforgery cookie stays HTTP-only. The SPA sends the separate request token
-        // from /bff/csrf in a header.
+        // from /bff/csrf in a header; Sign out is a top-level form POST (the browser must
+        // follow Keycloak's end-session redirect), and a navigation cannot set a header, so
+        // the same token is accepted in the standard form field.
         services.AddAntiforgery(options =>
         {
             options.Cookie.Name = "__Host-egxg.csrf";
@@ -163,7 +165,7 @@ public static class BffAuthentication
             options.Cookie.HttpOnly = true;
             options.Cookie.IsEssential = true;
             options.HeaderName = "X-CSRF-Token";
-            options.SuppressReadingTokenFromFormBody = true;
+            options.SuppressReadingTokenFromFormBody = false;
         });
 
         services.AddAuthentication(options =>

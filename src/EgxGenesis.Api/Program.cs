@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
 using EgxGenesis.Api;
 using EgxGenesis.Api.Auth;
@@ -136,6 +137,22 @@ app.UseApplicationHost(builder.Configuration["Platform:Domain"]
     ?? throw new InvalidOperationException("Platform:Domain is required (ADR-0020)."));
 
 app.UseRequestLocalization("en", "ar");
+
+// The Runtime routes on location.pathname (#177), so a direct read or reload of one of its
+// client routes must return the shell, not the API's 404. Only the shell's own routes (keep in
+// sync with RuntimeApp.tsx) are rewritten; /api, /bff and static assets keep their normal
+// answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
+// its normal headers.
+var runtimeShellRoute = new Regex(
+    @"^/(tasks(/[^/]+)?|admin(/offboard)?|delegations|records/[^/]+/[^/]+)$",
+    RegexOptions.CultureInvariant);
+app.Use(async (context, next) =>
+{
+    if (HttpMethods.IsGet(context.Request.Method)
+        && runtimeShellRoute.IsMatch(context.Request.Path.Value ?? ""))
+        context.Request.Path = "/runtime.html";
+    await next(context);
+});
 
 // Dev only: serve the built Studio and Runtime bundles (web/dist) on the BFF's own origin, so
 // their cookie and CSRF calls work. Deployments serve the bundles from the edge (ADR-0025).

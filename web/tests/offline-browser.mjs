@@ -19,9 +19,10 @@ export function offlinePassed({ externalRequests, sameOriginFailures, consoleErr
   return [externalRequests, sameOriginFailures, consoleErrors, pageErrors].every((errors) => errors.length === 0);
 }
 
-// Keep in sync with SecurityHeaders.ContentSecurityPolicy.
+// Keep in sync with SecurityHeaders.ContentSecurityPolicy for the dev OIDC authority
+// (the sign-out form's redirect to Keycloak must pass form-action).
 export const contentSecurityPolicy =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'; report-uri /api/csp-report";
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' http://localhost:8080; object-src 'none'; report-uri /api/csp-report";
 
 // route.fetch() is sent through the offline proxy, which denies the tunnel, so read the document in Node.
 export async function fulfillDocumentWithCsp(route) {

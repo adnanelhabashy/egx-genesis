@@ -61,6 +61,40 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         Assert.Equal("hr", user.GetProperty("applicationSlug").GetString());
     }
 
+    [Fact]
+    public async Task Runtime_shell_client_routes_serve_runtime_html()
+    {
+        // #177 follow-up: the Runtime routes on location.pathname, so a direct read or refresh
+        // of a client route must return the shell. The shell is public like runtime.html; its
+        // APIs answer 401. Anything outside the shell's own routes keeps its normal answer.
+        using var browser = fixture.Factory.CreateClient();
+
+        using var shell = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/runtime.html"));
+        Assert.True(shell.IsSuccessStatusCode,
+            "runtime.html was not served; build the web bundle (npm run build --prefix web).");
+        Assert.Equal("text/html", shell.Content.Headers.ContentType?.MediaType);
+        var expected = await shell.Content.ReadAsStringAsync();
+
+        foreach (var path in new[]
+                 {
+                     "/tasks", "/tasks/5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f", "/admin", "/admin/offboard",
+                     "/delegations", "/records/Disclosure/9a2f4b6c-1d3e-4f5a-8b7c-6d5e4f3a2b1c",
+                 })
+        {
+            using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, path));
+            Assert.True(response.IsSuccessStatusCode, $"{path} answered {(int)response.StatusCode}.");
+            Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+            Assert.Equal(expected, await response.Content.ReadAsStringAsync());
+        }
+
+        // Not a catch-all: the API surface and paths the shell does not route keep their 404.
+        foreach (var path in new[] { "/api/unknown", "/tasks/1/2", "/admin/something" })
+        {
+            using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, path));
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+    }
+
     internal static void AssertSessionCookieAttributes(string setCookie)
     {
         var attributes = setCookie[setCookie.IndexOf(';')..].ToLowerInvariant();
@@ -118,15 +152,16 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
             Assert.True((int)wrong.StatusCode == 400, $"wrong token: {(int)wrong.StatusCode}");
 
         var token = await CsrfTokenAsync(browser);
-        using (var formToken = await browser.PostAsync(logout, new FormUrlEncodedContent(
-            new Dictionary<string, string> { ["__RequestVerificationToken"] = token })))
-            Assert.Equal(HttpStatusCode.BadRequest, formToken.StatusCode);
-
         foreach (var foreignOrigin in new[] { "https://procurement.egx.test", "http://hr.egx.test", "https://hr.egx.test:5001" })
         {
             using var foreign = await SendLogoutAsync(browser, logout, token, foreignOrigin);
             Assert.Equal(HttpStatusCode.BadRequest, foreign.StatusCode);
         }
+
+        // The real browser's form POST serializes Origin as "null" (no-referrer). It is only
+        // accepted with the antiforgery token; without one it is still refused.
+        using (var nullOrigin = await SendLogoutAsync(browser, logout, token: "", origin: "null"))
+            Assert.Equal(HttpStatusCode.BadRequest, nullOrigin.StatusCode);
 
         using (var ok = await SendLogoutAsync(browser, logout, token, "https://hr.egx.test"))
         {
@@ -140,6 +175,43 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
             using var confirmation = await browser.GetAsync(redirect);
             Assert.Equal(HttpStatusCode.OK, confirmation.StatusCode);
         }
+    }
+
+    [Fact]
+    public async Task Logout_form_post_navigates_to_keycloak()
+    {
+        // The Runtime's Sign out is a top-level form POST: fetch cannot follow Keycloak's
+        // cross-origin end-session redirect in the address bar, so the SSO session would stay
+        // alive. A browser form carries the antiforgery token in the standard form field
+        // (no X-CSRF-Token header is possible on a navigation).
+        using var browser = fixture.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(
+            browser, HrLogin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(login.LoggedIn && login.UsedCredentials);
+        using var callback = login.Callback!;
+
+        var token = await CsrfTokenAsync(browser);
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(BffLoginFixture.HrOrigin, "/bff/logout"))
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token,
+            }),
+        };
+        // A browser sends Origin on a same-origin form POST; with Referrer-Policy: no-referrer
+        // Chromium serializes it as "null" (verified in the real browser on try-it).
+        request.Headers.TryAddWithoutValidation("Origin", "null");
+        using var response = await browser.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var redirect = Assert.IsType<Uri>(response.Headers.Location);
+        Assert.StartsWith(fixture.Realm.Authority, redirect.AbsoluteUri, StringComparison.OrdinalIgnoreCase);
+
+        // The browser follows that redirect to Keycloak; the BFF session is already gone.
+        using var keycloak = await browser.GetAsync(redirect);
+        Assert.Equal(HttpStatusCode.OK, keycloak.StatusCode);
+        using var context = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/api/runtime/context"));
+        Assert.Equal(HttpStatusCode.Unauthorized, context.StatusCode);
     }
 
     [Fact]
