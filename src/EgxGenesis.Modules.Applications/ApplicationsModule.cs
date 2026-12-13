@@ -654,7 +654,7 @@ internal sealed class ApplicationsModule(
         var active = await GetActiveDefinitionsAsync(applicationId, null, cancellationToken);
         var activeByKey = active.ToDictionary(definition => (definition.Kind, definition.Key),
             definition => definition.Content);
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             var drafts = new Dictionary<(DefinitionKind Kind, string Key), string>();
             await using (var draftRows = new NpgsqlCommand(
