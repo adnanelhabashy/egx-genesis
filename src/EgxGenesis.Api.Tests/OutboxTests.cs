@@ -251,10 +251,14 @@ public sealed class OutboxTests(SharedTablesFixture db) : IClassFixture<SharedTa
 
         var sender = new FakeRelaySender();
         var directory = new FakeDirectory(new Dictionary<Guid, string> { [User] = "requester@egx.test" });
-        using var helper = new WorkerHelper(sender, directory);
+        // The recipient's stored UI language wins over the payload's fallback (bilingual emails).
+        using var helper = new WorkerHelper(sender, directory, preferences: new FakePreferences("ar"));
         Assert.Equal(1, await helper.Worker.RunOnceAsync(default));
 
-        Assert.Equal("requester@egx.test", Assert.Single(sender.Emails).To);
+        var email = Assert.Single(sender.Emails);
+        Assert.Equal("requester@egx.test", email.To);
+        Assert.Contains("اكتمل طلبك", email.Subject);
+        Assert.Contains("اكتمل طلبك", email.Body);
         Assert.Equal(User.ToString(), await db.AdminQuerySingleAsync<string>(
             "SELECT user_id::text FROM audit.notifications"));
         Assert.Equal(NotificationTemplates.RequestFinished, await db.AdminQuerySingleAsync<string>(
@@ -264,6 +268,9 @@ public sealed class OutboxTests(SharedTablesFixture db) : IClassFixture<SharedTa
         Assert.Equal(NotificationTemplates.Render(NotificationTemplates.RequestFinished, "en",
             new Dictionary<string, string> { ["applicationName"] = "Expenses" }), await db.AdminQuerySingleAsync<string>(
             "SELECT message_en FROM audit.notifications"));
+        Assert.Equal(NotificationTemplates.Render(NotificationTemplates.RequestFinished, "ar",
+            new Dictionary<string, string> { ["applicationName"] = "Expenses" }), await db.AdminQuerySingleAsync<string>(
+            "SELECT message_ar FROM audit.notifications"));
     }
 
     [Fact]
@@ -310,6 +317,34 @@ public sealed class OutboxTests(SharedTablesFixture db) : IClassFixture<SharedTa
             (await db.AdminQueryAsync(
                 "SELECT dedup_key FROM audit.outbox_messages WHERE kind = 'task.queued'",
                 reader => reader.GetString(0))).Order());
+    }
+
+    [Fact]
+    public async Task Open_task_with_applications_registered_names_the_application()
+    {
+        await db.ResetDataAsync();
+        var applicationId = Guid.NewGuid();
+        await db.AdminExecuteAsync(
+            $$"""
+             INSERT INTO applications.applications (id, slug, name)
+             VALUES ('{{applicationId}}', 'named-{{applicationId.ToString("N")}}', 'Expenses')
+             """);
+        using var services = new ServiceCollection()
+            .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
+            .AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"))
+            .AddAuditModule(_ => SharedTablesFixture.ConnectionStringFor("audit"))
+            .AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"))
+            .AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"))
+            .BuildServiceProvider();
+        var taskId = await services.GetRequiredService<IWorkflows>().OpenTask(applicationId, User, null, "user",
+            "Review disclosure", "instance-name", "activity-1", "execution-1", "review", 1, Guid.NewGuid(),
+            [HumanTaskOutcomes.Accept]);
+
+        Assert.Equal("Expenses", await db.AdminQuerySingleAsync<string>(
+            $$"""
+             SELECT payload->>'applicationName' FROM audit.outbox_messages
+             WHERE dedup_key = 'task:{{taskId}}:assigned'
+             """));
     }
 
     [Fact]
@@ -392,11 +427,13 @@ public sealed class OutboxTests(SharedTablesFixture db) : IClassFixture<SharedTa
         private readonly ServiceProvider provider;
 
         public WorkerHelper(FakeRelaySender sender, IDirectory directory,
-            IReadOnlyDictionary<string, string?>? overrides = null, ILogger<OutboxWorker>? logger = null)
+            IReadOnlyDictionary<string, string?>? overrides = null, ILogger<OutboxWorker>? logger = null,
+            IUserPreferencesStore? preferences = null)
         {
             var services = new ServiceCollection();
             services.AddSingleton(directory);
             services.AddSingleton<IRelaySender>(sender);
+            if (preferences is not null) services.AddSingleton(preferences);
             provider = services.BuildServiceProvider();
             var settings = new Dictionary<string, string?>
             {
@@ -416,6 +453,15 @@ public sealed class OutboxTests(SharedTablesFixture db) : IClassFixture<SharedTa
         public OutboxWorker Worker { get; }
 
         public void Dispose() => provider.Dispose();
+    }
+
+    private sealed class FakePreferences(string? language) : IUserPreferencesStore
+    {
+        public Task<string?> GetLanguageAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(language);
+
+        public Task SetLanguageAsync(Guid userId, string value,
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private sealed class ListLogger<T> : ILogger<T>

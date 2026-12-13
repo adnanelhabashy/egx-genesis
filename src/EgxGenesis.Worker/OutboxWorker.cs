@@ -57,6 +57,7 @@ internal sealed class OutboxWorker(
         await using var scope = scopes.CreateAsyncScope();
         var sender = scope.ServiceProvider.GetRequiredService<IRelaySender>();
         var directory = scope.ServiceProvider.GetRequiredService<IDirectory>();
+        var preferences = scope.ServiceProvider.GetService<IUserPreferencesStore>();
         foreach (var message in batch)
         {
             try
@@ -74,8 +75,7 @@ internal sealed class OutboxWorker(
                     continue;
                 }
 
-                var language = string.Equals(values.GetValueOrDefault("language"), "ar",
-                    StringComparison.OrdinalIgnoreCase) ? "ar" : "en";
+                var language = await LanguageAsync(preferences, userId, values, cancellationToken);
                 var text = NotificationTemplates.Render(message.Kind, language, values);
                 var link = Link(values);
                 // Plain text, no HTML and no attachments: a short message and a link that
@@ -213,6 +213,18 @@ internal sealed class OutboxWorker(
             await setting.ExecuteNonQueryAsync(cancellationToken);
             return await work(conn);
         });
+    }
+
+    // The recipient's stored UI language wins; the enqueue payload's language is the
+    // fallback (#82, #180).
+    private static async Task<string> LanguageAsync(IUserPreferencesStore? preferences, Guid userId,
+        IReadOnlyDictionary<string, string> values, CancellationToken cancellationToken)
+    {
+        var stored = preferences is null ? null : await preferences.GetLanguageAsync(userId, cancellationToken);
+        if (stored is "ar" or "en")
+            return stored;
+        return string.Equals(values.GetValueOrDefault("language"), "ar", StringComparison.OrdinalIgnoreCase)
+            ? "ar" : "en";
     }
 
     private static string Link(IReadOnlyDictionary<string, string> values) =>

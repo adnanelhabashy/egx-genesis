@@ -752,15 +752,8 @@ internal sealed class ApplicationsModule(
             await clear.ExecuteNonQueryAsync(cancellationToken);
         }
         if (outbox is not null)
-        {
-            var (applicationName, revision) = await ReviewTargetAsync(scope.Connection, scope.Transaction,
-                applicationId, cancellationToken);
-            var recipients = creator is { } previous ? [previous] : creators;
-            foreach (var recipient in recipients)
-                await outbox.Enqueue(NotificationTemplates.DraftReview,
-                    ReviewPayload(recipient, applicationName, "returned"), ReviewDedupKey(applicationId, revision,
-                        "returned", recipient));
-        }
+            await EnqueueReviewAsync(scope.Connection, scope.Transaction, applicationId,
+                creator is { } previous ? [previous] : creators, "returned", cancellationToken);
         await scope.Transaction.CommitAsync(cancellationToken);
     }
 
@@ -783,15 +776,22 @@ internal sealed class ApplicationsModule(
         upsert.Parameters.AddWithValue(creatorId);
         await upsert.ExecuteNonQueryAsync(cancellationToken);
         if (outbox is not null)
-        {
-            var (applicationName, revision) = await ReviewTargetAsync(scope.Connection, scope.Transaction,
-                applicationId, cancellationToken);
-            foreach (var reviewer in reviewers)
-                await outbox.Enqueue(NotificationTemplates.DraftReview,
-                    ReviewPayload(reviewer, applicationName, "submitted"), ReviewDedupKey(applicationId, revision,
-                        "submitted", reviewer));
-        }
+            await EnqueueReviewAsync(scope.Connection, scope.Transaction, applicationId, reviewers,
+                "submitted", cancellationToken);
         await scope.Transaction.CommitAsync(cancellationToken);
+    }
+
+    // #82: one row per recipient; the per-recipient dedup key keeps an unedited re-submit or
+    // re-return to one notification.
+    private async Task EnqueueReviewAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid applicationId, IReadOnlyList<Guid> recipients, string outcome, CancellationToken cancellationToken)
+    {
+        var (applicationName, revision) = await ReviewTargetAsync(connection, transaction, applicationId,
+            cancellationToken);
+        foreach (var recipient in recipients)
+            await outbox!.Enqueue(NotificationTemplates.DraftReview,
+                ReviewPayload(recipient, applicationName, outcome),
+                ReviewDedupKey(applicationId, revision, outcome, recipient));
     }
 
     // #82: the notification payload carries the Application name and the Review link only,
