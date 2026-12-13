@@ -55,12 +55,12 @@ test("Language_switch_keeps_state", async (t) => {
       await expect(page.locator(".form-area")).toHaveAttribute("lang", "ar");
       await expect(page.locator(".egx-renderer input").first()).toHaveValue("Unsaved disclosure");
       assert.equal(new URL(page.url()).pathname, "/runtime.html");
-      assert.deepEqual(savedLanguages, ["ar"]);
+      await expect.poll(() => savedLanguages).toEqual(["ar"]); // the PUT may land after the DOM change
 
       await page.getByLabel("اللغة").selectOption("en");
       await expect(page.locator("html")).toHaveAttribute("lang", "en");
       await expect(page.locator(".egx-renderer input").first()).toHaveValue("Unsaved disclosure");
-      assert.deepEqual(savedLanguages, ["ar", "en"]);
+      await expect.poll(() => savedLanguages).toEqual(["ar", "en"]); // the PUT may land after the DOM change
       await page.close();
     });
 
