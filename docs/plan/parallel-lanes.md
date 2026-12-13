@@ -13,8 +13,8 @@ Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues
 
 | Lane | First | Also free |
 |---|---|---|
-| A | #212 | #184 |
-| B | #176 (next on the critical path) | none; help Lane A with #212 |
+| A | #77 (Phase 3; #184 and #212 are in review: PRs #281, #280) | #81 |
+| B | #176 in review (PR #282), then #177 | #82 (Phase 3) |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -81,9 +81,9 @@ Dependency decisions from the review:
 | ~~#58 Tamper-evident audit~~ | M | ~~#59 Applications and Membership (needs A's #56, #58)~~ | M |
 | ~~#60 Permissions in Access~~ | L | ~~#61 Publish and Rollback~~ | L |
 
-## Phase 2: Core workflow (A 19 · B 18) — current
+## Phase 2: Core workflow (A 15 · B 18) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #180, #190, #193, #195, #199, #209, #210, #211, #214, #220, #221.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #180, #181, #190, #193, #195, #199, #209, #210, #211, #213, #214, #220, #221. Phase 3 done early: #185, #192.
 
 **Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → #176/#178 → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
@@ -110,7 +110,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #240 Audit search and chain verification (needs #181, #215) | M |  |  |
 | #75 Internal Disclosure flow (last: browser proof) (needs #70, #74, #172, #174, #175, #176, #177, #178, #180, #184, #209, #210, #211, #214, #215, #216, #218, #239) | M |  |  |
 
-## Phase 3: Partner-facing (A 22 · B 11)
+## Phase 3: Partner-facing (A 17 · B 11)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
@@ -232,4 +232,4 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 - Lane A owner: sign-offs #32, #33, #34, #35, #37, #194.
 - Lane B owner: the names listed above.
 
-**Open weight (MVP, Phases 2–6, one lane only):** Lane A 108 · Lane B 96. Shared issues are extra.
+**Open weight (MVP, Phases 2–6, one lane only):** Lane A 99 · Lane B 96. Shared issues are extra.
