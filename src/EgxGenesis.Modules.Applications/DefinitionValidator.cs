@@ -4,9 +4,17 @@ using EgxGenesis.Modules.Records;
 
 namespace EgxGenesis.Modules.Applications;
 
-public sealed class InvalidDefinitionException(IReadOnlyList<string> errors)
-    : Exception($"The Definition cannot be published: {string.Join("; ", errors)}")
+/// <summary>One validation failure, tied to the Definition whose Draft caused it (#216), so
+/// Publish can return the failing kind and key beside the messages.</summary>
+public sealed record DefinitionError(DefinitionKind Kind, string Key, string Message);
+
+/// <summary>A changed Definition cannot be published (#216); the first failing Definition is
+/// named so the Review screen can show its errors in that row, and nothing was released.</summary>
+public sealed class DefinitionValidationException(DefinitionKind kind, string key, IReadOnlyList<string> errors)
+    : Exception(errors.FirstOrDefault() ?? "Invalid Definition")
 {
+    public DefinitionKind Kind { get; } = kind;
+    public string Key { get; } = key;
     public IReadOnlyList<string> Errors { get; } = errors;
 }
 
@@ -22,11 +30,11 @@ public sealed class InvalidPermissionException(string detail)
 // and before any row is written, so one invalid Definition activates nothing.
 public static class DefinitionValidator
 {
-    public static async Task<IReadOnlyList<string>> ValidateAsync(Guid applicationId,
+    public static async Task<IReadOnlyList<DefinitionError>> ValidateAsync(Guid applicationId,
         IReadOnlyList<DraftDefinition> drafts, IRecords records, IApplications applications,
         CancellationToken cancellationToken = default)
     {
-        var errors = new List<string>();
+        var errors = new List<DefinitionError>();
         var changes = new List<DataModelChangeError>();
         // A Release's RolePermissions may name only Entities and fields that Release carries;
         // changed DataModel Drafts count, unchanged ones keep their published Version (#174).
@@ -50,7 +58,7 @@ public static class DefinitionValidator
             {
                 case DefinitionKind.Form:
                     foreach (var error in await ValidateFormAsync(applicationId, draft.Content, records, cancellationToken))
-                        errors.Add($"Form/{draft.Key}: {error}");
+                        errors.Add(new DefinitionError(DefinitionKind.Form, draft.Key, error));
                     break;
                 case DefinitionKind.DataModel:
                     try
@@ -61,7 +69,7 @@ public static class DefinitionValidator
                     }
                     catch (ArgumentException exception)
                     {
-                        errors.Add($"DataModel/{draft.Key}: {exception.Message}");
+                        errors.Add(new DefinitionError(DefinitionKind.DataModel, draft.Key, exception.Message));
                     }
                     break;
                 case DefinitionKind.RolePermissions:
@@ -71,18 +79,19 @@ public static class DefinitionValidator
                         await ValidateRoleReferencesAsync(draft.Content, models, applicationId, records,
                             cancellationToken);
                     foreach (var error in structural)
-                        errors.Add($"RolePermissions/{draft.Key}: {error}");
+                        errors.Add(new DefinitionError(DefinitionKind.RolePermissions, draft.Key, error));
                     break;
                 }
                 case DefinitionKind.Workflow:
                     if (HasScheduledStart(draft.Content))
-                        errors.Add($"Workflow/{draft.Key}: scheduled starts come from an EntryPoint cron (#178)");
+                        errors.Add(new DefinitionError(DefinitionKind.Workflow, draft.Key,
+                            "scheduled starts come from an EntryPoint cron (#178)"));
                     foreach (var error in await ValidateEvaluateRuleAsync(
                                  applicationId, draft.Content, drafts, applications, cancellationToken))
-                        errors.Add($"Workflow/{draft.Key}: {error}");
+                        errors.Add(new DefinitionError(DefinitionKind.Workflow, draft.Key, error));
                     foreach (var error in await ValidateHumanTasksAsync(
                                  applicationId, draft.Content, drafts, applications, cancellationToken))
-                        errors.Add($"Workflow/{draft.Key}: {error}");
+                        errors.Add(new DefinitionError(DefinitionKind.Workflow, draft.Key, error));
                     break;
             }
         }
@@ -92,14 +101,15 @@ public static class DefinitionValidator
         return errors;
     }
 
-    public static void ThrowIfInvalid(IReadOnlyList<string> errors)
+    public static void ThrowIfInvalid(IReadOnlyList<DefinitionError> errors)
     {
         if (errors.Count == 0)
             return;
-        if (errors.Any(error => error.StartsWith("Form/", StringComparison.Ordinal)
-                                || error.StartsWith("Workflow/", StringComparison.Ordinal)))
-            throw new InvalidFormSchemaException(errors);
-        throw new InvalidDefinitionException(errors);
+        // Errors are ordered by kind then key, so this is the first failing Definition.
+        var first = errors[0];
+        throw new DefinitionValidationException(first.Kind, first.Key,
+            errors.Where(error => error.Kind == first.Kind && error.Key == first.Key)
+                .Select(error => error.Message).ToArray());
     }
 
     private static async Task<IReadOnlyList<string>> ValidateFormAsync(Guid applicationId,

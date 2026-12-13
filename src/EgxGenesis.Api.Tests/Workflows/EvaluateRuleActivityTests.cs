@@ -95,15 +95,17 @@ public sealed class EvaluateRuleActivityTests : IClassFixture<SharedTablesFixtur
 
         await applications.SaveDraftAsync(App, Actor, DefinitionKind.Workflow, "intake", WorkflowDraft, 0);
 
-        var error = await Assert.ThrowsAsync<InvalidFormSchemaException>(PublishAsync);
+        var error = await Assert.ThrowsAsync<DefinitionValidationException>(PublishAsync);
 
+        Assert.Equal(DefinitionKind.Workflow, error.Kind);
+        Assert.Equal("intake", error.Key);
         Assert.Contains(error.Errors, message => message == """
-            Workflow/intake: Data key "extra" is not a field Rule "status-rule" reads.
+            Data key "extra" is not a field Rule "status-rule" reads.
             """);
         Assert.Contains(error.Errors, message => message == """
-            Workflow/intake: RuleKey "missing-rule" is not a Rule Definition in this Release.
+            RuleKey "missing-rule" is not a Rule Definition in this Release.
             """);
-        Assert.Contains(error.Errors, message => message == "Workflow/intake: ResultVariable is required.");
+        Assert.Contains(error.Errors, message => message == "ResultVariable is required.");
         Assert.Equal(1, await applications.GetActiveReleaseNoAsync(App));
     }
 

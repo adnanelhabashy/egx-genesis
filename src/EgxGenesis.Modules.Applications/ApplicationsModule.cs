@@ -38,6 +38,19 @@ public sealed class DuplicateReleaseNumberException(Guid applicationId, Exceptio
 /// immediately before the switch, so its audit row records the true predecessor (#181).</summary>
 public sealed record RollbackResult(bool Found, int? Previous);
 
+/// <summary>One Definition's Draft and the content the active Release pins, side by side for
+/// the Review screen (#216). Either side is null when it does not exist yet.</summary>
+public sealed record ReviewDefinition(DefinitionKind Kind, string Key, string? Draft, string? Active);
+
+/// <summary>A Reviewer's note returning one Definition to its Creator (#216).</summary>
+public sealed record ReviewReturn(DefinitionKind Kind, string Key, string Note, Guid ReturnedBy,
+    DateTimeOffset ReturnedAt);
+
+/// <summary>What the Review screen shows: every Definition's Draft and active content, the
+/// notes per Definition, and the Creator's current submission (#216).</summary>
+public sealed record ReviewState(IReadOnlyList<ReviewDefinition> Definitions,
+    IReadOnlyList<ReviewReturn> Returns, Guid? SubmittedBy, DateTimeOffset? SubmittedAt);
+
 // Applications module (ADR-0001). Issue #59 added the Application registry (ADR-0020): the
 // slug catalog the host middleware resolves and the Admin creates Applications in. Issue #61
 // adds Draft, Publish and Rollback (ADR-0006): a Draft is the editable unpublished state,
@@ -85,6 +98,19 @@ public interface IApplications
     /// <summary>One Definition Version pinned by a specific Release, or null (#210).</summary>
     Task<ActiveDefinition?> GetReleaseDefinitionAsync(Guid applicationId, int releaseNo,
         DefinitionKind kind, string key, CancellationToken cancellationToken = default);
+
+    /// <summary>Every Draft beside the active Release's content, the per-Definition notes and
+    /// the current submission (#216); the Review screen renders one row per Definition.</summary>
+    Task<ReviewState> GetReviewAsync(Guid applicationId, CancellationToken cancellationToken = default);
+
+    /// <summary>Stores the Reviewer's note for one Definition and clears the submission it
+    /// answers; the Creator sees the note until the next Draft save (#216).</summary>
+    Task ReturnAsync(Guid applicationId, Guid reviewerId, DefinitionKind kind, string key, string note,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Marks the Draft waiting for a Reviewer (#216). The Reviewer notification is
+    /// the Notifications outbox (#82), not this transaction.</summary>
+    Task SubmitAsync(Guid applicationId, Guid creatorId, CancellationToken cancellationToken = default);
 
     /// <summary>One exact Definition Version, or null. A Workflow step pins its Form by
     /// Version (#176); the Version content is immutable, so this never reads the active
@@ -274,6 +300,15 @@ internal sealed class ApplicationsModule(
             activate.Parameters.AddWithValue(applicationId);
             activate.Parameters.AddWithValue(releaseNo);
             await activate.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        // The Draft is published: it is no longer waiting for review (#216).
+        scope.SetRole("egx_applications");
+        await using (var clearSubmission = new NpgsqlCommand(
+            "DELETE FROM applications.review_submissions WHERE application_id = $1", conn, tx))
+        {
+            clearSubmission.Parameters.AddWithValue(applicationId);
+            await clearSubmission.ExecuteNonQueryAsync(cancellationToken);
         }
 
         // ADR-0023 / #220: materialise the Release's RolePermissions Definitions in the same
@@ -610,6 +645,115 @@ internal sealed class ApplicationsModule(
             var definitions = await ReadReleaseDefinitionsAsync(conn, applicationId, releaseNo, kind, key, cancellationToken);
             return definitions.FirstOrDefault();
         });
+
+    public async Task<ReviewState> GetReviewAsync(Guid applicationId,
+        CancellationToken cancellationToken = default)
+    {
+        // The active side is #212's manifest read; the Draft side is #209's definitions table.
+        var active = await GetActiveDefinitionsAsync(applicationId, null, cancellationToken);
+        var activeByKey = active.ToDictionary(definition => (definition.Kind, definition.Key),
+            definition => definition.Content);
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            var drafts = new Dictionary<(DefinitionKind Kind, string Key), string>();
+            await using (var draftRows = new NpgsqlCommand(
+                "SELECT kind, key, draft_content::text FROM applications.definitions WHERE application_id = $1",
+                conn))
+            {
+                draftRows.Parameters.AddWithValue(applicationId);
+                await using var reader = await draftRows.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                    if (DefinitionKinds.TryParse(reader.GetString(0), out var kind))
+                        drafts[(kind, reader.GetString(1))] = reader.GetString(2);
+            }
+
+            var returns = new List<ReviewReturn>();
+            await using (var noteRows = new NpgsqlCommand(
+                """
+                SELECT kind, key, note, returned_by, returned_at
+                FROM applications.review_notes WHERE application_id = $1
+                ORDER BY kind, key
+                """, conn))
+            {
+                noteRows.Parameters.AddWithValue(applicationId);
+                await using var reader = await noteRows.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                    if (DefinitionKinds.TryParse(reader.GetString(0), out var kind))
+                        returns.Add(new ReviewReturn(kind, reader.GetString(1), reader.GetString(2),
+                            reader.GetGuid(3), reader.GetFieldValue<DateTimeOffset>(4)));
+            }
+
+            Guid? submittedBy = null;
+            DateTimeOffset? submittedAt = null;
+            await using (var submission = new NpgsqlCommand(
+                "SELECT submitted_by, submitted_at FROM applications.review_submissions WHERE application_id = $1",
+                conn))
+            {
+                submission.Parameters.AddWithValue(applicationId);
+                await using var reader = await submission.ExecuteReaderAsync(cancellationToken);
+                if (await reader.ReadAsync(cancellationToken))
+                {
+                    submittedBy = reader.GetGuid(0);
+                    submittedAt = reader.GetFieldValue<DateTimeOffset>(1);
+                }
+            }
+
+            var definitions = drafts.Keys.Union(activeByKey.Keys)
+                .OrderBy(key => key.Kind).ThenBy(key => key.Key, StringComparer.Ordinal)
+                .Select(key => new ReviewDefinition(key.Kind, key.Key,
+                    drafts.GetValueOrDefault(key), activeByKey.GetValueOrDefault(key)))
+                .ToList();
+            return new ReviewState(definitions, returns, submittedBy, submittedAt);
+        });
+    }
+
+    public async Task ReturnAsync(Guid applicationId, Guid reviewerId, DefinitionKind kind, string key, string note,
+        CancellationToken cancellationToken = default)
+    {
+        await using var scope = await BeginAsync(applicationId, cancellationToken);
+        await using (var upsert = new NpgsqlCommand(
+            """
+            INSERT INTO applications.review_notes (application_id, kind, key, note, returned_by)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (application_id, kind, key) DO UPDATE
+            SET note = EXCLUDED.note, returned_by = EXCLUDED.returned_by, returned_at = now()
+            """, scope.Connection, scope.Transaction))
+        {
+            upsert.Parameters.AddWithValue(applicationId);
+            upsert.Parameters.AddWithValue(kind.ToString());
+            upsert.Parameters.AddWithValue(key);
+            upsert.Parameters.AddWithValue(note);
+            upsert.Parameters.AddWithValue(reviewerId);
+            await upsert.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        // A returned Draft is no longer waiting for review.
+        await using (var clear = new NpgsqlCommand(
+            "DELETE FROM applications.review_submissions WHERE application_id = $1",
+            scope.Connection, scope.Transaction))
+        {
+            clear.Parameters.AddWithValue(applicationId);
+            await clear.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await scope.Transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task SubmitAsync(Guid applicationId, Guid creatorId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var scope = await BeginAsync(applicationId, cancellationToken);
+        await using var upsert = new NpgsqlCommand(
+            """
+            INSERT INTO applications.review_submissions (application_id, submitted_by)
+            VALUES ($1, $2)
+            ON CONFLICT (application_id) DO UPDATE
+            SET submitted_by = EXCLUDED.submitted_by, submitted_at = now()
+            """, scope.Connection, scope.Transaction);
+        upsert.Parameters.AddWithValue(applicationId);
+        upsert.Parameters.AddWithValue(creatorId);
+        await upsert.ExecuteNonQueryAsync(cancellationToken);
+        await scope.Transaction.CommitAsync(cancellationToken);
+    }
 
     public async Task<ActiveDefinition?> GetDefinitionVersionAsync(Guid applicationId,
         DefinitionKind kind, string key, int version, CancellationToken cancellationToken = default) =>

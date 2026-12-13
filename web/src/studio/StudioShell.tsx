@@ -4,6 +4,7 @@ import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import DataModelDesigner from './DataModelDesigner'
 import JsonDefinitionEditor from './JsonDefinitionEditor'
+import ReviewScreen from './ReviewScreen'
 import StudioApp from './StudioApp'
 
 export interface StudioShellProps {
@@ -29,6 +30,7 @@ interface Route {
   slug?: string
   kind?: string
   key?: string
+  screen?: 'review'
 }
 
 type Notice = { key: StringKey; detail?: string }
@@ -44,6 +46,8 @@ function normalizeKind(kind: string): string {
 
 function readRoute(pathname: string, initialSlug?: string): Route {
   const search = new URLSearchParams(location.search)
+  if (pathname === '/review' || pathname === '/review.html')
+    return { slug: search.get('application') ?? initialSlug, screen: 'review' }
   if (search.get('screen') === 'data-model')
     return { slug: initialSlug, kind: 'DataModel', key: search.get('entity') ?? '' }
   if (pathname === '/studio.html' || pathname === '/studio') return { slug: initialSlug }
@@ -78,7 +82,7 @@ function ShellLink({ href, current, onNavigate, children }: {
 }
 
 export default function StudioShell({ initialSlug }: StudioShellProps) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const [route, setRoute] = useState<Route>(() => readRoute(location.pathname, initialSlug))
   const [applications, setApplications] = useState<ApplicationEntry[]>([])
   const [loadedList, setLoadedList] = useState<{ slug: string; items: DefinitionEntry[] } | null>(null)
@@ -159,6 +163,8 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
         {notice && <p role="alert">{t(notice.key)}{notice.detail ? ` (${notice.detail})` : ''}</p>}
         {!slug ? (
           <p>{t('studio.pickApplication')}</p>
+        ) : route.screen === 'review' ? (
+          <ReviewScreen application={slug} lang={locale} />
         ) : route.kind && route.key !== undefined ? (
           <>
             <h2>{route.kind} · {route.key}</h2>

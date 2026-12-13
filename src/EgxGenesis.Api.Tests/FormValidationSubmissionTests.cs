@@ -176,10 +176,12 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
         await applications.SaveDraftAsync(AppA, actor, DefinitionKind.Form, "main",
             $$"""{"entity":"Disclosure","components":[{{component}}]}""", 0);
 
-        var error = await Assert.ThrowsAsync<InvalidFormSchemaException>(
+        var error = await Assert.ThrowsAsync<DefinitionValidationException>(
             () => PublishAsync(applications, AppA, actor));
 
-        Assert.Contains(error.Errors, e => e == $"Form/main: {expectedError}");
+        Assert.Equal(DefinitionKind.Form, error.Kind);
+        Assert.Equal("main", error.Key);
+        Assert.Contains(error.Errors, e => e == expectedError);
         Assert.Null(await applications.GetActiveReleaseNoAsync(AppA));
     }
 
@@ -202,11 +204,12 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
               {"type": "textfield", "key": "amount", "validate": {"required": true}}
             ]}
             """, 0);
-        var error = await Assert.ThrowsAsync<InvalidFormSchemaException>(
+        var error = await Assert.ThrowsAsync<DefinitionValidationException>(
             () => PublishAsync(applications, AppA, actor));
 
+        Assert.Equal(DefinitionKind.Form, error.Kind);
         Assert.Contains(error.Errors, e => e
-            == "Form/main: component key \"amount\" is a \"textfield\" component but field \"amount\" is \"decimal\"");
+            == "component key \"amount\" is a \"textfield\" component but field \"amount\" is \"decimal\"");
         Assert.Null(await applications.GetActiveReleaseNoAsync(AppA));
 
         // A day component is a date and a number component is an exact decimal: both publish.

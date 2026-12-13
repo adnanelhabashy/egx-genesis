@@ -143,6 +143,24 @@ export const strings = {
   'rules.emptyText': { ar: '(نص فارغ)', en: '(empty text)' },
   'rules.testValue': { ar: 'قيمة الاختبار', en: 'Test value' },
   'rules.ruleAria': { ar: 'قاعدة', en: 'Rule' },
+  // Review screen (#216).
+  'review.title': { ar: 'المراجعة', en: 'Review' },
+  'review.loadFailed': { ar: 'تعذّر تحميل المراجعة', en: 'Could not load the review' },
+  'review.empty': { ar: 'لا توجد تعريفات للمراجعة.', en: 'No Definitions to review.' },
+  'review.unchanged': { ar: 'بدون تغيير ({count})', en: 'Unchanged ({count})' },
+  'review.noteFor': { ar: 'ملاحظة على {definition}', en: 'Note for {definition}' },
+  'review.noteFrom': { ar: 'ملاحظة المراجع:', en: 'Reviewer note:' },
+  'review.return': { ar: 'إرجاع للمنشئ', en: 'Return to Creator' },
+  'review.returned': { ar: 'تم إرجاع المسودة مع الملاحظة.', en: 'Draft returned with the note.' },
+  'review.returnFailed': { ar: 'تعذّر إرجاع المسودة', en: 'Could not return the Draft' },
+  'review.emptyNote': { ar: 'اكتب ملاحظة قبل الإرجاع.', en: 'Write a note before returning.' },
+  'review.submit': { ar: 'إرسال للمراجعة', en: 'Submit for review' },
+  'review.submitted': { ar: 'تم إرسال المسودة للمراجعة.', en: 'Draft submitted for review.' },
+  'review.submitFailed': { ar: 'تعذّر إرسال المسودة', en: 'Could not submit the Draft' },
+  'review.waiting': { ar: 'بانتظار المراجعة', en: 'Waiting for review' },
+  'review.publish': { ar: 'نشر', en: 'Publish' },
+  'review.publishFailed': { ar: 'فشل النشر', en: 'Publish failed' },
+  'review.published': { ar: 'تم نشر الإصدار {release}.', en: 'Release {release} published.' },
 } satisfies Record<string, Record<Locale, string>>
 
 export type StringKey = keyof typeof strings

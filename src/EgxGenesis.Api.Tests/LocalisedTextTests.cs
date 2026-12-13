@@ -111,11 +111,13 @@ public sealed class LocalisedTextTests : IClassFixture<SharedTablesFixture>
         await applications.SaveDraftAsync(AppA, actor, DefinitionKind.Form, "main", """
             {"entity": "Announcement", "components": [{"type": "textfield", "key": "title"}]}
             """, 0);
-        var error = await Assert.ThrowsAsync<InvalidFormSchemaException>(
+        var error = await Assert.ThrowsAsync<DefinitionValidationException>(
             () => PublishAsync(applications, AppA, actor));
 
+        Assert.Equal(DefinitionKind.Form, error.Kind);
+        Assert.Equal("main", error.Key);
         Assert.Contains(error.Errors, e => e
-            == "Form/main: component key \"title\" is a \"textfield\" component but field \"title\" is \"localisedText\"");
+            == "component key \"title\" is a \"textfield\" component but field \"title\" is \"localisedText\"");
         Assert.Null(await applications.GetActiveReleaseNoAsync(AppA));
 
         // The Localised Text component binds to the Localised Text field.

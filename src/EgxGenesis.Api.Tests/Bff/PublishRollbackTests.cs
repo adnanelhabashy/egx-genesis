@@ -90,8 +90,10 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(HttpStatusCode.BadRequest, published.StatusCode);
         var body = JsonDocument.Parse(await published.Content.ReadAsStringAsync()).RootElement;
         Assert.Equal("invalid_form", body.GetProperty("error").GetString());
+        Assert.Equal("Form", body.GetProperty("kind").GetString());
+        Assert.Equal("bad", body.GetProperty("key").GetString());
         Assert.Contains(body.GetProperty("errors").EnumerateArray().Select(error => error.GetString()!),
-            error => error.StartsWith("Form/bad:", StringComparison.Ordinal) && error.Contains("logic"));
+            error => error.Contains("logic"));
         Assert.Null(await apps.GetActiveReleaseNoAsync(applicationId));
         Assert.Equal(0L, await AdminScalarAsync<long>(
             "SELECT count(*) FROM applications.definition_versions WHERE application_id = $1", applicationId));

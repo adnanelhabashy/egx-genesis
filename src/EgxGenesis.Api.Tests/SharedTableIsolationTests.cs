@@ -68,6 +68,10 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         ["applications.releases", "applications", ReleaseSeed],
         ["applications.definitions", "applications", DefinitionSeed],
         ["applications.definition_versions", "applications", DefinitionVersionSeed],
+        ["applications.review_notes", "applications",
+            "INSERT INTO applications.review_notes (application_id, kind, key, note, returned_by) VALUES ($1, 'Form', 'main', 'note', gen_random_uuid())"],
+        ["applications.review_submissions", "applications",
+            "INSERT INTO applications.review_submissions (application_id, submitted_by) VALUES ($1, gen_random_uuid())"],
     ];
 
     // applications.releases, applications.definition_versions, records.data_model_versions and
