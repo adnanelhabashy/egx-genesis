@@ -230,6 +230,62 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
             applicationId, examiner.ToString()));
     }
 
+    // #212: Rollback re-points the active Release, so every kind moves together: the Data
+    // Model, Form and RolePermissions the earlier Release pinned are the active Versions
+    // again, and nothing was deleted.
+    [Fact]
+    public async Task Rollback_restores_model_and_permissions()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var actor = await SubOfAsync(AdminUsername);
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        await PublishKindsAsync(applications, applicationId, actor, revision: 0, marker: "v1");
+        await PublishKindsAsync(applications, applicationId, actor, revision: 1, marker: "v2");
+
+        Assert.True(await applications.RollbackAsync(applicationId, 1));
+        var active = await applications.GetActiveDefinitionsAsync(applicationId);
+        Assert.Equal(new[] { "DataModel/customer@1", "Form/customer@1", "RolePermissions/sales@1" },
+            active.Select(definition => $"{definition.Kind}/{definition.Key}@{definition.Version}"));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(FormSchema("v1")),
+            JsonNode.Parse(active.Single(definition => definition.Kind == DefinitionKind.Form).Content)));
+        Assert.Equal(2L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM applications.releases WHERE application_id = $1", applicationId));
+    }
+
+    // #212: the read the diff screen makes resolves the target Release's pinned Version, not
+    // the newest Version or the Draft, and a Definition the Release does not pin is absent.
+    [Fact]
+    public async Task Rollback_target_resolves()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var actor = await SubOfAsync(AdminUsername);
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+
+        // Release 1 pins the Form alone.
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.Form, "main", FormSchema("v1"), 0);
+        Assert.Equal(1, await PublishAsync(applications, applicationId));
+
+        // Release 2 adds a Data Model and edits the Form; a newer Draft follows both.
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.Form, "main", FormSchema("v2"), 1);
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.DataModel, "customer",
+            """{"fields":[{"name":"name","type":"string"}]}""", 0);
+        Assert.Equal(2, await PublishAsync(applications, applicationId));
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.Form, "main", FormSchema("v3"), 2);
+
+        Assert.True(await applications.RollbackAsync(applicationId, 1));
+
+        var form = await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.Form, "main");
+        Assert.Equal(1, form!.Version);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(FormSchema("v1")), JsonNode.Parse(form.Content)));
+        Assert.Null(await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.DataModel, "customer"));
+    }
+
     [Fact]
     public async Task Old_version_resolves()
     {
@@ -457,6 +513,56 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
             var instance = (await worker.RunAsync("start", definition))!;
             Assert.Equal(version, await cluster.InstanceVersionAsync(instance));
         }
+    }
+
+    // #212: a running instance keeps its Workflow Version across a Rollback; only new work
+    // follows the re-activated Release (ADR-0006, #178 pins each start's Release).
+    [Fact]
+    public async Task Instance_keeps_release()
+    {
+        await using var cluster = new TwoHostElsaCluster(ModuleSchemaFixture.ConnectionStringFor("applications"));
+        await cluster.StartAsync();
+        await using var host = fixture.CreateHost(new Dictionary<string, string?>
+        {
+            ["Platform:InternalToken"] = cluster.InternalToken,
+            ["Platform:WorkerUrl"] = cluster.HostA.Address.ToString(),
+        });
+
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+
+        // Release 1 is active; the instance starts on the Worker's current Version.
+        using var drafted = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+            new { content = FormSchema("v1") });
+        Assert.Equal(HttpStatusCode.NoContent, drafted.StatusCode);
+        using var released = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, released.StatusCode);
+
+        const string definition = nameof(P3WaitingWorkflow);
+        var instance = (await cluster.HostA.RunAsync("start", definition))!;
+        var originalVersion = await cluster.InstanceVersionAsync(instance);
+
+        // Release 2 loads the newer Workflow Version on the Worker.
+        using var secondDraft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+            new { content = FormSchema("v2") });
+        Assert.Equal(HttpStatusCode.NoContent, secondDraft.StatusCode);
+        var newerVersion = await cluster.PublishNewVersionAsync(definition);
+        using var second = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal("P3 released v2", await cluster.HostA.RunAsync("store-name", definition));
+
+        using var rolledBack = await SendAsync(admin, HttpMethod.Post,
+            DesignUrl(PlatformOrigin, slug, "rollback"), new { releaseNo = 1 });
+        Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);
+
+        // The resumed instance keeps its own Version; the newer one is available to new work.
+        var bookmark = (await cluster.HostA.RunAsync("bookmark", instance))!;
+        await cluster.HostA.RunAsync("resume", instance, bookmark);
+        Assert.Equal(originalVersion, await cluster.InstanceVersionAsync(instance));
+        Assert.NotEqual(newerVersion, originalVersion);
+        Assert.Equal(TwoHostElsaWorker.WaitActivity,
+            Assert.Single(await cluster.ActivitiesAsync(instance)).Activity);
     }
 
     [Fact]
@@ -1033,6 +1139,19 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         await using var cmd = new NpgsqlCommand(sql, conn);
         foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
         return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    // #212: one Release carrying three kinds, so a Rollback proves every kind moves together.
+    private async Task PublishKindsAsync(IApplications applications, Guid applicationId, Guid actor,
+        int revision, string marker)
+    {
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.DataModel, "customer",
+            """{"fields":[{"name":"name","type":"string"}]}""", revision);
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.Form, "customer",
+            FormSchema(marker), revision);
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.RolePermissions, "sales",
+            """{"permissions":[{"action":"read","entity":"customer"}]}""", revision);
+        Assert.Equal(revision + 1, await PublishAsync(applications, applicationId));
     }
 
     private async Task<int?> PublishAsync(IApplications applications, Guid applicationId)
