@@ -11,6 +11,7 @@ import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import AdminApp from './admin/AdminApp'
 import { AdminOffboard } from './admin/OffboardScreen'
+import RecordPage from './RecordPage'
 import TaskInbox from './TaskInbox'
 import TaskScreen from './TaskScreen'
 
@@ -31,6 +32,7 @@ function readContent(body: unknown): string | undefined {
 }
 
 const TASK_PATH = /^\/tasks\/([^/]+)$/
+const RECORD_PATH = /^\/records\/([^/]+)\/([^/]+)$/
 
 function StartSection({ formKey }: { formKey: string }) {
   const { t } = useLocale()
@@ -83,7 +85,7 @@ function StartSection({ formKey }: { formKey: string }) {
 }
 
 export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const [path, setPath] = useState(location.pathname)
   const [context, setContext] = useState<RuntimeContext | null>(null)
   const [contextMessage, setContextMessage] = useState<StringKey | null>(null)
@@ -152,6 +154,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
   }
 
   const taskId = TASK_PATH.exec(path)?.[1]
+  const record = RECORD_PATH.exec(path)
   const screen = () => {
     if (path === '/' || path === '/runtime.html') {
       if (contextMessage) return (
@@ -172,11 +175,19 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
     if (path === '/admin/offboard') return <AdminOffboard />
     if (path === '/tasks')
       return (
-        <TaskInbox applicationId={context?.applicationId} onOpenTask={(id) => {
-          const href = `/tasks/${id}${context ? `?applicationId=${context.applicationId}` : ''}`
-          history.pushState(null, '', href)
-          setPath(location.pathname)
-        }} />
+        <TaskInbox
+          applicationId={context?.applicationId}
+          onOpenTask={(id) => {
+            const href = `/tasks/${id}${context ? `?applicationId=${context.applicationId}` : ''}`
+            history.pushState(null, '', href)
+            setPath(location.pathname)
+          }}
+          onOpenRecord={(entity, id) => {
+            history.pushState(null, '',
+              `/records/${encodeURIComponent(entity)}/${encodeURIComponent(id)}`)
+            setPath(location.pathname)
+          }}
+        />
       )
     if (taskId)
       return (
@@ -191,7 +202,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
   }
 
   return (
-    <main className="egx-page">
+    <div className="egx-page">
       <header>
         <h1>{context?.name ?? 'EGX Genesis'}</h1>
         <LanguageSwitch />
@@ -202,7 +213,15 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
         <a href="/tasks" onClick={navigate('/tasks')}>{t('runtime.myTasks')}</a>
         {isAdmin && <>{' '}<a href="/admin" onClick={navigate('/admin')}>{t('admin.title')}</a></>}
       </nav>
-      {screen()}
-    </main>
+      {record
+        ? (
+          <RecordPage
+            entity={decodeURIComponent(record[1])}
+            id={decodeURIComponent(record[2])}
+            lang={locale}
+          />
+        )
+        : <main>{screen()}</main>}
+    </div>
   )
 }
