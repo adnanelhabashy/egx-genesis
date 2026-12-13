@@ -60,8 +60,21 @@ jobs:
       - run: scripts/smoke.sh
 
   # Two identical hosts behind the load balancer: failover, host-by-host deploy, idempotency.
+  # Always on main; on a PR only when it touches what this job exercises (it takes ~25 min).
   two-host-deploy:
     runs-on: ${{ fromJSON(vars[format('CI_RUNS_ON_{0}', github.actor)] || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
-      - run: scripts/two-host-smoke.sh
+        with:
+          fetch-depth: 0
+      - name: Two-host smoke
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [[ "$EVENT" == pull_request ]] && ! git diff --name-only "origin/$BASE...HEAD" | grep -qE \
+            '^(deploy/|docker/|scripts/two-host|\.github/workflows/|Dockerfile|compose|src/EgxGenesis\.Worker/|src/EgxGenesis\.Api/ReleaseEndpoints\.cs)'; then
+            echo "No deployment-relevant change: two-host-deploy runs on main after the merge."
+            exit 0
+          fi
+          scripts/two-host-smoke.sh
