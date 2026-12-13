@@ -99,6 +99,52 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
     }
 
     [Fact]
+    public async Task Removal_is_rejected()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var actor = Guid.NewGuid();
+        const string v1 = """{"fields":[{"name":"amount","type":"number","required":true}]}""";
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.DataModel, "Disclosure", v1, 0);
+        Assert.Equal(1, await PublishAsync(applications, applicationId));
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.DataModel, "Disclosure", """{"fields":[]}""", 1);
+        using var rejected = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Contains("amount", await rejected.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Nothing_activated_on_reject()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var actor = Guid.NewGuid();
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.DataModel, "Disclosure",
+            """{"fields":[{"name":"amount","type":"number","required":true}]}""", 0);
+        Assert.Equal(1, await PublishAsync(applications, applicationId));
+        var versions = await AdminScalarAsync<long>(
+            "SELECT count(*) FROM records.data_model_versions WHERE application_id = $1", applicationId);
+        await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.DataModel, "Disclosure",
+            """{"fields":[]}""", 1);
+        using var rejected = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        var body = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("invalid_data_model_change", body.GetProperty("error").GetString());
+        var error = Assert.Single(body.GetProperty("errors").EnumerateArray());
+        Assert.Equal("amount", error.GetProperty("field").GetString());
+        Assert.Equal("removed", error.GetProperty("rule").GetString());
+        Assert.Equal(1, await ActiveReleaseAsync(applicationId));
+        Assert.Equal(versions, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM records.data_model_versions WHERE application_id = $1", applicationId));
+    }
+
+    [Fact]
     public async Task Publish_pins_model()
     {
         using var admin = fixture.CreateBrowser();

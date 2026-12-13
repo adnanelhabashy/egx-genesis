@@ -281,6 +281,10 @@ public static class ReleaseEndpoints
                 // A RolePermissions Definition named an Entity or field the Release lacks (#174).
                 return Results.BadRequest(new { error = "invalid_permission", detail = exception.Detail });
             }
+            catch (InvalidDataModelChangeException exception)
+            {
+                return Results.BadRequest(new { error = "invalid_data_model_change", errors = exception.Errors });
+            }
             catch (InvalidDefinitionException exception)
             {
                 return Results.BadRequest(new { error = "invalid_definition", errors = exception.Errors });
