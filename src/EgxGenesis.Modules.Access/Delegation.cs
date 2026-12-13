@@ -70,6 +70,23 @@ internal sealed class DelegationModule(Func<string> connectionString) : IDelegat
                 cmd.Parameters.AddWithValue(toDate);
                 cmd.Parameters.AddWithValue(partnerOwner is { } partner ? partner : DBNull.Value);
                 await cmd.ExecuteNonQueryAsync(cancellationToken);
+                // ADR-0048: the delegation itself is audited in the same transaction as the row.
+                await using var audit = new NpgsqlCommand(
+                    """
+                    SELECT audit.append('delegation.created', $1, jsonb_build_object(
+                        'application', $2::text, 'delegation', $3::text, 'delegate', $4::text,
+                        'role', $5, 'from', $6::text, 'to', $7::text, 'partner', $8::text))
+                    """, conn);
+                audit.Parameters.AddWithValue(delegatorId.ToString());
+                audit.Parameters.AddWithValue(applicationId);
+                audit.Parameters.AddWithValue(id);
+                audit.Parameters.AddWithValue(delegateId);
+                audit.Parameters.AddWithValue(roleName);
+                audit.Parameters.AddWithValue(fromDate);
+                audit.Parameters.AddWithValue(toDate);
+                audit.Parameters.AddWithValue(partnerOwner is { } auditedPartner
+                    ? auditedPartner.ToString() : DBNull.Value);
+                await audit.ExecuteScalarAsync(cancellationToken);
                 return new DelegationResult(201, id, null);
             });
     }
@@ -130,7 +147,18 @@ internal sealed class DelegationModule(Func<string> connectionString) : IDelegat
                 cmd.Parameters.AddWithValue(applicationId);
                 cmd.Parameters.AddWithValue(delegationId);
                 cmd.Parameters.AddWithValue(delegatorId);
-                return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+                if (await cmd.ExecuteNonQueryAsync(cancellationToken) == 0)
+                    return false;
+                await using var audit = new NpgsqlCommand(
+                    """
+                    SELECT audit.append('delegation.revoked', $1, jsonb_build_object(
+                        'application', $2::text, 'delegation', $3::text))
+                    """, conn);
+                audit.Parameters.AddWithValue(delegatorId.ToString());
+                audit.Parameters.AddWithValue(applicationId);
+                audit.Parameters.AddWithValue(delegationId);
+                await audit.ExecuteScalarAsync(cancellationToken);
+                return true;
             });
 
     public Task<IReadOnlyList<DelegationInfo>> ListAsync(Guid applicationId, Guid delegatorId,

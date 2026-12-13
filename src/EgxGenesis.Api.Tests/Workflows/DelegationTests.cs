@@ -51,6 +51,13 @@ public sealed class DelegationTests(SharedTablesFixture db) : IClassFixture<Shar
                  """));
         Assert.Equal("none", await db.AdminQuerySingleAsync<string>(
             $"SELECT coalesce(partner_owner_id::text, 'none') FROM access.delegations WHERE id = '{result.Id}'"));
+        // ADR-0048: the delegation itself is audited, not only the delegated completion.
+        Assert.Equal($"{UserU}:{UserV}:examiner", await db.AdminQuerySingleAsync<string>(
+            $"""
+             SELECT actor || ':' || (details->>'delegate') || ':' || (details->>'role')
+             FROM audit.audit_records
+             WHERE event_type = 'delegation.created' AND details->>'delegation' = '{result.Id}'
+             """));
     }
 
     [Fact]
@@ -119,6 +126,9 @@ public sealed class DelegationTests(SharedTablesFixture db) : IClassFixture<Shar
 
         Assert.True(await Delegations().RevokeAsync(AppA, UserU, id));
         Assert.NotNull(Assert.Single(await Delegations().ListAsync(AppA, UserU)).RevokedAt);
+        Assert.Equal(1L, await db.AdminQuerySingleAsync<long>(
+            $"SELECT count(*) FROM audit.audit_records WHERE event_type = 'delegation.revoked' " +
+            $"AND details->>'delegation' = '{id}'"));
         Assert.False(await Delegations().RevokeAsync(AppA, UserU, id)); // already revoked
     }
 
