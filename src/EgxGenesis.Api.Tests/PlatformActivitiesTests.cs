@@ -64,8 +64,18 @@ public class PlatformActivitiesTests
 
         Assert.NotNull(descriptor);
         Assert.Equal("Human Task", descriptor.DisplayName);
-        Assert.Equal("Waits for a person to accept, return, or reject.", descriptor.Description);
+        Assert.Equal("Waits for a person to act on the step's Form and complete an allowed outcome.",
+            descriptor.Description);
         var inputs = descriptor.Inputs.ToDictionary(input => input.Name);
+        Assert.Equal("Form", inputs[nameof(HumanTaskActivity.FormKey)].DisplayName);
+        Assert.Equal("The key of this step's Form in the Release.",
+            inputs[nameof(HumanTaskActivity.FormKey)].Description);
+        Assert.Equal("Allowed outcomes", inputs[nameof(HumanTaskActivity.AllowedOutcomes)].DisplayName);
+        Assert.Equal(InputUIHints.DynamicOutcomes, inputs[nameof(HumanTaskActivity.AllowedOutcomes)].UIHint);
+        Assert.Equal("Record id", inputs[nameof(HumanTaskActivity.RecordId)].DisplayName);
+        Assert.Contains(descriptor.Outputs, output => output.Name == nameof(HumanTaskActivity.CompletedBy));
+        Assert.Contains(descriptor.Outputs, output => output.Name == nameof(HumanTaskActivity.Outcome));
+        Assert.Contains(descriptor.Outputs, output => output.Name == nameof(HumanTaskActivity.CompletedAt));
         Assert.Equal("Task name", inputs[nameof(HumanTaskActivity.TaskName)].DisplayName);
         Assert.Equal("Shown in the Task Inbox.", inputs[nameof(HumanTaskActivity.TaskName)].Description);
         Assert.Equal("Assignee id", inputs[nameof(HumanTaskActivity.AssigneeId)].DisplayName);
@@ -74,7 +84,7 @@ public class PlatformActivitiesTests
         Assert.Equal("A Task Queue Assignment: the Application Role any holder may claim.",
             inputs[nameof(HumanTaskActivity.AssignmentRole)].Description);
         Assert.Equal("Assignment rule", inputs[nameof(HumanTaskActivity.AssignmentRule)].DisplayName);
-        Assert.Equal("'user', 'role', or a resolver such as 'requesters-manager'.",
+        Assert.Equal("'user', 'role', 'requester', 'actor-of-step:<id>' or 'requesters-manager'.",
             inputs[nameof(HumanTaskActivity.AssignmentRule)].Description);
         Assert.Equal("Distinct from", inputs[nameof(HumanTaskActivity.DistinctFrom)].DisplayName);
         Assert.Equal("Comma- or semicolon-separated ids of earlier Human Task steps.",

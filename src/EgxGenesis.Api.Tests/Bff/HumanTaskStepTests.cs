@@ -1,0 +1,453 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
+using EgxGenesis.Persistence;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+
+namespace EgxGenesis.Api.Tests.Bff;
+
+/// <summary>#176 over HTTP: a Human Task step owns its pinned Form Version, its Business
+/// Record and its allowed outcomes. The step never returns the active Release's newer
+/// Form, refuses an outcome or a field outside it, saves progress without completing, and
+/// a record a Workflow owns is not writable through the Records API.</summary>
+[Collection("Postgres")]
+public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
+{
+    private static readonly Uri HrOrigin = BffLoginFixture.HrOrigin;
+
+    private const string Note = "note";
+
+    [Fact]
+    public async Task Get_task_returns_the_pinned_form()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync(publishSecondForm: true);
+
+        using var response = await browser.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var task = body.GetProperty("task");
+        Assert.Equal(1, task.GetProperty("formVersion").GetInt32());
+        Assert.Equal(seed.FormKey, task.GetProperty("formKey").GetString());
+        Assert.Equal(seed.RecordId, task.GetProperty("recordId").GetGuid());
+        Assert.Equal("v1", body.GetProperty("formSchema").GetProperty("title").GetString());
+        Assert.Equal(["Accept", "Return"], task.GetProperty("allowedOutcomes").EnumerateArray()
+            .Select(outcome => outcome.GetString()!).ToArray());
+        // The record is the step's, with the caller's unreadable fields stripped.
+        var record = body.GetProperty("record");
+        Assert.Equal(seed.RecordId, record.GetProperty("id").GetGuid());
+        Assert.Equal(seed.Entity, record.GetProperty("entity").GetString());
+        Assert.False(record.GetProperty("data").TryGetProperty("secret", out _));
+    }
+
+    [Fact]
+    public async Task Read_only_fields_listed()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync();
+
+        using var response = await browser.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        // Write is granted on the note only; amount and the unreadable secret are read-only.
+        Assert.Equal([Note], body.GetProperty("writableFields").EnumerateArray()
+            .Select(field => field.GetString()!).ToArray());
+        Assert.False(body.GetProperty("record").GetProperty("data").TryGetProperty("secret", out _));
+        Assert.Equal(1200, body.GetProperty("record").GetProperty("data").GetProperty("amount").GetInt32());
+    }
+
+    [Fact]
+    public async Task Disallowed_outcome_is_400()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync();
+
+        using var response = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            outcome = "Approve",
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("outcome_not_allowed", body.GetProperty("error").GetString());
+        Assert.Equal("Pending:1", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+        Assert.Equal(0L, await ScalarAsync<long>(
+            $"SELECT count(*) FROM workflows.resume_outbox WHERE human_task_id = '{seed.TaskId}'"));
+    }
+
+    [Fact]
+    public async Task Complete_with_field_not_on_form_is_400()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync();
+
+        using var response = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            outcome = "Accept",
+            data = new { ssn = "123-45-6789" },
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("field_not_on_step_form", body.GetProperty("error").GetString());
+        Assert.Equal("ssn", body.GetProperty("field").GetString());
+        Assert.Equal("Pending:1", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+    }
+
+    [Fact]
+    public async Task Invalid_completion_keeps_task_open()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync();
+
+        using var response = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            outcome = "Accept",
+            data = new { note = 12 },
+        });
+
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.BadRequest, text);
+        Assert.Equal("Pending:1", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+        Assert.Equal("Filed:1", await LoadRecordStateAsync(seed.RecordId));
+        Assert.Equal(0L, await ScalarAsync<long>(
+            $"SELECT count(*) FROM workflows.resume_outbox WHERE human_task_id = '{seed.TaskId}'"));
+    }
+
+    [Fact]
+    public async Task Completion_commits_together()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync();
+
+        using var response = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            outcome = "Accept",
+            data = new { note = "Filed by step" },
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(2, body.GetProperty("revision").GetInt32());
+        Assert.True(body.GetProperty("processing").GetBoolean());
+        // The record write, the completion and the resume request are all committed.
+        Assert.Equal("Filed by step:2", await LoadRecordStateAsync(seed.RecordId));
+        Assert.Equal("Completed:2:Accept", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision || ':' || outcome FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+        Assert.Equal("Accept:Pending", await ScalarAsync<string>(
+            $"SELECT outcome || ':' || state FROM workflows.resume_outbox WHERE human_task_id = '{seed.TaskId}'"));
+    }
+
+    [Fact]
+    public async Task Save_progress_keeps_task_open()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync();
+
+        using var response = await SendAsync(browser, seed.TaskId, "save", new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            data = new { note = "Draft note" },
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(2, body.GetProperty("revision").GetInt32());
+        Assert.Equal("Pending", body.GetProperty("state").GetString());
+        Assert.Equal("Draft note:2", await LoadRecordStateAsync(seed.RecordId));
+        Assert.Equal("Pending:2", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+        // Saving progress never resumes the Workflow.
+        Assert.Equal(0L, await ScalarAsync<long>(
+            $"SELECT count(*) FROM workflows.resume_outbox WHERE human_task_id = '{seed.TaskId}'"));
+    }
+
+    [Fact]
+    public async Task Direct_put_while_task_open_is_409()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync();
+
+        using var response = await PutRecordAsync(browser, seed, 1, new { note = "Direct write" });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("record_in_workflow", body.GetProperty("error").GetString());
+        Assert.Equal("Filed:1", await LoadRecordStateAsync(seed.RecordId));
+    }
+
+    [Fact]
+    public async Task Direct_put_after_completion_is_refused()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync();
+        using var completed = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            outcome = "Accept",
+            data = new { note = "Filed by step" },
+        });
+        Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+
+        using var response = await PutRecordAsync(browser, seed, 2, new { note = "Direct write" });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("record_in_workflow", body.GetProperty("error").GetString());
+        Assert.Equal("Filed by step:2", await LoadRecordStateAsync(seed.RecordId));
+    }
+
+    [Fact]
+    public async Task Distinct_actor_still_applies()
+    {
+        using var browser = await LoginAsync();
+        var actor = await ActorIdAsync();
+        var seed = await SeedAsync(excludedActorId: actor);
+
+        using var save = await SendAsync(browser, seed.TaskId, "save", new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            data = new { note = "Not allowed" },
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, save.StatusCode);
+        Assert.Equal("distinct_actor",
+            JsonDocument.Parse(await save.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
+
+        using var complete = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            outcome = "Accept",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, complete.StatusCode);
+        Assert.Equal("Pending:1", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+        Assert.Equal("Filed:1", await LoadRecordStateAsync(seed.RecordId));
+    }
+
+    private sealed record StepSeed(Guid ApplicationId, string Entity, string FormKey, Guid RecordId, Guid TaskId);
+
+    private async Task<HttpClient> LoginAsync()
+    {
+        var browser = fixture.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(browser, new Uri(HrOrigin, "/bff/login"),
+            KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(login.LoggedIn);
+        return browser;
+    }
+
+    // Seeds the hr Application with a Data Model, a Form Version and a second Release that
+    // pins a newer Form, then a task pinned to the first Version and one Business Record.
+    private async Task<StepSeed> SeedAsync(bool publishSecondForm = false, Guid? excludedActorId = null)
+    {
+        var actor = await ActorIdAsync();
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        var hr = await ScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
+        var adminSub = actor;
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var entity = "Step" + suffix;
+        var formKey = "step-form-" + suffix;
+        var model =
+            """{"fields":[{"name":"amount","type":"number"},{"name":"note","type":"string"},{"name":"secret","type":"string"}]}""";
+
+        // Direct Definition Versions and Release rows keep this suite independent of Publish
+        // validation; the validator and the Publish path have their own tests.
+        var modelVersion = await InsertDefinitionAsync(hr, DefinitionKind.DataModel, entity, 1, model, adminSub);
+        await ExecuteAsync(
+            "INSERT INTO records.data_model_versions (application_id, entity, version, definition, published_by) " +
+            "VALUES ($1, $2, $3, $4::jsonb, $5) ON CONFLICT DO NOTHING",
+            hr, entity, modelVersion, model, adminSub);
+
+        var formVersion = await InsertDefinitionAsync(hr, DefinitionKind.Form, formKey, 1,
+            Form(entity, "v1"), adminSub);
+        await PinReleaseAsync(hr, adminSub, (DefinitionKind.Form, formKey, formVersion),
+            (DefinitionKind.DataModel, entity, modelVersion));
+        if (publishSecondForm)
+        {
+            var second = await InsertDefinitionAsync(hr, DefinitionKind.Form, formKey, 2,
+                Form(entity, "v2"), adminSub);
+            await PinReleaseAsync(hr, adminSub, (DefinitionKind.Form, formKey, second),
+                (DefinitionKind.DataModel, entity, modelVersion));
+        }
+
+        // Runtime permissions are granted after the last Release: a Publish materialises the
+        // Release's RolePermissions and would clear a grant that no Release carries.
+        await access.GrantMembershipAsync(hr, actor, creator: false, reviewer: false);
+        await access.DefineRoleAsync(hr, "step-clerk");
+        await access.GrantPermissionAsync(hr, "step-clerk", "read", entity);
+        foreach (var field in new[] { "amount", Note })
+            await access.GrantPermissionAsync(hr, "step-clerk", "read", entity, field);
+        await access.GrantPermissionAsync(hr, "step-clerk", "write", entity, Note);
+        await access.GrantRoleToUserAsync(hr, "step-clerk", actor);
+
+        var recordId = Guid.NewGuid();
+        await ExecuteAsync(
+            """
+            INSERT INTO records.business_records (id, application_id, entity, data, revision, data_model_version)
+            VALUES ($1, $2, $3, '{"amount":1200,"note":"Filed","secret":"hidden"}'::jsonb, 1, $4)
+            """, recordId, hr, entity, modelVersion);
+        var taskId = Guid.NewGuid();
+        await ExecuteAsync(
+            """
+            INSERT INTO workflows.human_tasks
+                (id, application_id, assignee_id, name, state, workflow_instance_id, activity_id,
+                 activity_instance_id, form_key, form_version, record_id, allowed_outcomes, excluded_actor_ids)
+            VALUES ($1, $2, $3, 'Review disclosure', 'Pending', $4, 'activity-1', 'execution-1',
+                    $5, $6, $7, '{Accept,Return}', $8)
+            """, taskId, hr, actor, $"instance-{taskId:N}", formKey, formVersion, recordId,
+            excludedActorId is null ? [] : new[] { excludedActorId.Value });
+        return new StepSeed(hr, entity, formKey, recordId, taskId);
+    }
+
+    private async Task<int> InsertDefinitionAsync(Guid applicationId, DefinitionKind kind, string key,
+        int version, string content, Guid actor)
+    {
+        await ExecuteAsync(
+            """
+            INSERT INTO applications.definition_versions
+                (application_id, kind, key, version, draft_revision, content, published_by)
+            VALUES ($1, $2, $3, $4, $4, $5::jsonb, $6)
+            ON CONFLICT DO NOTHING
+            """, applicationId, kind.ToString(), key, version, content, actor);
+        return version;
+    }
+
+    // Appends a Release that pins one Version per Definition, keeping every Definition the
+    // previous active Release carried, and activates it.
+    private async Task PinReleaseAsync(Guid applicationId, Guid actor,
+        params (DefinitionKind Kind, string Key, int Version)[] pins)
+    {
+        var current = await ScalarAsync<string?>(
+            """
+            SELECT r.manifest::text FROM applications.releases r
+            JOIN applications.applications a ON a.id = r.application_id AND a.active_release = r.release_no
+            WHERE r.application_id = $1
+            """, applicationId);
+        var manifest = current is null
+            ? new JsonObject { ["schemaVersion"] = "2", ["definitions"] = new JsonArray(), ["workflows"] = new JsonArray() }
+            : JsonNode.Parse(current)!.AsObject();
+        var definitions = manifest["definitions"]!.AsArray();
+        foreach (var pin in pins)
+        {
+            var existing = definitions.FirstOrDefault(entry =>
+                entry!["kind"]!.GetValue<string>() == pin.Kind.ToString()
+                && entry["key"]!.GetValue<string>() == pin.Key);
+            if (existing is not null)
+                definitions.Remove(existing);
+            definitions.Add(new JsonObject
+            {
+                ["kind"] = pin.Kind.ToString(),
+                ["key"] = pin.Key,
+                ["version"] = pin.Version,
+            });
+        }
+        var releaseNo = await ScalarAsync<int>(
+            "SELECT coalesce(max(release_no), 0) + 1 FROM applications.releases WHERE application_id = $1",
+            applicationId);
+        await ExecuteAsync(
+            """
+            INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
+            VALUES ($1, $2, $3::jsonb, $4)
+            """, applicationId, releaseNo, manifest.ToJsonString(), actor);
+        await ExecuteAsync(
+            """
+            UPDATE applications.applications
+            SET active_release = $2, activation_seq = activation_seq + 1
+            WHERE id = $1
+            """, applicationId, releaseNo);
+    }
+
+    private static string Form(string entity, string version) =>
+        $$"""
+        {"title":"{{version}}","name":"Disclosure","entity":"{{entity}}","components":[
+          {"type":"number","key":"amount","label":"Amount"},
+          {"type":"textfield","key":"note","label":"Note"},
+          {"type":"textfield","key":"secret","label":"Secret"}
+        ]}
+        """;
+
+    private Task<string> LoadRecordStateAsync(Guid recordId) => ScalarAsync<string>(
+        "SELECT data->>'note' || ':' || revision FROM records.business_records WHERE id = $1", recordId);
+
+    private Task<HttpResponseMessage> CompleteAsync(HttpClient browser, StepSeed seed, object body)
+        => SendAsync(browser, seed.TaskId, "complete", body);
+
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient browser, Guid taskId, string action,
+        object body)
+    {
+        using var csrf = await browser.GetAsync(new Uri(HrOrigin, "/bff/csrf"));
+        csrf.EnsureSuccessStatusCode();
+        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("token").GetString()!;
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            new Uri(HrOrigin, $"/api/tasks/{taskId}/{action}"))
+        {
+            Content = JsonContent.Create(body),
+        };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        return await browser.SendAsync(request);
+    }
+
+    private static async Task<HttpResponseMessage> PutRecordAsync(HttpClient browser, StepSeed seed,
+        int revision, object data)
+    {
+        using var csrf = await browser.GetAsync(new Uri(HrOrigin, "/bff/csrf"));
+        csrf.EnsureSuccessStatusCode();
+        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("token").GetString()!;
+        using var request = new HttpRequestMessage(HttpMethod.Put,
+            new Uri(HrOrigin, $"/api/records/{seed.Entity}/{seed.RecordId}"))
+        {
+            Content = JsonContent.Create(new { revision, data }),
+        };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        return await browser.SendAsync(request);
+    }
+
+    private static async Task<Guid> ActorIdAsync() => Guid.Parse(await ScalarAsync<string>(
+        """
+        SELECT actor FROM audit.audit_records
+        WHERE event_type = 'login' AND details->>'username' = $1
+        ORDER BY seq DESC LIMIT 1
+        """, KeycloakRealm.Username));
+
+    private static async Task<T> ScalarAsync<T>(string sql, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private static async Task ExecuteAsync(string sql, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        await cmd.ExecuteNonQueryAsync();
+    }
+}

@@ -1,8 +1,8 @@
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
 using Elsa.Extensions;
 using Microsoft.Extensions.Logging;
 using Elsa.Workflows;
-using Elsa.Workflows.Activities.Flowchart.Attributes;
 using Elsa.Workflows.Attributes;
 using Elsa.Workflows.Models;
 using Elsa.Workflows.UIHints;
@@ -10,15 +10,33 @@ using Elsa.Workflows.UIHints;
 namespace EgxGenesis.Modules.Workflows;
 
 /// <summary>Waits for a platform-owned Human Task (ADR-0013) and completes with the
-/// outcome the person chose. The three outcomes are Flowchart ports (#67), so a Creator
-/// can route Return back to an earlier step and Reject to the end.</summary>
+/// outcome the person chose. The step's allowed outcomes are its Flowchart ports (#176),
+/// chosen per step, so a Creator can route Return back to an earlier step and Reject to the
+/// end. The step opens its own Form Version on the Workflow's Business Record, and a resume
+/// without an allowed outcome faults instead of completing as Accept.</summary>
 [Activity(Category = "EGX Genesis", DisplayName = "Human Task",
-    Description = "Waits for a person to accept, return, or reject.")]
-[FlowNode(new[] { HumanTaskOutcomes.Accept, HumanTaskOutcomes.Return, HumanTaskOutcomes.Reject })]
+    Description = "Waits for a person to act on the step's Form and complete an allowed outcome.")]
 public sealed class HumanTaskActivity : Activity
 {
     [Input(DisplayName = "Task name", Description = "Shown in the Task Inbox.")]
     public Input<string> TaskName { get; set; } = default!;
+
+    /// <summary>The key of the step's Form in the Application's Release. The task pins the
+    /// Version the instance's Release carries, so a later Release never changes it (#176).</summary>
+    [Input(DisplayName = "Form", Description = "The key of this step's Form in the Release.")]
+    public Input<string> FormKey { get; set; } = default!;
+
+    /// <summary>The outcomes this step allows. Each is a Flowchart port in Elsa Studio
+    /// (dynamic outcomes, #176); a completion outside this set is refused.</summary>
+    [Input(DisplayName = "Allowed outcomes",
+        Description = "The outcomes this step offers; each becomes a Flowchart port.",
+        UIHint = InputUIHints.DynamicOutcomes)]
+    public Input<string[]> AllowedOutcomes { get; set; } = default!;
+
+    /// <summary>The Business Record the step reads and writes. Empty uses the instance's
+    /// <c>RecordId</c> variable, so one Workflow can step through a record's life-cycle.</summary>
+    [Input(DisplayName = "Record id", Description = "The Business Record; defaults to the instance's RecordId.")]
+    public Input<Guid> RecordId { get; set; } = default!;
 
     /// <summary>A named Assignment: the user id resolved at creation (ADR-0016).</summary>
     [Input(DisplayName = "Assignee id", Description = "A named Assignment: the user id.")]
@@ -30,11 +48,22 @@ public sealed class HumanTaskActivity : Activity
         UIHint = InputUIHints.DropDown, UIHandler = typeof(RoleOptionsProvider))]
     public Input<string> AssignmentRole { get; set; } = default!;
 
-    /// <summary>The rule that produced the resolved Assignment: 'user', 'role', or a later
-    /// resolver such as 'requesters-manager' (#166). Defaults from the target's kind.</summary>
+    /// <summary>The rule that produced the resolved Assignment: 'user', 'role', or a
+    /// resolver such as 'requesters-manager', 'requester' or 'actor-of-step:&lt;id&gt;'
+    /// (#166, #176). Defaults from the target's kind.</summary>
     [Input(DisplayName = "Assignment rule",
-        Description = "'user', 'role', or a resolver such as 'requesters-manager'.")]
+        Description = "'user', 'role', 'requester', 'actor-of-step:<id>' or 'requesters-manager'.")]
     public Input<string> AssignmentRule { get; set; } = default!;
+
+    /// <summary>Who completed the task (#176): later steps read it, e.g. to assign a
+    /// Return to the earlier actor.</summary>
+    public Output<Guid> CompletedBy { get; set; } = new();
+
+    /// <summary>The outcome the person completed with (#176).</summary>
+    public Output<string> Outcome { get; set; } = new();
+
+    /// <summary>When the task was completed (#176).</summary>
+    public Output<DateTimeOffset> CompletedAt { get; set; } = new();
 
     /// <summary>The Distinct-Actor Rule (ADR-0049): comma- or semicolon-separated ids of
     /// earlier Human Task steps in this Workflow whose actors must not act on this one.
@@ -69,13 +98,15 @@ public sealed class HumanTaskActivity : Activity
         if (string.IsNullOrWhiteSpace(rule))
             rule = role is null ? "user" : "role";
         var requesterManager = string.Equals(rule, "requesters-manager", StringComparison.Ordinal);
-        if (requesterManager)
+        var requester = string.Equals(rule, "requester", StringComparison.Ordinal);
+        var actorOfStep = rule.StartsWith("actor-of-step:", StringComparison.Ordinal);
+        if (requesterManager || requester || actorOfStep)
         {
-            // The rule resolves the Assignment when the task is created (ADR-0016); a fixed
-            // target would silently win over the requester's manager.
+            // These rules resolve the Assignment when the task is created (ADR-0016); a fixed
+            // target would silently win over the resolved person.
             if (resolvedAssignee is not null || role is not null)
                 throw new InvalidOperationException(
-                    "A Human Task with the 'requesters-manager' rule must leave AssigneeId and AssignmentRole empty.");
+                    $"A Human Task with the '{rule}' rule must leave AssigneeId and AssignmentRole empty.");
         }
         else if ((resolvedAssignee is null) == (role is null))
         {
@@ -88,24 +119,68 @@ public sealed class HumanTaskActivity : Activity
             throw new InvalidOperationException(
                 "A Human Task with the Distinct-Actor Rule needs an EscalationRole.");
 
+        // #176: the step's Form Version is the one the instance's Release pins, never the
+        // active Release or a newer Version (ADR-0006).
+        var formKey = FormKey is null ? null : context.Get(FormKey);
+        if (string.IsNullOrWhiteSpace(formKey))
+            throw new InvalidOperationException("The Human Task FormKey is required.");
+        var releaseNo = InstanceInt(context, "ReleaseNo")
+            ?? throw new InvalidOperationException("The Workflow ReleaseNo input is required.");
+        var form = await context.GetRequiredService<IApplications>().GetReleaseDefinitionAsync(applicationId,
+            releaseNo, DefinitionKind.Form, formKey.Trim(), context.CancellationToken)
+            ?? throw new InvalidOperationException(
+                $"Release {releaseNo} has no Form Definition \"{formKey.Trim()}\".");
+        var recordId = RecordId is null ? Guid.Empty : context.Get(RecordId);
+        if (recordId == Guid.Empty)
+            recordId = InstanceGuid(context, "RecordId");
+        if (recordId == Guid.Empty)
+            throw new InvalidOperationException("The Human Task Business Record (RecordId) is required.");
+        var allowedOutcomes = (AllowedOutcomes is null ? null : context.Get(AllowedOutcomes) ?? [])
+            .Where(outcome => !string.IsNullOrWhiteSpace(outcome))
+            .Select(outcome => outcome.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (allowedOutcomes.Length == 0)
+            throw new InvalidOperationException("The Human Task needs at least one allowed outcome.");
+        // The resume callback needs the same set after a restart; the input stays on the
+        // activity, and the variable survives the bookmark (ADR-0013).
+        context.SetDynamicVariable($"step.{context.Activity.Id}.AllowedOutcomes", allowedOutcomes);
+
         var workflows = context.GetRequiredService<IWorkflows>();
         if (requesterManager)
             resolvedAssignee = await RequesterManagerAsync(context, applicationId);
+        else if (requester)
+        {
+            var requesterId = InstanceGuid(context, "RequesterId");
+            resolvedAssignee = requesterId == Guid.Empty ? null : requesterId;
+        }
+        else if (actorOfStep)
+        {
+            // #176: the person who completed the named earlier step (the Return target).
+            var stepId = rule["actor-of-step:".Length..].Trim();
+            if (stepId.Length == 0)
+                throw new InvalidOperationException(
+                    "An 'actor-of-step' Assignment rule needs the earlier step's Activity id.");
+            var earlierActor = InstanceGuid(context, $"step.{stepId}.CompletedBy");
+            resolvedAssignee = earlierActor == Guid.Empty ? null : earlierActor;
+        }
         Guid taskId;
-        if (requesterManager && resolvedAssignee is null)
+        if ((requesterManager || requester || actorOfStep) && resolvedAssignee is null)
         {
             // Never the requester: an unresolved Assignment goes to its Escalation Role queue,
             // or faults so #95 surfaces an Incident.
             if (escalationRole is null)
                 throw new InvalidOperationException(
-                    "The requester's manager could not be resolved; set an EscalationRole so the task stays visible.");
+                    $"The '{rule}' Assignment could not be resolved; set an EscalationRole so the task stays visible.");
             taskId = await workflows.OpenUnresolvedTask(applicationId, escalationRole, name,
-                context.WorkflowExecutionContext.Id, context.NodeId, context.Id, context.CancellationToken);
+                context.WorkflowExecutionContext.Id, context.Activity.Id, context.Id, rule,
+                context.CancellationToken);
         }
         else
         {
             taskId = await workflows.OpenTask(applicationId, resolvedAssignee, role, rule, name,
-                context.WorkflowExecutionContext.Id, context.NodeId, context.Id,
+                context.WorkflowExecutionContext.Id, context.Activity.Id, context.Id,
+                formKey.Trim(), form.Version, recordId, allowedOutcomes,
                 distinctFrom, escalationRole, context.CancellationToken);
         }
         context.CreateBookmark(new CreateBookmarkArgs
@@ -175,6 +250,17 @@ public sealed class HumanTaskActivity : Activity
             ? inputValue
             : context.GetVariable<object>(name) as string;
 
+    private static int? InstanceInt(ActivityExecutionContext context, string name) =>
+        context.WorkflowInput.TryGetValue(name, out var input) && input is int inputValue
+            ? inputValue
+            : context.GetVariable<object>(name) switch
+            {
+                int stored => stored,
+                long stored => (int)stored,
+                string stored when int.TryParse(stored, out var parsed) => parsed,
+                _ => null,
+            };
+
     // The Studio property is a single text input, so the Creator lists the earlier
     // Activity ids separated by commas or semicolons.
     private static string[] ParseActivityIds(string? value) =>
@@ -184,12 +270,55 @@ public sealed class HumanTaskActivity : Activity
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
 
-    // The worker resumes the bookmark with ["Outcome"] = Accept | Return | Reject; completing
-    // the Activity with it is what lets the Flowchart follow the matching port.
+    // The worker resumes the bookmark with the outcome the person chose, plus who and when.
+    // A missing or unknown outcome faults the Activity (#176): it never completes as Accept,
+    // and the reconcile pass raises an Incident after three failed attempts (#95, ADR-0040).
     private static async ValueTask ResumeAsync(ActivityExecutionContext context)
     {
         var outcome = context.WorkflowInput.TryGetValue("Outcome", out var value) ? value?.ToString() : null;
-        await context.CompleteActivityWithOutcomesAsync(
-            string.IsNullOrWhiteSpace(outcome) ? HumanTaskOutcomes.Accept : outcome);
+        if (string.IsNullOrWhiteSpace(outcome))
+            throw new InvalidOperationException(
+                "The Human Task resume carries no Outcome; it never completes as Accept.");
+        var activity = (HumanTaskActivity)context.Activity;
+        var allowed = AllowedOutcomesOf(context, activity);
+        if (allowed.Length > 0 && !allowed.Contains(outcome, StringComparer.Ordinal))
+            throw new InvalidOperationException(
+                $"The outcome \"{outcome}\" is not one of the step's allowed outcomes.");
+
+        var completedBy = context.WorkflowInput.TryGetValue("CompletedBy", out var by) && by is Guid actor
+            ? actor
+            : (Guid?)null;
+        var completedAt = context.WorkflowInput.TryGetValue("CompletedAt", out var at) ? at switch
+        {
+            DateTimeOffset timestamp => timestamp,
+            DateTime timestamp => new DateTimeOffset(timestamp),
+            string text when DateTimeOffset.TryParse(text, out var parsed) => parsed,
+            _ => (DateTimeOffset?)null,
+        } : null;
+        // Later steps read step.<activityId>.*; an 'actor-of-step' Assignment resolves here.
+        // Dynamic variables belong to the enclosing Flowchart and survive a restart.
+        if (completedBy is { } completedActor)
+            context.SetDynamicVariable($"step.{context.Activity.Id}.CompletedBy", completedActor);
+        context.SetDynamicVariable($"step.{context.Activity.Id}.Outcome", outcome);
+        if (completedAt is { } completedTime)
+            context.SetDynamicVariable($"step.{context.Activity.Id}.CompletedAt", completedTime);
+        if (completedBy is { } actorId)
+            context.Set(activity.CompletedBy, actorId);
+        context.Set(activity.Outcome, outcome);
+        if (completedAt is { } time)
+            context.Set(activity.CompletedAt, time);
+        await context.CompleteActivityWithOutcomesAsync(outcome);
+    }
+
+    private static string[] AllowedOutcomesOf(ActivityExecutionContext context, HumanTaskActivity activity)
+    {
+        if (context.GetVariable<object>($"step.{context.Activity.Id}.AllowedOutcomes") is string[] stored
+            && stored.Length > 0)
+            return stored;
+        if (activity.AllowedOutcomes is null)
+            return [];
+        return (context.Get(activity.AllowedOutcomes) ?? [])
+            .Where(outcome => !string.IsNullOrWhiteSpace(outcome))
+            .ToArray();
     }
 }

@@ -86,6 +86,12 @@ public interface IApplications
     Task<ActiveDefinition?> GetReleaseDefinitionAsync(Guid applicationId, int releaseNo,
         DefinitionKind kind, string key, CancellationToken cancellationToken = default);
 
+    /// <summary>One exact Definition Version, or null. A Workflow step pins its Form by
+    /// Version (#176); the Version content is immutable, so this never reads the active
+    /// Release or the latest Version.</summary>
+    Task<ActiveDefinition?> GetDefinitionVersionAsync(Guid applicationId, DefinitionKind kind,
+        string key, int version, CancellationToken cancellationToken = default);
+
     /// <summary>Re-activates an earlier Release for new work; false when that Release
     /// does not exist. Running instances keep their pinned Versions (ADR-0006).</summary>
     Task<bool> RollbackAsync(Guid applicationId, int releaseNo, CancellationToken cancellationToken = default);
@@ -603,6 +609,30 @@ internal sealed class ApplicationsModule(
         {
             var definitions = await ReadReleaseDefinitionsAsync(conn, applicationId, releaseNo, kind, key, cancellationToken);
             return definitions.FirstOrDefault();
+        });
+
+    public async Task<ActiveDefinition?> GetDefinitionVersionAsync(Guid applicationId,
+        DefinitionKind kind, string key, int version, CancellationToken cancellationToken = default) =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT kind, key, version, content::text
+                FROM applications.definition_versions
+                WHERE application_id = $1 AND kind = $2 AND key = $3 AND version = $4
+                """, conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(kind.ToString());
+            cmd.Parameters.AddWithValue(key);
+            cmd.Parameters.AddWithValue(version);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken)
+                ? new ActiveDefinition(
+                    DefinitionKinds.TryParse(reader.GetString(0), out var parsed)
+                        ? parsed
+                        : throw new InvalidOperationException($"\"{reader.GetString(0)}\" is not a DefinitionKind."),
+                    reader.GetString(1), reader.GetInt32(2), reader.GetString(3))
+                : null;
         });
 
     private static async Task<IReadOnlyList<ActiveDefinition>> ReadReleaseDefinitionsAsync(

@@ -40,8 +40,18 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
                     .FindAsync(filter, cancellationToken);
                 if (bookmark is not null)
                 {
-                    await scope.ServiceProvider.GetRequiredService<IWorkflowResumer>().ResumeAsync(bookmark.Id,
-                        new Dictionary<string, object> { ["Outcome"] = request.Outcome });
+                    // The step's outputs (#176): who completed it, with which outcome, when.
+                    var input = new Dictionary<string, object> { ["Outcome"] = request.Outcome };
+                    if (request.CompletedBy is { } completedBy)
+                        input["CompletedBy"] = completedBy;
+                    if (request.CompletedAt is { } completedAt)
+                        input["CompletedAt"] = completedAt;
+                    await scope.ServiceProvider.GetRequiredService<IWorkflowResumer>().ResumeAsync(
+                        bookmark.Id, input);
+                    // A resume that faults the Activity (a missing or unknown outcome, #176)
+                    // is a failed delivery, not an acknowledgement (#95, ADR-0040).
+                    if (await IsFaultedAsync(request, cancellationToken))
+                        throw new InvalidOperationException("The resumed Workflow Instance faulted.");
                 }
 
                 if (bookmark is not null || await HasFinishedAsync(request, cancellationToken))
@@ -60,6 +70,14 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
                     await UpdateAsync(request, null, cancellationToken);
             }
         }
+    }
+
+    private async Task<bool> IsFaultedAsync(ResumeRequest request, CancellationToken cancellationToken)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var instance = await scope.ServiceProvider.GetRequiredService<IWorkflowInstanceStore>().FindAsync(
+            new WorkflowInstanceFilter { Id = request.WorkflowInstanceId }, cancellationToken);
+        return instance?.SubStatus == WorkflowSubStatus.Faulted;
     }
 
     private async Task<bool> HasFinishedAsync(ResumeRequest request, CancellationToken cancellationToken)
@@ -103,14 +121,16 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
               AND task.id = outbox.human_task_id
               AND outbox.state = 'Pending'
             RETURNING outbox.application_id, outbox.human_task_id, task.workflow_instance_id,
-                      task.activity_instance_id, outbox.outcome
+                      task.activity_instance_id, outbox.outcome, task.completed_by, task.completed_at
             """, database, transaction);
         command.Parameters.AddWithValue(BatchSize);
         var requests = new List<ResumeRequest>();
         await using (var rows = await command.ExecuteReaderAsync(cancellationToken))
         {
             while (await rows.ReadAsync(cancellationToken))
-                requests.Add(new(rows.GetGuid(0), rows.GetGuid(1), rows.GetString(2), rows.GetString(3), rows.GetString(4)));
+                requests.Add(new(rows.GetGuid(0), rows.GetGuid(1), rows.GetString(2), rows.GetString(3),
+                    rows.GetString(4), rows.IsDBNull(5) ? null : rows.GetGuid(5),
+                    rows.IsDBNull(6) ? null : rows.GetFieldValue<DateTimeOffset>(6)));
         }
         await transaction.CommitAsync(cancellationToken);
         return requests;
@@ -165,5 +185,6 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
     }
 
     private sealed record ResumeRequest(Guid ApplicationId, Guid HumanTaskId,
-        string WorkflowInstanceId, string ActivityInstanceId, string Outcome);
+        string WorkflowInstanceId, string ActivityInstanceId, string Outcome,
+        Guid? CompletedBy = null, DateTimeOffset? CompletedAt = null);
 }

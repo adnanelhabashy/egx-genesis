@@ -3,6 +3,7 @@ using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
+using EgxGenesis.Modules.Workflows;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 
@@ -107,12 +108,17 @@ public static class RecordsEndpoints
 
         app.MapPut("/api/records/{entity}/{id:guid}",
             async (string entity, Guid id, JsonElement body, HttpContext context,
-                IApplications applications, IRecords records) =>
+                IApplications applications, IRecords records, IWorkflows workflows) =>
             {
                 if (await RuntimeApplicationAsync(context, applications) is not { } application)
                     return Results.NotFound(new { error = "not_an_application_host" });
                 if (ActorAuthorization.ActorId(context) is not { } actorId)
                     return Results.Forbid();
+                // #176: a record a Workflow owns changes only through a Human Task step, a
+                // Step Endpoint or an Endpoint — while the instance runs and after it ends.
+                if (await workflows.HasOpenTaskForRecordAsync(application.Id, id, actorId,
+                        context.RequestAborted))
+                    return Results.Conflict(new { error = "record_in_workflow" });
                 if (!body.TryGetProperty("revision", out var revisionElement)
                     || revisionElement.ValueKind != JsonValueKind.Number
                     || !revisionElement.TryGetInt32(out var revision))

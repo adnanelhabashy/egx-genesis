@@ -1,11 +1,12 @@
+using System.Text.Json;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Workflows;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 
 namespace EgxGenesis.Api;
-
 public static class TaskInboxEndpoints
 {
     public static IEndpointRouteBuilder MapTaskInboxEndpoints(this IEndpointRouteBuilder app)
@@ -18,6 +19,37 @@ public static class TaskInboxEndpoints
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
             return Results.Ok(await workflows.Inbox(actorId, Groups(context), context.RequestAborted));
+        }).RequireAuthorization(sessionRequired);
+
+        // One step as its assignee or claimer sees it (#176): the pinned Form Version's
+        // schema, the record with unreadable fields stripped, the caller's writable fields,
+        // the allowed outcomes and, once done, the completion facts.
+        app.MapGet("/api/tasks/{id:guid}", async (Guid id, Guid applicationId, HttpContext context,
+            IWorkflows workflows) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var step = await workflows.GetTaskAsync(applicationId, id, actorId, Groups(context),
+                context.RequestAborted);
+            if (step is null)
+                return Results.NotFound(new { error = "task_not_found" });
+            using var form = JsonDocument.Parse(step.FormSchema);
+            return Results.Ok(new
+            {
+                task = step.Task,
+                formSchema = form.RootElement.Clone(),
+                record = new
+                {
+                    id = step.Record.Id,
+                    entity = step.Entity,
+                    revision = step.Record.Revision,
+                    dataModelVersion = step.Record.DataModelVersion,
+                    data = step.Record.Data,
+                },
+                allowedOutcomes = step.Task.AllowedOutcomes,
+                writableFields = step.WritableFields,
+                completedFacts = step.CompletedFacts,
+            });
         }).RequireAuthorization(sessionRequired);
 
         // One role holder wins the claim; the module does the authorization and the state
@@ -128,7 +160,7 @@ public static class TaskInboxEndpoints
             try
             {
                 completion = await workflows.CompleteTask(request.ApplicationId, id, actorId,
-                    Groups(context), request.Revision, request.Outcome, context.RequestAborted);
+                    Groups(context), request.Revision, request.Outcome, request.Data, context.RequestAborted);
             }
             catch (ArgumentException error)
             {
@@ -146,6 +178,18 @@ public static class TaskInboxEndpoints
                 {
                     TaskCompletionStatus.NotFound => Results.NotFound(new { error = "task_not_found" }),
                     TaskCompletionStatus.Denied => Results.Forbid(),
+                    TaskCompletionStatus.OutcomeNotAllowed => Results.BadRequest(new
+                    {
+                        error = "outcome_not_allowed",
+                        outcome = completion.Outcome ?? request.Outcome,
+                    }),
+                    TaskCompletionStatus.FieldNotOnForm => Results.BadRequest(new
+                    {
+                        error = "field_not_on_step_form",
+                        field = completion.Field,
+                    }),
+                    TaskCompletionStatus.Invalid => InvalidStepData(completion.Errors),
+                    TaskCompletionStatus.RecordConflict => Results.Conflict(new { error = "stale_record" }),
                     _ => Results.Conflict(new { error = "stale_revision", revision = completion.Revision }),
                 };
 
@@ -167,8 +211,50 @@ public static class TaskInboxEndpoints
             });
         }).RequireAuthorization(sessionRequired);
 
+        // #176: save progress on the record without completing the step. The record write and
+        // the task revision commit together and no resume request is written.
+        app.MapPost("/api/tasks/{id:guid}/save", async (Guid id, SaveHumanTaskProgressRequest request,
+            HttpContext context, IWorkflows workflows) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+
+            var result = await workflows.SaveTaskProgress(request.ApplicationId, id, actorId,
+                Groups(context), request.Revision, request.Data, context.RequestAborted);
+            if (result.Status == TaskActionStatus.Excluded)
+            {
+                await BffEndpoints.RecordAuditAsync(context, context.User, "human_task.progress_refused",
+                    RefusalDetails(id, request.ApplicationId));
+                return DistinctActorRefusal();
+            }
+            if (result.Status != TaskActionStatus.Applied)
+                return result.Status switch
+                {
+                    TaskActionStatus.NotFound => Results.NotFound(new { error = "task_not_found" }),
+                    TaskActionStatus.Denied => Results.Forbid(),
+                    TaskActionStatus.FieldNotOnForm => Results.BadRequest(new
+                    {
+                        error = "field_not_on_step_form",
+                        field = result.Field,
+                    }),
+                    TaskActionStatus.Invalid => InvalidStepData(result.Errors),
+                    TaskActionStatus.RecordConflict => Results.Conflict(new { error = "stale_record" }),
+                    _ => Results.Conflict(new { error = "stale_revision", revision = result.Revision }),
+                };
+
+            await BffEndpoints.RecordAuditAsync(context, context.User, "human_task.progress_saved",
+                Details(id, request.ApplicationId, result.Revision));
+            return Results.Ok(new { id, revision = result.Revision, state = result.State });
+        }).RequireAuthorization(sessionRequired);
+
         return app;
     }
+
+    // RFC 9457 validation problem for data the Form, the Data Model or field permissions refuse.
+    private static IResult InvalidStepData(IReadOnlyList<RecordError>? errors) =>
+        Results.ValidationProblem((errors ?? [])
+            .GroupBy(error => error.Field)
+            .ToDictionary(group => group.Key, group => group.Select(error => error.Message).ToArray()));
 
     private static IResult ActionFailure(HumanTaskActionResult result) =>
         result.Status switch
@@ -208,6 +294,8 @@ public static class TaskInboxEndpoints
 }
 
 public sealed record TaskRevisionRequest(Guid ApplicationId, int Revision);
-public sealed record CompleteHumanTaskRequest(Guid ApplicationId, int Revision, string Outcome);
+public sealed record CompleteHumanTaskRequest(Guid ApplicationId, int Revision, string Outcome,
+    JsonElement? Data = null);
+public sealed record SaveHumanTaskProgressRequest(Guid ApplicationId, int Revision, JsonElement Data);
 public sealed record ReassignHumanTaskRequest(Guid ApplicationId, int Revision, Guid? AssigneeId,
     string? AssignmentRole, string? AssignmentRule = null);

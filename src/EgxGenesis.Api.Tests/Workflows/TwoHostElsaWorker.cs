@@ -38,6 +38,9 @@ internal static class TwoHostElsaWorker
     internal static readonly Guid HumanTaskApplicationId = Guid.Parse("66666666-6666-6666-6666-666666666666");
     internal static readonly Guid HumanTaskAssigneeId = Guid.Parse("66666666-6666-6666-6666-666666666667");
     internal static readonly Guid HumanTaskApproverId = Guid.Parse("66666666-6666-6666-6666-666666666668");
+    // #176: the cluster seeds this Release and this record; a step names both.
+    internal const int HumanTaskReleaseNo = 1;
+    internal static readonly Guid HumanTaskRecordId = Guid.Parse("66666666-6666-6666-6666-666666666669");
 
     public static async Task Main(string[] args)
     {
@@ -80,6 +83,8 @@ internal static class TwoHostElsaWorker
                     options.Workflows[nameof(P66HumanTaskWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P66HumanTaskWorkflow());
                     options.Workflows[nameof(P67ReplayHumanTaskWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P67ReplayHumanTaskWorkflow());
                     options.Workflows[nameof(P67FlowchartWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P67FlowchartWorkflow());
+                    options.Workflows[nameof(P176TwoFormsWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P176TwoFormsWorkflow());
+                    options.Workflows[nameof(P176ReturnWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P176ReturnWorkflow());
                 });
             });
         await host.StartAsync();
@@ -132,6 +137,14 @@ internal static class TwoHostElsaWorker
                     Input = new Dictionary<string, object>
                     {
                         ["ApplicationId"] = HumanTaskApplicationId,
+                        ["ReleaseNo"] = HumanTaskReleaseNo,
+                        ["RecordId"] = HumanTaskRecordId,
+                    },
+                    Variables = new Dictionary<string, object>
+                    {
+                        ["ApplicationId"] = HumanTaskApplicationId,
+                        ["ReleaseNo"] = HumanTaskReleaseNo,
+                        ["RecordId"] = HumanTaskRecordId,
                     },
                 });
                 return humanTask.WorkflowInstanceId;
@@ -146,10 +159,14 @@ internal static class TwoHostElsaWorker
                     Input = new Dictionary<string, object>
                     {
                         ["ApplicationId"] = HumanTaskApplicationId,
+                        ["ReleaseNo"] = HumanTaskReleaseNo,
+                        ["RecordId"] = HumanTaskRecordId,
                     },
                     Variables = new Dictionary<string, object>
                     {
                         ["ApplicationId"] = HumanTaskApplicationId,
+                        ["ReleaseNo"] = HumanTaskReleaseNo,
+                        ["RecordId"] = HumanTaskRecordId,
                     },
                 });
                 return replay.WorkflowInstanceId;
@@ -164,13 +181,41 @@ internal static class TwoHostElsaWorker
                     Input = new Dictionary<string, object>
                     {
                         ["ApplicationId"] = HumanTaskApplicationId,
+                        ["ReleaseNo"] = HumanTaskReleaseNo,
+                        ["RecordId"] = HumanTaskRecordId,
                     },
                     Variables = new Dictionary<string, object>
                     {
                         ["ApplicationId"] = HumanTaskApplicationId,
+                        ["ReleaseNo"] = HumanTaskReleaseNo,
+                        ["RecordId"] = HumanTaskRecordId,
                     },
                 });
                 return flowchart.WorkflowInstanceId;
+
+            case "start-two-forms":
+                var twoFormsRuntime = services.GetRequiredService<IWorkflowRuntime>();
+                var twoFormsClient = await twoFormsRuntime.CreateClientAsync();
+                var twoForms = await twoFormsClient.CreateAndRunInstanceAsync(new CreateAndRunWorkflowInstanceRequest
+                {
+                    WorkflowDefinitionHandle = WorkflowDefinitionHandle.ByDefinitionId(
+                        nameof(P176TwoFormsWorkflow), VersionOptions.Published),
+                    Input = HumanTaskInstanceInput(),
+                    Variables = HumanTaskInstanceInput(),
+                });
+                return twoForms.WorkflowInstanceId;
+
+            case "start-return":
+                var returnRuntime = services.GetRequiredService<IWorkflowRuntime>();
+                var returnClient = await returnRuntime.CreateClientAsync();
+                var returnedInstance = await returnClient.CreateAndRunInstanceAsync(new CreateAndRunWorkflowInstanceRequest
+                {
+                    WorkflowDefinitionHandle = WorkflowDefinitionHandle.ByDefinitionId(
+                        nameof(P176ReturnWorkflow), VersionOptions.Published),
+                    Input = HumanTaskInstanceInput(),
+                    Variables = HumanTaskInstanceInput(),
+                });
+                return returnedInstance.WorkflowInstanceId;
 
             case "arm-crash":
                 CrashAfterOpenWorkflows.Armed = true;
@@ -214,6 +259,13 @@ internal static class TwoHostElsaWorker
                 throw new ArgumentException($"Unknown P3 command: {command[0]}");
         }
     }
+
+    private static Dictionary<string, object> HumanTaskInstanceInput() => new()
+    {
+        ["ApplicationId"] = HumanTaskApplicationId,
+        ["ReleaseNo"] = HumanTaskReleaseNo,
+        ["RecordId"] = HumanTaskRecordId,
+    };
 
     private sealed class FireRecorder(string host, string connection) : TriggerListenerSupport
     {
@@ -331,6 +383,9 @@ public sealed class P66HumanTaskWorkflow : WorkflowBase
                 {
                     TaskName = new Input<string>("Review disclosure"),
                     AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskAssigneeId),
+                    FormKey = new Input<string>("review"),
+                    AllowedOutcomes = new Input<string[]>(HumanTaskOutcomes.All),
+                    RecordId = new Input<Guid>(TwoHostElsaWorker.HumanTaskRecordId),
                 },
                 new RecordActivity(TwoHostElsaWorker.HumanTaskCompletedActivity),
             },
@@ -355,6 +410,9 @@ public sealed class P67ReplayHumanTaskWorkflow : WorkflowBase
                 {
                     TaskName = new Input<string>("Review after replay"),
                     AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskAssigneeId),
+                    FormKey = new Input<string>("review"),
+                    AllowedOutcomes = new Input<string[]>(HumanTaskOutcomes.All),
+                    RecordId = new Input<Guid>(TwoHostElsaWorker.HumanTaskRecordId),
                 },
                 new RecordActivity(TwoHostElsaWorker.HumanTaskCompletedActivity),
             },
@@ -374,11 +432,17 @@ public sealed class P67FlowchartWorkflow : WorkflowBase
         {
             TaskName = new Input<string>("Prepare disclosure"),
             AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskAssigneeId),
+            FormKey = new Input<string>("review"),
+            AllowedOutcomes = new Input<string[]>(HumanTaskOutcomes.All),
+            RecordId = new Input<Guid>(TwoHostElsaWorker.HumanTaskRecordId),
         };
         var approver = new HumanTaskActivity
         {
             TaskName = new Input<string>("Approve disclosure"),
             AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskApproverId),
+            FormKey = new Input<string>("approval"),
+            AllowedOutcomes = new Input<string[]>(HumanTaskOutcomes.All),
+            RecordId = new Input<Guid>(TwoHostElsaWorker.HumanTaskRecordId),
         };
         var approved = new RecordActivity(TwoHostElsaWorker.ApprovedActivity);
         builder.Root = new Flowchart
@@ -397,6 +461,87 @@ public sealed class P67FlowchartWorkflow : WorkflowBase
 }
 
 
+// #176: two steps of one Workflow show two different Forms on the same Business Record.
+public sealed class P176TwoFormsWorkflow : WorkflowBase
+{
+    protected override void Build(IWorkflowBuilder builder)
+    {
+        builder.DefinitionId = nameof(P176TwoFormsWorkflow);
+        builder.Root = new Sequence
+        {
+            Activities =
+            {
+                new HumanTaskActivity
+                {
+                    Id = "first",
+                    TaskName = new Input<string>("First step"),
+                    AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskAssigneeId),
+                    FormKey = new Input<string>("review"),
+                    AllowedOutcomes = new Input<string[]>([HumanTaskOutcomes.Accept]),
+                    RecordId = new Input<Guid>(TwoHostElsaWorker.HumanTaskRecordId),
+                },
+                new HumanTaskActivity
+                {
+                    Id = "second",
+                    TaskName = new Input<string>("Second step"),
+                    AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskAssigneeId),
+                    FormKey = new Input<string>("approval"),
+                    AllowedOutcomes = new Input<string[]>([HumanTaskOutcomes.Accept]),
+                    RecordId = new Input<Guid>(TwoHostElsaWorker.HumanTaskRecordId),
+                },
+            },
+        };
+    }
+}
+
+// #176: the Approver's Return lands on a step assigned to the actor of the Preparer step.
+public sealed class P176ReturnWorkflow : WorkflowBase
+{
+    protected override void Build(IWorkflowBuilder builder)
+    {
+        builder.DefinitionId = nameof(P176ReturnWorkflow);
+        var preparer = new HumanTaskActivity
+        {
+            Id = "preparer",
+            TaskName = new Input<string>("Prepare disclosure"),
+            AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskAssigneeId),
+            FormKey = new Input<string>("review"),
+            AllowedOutcomes = new Input<string[]>([HumanTaskOutcomes.Accept]),
+            RecordId = new Input<Guid>(TwoHostElsaWorker.HumanTaskRecordId),
+        };
+        var approver = new HumanTaskActivity
+        {
+            Id = "approver",
+            TaskName = new Input<string>("Approve disclosure"),
+            AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskApproverId),
+            FormKey = new Input<string>("approval"),
+            AllowedOutcomes = new Input<string[]>([HumanTaskOutcomes.Accept, HumanTaskOutcomes.Return]),
+            RecordId = new Input<Guid>(TwoHostElsaWorker.HumanTaskRecordId),
+        };
+        var corrector = new HumanTaskActivity
+        {
+            Id = "corrector",
+            TaskName = new Input<string>("Correct disclosure"),
+            AssignmentRule = new Input<string>("actor-of-step:preparer"),
+            FormKey = new Input<string>("review"),
+            AllowedOutcomes = new Input<string[]>([HumanTaskOutcomes.Accept]),
+            RecordId = new Input<Guid>(TwoHostElsaWorker.HumanTaskRecordId),
+        };
+        var approved = new RecordActivity(TwoHostElsaWorker.ApprovedActivity);
+        builder.Root = new Flowchart
+        {
+            Start = preparer,
+            Activities = { preparer, approver, corrector, approved },
+            Connections =
+            {
+                new Connection(new Endpoint(preparer, HumanTaskOutcomes.Accept), new Endpoint(approver)),
+                new Connection(new Endpoint(approver, HumanTaskOutcomes.Accept), new Endpoint(approved)),
+                new Connection(new Endpoint(approver, HumanTaskOutcomes.Return), new Endpoint(corrector)),
+            },
+        };
+    }
+}
+
 // Armed only by an explicit worker command; the row is committed by the real module first.
 internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
 {
@@ -406,12 +551,13 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
 
     public async Task<Guid> OpenTask(Guid applicationId, Guid? assigneeId, string? assignmentRole,
         string assignmentRule, string name, string workflowInstanceId, string activityId,
-        string activityInstanceId, IReadOnlyCollection<string>? distinctFromActivityIds = null,
+        string activityInstanceId, string formKey, int formVersion, Guid recordId,
+        IReadOnlyCollection<string> allowedOutcomes, IReadOnlyCollection<string>? distinctFromActivityIds = null,
         string? escalationRole = null, CancellationToken cancellationToken = default)
     {
         var id = await inner.OpenTask(applicationId, assigneeId, assignmentRole, assignmentRule, name,
-            workflowInstanceId, activityId, activityInstanceId, distinctFromActivityIds, escalationRole,
-            cancellationToken);
+            workflowInstanceId, activityId, activityInstanceId, formKey, formVersion, recordId,
+            allowedOutcomes, distinctFromActivityIds, escalationRole, cancellationToken);
         if (Armed)
             Environment.FailFast("P67: crash between the Human Task row and the Elsa bookmark.");
         return id;
@@ -419,9 +565,9 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
 
     public Task<Guid> OpenUnresolvedTask(Guid applicationId, string escalationRole, string name,
         string workflowInstanceId, string activityId, string activityInstanceId,
-        CancellationToken cancellationToken = default) =>
+        string assignmentRule = "requesters-manager", CancellationToken cancellationToken = default) =>
         inner.OpenUnresolvedTask(applicationId, escalationRole, name, workflowInstanceId, activityId,
-            activityInstanceId, cancellationToken);
+            activityInstanceId, assignmentRule, cancellationToken);
 
     public Task<HumanTaskActionResult> ClaimTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, CancellationToken cancellationToken = default) =>
@@ -438,9 +584,22 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
             cancellationToken);
 
     public Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
-        IReadOnlyCollection<string> groups, int revision, string outcome,
+        IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
         CancellationToken cancellationToken = default) =>
-        inner.CompleteTask(applicationId, taskId, actorId, groups, revision, outcome, cancellationToken);
+        inner.CompleteTask(applicationId, taskId, actorId, groups, revision, outcome, data, cancellationToken);
+
+    public Task<HumanTaskStep?> GetTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default) =>
+        inner.GetTaskAsync(applicationId, taskId, actorId, groups, cancellationToken);
+
+    public Task<HumanTaskActionResult> SaveTaskProgress(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, int revision, JsonElement data,
+        CancellationToken cancellationToken = default) =>
+        inner.SaveTaskProgress(applicationId, taskId, actorId, groups, revision, data, cancellationToken);
+
+    public Task<bool> HasOpenTaskForRecordAsync(Guid applicationId, Guid recordId, Guid actorId,
+        CancellationToken cancellationToken = default) =>
+        inner.HasOpenTaskForRecordAsync(applicationId, recordId, actorId, cancellationToken);
 
     public Task<IReadOnlyList<HumanTaskInfo>> Inbox(Guid actorId, IReadOnlyCollection<string> groups,
         CancellationToken cancellationToken = default) => inner.Inbox(actorId, groups, cancellationToken);
