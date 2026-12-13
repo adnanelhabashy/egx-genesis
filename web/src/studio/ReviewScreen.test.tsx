@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import type { Locale } from '../i18n/strings'
 import ReviewScreen from './ReviewScreen'
 
 afterEach(() => {
@@ -9,6 +10,8 @@ afterEach(() => {
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+const lang: Locale = 'en'
 
 const definitions = [
   { kind: 'Form', key: 'case', active: '{"components":[]}', draft: '{"components":[{"key":"status","type":"textfield"}]}' },
@@ -26,7 +29,7 @@ function review(role = 'reviewer', extra: Record<string, unknown> = {}) {
 
 test('Diff_covers_each_kind shows Form components and Workflow expressions', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => review('reviewer', { returns })))
-  render(<ReviewScreen application="hr" lang="en" />)
+  render(<ReviewScreen application="hr" lang={lang} />)
   expect(await screen.findByText('components.status')).toBeTruthy()
   expect(await screen.findByText('expressions.amount')).toBeTruthy()
   expect(screen.getByText(/Use a select for status./)).toBeTruthy()
@@ -46,7 +49,7 @@ test('Error_next_to_definition puts publish errors in the failing row', async ()
   })
   vi.stubGlobal('fetch', send)
 
-  render(<ReviewScreen application="hr" lang="en" />)
+  render(<ReviewScreen application="hr" lang={lang} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Publish' }))
 
   const formRow = await screen.findByRole('region', { name: 'Form · case' })
@@ -68,7 +71,7 @@ test('Review_screen_is_keyboard_accessible', async () => {
   })
   vi.stubGlobal('fetch', send)
 
-  render(<ReviewScreen application="hr" lang="en" />)
+  render(<ReviewScreen application="hr" lang={lang} />)
   const note = await screen.findByLabelText('Note for Form · case')
   const returnButtons = screen.getAllByRole('button', { name: 'Return to Creator' })
   const publish = screen.getByRole('button', { name: 'Publish' })
@@ -91,7 +94,7 @@ test('Review_screen_is_keyboard_accessible', async () => {
 
 test('Creator_has_no_publish_button', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => review('creator')))
-  render(<ReviewScreen application="hr" lang="en" />)
+  render(<ReviewScreen application="hr" lang={lang} />)
   expect(await screen.findByText('components.status')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Return to Creator' })).toBeNull()

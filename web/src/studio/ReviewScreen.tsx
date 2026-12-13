@@ -116,7 +116,7 @@ function permissionChanges(active: unknown, draft: unknown): string[] {
       if (!isObject(permission) || typeof permission.action !== 'string'
         || typeof permission.entity !== 'string') continue
       const field = typeof permission.field === 'string' && permission.field ? `.${permission.field}` : ''
-      set.add(`${permission.action}:${permission.entity}${field}`)
+      set.add(`${permission.entity}:${permission.action}${field}`)
     }
     return set
   }
