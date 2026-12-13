@@ -187,7 +187,10 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
 
         var winner = Assert.Single(results, result => result.Status == TaskActionStatus.Applied);
         Assert.Equal(2, winner.Revision);
-        Assert.Single(results, result => result.Status == TaskActionStatus.Denied);
+        // #177: the loser read revision 1 and lost the queue state, so the Runtime can
+        // refresh (409) instead of a 403 that hides the cause.
+        var loser = Assert.Single(results, result => result.Status == TaskActionStatus.StaleRevision);
+        Assert.Equal(2, loser.Revision);
         Assert.Equal(1L, await db.AdminQuerySingleAsync<long>(
             $"SELECT count(*) FROM workflows.human_task_events WHERE human_task_id = '{id}' AND event = 'claimed'"));
         Assert.Equal("Claimed:2", await db.AdminQuerySingleAsync<string>(
