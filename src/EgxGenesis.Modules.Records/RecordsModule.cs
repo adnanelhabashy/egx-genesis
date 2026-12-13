@@ -60,7 +60,7 @@ public interface IRecords
 public sealed record DataModelField(
     string Name, string Type, bool Required,
     decimal? Min, decimal? Max, int? MinLength, int? MaxLength, string? Format,
-    int? Precision = null, int? Scale = null);
+    int? Precision = null, int? Scale = null, string? RequiredLanguages = null);
 
 public enum RecordOutcome
 {
@@ -461,7 +461,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             IReadOnlyList<DataModelField>? definitions = model?.Fields.Select(field => new DataModelField(
                 field.Name, field.Type, field.Required,
                 field.Min, field.Max, field.MinLength, field.MaxLength, field.Format,
-                field.Precision, field.Scale)).ToArray();
+                field.Precision, field.Scale, field.RequiredLanguages)).ToArray();
             return definitions;
         });
 
@@ -540,13 +540,18 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             {
                 var missing = merged is null
                     || !merged.TryGetPropertyValue(field.Name, out var existing) || existing is null;
-                if (field.Required && missing)
+                if (!missing) continue;
+                if (field.Type == "localisedText")
+                    ValidateLocalised(errors, field, null);
+                else if (field.Required)
                     errors.Add(new RecordError(field.Name, "Required."));
                 continue;
             }
             if (value.ValueKind == JsonValueKind.Null)
             {
-                if (field.Required)
+                if (field.Type == "localisedText")
+                    ValidateLocalised(errors, field, null);
+                else if (field.Required)
                     errors.Add(new RecordError(field.Name, "Required."));
                 continue;
             }
@@ -595,6 +600,9 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                         || !FormioValidation.TryParseDateTime(timestamp, out _))
                         errors.Add(new RecordError(field.Name, "Must be a date-time with a UTC offset."));
                     break;
+                case "localisedText":
+                    ValidateLocalised(errors, field, value);
+                    break;
                 case "decimal":
                     // A string or a JSON number; both carry plain decimal text (never a double).
                     var decimalText = value.ValueKind switch
@@ -631,6 +639,59 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             }
         }
         return errors;
+    }
+
+    // A Localised Text value is one object holding both languages (ADR-0038): every present
+    // language is a string and obeys the field's lengths, and requiredLanguages decides which
+    // languages must be non-empty.
+    private static void ValidateLocalised(List<RecordError> errors, DataModelField field, JsonElement? value)
+    {
+        string? ar = null, en = null;
+        if (value is { ValueKind: JsonValueKind.Object } pair)
+        {
+            foreach (var language in pair.EnumerateObject())
+            {
+                if (language.Name is not ("ar" or "en"))
+                {
+                    errors.Add(new RecordError($"{field.Name}.{language.Name}", "Unknown language."));
+                    continue;
+                }
+                if (language.Value.ValueKind != JsonValueKind.String)
+                {
+                    errors.Add(new RecordError($"{field.Name}.{language.Name}", "Must be a string."));
+                    continue;
+                }
+                var text = language.Value.GetString() ?? "";
+                if (language.Name == "ar") ar = text;
+                else en = text;
+                CheckLanguageLength(errors, field, language.Name, text);
+            }
+        }
+        else if (value is not null)
+        {
+            errors.Add(new RecordError(field.Name, "Must be an object with ar and en."));
+            return;
+        }
+
+        if (field.RequiredLanguages is "both" or "ar" && string.IsNullOrEmpty(ar))
+            errors.Add(new RecordError($"{field.Name}.ar", "Required."));
+        if (field.RequiredLanguages is "both" or "en" && string.IsNullOrEmpty(en))
+            errors.Add(new RecordError($"{field.Name}.en", "Required."));
+        if (field.RequiredLanguages == "either" && string.IsNullOrEmpty(ar) && string.IsNullOrEmpty(en))
+            errors.Add(new RecordError(field.Name, "At least one language is required."));
+    }
+
+    private static void CheckLanguageLength(List<RecordError> errors, DataModelField field,
+        string language, string text)
+    {
+        // An empty string is the same as a missing language, so a minimum length never
+        // contradicts an optional language.
+        if (text.Length == 0) return;
+        var name = $"{field.Name}.{language}";
+        if (field.MinLength is { } minLength && text.Length < minLength)
+            errors.Add(new RecordError(name, $"Must be at least {minLength} characters."));
+        if (field.MaxLength is { } maxLength && text.Length > maxLength)
+            errors.Add(new RecordError(name, $"Must be at most {maxLength} characters."));
     }
 
     // Plain decimal only: no exponent, no leading +, no bare decimal point.

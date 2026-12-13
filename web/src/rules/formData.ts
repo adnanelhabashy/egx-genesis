@@ -37,6 +37,14 @@ export function tagFormData(fields: readonly RuleField[], data: JsonObject): Tag
   const errors: { field: string; message: string }[] = []
   for (const field of fields) {
     try {
+      // A Localised Text field is one record value but two tagged strings for Rules
+      // (ADR-0038): key.ar and key.en. FormRules.TagData makes the same pair.
+      if (field.type === 'localisedText') {
+        const pair = (data[field.key] ?? {}) as { ar?: unknown; en?: unknown }
+        tagged[`${field.key}.ar`] = tagFieldValue({ key: `${field.key}.ar`, type: 'textfield' }, pair.ar)
+        tagged[`${field.key}.en`] = tagFieldValue({ key: `${field.key}.en`, type: 'textfield' }, pair.en)
+        continue
+      }
       tagged[field.key] = tagFieldValue(field, data[field.key])
     } catch (error) {
       errors.push({ field: field.key, message: error instanceof Error ? error.message : String(error) })

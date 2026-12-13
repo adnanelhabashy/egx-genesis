@@ -9,6 +9,7 @@ import { useLocale } from '../i18n/LocaleProvider'
 import { t, type Locale } from '../i18n/strings'
 import { readRuleSet } from '../rules/definition'
 import { registerAttachmentComponent } from './attachment'
+import { registerLocalisedTextComponent } from './localisedText'
 import { enableNoEval, formioOptions } from './options'
 import { attachRuleAdapter, type RuleFormInstance } from './ruleAdapter'
 import { inputKeys, type FormSchema } from './schema'
@@ -96,6 +97,7 @@ export default function FormRenderer({ schema, theme = defaultTheme }: FormRende
   useEffect(() => {
     enableNoEval()
     registerAttachmentComponent()
+    registerLocalisedTextComponent()
     const entity = typeof schema.entity === 'string' ? schema.entity.trim() : ''
     const dataKeys = inputKeys(schema.components)
     const rules = readRuleSet(schema) ?? []
