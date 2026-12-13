@@ -1,6 +1,8 @@
 using System.Text.Json;
+using Npgsql;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Workflows;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -14,11 +16,47 @@ public static class TaskInboxEndpoints
         var sessionRequired = new AuthorizationPolicyBuilder(CookieAuthenticationDefaults.AuthenticationScheme)
             .RequireAuthenticatedUser().Build();
 
+        // #177: the Runtime's Task Inbox. On an Application host only that Application's
+        // tasks are listed (ADR-0012); the platform host lists every Application the caller
+        // belongs to, which is the cross-Application read the audit records once per session.
         app.MapGet("/api/tasks", async (HttpContext context, IWorkflows workflows) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
-            return Results.Ok(await workflows.Inbox(actorId, Groups(context), context.RequestAborted));
+            var takeText = context.Request.Query["take"].ToString();
+            var skipText = context.Request.Query["skip"].ToString();
+            var stateText = context.Request.Query["state"].ToString();
+            var take = takeText.Length == 0 ? 50 : int.TryParse(takeText, out var t) ? t : 0;
+            var skip = skipText.Length == 0 ? 0 : int.TryParse(skipText, out var s) ? s : -1;
+            string? state = stateText.Length == 0 ? null : stateText;
+            if (take is < 1 or > 50 || skip < 0
+                || (state is not null && state is not ("Pending" or "Queued" or "Claimed" or "Escalated")))
+                return Results.BadRequest(new { error = "invalid_query" });
+
+            var application = ApplicationHost.ApplicationOf(context);
+            var tasks = await workflows.Inbox(actorId, Groups(context), application?.Id, take, skip, state,
+                context.RequestAborted);
+            if (application is null)
+                await AuditCrossApplicationReadAsync(context, tasks);
+            return Results.Ok(tasks);
+        }).RequireAuthorization(sessionRequired);
+
+        // The Runtime shell's header (#177): the Application it is served for, or a 404 on the
+        // platform host. Partner scoping arrives with #77; internal until then.
+        app.MapGet("/api/runtime/context", (HttpContext context) =>
+        {
+            if (ActorAuthorization.ActorId(context) is null)
+                return Results.Forbid();
+            var application = ApplicationHost.ApplicationOf(context);
+            if (application is null)
+                return Results.NotFound(new { error = "not_an_application_host" });
+            return Results.Ok(new
+            {
+                applicationId = application.Id,
+                slug = application.Slug,
+                name = application.Name,
+                partnerMode = "internal",
+            });
         }).RequireAuthorization(sessionRequired);
 
         // One step as its assignee or claimer sees it (#176): the pinned Form Version's
@@ -33,6 +71,10 @@ public static class TaskInboxEndpoints
                 context.RequestAborted);
             if (step is null)
                 return Results.NotFound(new { error = "task_not_found" });
+            // ADR-0012: opening a task outside its own Application host is audited once per
+            // BFF session and task, so a refresh never repeats the record.
+            if (ApplicationHost.ApplicationOf(context)?.Id != step.Task.ApplicationId)
+                await AuditOpenedAsync(context, step.Task.Id, step.Task.ApplicationId);
             using var form = JsonDocument.Parse(step.FormSchema);
             return Results.Ok(new
             {
@@ -49,6 +91,7 @@ public static class TaskInboxEndpoints
                 allowedOutcomes = step.Task.AllowedOutcomes,
                 writableFields = step.WritableFields,
                 completedFacts = step.CompletedFacts,
+                processing = step.Processing,
             });
         }).RequireAuthorization(sessionRequired);
 
@@ -248,6 +291,62 @@ public static class TaskInboxEndpoints
         }).RequireAuthorization(sessionRequired);
 
         return app;
+    }
+
+    // ADR-0012: listing tasks across Applications is a deliberate, audited policy. One row per
+    // (BFF session, Application), deduped through the SELECT-only audit reader: the runtime
+    // writer holds INSERT only, and audit.chain_insert takes a global advisory lock.
+    private static async Task AuditCrossApplicationReadAsync(HttpContext context,
+        IReadOnlyList<HumanTaskInfo> tasks)
+    {
+        if (tasks.Count == 0 || context.User.FindFirst("sid")?.Value is not { Length: > 0 } sid)
+            return;
+        foreach (var application in tasks.GroupBy(task => task.ApplicationId))
+        {
+            if (await AuditRecordExistsAsync(context,
+                    "SELECT EXISTS (SELECT 1 FROM audit.audit_records WHERE event_type = $1 AND details->>'sessionId' = $2 AND details->>'applicationId' = $3)",
+                    "task_inbox.cross_application_read", sid, application.Key.ToString()))
+                continue;
+            await BffEndpoints.RecordAuditAsync(context, context.User, "task_inbox.cross_application_read",
+                new Dictionary<string, string?>
+                {
+                    ["sessionId"] = sid,
+                    ["applicationId"] = application.Key.ToString(),
+                    ["count"] = application.Count().ToString(),
+                });
+        }
+    }
+
+    private static async Task AuditOpenedAsync(HttpContext context, Guid taskId, Guid applicationId)
+    {
+        if (context.User.FindFirst("sid")?.Value is not { Length: > 0 } sid)
+            return;
+        if (await AuditRecordExistsAsync(context,
+                "SELECT EXISTS (SELECT 1 FROM audit.audit_records WHERE event_type = $1 AND details->>'sessionId' = $2 AND details->>'humanTaskId' = $3)",
+                "human_task.opened", sid, taskId.ToString()))
+            return;
+        await BffEndpoints.RecordAuditAsync(context, context.User, "human_task.opened",
+            new Dictionary<string, string?>
+            {
+                ["sessionId"] = sid,
+                ["applicationId"] = applicationId.ToString(),
+                ["humanTaskId"] = taskId.ToString(),
+            });
+    }
+
+    private static async Task<bool> AuditRecordExistsAsync(HttpContext context, string sql,
+        string eventType, string sessionId, string detailValue)
+    {
+        var reader = context.RequestServices.GetRequiredService<IConfiguration>()["Audit:ReaderConnectionString"]
+            ?? throw new InvalidOperationException(
+                "Audit:ReaderConnectionString is required for the Task Inbox audit (ADR-0023).");
+        await using var conn = new NpgsqlConnection(reader);
+        await conn.OpenAsync(context.RequestAborted);
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue(eventType);
+        cmd.Parameters.AddWithValue(sessionId);
+        cmd.Parameters.AddWithValue(detailValue);
+        return (bool)(await cmd.ExecuteScalarAsync(context.RequestAborted))!;
     }
 
     // RFC 9457 validation problem for data the Form, the Data Model or field permissions refuse.

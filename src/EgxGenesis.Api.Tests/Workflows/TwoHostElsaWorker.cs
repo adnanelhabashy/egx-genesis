@@ -602,5 +602,7 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         inner.HasOpenTaskForRecordAsync(applicationId, recordId, actorId, cancellationToken);
 
     public Task<IReadOnlyList<HumanTaskInfo>> Inbox(Guid actorId, IReadOnlyCollection<string> groups,
-        CancellationToken cancellationToken = default) => inner.Inbox(actorId, groups, cancellationToken);
+        Guid? applicationId = null, int take = 50, int skip = 0, string? state = null,
+        CancellationToken cancellationToken = default) =>
+        inner.Inbox(actorId, groups, applicationId, take, skip, state, cancellationToken);
 }

@@ -33,7 +33,8 @@ public sealed record HumanTaskCompletedFacts(Guid CompletedBy, string Outcome, D
 /// Record with unreadable fields stripped, the caller's writable fields, and the completion
 /// facts once the task is done.</summary>
 public sealed record HumanTaskStep(HumanTaskStepInfo Task, string FormSchema, BusinessRecord Record,
-    string Entity, IReadOnlyList<string> WritableFields, HumanTaskCompletedFacts? CompletedFacts);
+    string Entity, IReadOnlyList<string> WritableFields, HumanTaskCompletedFacts? CompletedFacts,
+    bool Processing);
 
 public enum TaskCompletionStatus
 {
@@ -140,7 +141,11 @@ public interface IWorkflows
     Task<bool> HasOpenTaskForRecordAsync(Guid applicationId, Guid recordId, Guid actorId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>The cross-Application Task Inbox (ADR-0012). On an Application host the
+    /// caller passes that Application's id, so only its tasks are read (#177);
+    /// <paramref name="state"/> is one of Pending, Queued, Claimed, Escalated.</summary>
     Task<IReadOnlyList<HumanTaskInfo>> Inbox(Guid actorId, IReadOnlyCollection<string> groups,
+        Guid? applicationId = null, int take = 50, int skip = 0, string? state = null,
         CancellationToken cancellationToken = default);
 }
 
@@ -574,9 +579,23 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
     {
         groups ??= [];
         StepRow? row = null;
+        var processing = false;
         await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, async conn =>
         {
             row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false, cancellationToken);
+            if (row is not null)
+            {
+                // #177: the Runtime shows "Completed, processing" until the Worker delivered
+                // the resume request (Pending, Claimed or Incident are all still processing).
+                await using var outbox = new NpgsqlCommand(
+                    """
+                    SELECT EXISTS (SELECT 1 FROM workflows.resume_outbox
+                                   WHERE application_id = $1 AND human_task_id = $2 AND state <> 'Delivered')
+                    """, conn);
+                outbox.Parameters.AddWithValue(applicationId);
+                outbox.Parameters.AddWithValue(taskId);
+                processing = (bool)(await outbox.ExecuteScalarAsync(cancellationToken))!;
+            }
             return 0;
         });
         // The assignee or claimant only: anyone else gets the same 404 as an unknown task.
@@ -606,7 +625,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
             new HumanTaskStepInfo(row.Id, row.ApplicationId, row.Name, row.Revision, row.State,
                 row.AssignmentRule, row.AssigneeId, row.AssignmentRole, row.ClaimedBy, row.FormKey!,
                 row.FormVersion!.Value, row.RecordId.Value, row.AllowedOutcomes),
-            form.Content, read.Record, binding.Entity, writable, facts);
+            form.Content, read.Record, binding.Entity, writable, facts, processing);
     }
 
     public async Task<HumanTaskActionResult> SaveTaskProgress(Guid applicationId, Guid taskId, Guid actorId,
@@ -903,6 +922,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
     // named own_memberships policy, then each Application is queried under its own scope so
     // RLS (not a forgotten filter) is what keeps another Application's tasks out.
     public async Task<IReadOnlyList<HumanTaskInfo>> Inbox(Guid actorId, IReadOnlyCollection<string> groups,
+        Guid? applicationId = null, int take = 50, int skip = 0, string? state = null,
         CancellationToken cancellationToken = default)
     {
         groups ??= [];
@@ -926,9 +946,10 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         }, groups);
 
         var tasks = new List<HumanTaskInfo>();
-        foreach (var applicationId in membership)
+        foreach (var memberOf in membership
+                     .Where(id => applicationId is null || id == applicationId.Value))
         {
-            tasks.AddRange(await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId,
+            tasks.AddRange(await ApplicationScope.RunAsync(ConnectionString(), memberOf, actorId,
                 async conn =>
                 {
                     await using var cmd = new NpgsqlCommand(
@@ -936,7 +957,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                         SELECT id, application_id, name, revision, state, assignment_rule,
                                assignee_id, assignment_role, claimed_by
                         FROM workflows.human_tasks task
-                        WHERE (task.assignment_role IS NULL AND task.assignee_id = $1
+                        WHERE ((task.assignment_role IS NULL AND task.assignee_id = $1
                                AND task.state = 'Pending'
                                AND NOT ($1 = ANY(task.excluded_actor_ids)))
                            OR (task.assignment_role IS NOT NULL
@@ -953,11 +974,13 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                                 WHERE g.application_id = task.application_id
                                   AND g.role_name = task.escalation_role
                                   AND ((g.grantee_type = 'user' AND g.grantee = $1::text)
-                                    OR (g.grantee_type = 'group' AND g.grantee = ANY($2)))))
+                                    OR (g.grantee_type = 'group' AND g.grantee = ANY($2))))))
+                          AND ($3::text IS NULL OR task.state = $3)
                         ORDER BY task.id
                         """, conn);
                     cmd.Parameters.AddWithValue(actorId);
                     cmd.Parameters.AddWithValue(groups.ToArray());
+                    cmd.Parameters.AddWithValue(state is null ? DBNull.Value : state);
                     var rows = new List<HumanTaskInfo>();
                     await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
                     while (await reader.ReadAsync(cancellationToken))
@@ -971,7 +994,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                 }));
         }
 
-        return tasks;
+        return tasks.Skip(skip).Take(take).ToList();
     }
 
     private enum TaskActionKind { Claim, Release }

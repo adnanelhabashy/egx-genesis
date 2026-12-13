@@ -116,14 +116,14 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         Assert.NotNull(application);
         await fixture.Factory.Services.GetRequiredService<IAccess>()
             .GrantMembershipAsync(application.Id, actor, false, false);
-        await ExecuteAccessAsync(application.Id,
+        await ExecuteAccess(application.Id,
             "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, 'examiner') ON CONFLICT DO NOTHING");
-        await ExecuteAccessAsync(application.Id,
+        await ExecuteAccess(application.Id,
             """
             INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
             VALUES ($1, 'examiner', 'user', $2) ON CONFLICT DO NOTHING
             """, actor.ToString());
-        var id = await AddQueuedTaskAsync(application.Id, "examiner");
+        var id = await AddQueuedAsync(application.Id, "examiner");
 
         using var claim = await SendTaskAsync(browser, id, "claim", new { applicationId = application.Id, revision = 1 });
         Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
@@ -142,7 +142,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
 
         // The Application Role's defined right allows it; the change and its audit land.
-        await ExecuteAccessAsync(application.Id,
+        await ExecuteAccess(application.Id,
             """
             INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
             VALUES ($1, 'examiner', 'reassign', 'HumanTask', '') ON CONFLICT DO NOTHING
@@ -188,14 +188,14 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         await fixture.Factory.Services.GetRequiredService<IAccess>()
             .GrantMembershipAsync(application.Id, actor, false, false);
         var role = $"distinct-l2-{Guid.NewGuid():N}";
-        await ExecuteAccessAsync(application.Id,
+        await ExecuteAccess(application.Id,
             "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, $2)", role);
-        await ExecuteAccessAsync(application.Id,
+        await ExecuteAccess(application.Id,
             """
             INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
             VALUES ($1, $2, 'user', $3)
             """, role, actor.ToString());
-        var id = await AddQueuedTaskAsync(application.Id, role, [actor]);
+        var id = await AddQueuedAsync(application.Id, role, [actor]);
 
         // The Task Queue hides it from the person the rule excludes.
         using var listed = await browser.GetAsync(new Uri(PlatformOrigin, "/api/tasks"));
@@ -230,7 +230,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
             """, id.ToString()));
     }
 
-    private static async Task<Guid> AddQueuedTaskAsync(Guid applicationId, string role,
+    internal static async Task<Guid> AddQueuedAsync(Guid applicationId, string role,
         Guid[]? excludedActorIds = null, string? escalationRole = null)
     {
         var id = Guid.NewGuid();
@@ -258,7 +258,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         return id;
     }
 
-    private static Task ExecuteAccessAsync(Guid applicationId, string sql, params object[] args) =>
+    internal static Task ExecuteAccess(Guid applicationId, string sql, params object[] args) =>
         ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("access"), applicationId, null,
             async conn =>
             {
@@ -293,6 +293,200 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         WHERE event_type = 'login' AND details->>'username' = $1
         ORDER BY seq DESC LIMIT 1
         """, KeycloakRealm.Username));
+
+    private static async Task<T> ScalarAsync<T>(string sql, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+}
+
+// #177: the Runtime's Task Inbox. On an Application host only that Application's tasks are
+// listed; paging and the state filter are validated before any query; the cross-Application
+// read on the platform host is audited once per BFF session and Application.
+[Collection("Postgres")]
+public sealed class TaskInboxRuntimeTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
+{
+    private static readonly Uri PlatformOrigin = new($"https://{BffLoginFixture.PlatformDomain}");
+
+    [Fact]
+    public async Task Application_host_filters_to_its_application()
+    {
+        using var browser = fixture.CreateBrowser();
+        Assert.True((await KeycloakBrowser.TryLoginAsync(browser, new Uri(BffLoginFixture.HrOrigin, "/bff/login"),
+            KeycloakRealm.Username, KeycloakRealm.UserPassword)).LoggedIn);
+        var actor = await ActorIdAsync(KeycloakRealm.Username);
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var hr = await applications.FindBySlugAsync("hr");
+        var procurement = await applications.FindBySlugAsync("procurement");
+        Assert.NotNull(hr);
+        Assert.NotNull(procurement);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        foreach (var application in new[] { hr, procurement })
+        {
+            await access.GrantMembershipAsync(application.Id, actor, false, false);
+            await ExecuteAccessAsync(application.Id,
+                "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, 'examiner') ON CONFLICT DO NOTHING");
+            await ExecuteAccessAsync(application.Id,
+                "INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee) VALUES ($1, 'examiner', 'user', $2) ON CONFLICT DO NOTHING",
+                actor.ToString());
+        }
+        var hrTask = await AddQueuedTaskAsync(hr.Id, "examiner");
+        var procurementTask = await AddQueuedTaskAsync(procurement.Id, "examiner");
+
+        using var listed = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/api/tasks"));
+        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+        var ids = JsonDocument.Parse(await listed.Content.ReadAsStringAsync()).RootElement
+            .EnumerateArray().Select(task => task.GetProperty("id").GetGuid()).ToArray();
+        Assert.Contains(hrTask, ids);
+        Assert.DoesNotContain(procurementTask, ids);
+    }
+
+    [Fact]
+    public async Task Runtime_context_names_the_application_or_404_on_the_platform_host()
+    {
+        using var browser = await LoginAsync(BffLoginFixture.HrOrigin);
+        using var onHost = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/api/runtime/context"));
+        Assert.Equal(HttpStatusCode.OK, onHost.StatusCode);
+        var body = JsonDocument.Parse(await onHost.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("hr", body.GetProperty("slug").GetString());
+        Assert.Equal("HR", body.GetProperty("name").GetString());
+        Assert.Equal("internal", body.GetProperty("partnerMode").GetString());
+        Assert.NotEqual(Guid.Empty, body.GetProperty("applicationId").GetGuid());
+
+        using var platformBrowser = await LoginAsync(PlatformOrigin);
+        using var onPlatform = await platformBrowser.GetAsync(new Uri(PlatformOrigin, "/api/runtime/context"));
+        Assert.Equal(HttpStatusCode.NotFound, onPlatform.StatusCode);
+        Assert.Equal("not_an_application_host", JsonDocument.Parse(await onPlatform.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Pagination_cap()
+    {
+        using var browser = await LoginAsync(PlatformOrigin);
+        var actor = await ActorIdAsync(KeycloakRealm.Username);
+        var application = await fixture.Factory.Services.GetRequiredService<IApplications>().FindBySlugAsync("hr");
+        Assert.NotNull(application);
+        await fixture.Factory.Services.GetRequiredService<IAccess>()
+            .GrantMembershipAsync(application.Id, actor, false, false);
+        await AddQueuedTaskAsync(application.Id, $"validate-{Guid.NewGuid():N}");
+
+        foreach (var query in new[] { "take=51", "take=0", "take=many", "skip=-1", "skip=many", "state=Unknown" })
+        {
+            using var response = await browser.GetAsync(new Uri(PlatformOrigin, $"/api/tasks?{query}"));
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal("invalid_query", JsonDocument.Parse(await response.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("error").GetString());
+        }
+
+        using var defaults = await browser.GetAsync(new Uri(PlatformOrigin, "/api/tasks"));
+        Assert.Equal(HttpStatusCode.OK, defaults.StatusCode);
+        using var capped = await browser.GetAsync(new Uri(PlatformOrigin, "/api/tasks?take=50&skip=0&state=Queued"));
+        Assert.Equal(HttpStatusCode.OK, capped.StatusCode);
+        Assert.True(JsonDocument.Parse(await capped.Content.ReadAsStringAsync()).RootElement.GetArrayLength() <= 50);
+    }
+
+    [Fact]
+    public async Task Cross_app_read_audits_once_per_session()
+    {
+        using var browser = await LoginAsync(PlatformOrigin);
+        var actor = await ActorIdAsync(KeycloakRealm.Username);
+        var application = await fixture.Factory.Services.GetRequiredService<IApplications>().FindBySlugAsync("hr");
+        Assert.NotNull(application);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantMembershipAsync(application.Id, actor, false, false);
+        await ExecuteAccessAsync(application.Id,
+            "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, 'audit-reader') ON CONFLICT DO NOTHING");
+        await ExecuteAccessAsync(application.Id,
+            "INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee) VALUES ($1, 'audit-reader', 'user', $2) ON CONFLICT DO NOTHING",
+            actor.ToString());
+        await AddQueuedTaskAsync(application.Id, "audit-reader");
+
+        var before = await CrossApplicationReadsAsync(application.Id, actor);
+        using var first = await browser.GetAsync(new Uri(PlatformOrigin, "/api/tasks"));
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var after = await CrossApplicationReadsAsync(application.Id, actor);
+        Assert.Equal(before + 1, after);
+
+        // A refresh (or a second list in the same BFF session) never re-audits.
+        using var second = await browser.GetAsync(new Uri(PlatformOrigin, "/api/tasks"));
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(after, await CrossApplicationReadsAsync(application.Id, actor));
+
+        var details = await ScalarAsync<string>(
+            """
+            SELECT details->>'sessionId' || ':' || (details->>'count' ~ '^[0-9]+$')
+            FROM audit.audit_records
+            WHERE event_type = 'task_inbox.cross_application_read'
+              AND actor = $1 AND details->>'applicationId' = $2
+            ORDER BY seq DESC LIMIT 1
+            """, actor.ToString(), application.Id.ToString());
+        Assert.Matches("^.+:true$", details);
+    }
+
+    [Fact]
+    public async Task Excluded_actor_sees_nothing()
+    {
+        using var browser = await LoginAsync(PlatformOrigin);
+        var actor = await ActorIdAsync(KeycloakRealm.Username);
+        var application = await fixture.Factory.Services.GetRequiredService<IApplications>().FindBySlugAsync("hr");
+        Assert.NotNull(application);
+        await fixture.Factory.Services.GetRequiredService<IAccess>()
+            .GrantMembershipAsync(application.Id, actor, false, false);
+        var role = $"excluded-{Guid.NewGuid():N}";
+        await ExecuteAccessAsync(application.Id,
+            "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, $2)", role);
+        await ExecuteAccessAsync(application.Id,
+            """
+            INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+            VALUES ($1, $2, 'user', $3)
+            """, role, actor.ToString());
+        var id = await AddQueuedTaskAsync(application.Id, role, [actor]);
+
+        using var listed = await browser.GetAsync(new Uri(PlatformOrigin, "/api/tasks"));
+        Assert.DoesNotContain(id.ToString(), await listed.Content.ReadAsStringAsync());
+
+        // #176 deliberately answers a hidden task and an unknown one the same: 404.
+        using var opened = await browser.GetAsync(new Uri(PlatformOrigin,
+            $"/api/tasks/{id}?applicationId={application.Id}"));
+        Assert.Equal(HttpStatusCode.NotFound, opened.StatusCode);
+        Assert.Equal("task_not_found", JsonDocument.Parse(await opened.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error").GetString());
+    }
+
+    private async Task<HttpClient> LoginAsync(Uri origin)
+    {
+        var browser = fixture.CreateBrowser();
+        Assert.True((await KeycloakBrowser.TryLoginAsync(browser, new Uri(origin, "/bff/login"),
+            KeycloakRealm.Username, KeycloakRealm.UserPassword)).LoggedIn);
+        return browser;
+    }
+
+    private static async Task<long> CrossApplicationReadsAsync(Guid applicationId, Guid actor) =>
+        await ScalarAsync<long>(
+            """
+            SELECT count(*) FROM audit.audit_records
+            WHERE event_type = 'task_inbox.cross_application_read'
+              AND actor = $1 AND details->>'applicationId' = $2
+            """, actor.ToString(), applicationId.ToString());
+
+    private static async Task<Guid> ActorIdAsync(string username) => Guid.Parse(await ScalarAsync<string>(
+        """
+        SELECT actor FROM audit.audit_records
+        WHERE event_type = 'login' AND details->>'username' = $1
+        ORDER BY seq DESC LIMIT 1
+        """, username));
+
+    private static async Task<Guid> AddQueuedTaskAsync(Guid applicationId, string role,
+        Guid[]? excludedActorIds = null) => await TaskInboxEndpointsTests.AddQueuedAsync(applicationId, role,
+        excludedActorIds);
+
+    private static Task ExecuteAccessAsync(Guid applicationId, string sql, params object[] args) =>
+        TaskInboxEndpointsTests.ExecuteAccess(applicationId, sql, args);
 
     private static async Task<T> ScalarAsync<T>(string sql, params object[] args)
     {

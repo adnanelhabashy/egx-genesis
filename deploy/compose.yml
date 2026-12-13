@@ -11,6 +11,8 @@ x-module-databases: &module-databases
   Applications__ConnectionString: ${APPLICATIONS_CONNECTION_STRING:?APPLICATIONS_CONNECTION_STRING is required}
   Applications__AppConnectionString: ${APPLICATIONS_APP_CONNECTION_STRING:?APPLICATIONS_APP_CONNECTION_STRING is required}
   Audit__ConnectionString: ${AUDIT_CONNECTION_STRING:?AUDIT_CONNECTION_STRING is required}
+  # The SELECT-only audit role the Task Inbox dedupes its cross-Application read with (#177).
+  Audit__ReaderConnectionString: ${AUDIT_READER_CONNECTION_STRING:?AUDIT_READER_CONNECTION_STRING is required}
   Records__ConnectionString: ${RECORDS_CONNECTION_STRING:?RECORDS_CONNECTION_STRING is required}
   Workflows__ConnectionString: ${WORKFLOWS_CONNECTION_STRING:?WORKFLOWS_CONNECTION_STRING is required}
 
