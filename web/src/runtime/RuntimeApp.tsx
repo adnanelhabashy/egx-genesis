@@ -9,6 +9,7 @@ import { isFormSchema, type FormSchema } from '../forms/schema'
 import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import StartScreen, { type EntryPoint } from './StartScreen'
 import TaskInbox from './TaskInbox'
 import TaskScreen from './TaskScreen'
 
@@ -32,11 +33,35 @@ const TASK_PATH = /^\/tasks\/([^/]+)$/
 
 function StartSection({ formKey }: { formKey: string }) {
   const { t } = useLocale()
+  const [entryPoints, setEntryPoints] = useState<EntryPoint[] | null>(null)
   const [form, setForm] = useState<FormSchema | null>(null)
   const [message, setMessage] = useState<Message | null>({ key: 'common.loading' })
   const [signIn, setSignIn] = useState(false)
 
+  // #178: the active Release's Entry Points the caller may start. When there are none, Home
+  // keeps the Release's default Form (#177), so an Application without Entry Points still runs.
   useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch('/api/runtime/entry-points', { credentials: 'same-origin' })
+        if (!active) return
+        if (!response.ok) { setEntryPoints([]); return }
+        const body: unknown = await response.json()
+        const items = typeof body === 'object' && body !== null && 'items' in body
+          && Array.isArray(body.items) ? body.items as EntryPoint[] : []
+        setEntryPoints(items)
+        if (items.length > 0) setMessage(null)
+      } catch {
+        // Fall back to the Release's default Form.
+        if (active) setEntryPoints([])
+      }
+    })()
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (entryPoints === null || entryPoints.length > 0) return
     let active = true
     void (async () => {
       const response = await fetch(`/api/runtime/forms/${encodeURIComponent(formKey)}`, {
@@ -58,11 +83,28 @@ function StartSection({ formKey }: { formKey: string }) {
       setForm(parsed)
     })().catch(() => { if (active) setMessage({ key: 'runtime.loadFailed' }) })
     return () => { active = false }
-  }, [formKey])
+  }, [formKey, entryPoints])
+
+  const onStart = async (key: string, data: Record<string, unknown>) => {
+    const startId = crypto.randomUUID()
+    const token = await csrfToken()
+    const response = await fetch(`/api/runtime/entry-points/${encodeURIComponent(key)}/start`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+      body: JSON.stringify({ startId, data }),
+    })
+    if (!response.ok) throw new Error(`${response.status}`)
+    const body = await response.json() as { startId: string; recordId: string }
+    return { startId: body.startId, recordId: body.recordId }
+  }
 
   return (
     <section aria-labelledby="start-title">
       <h2 id="start-title">{t('runtime.start')}</h2>
+      {entryPoints !== null && entryPoints.length > 0 && (
+        <StartScreen entryPoints={entryPoints} onStart={onStart} />
+      )}
       {message && (
         <p role="status" aria-live="polite">
           {t(message.key)}{message.detail ? ` (${message.detail})` : ''}

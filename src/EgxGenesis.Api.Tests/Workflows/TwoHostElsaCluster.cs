@@ -74,6 +74,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
             grant usage on schema workflows, access to {runtimeRole};
             grant select, insert, update, delete on workflows.human_tasks, workflows.resume_outbox to {runtimeRole};
             grant select, insert on workflows.human_task_events to {runtimeRole};
+            grant select, insert, update on workflows.workflow_starts, workflows.workflow_instances to {runtimeRole};
             grant usage, select on all sequences in schema workflows to {runtimeRole};
             grant select on access.application_memberships, access.application_roles, access.role_grants, access.group_memberships to {runtimeRole};
             """);
@@ -240,6 +241,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     {
         await ExecuteAsync("""
             truncate workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks,
+                     workflows.workflow_starts, workflows.workflow_instances,
                      access.application_memberships, access.role_grants, access.role_permissions,
                      access.application_roles, applications.drafts, applications.releases,
                      p3_activity_log, p3_trigger_log
@@ -316,6 +318,54 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
                 VALUES (@app, 'step-clerk', 'user', @grantee) ON CONFLICT DO NOTHING
                 """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("grantee", assignee.ToString()));
     }
+
+    /// <summary>#178: a second Release of the cluster's Application pins an Entry Point whose
+    /// five-field cron fires on a leap day, a minute no test run crosses by itself.</summary>
+    public async Task SeedScheduledEntryPointAsync()
+    {
+        var actor = Guid.NewGuid();
+        await ExecuteAsync("""
+            INSERT INTO applications.definition_versions
+                (application_id, kind, key, version, draft_revision, content, published_by)
+            VALUES (@app, 'EntryPoint', 'scheduled', 1, 0,
+                    '{"formKey":"review","workflowKey":"P178StartWorkflow","recordEntity":"Disclosure","cron":"5 4 29 2 *"}'::jsonb,
+                    @actor)
+            ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
+        await ExecuteAsync("""
+            INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
+            VALUES (@app, 2,
+                    '{"schemaVersion":"2","definitions":[
+                        {"kind":"Form","key":"approval","version":1},
+                        {"kind":"Form","key":"review","version":1},
+                        {"kind":"EntryPoint","key":"scheduled","version":1}],
+                      "workflows":[]}'::jsonb,
+                    @actor)
+            ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
+        await ExecuteAsync("""
+            UPDATE applications.applications SET active_release = 2, activation_seq = activation_seq + 1
+            WHERE id = @app
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId));
+    }
+
+    /// <summary>Every Entry Point start row of the cluster's Application, oldest first.</summary>
+    public Task<List<(Guid RequesterId, Guid StartId, string EntryPoint, string State, string? InstanceId,
+        Guid? RecordId, int ReleaseNo)>> WorkflowStartsAsync() => QueryAsync(
+        """
+        select requester_id, start_id, entry_point, state, instance_id, record_id, release_no
+        from workflows.workflow_starts order by created_at
+        """,
+        row => (row.GetGuid(0), row.GetGuid(1), row.GetString(2), row.GetString(3),
+            row.IsDBNull(4) ? null : row.GetString(4),
+            row.IsDBNull(5) ? (Guid?)null : row.GetGuid(5), row.GetInt32(6)));
+
+    public async Task<long> WorkflowInstanceCountAsync() => (await QueryAsync(
+        "select count(*) from workflows.workflow_instances", row => row.GetInt64(0))).Single();
+
+    public async Task<List<string>> InstanceIdsForCorrelationAsync(string correlationId) => await QueryAsync(
+        """select "Id" from "Elsa"."WorkflowInstances" where "CorrelationId" = @correlation""",
+        row => row.GetString(0), ("correlation", correlationId));
 
     /// <summary>The step as its assignee reads it (#176), through the real modules.</summary>
     /// <summary>The cluster's one Business Record, after a step wrote it (#177).</summary>

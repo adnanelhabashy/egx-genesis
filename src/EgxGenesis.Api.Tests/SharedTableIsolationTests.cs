@@ -45,6 +45,10 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             WITH task AS (INSERT INTO workflows.human_tasks (id, application_id) VALUES (gen_random_uuid(), $1) RETURNING id)
             INSERT INTO workflows.resume_outbox (application_id, human_task_id, outcome) SELECT $1, id, 'Accept' FROM task
             """],
+        ["workflows.workflow_starts", "workflows",
+            "INSERT INTO workflows.workflow_starts (application_id, requester_id, start_id, entry_point, release_no) VALUES ($1, gen_random_uuid(), gen_random_uuid(), 'disclosure', 1)"],
+        ["workflows.workflow_instances", "workflows",
+            "INSERT INTO workflows.workflow_instances (application_id, instance_id, definition_key, release_no, started_by, state, record_id) VALUES ($1, 'aa1446ddc16d0776', 'disclosure', 1, 'test', 'Executing', gen_random_uuid())"],
         ["access.application_memberships", "access",
             "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, gen_random_uuid())"],
         ["access.group_memberships", "access",

@@ -82,6 +82,21 @@ public static class DefinitionValidator
                         errors.Add(new DefinitionError(DefinitionKind.RolePermissions, draft.Key, error));
                     break;
                 }
+                case DefinitionKind.EntryPoint:
+                    // #178: the Form, Workflow and record Entity an EntryPoint starts with; the
+                    // Entity must be part of this Release (a changed model or a published one).
+                    if (EntryPointDefinition.Validate(draft.Content) is { } message)
+                    {
+                        errors.Add(new DefinitionError(DefinitionKind.EntryPoint, draft.Key, message));
+                        break;
+                    }
+                    var entryPoint = EntryPointDefinition.Parse(draft.Content);
+                    if (!models.ContainsKey(entryPoint.RecordEntity)
+                        && await records.GetFieldDefinitionsAsync(applicationId, entryPoint.RecordEntity,
+                            cancellationToken) is null)
+                        errors.Add(new DefinitionError(DefinitionKind.EntryPoint, draft.Key,
+                            $"""recordEntity "{entryPoint.RecordEntity}" is not an Entity in this Release."""));
+                    break;
                 case DefinitionKind.Workflow:
                     if (HasScheduledStart(draft.Content))
                         errors.Add(new DefinitionError(DefinitionKind.Workflow, draft.Key,

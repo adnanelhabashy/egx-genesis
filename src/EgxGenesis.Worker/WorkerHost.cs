@@ -76,8 +76,14 @@ public static class WorkerHost
                 ? seconds
                 : 10;
             builder.Services.AddWorkflowEngine(connection, TimeSpan.FromSeconds(lockTimeoutSeconds));
+            // #178: every Runtime host resolves one Elsa tenant per Application, and the worker
+            // claims the reserved starts, sweeps abandoned ones and fires each Entry Point cron.
+            builder.Services.AddScoped<Elsa.Common.Multitenancy.ITenantsProvider, ApplicationTenantsProvider>();
             builder.Services.AddHostedService<WorkflowReleaseSync>();
             builder.Services.AddHostedService<HumanTaskResumeWorker>();
+            builder.Services.AddHostedService<EntryPointStartWorker>();
+            builder.Services.AddHostedService<EntryPointStartReconcileWorker>();
+            builder.Services.AddHostedService<EntryPointScheduleRegistrar>();
         }
         configureServices?.Invoke(builder.Services);
 

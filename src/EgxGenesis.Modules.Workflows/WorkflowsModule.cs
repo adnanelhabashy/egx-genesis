@@ -1268,8 +1268,17 @@ public static partial class WorkflowsModuleRegistration
     public static IServiceCollection AddWorkflowsModule(
         this IServiceCollection services, Func<IServiceProvider, string> connectionString,
         Func<IServiceProvider, string?>? appConnectionString = null)
-        => services.AddSingleton<IWorkflows>(sp => new WorkflowsModule(() => connectionString(sp),
-            sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
-            appConnectionString is null ? null : () => appConnectionString(sp),
-            sp.GetService<IPartnerScope>()));
+        => services
+            .AddSingleton<IWorkflows>(sp => new WorkflowsModule(() => connectionString(sp),
+                sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
+                appConnectionString is null ? null : () => appConnectionString(sp),
+                sp.GetService<IPartnerScope>()))
+            // #178: one instance serves the API's reserve/list and the worker's claim/sweep/cron.
+            .AddSingleton(sp => new EntryPointStarts(() => connectionString(sp),
+                appConnectionString is null ? null : () => appConnectionString(sp),
+                sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
+                sp.GetService<IPartnerScope>(), sp))
+            .AddSingleton<IEntryPointStarts>(sp => sp.GetRequiredService<EntryPointStarts>())
+            .AddSingleton<IWorkflowStartProcessor>(sp => sp.GetRequiredService<EntryPointStarts>())
+            .AddSingleton<IEntryPointSchedule>(sp => sp.GetRequiredService<EntryPointStarts>());
 }

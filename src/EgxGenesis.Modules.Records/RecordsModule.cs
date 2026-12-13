@@ -28,7 +28,7 @@ public interface IRecords
     /// calculations and enforce conditional required. Null for non-Form paths.</param>
     Task<RecordWriteResult> CreateAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
         string entity, int dataModelVersion, string data, string? formContent = null,
-        CancellationToken cancellationToken = default);
+        ApplicationTransaction? tx = null, CancellationToken cancellationToken = default);
 
     /// <summary>The Entity's Business Records with unreadable fields stripped (ADR-0047),
     /// under the Data Model Version the caller resolved from the active Release (#211).</summary>
@@ -141,7 +141,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
     public async Task<RecordWriteResult> CreateAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, int dataModelVersion, string data,
-        string? formContent = null, CancellationToken cancellationToken = default)
+        string? formContent = null, ApplicationTransaction? tx = null,
+        CancellationToken cancellationToken = default)
     {
         JsonElement payload;
         try
@@ -162,71 +163,86 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         if (RecordPartnerScope.HasCallerPartnerOwner(payload))
             return new RecordWriteResult(RecordOutcome.PartnerOwnerNotSettable);
 
-        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
-            async (conn, partner) =>
+        var partner = await partnerScope.ResolveAsync(applicationId, actorId, groups ?? [], cancellationToken);
+        if (tx is not null)
         {
-            var fields = await VersionFieldsAsync(conn, applicationId, entity, dataModelVersion,
-                cancellationToken);
-            if (fields is null)
-                return new RecordWriteResult(RecordOutcome.UnknownEntity);
+            // The caller's transaction may start as another module's role (#178: the start row
+            // and the record commit together).
+            tx.SetRole("egx_records");
+            return await CreateInTransactionAsync(tx.Connection, tx.Transaction, applicationId, actorId,
+                groups, entity, dataModelVersion, formContent, payload, partner, cancellationToken);
+        }
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
+            conn => CreateInTransactionAsync(conn, null, applicationId, actorId, groups, entity,
+                dataModelVersion, formContent, payload, partner, cancellationToken), groups);
+    }
 
-            // ADR-0007: a Form submission is re-evaluated here. Hidden fields were cleared
-            // in the browser, but a crafted request may still carry them; they are not part
-            // of the record. Calculations are recomputed, never trusted from the client.
-            // Only the active Form bound to this Entity applies; another Entity's Form must
-            // never filter this payload.
-            if (formContent is not null
-                && string.Equals(FormioSchema.Binding(formContent).Entity, entity, StringComparison.Ordinal))
-            {
-                var rules = FormRules.Apply(formContent, JsonNode.Parse(payload.GetRawText())!.AsObject());
-                if (rules.Errors.Count > 0)
-                    return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
+    private async Task<RecordWriteResult> CreateInTransactionAsync(NpgsqlConnection conn,
+        NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, int dataModelVersion, string? formContent,
+        JsonElement payload, PartnerScope partner, CancellationToken cancellationToken)
+    {
+        var fields = await VersionFieldsAsync(conn, applicationId, entity, dataModelVersion,
+            cancellationToken);
+        if (fields is null)
+            return new RecordWriteResult(RecordOutcome.UnknownEntity);
 
-                var formErrors = FormioValidation.ValidateSubmission(formContent, rules.Data);
-                if (formErrors.Count > 0)
-                    return Invalid(formErrors.Select(e => new RecordError(e.Key, e.Rule)).ToArray());
+        // ADR-0007: a Form submission is re-evaluated here. Hidden fields were cleared
+        // in the browser, but a crafted request may still carry them; they are not part
+        // of the record. Calculations are recomputed, never trusted from the client.
+        // Only the active Form bound to this Entity applies; another Entity's Form must
+        // never filter this payload.
+        if (formContent is not null
+            && string.Equals(FormioSchema.Binding(formContent).Entity, entity, StringComparison.Ordinal))
+        {
+            var rules = FormRules.Apply(formContent, JsonNode.Parse(payload.GetRawText())!.AsObject());
+            if (rules.Errors.Count > 0)
+                return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
 
-                // A Form.io day component submits dd/MM/yyyy (or MM/dd/yyyy); the Data Model
-                // stores the calendar date as YYYY-MM-DD.
-                FormioValidation.CanonicalizeDayValues(formContent, rules.Data);
-                using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
-                payload = filtered.RootElement.Clone();
-            }
+            var formErrors = FormioValidation.ValidateSubmission(formContent, rules.Data);
+            if (formErrors.Count > 0)
+                return Invalid(formErrors.Select(e => new RecordError(e.Key, e.Rule)).ToArray());
 
-            // Entity-level create never opens a field: every written field needs its own
-            // write grant, and one unwritable field rejects the whole record.
-            var unwritable = new List<string>();
-            foreach (var property in payload.EnumerateObject())
-                if (fields.Any(field => field.Name == property.Name)
-                    && !await access.CanAsync(applicationId, actorId, groups, "write",
-                        $"{entity}.{property.Name}", cancellationToken))
-                    unwritable.Add(property.Name);
-            if (unwritable.Count > 0)
-                return new RecordWriteResult(RecordOutcome.Denied, UnwritableFields: unwritable);
+            // A Form.io day component submits dd/MM/yyyy (or MM/dd/yyyy); the Data Model
+            // stores the calendar date as YYYY-MM-DD.
+            FormioValidation.CanonicalizeDayValues(formContent, rules.Data);
+            using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
+            payload = filtered.RootElement.Clone();
+        }
 
-            var errors = Validate(fields, payload);
-            if (errors.Count > 0)
-                return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
+        // Entity-level create never opens a field: every written field needs its own
+        // write grant, and one unwritable field rejects the whole record.
+        var unwritable = new List<string>();
+        foreach (var property in payload.EnumerateObject())
+            if (fields.Any(field => field.Name == property.Name)
+                && !await access.CanAsync(applicationId, actorId, groups, "write",
+                    $"{entity}.{property.Name}", cancellationToken))
+                unwritable.Add(property.Name);
+        if (unwritable.Count > 0)
+            return new RecordWriteResult(RecordOutcome.Denied, UnwritableFields: unwritable);
 
-            // Dates and decimals are stored as canonical text (ADR-0007): datetime in UTC,
-            // decimal as the plain decimal it was sent as.
-            var canonical = Canonicalize(fields, payload);
-            var id = Guid.NewGuid();
-            await using var cmd = new NpgsqlCommand(
-                """
-                INSERT INTO records.business_records (id, application_id, entity, data_model_version, data, partner_owner_id)
-                VALUES ($1, $2, $3, $4, $5::jsonb, $6)
-                """,
-                conn);
-            cmd.Parameters.AddWithValue(id);
-            cmd.Parameters.AddWithValue(applicationId);
-            cmd.Parameters.AddWithValue(entity);
-            cmd.Parameters.AddWithValue(dataModelVersion);
-            cmd.Parameters.AddWithValue(canonical.ToJsonString());
-            cmd.Parameters.AddWithValue(partner.PartnerId is { } owner ? owner : DBNull.Value);
-            await cmd.ExecuteNonQueryAsync(cancellationToken);
-            return new RecordWriteResult(RecordOutcome.Ok, id, dataModelVersion);
-        });
+        var errors = Validate(fields, payload);
+        if (errors.Count > 0)
+            return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
+
+        // Dates and decimals are stored as canonical text (ADR-0007): datetime in UTC,
+        // decimal as the plain decimal it was sent as.
+        var canonical = Canonicalize(fields, payload);
+        var id = Guid.NewGuid();
+        await using var cmd = new NpgsqlCommand(
+            """
+            INSERT INTO records.business_records (id, application_id, entity, data_model_version, data, partner_owner_id)
+            VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+            """,
+            conn, transaction);
+        cmd.Parameters.AddWithValue(id);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(entity);
+        cmd.Parameters.AddWithValue(dataModelVersion);
+        cmd.Parameters.AddWithValue(canonical.ToJsonString());
+        cmd.Parameters.AddWithValue(partner.PartnerId is { } owner ? owner : DBNull.Value);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+        return new RecordWriteResult(RecordOutcome.Ok, id, dataModelVersion);
     }
 
     public async Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId,

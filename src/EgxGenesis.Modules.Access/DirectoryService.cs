@@ -11,6 +11,10 @@ public interface IDirectory
 {
     Task<Guid?> FindByDistinguishedNameAsync(string distinguishedName, CancellationToken cancellationToken = default);
     Task<Guid?> FindByIdAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    /// <summary>The raw manager claim (an AD distinguished name) of a stored user, so a
+    /// Workflow start can carry it (#166, #178). Null when the user or the attribute is absent.</summary>
+    Task<string?> FindManagerDistinguishedNameAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<DirectoryUser>> SearchAsync(string query, int take, CancellationToken cancellationToken = default);
 }
 
@@ -61,6 +65,26 @@ public sealed class DirectoryService(
         response.EnsureSuccessStatusCode();
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         return Guid.TryParse(document.RootElement.GetProperty("id").GetString(), out var id) ? id : null;
+    }
+
+    public async Task<string?> FindManagerDistinguishedNameAsync(Guid userId,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{AdminBase}/users/{userId}");
+        request.Headers.Authorization = new("Bearer", await TokenAsync(cancellationToken));
+        using var response = await http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null;
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        return document.RootElement.TryGetProperty("attributes", out var attributes)
+            && attributes.ValueKind == JsonValueKind.Object
+            && attributes.TryGetProperty("manager", out var manager)
+            && manager.ValueKind == JsonValueKind.Array
+            && manager.EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.String } value
+            && !string.IsNullOrWhiteSpace(value.GetString())
+                ? value.GetString()
+                : null;
     }
 
     public async Task<IReadOnlyList<DirectoryUser>> SearchAsync(string query, int take,

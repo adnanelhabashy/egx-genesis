@@ -57,6 +57,10 @@ builder.Services
     .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
         ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
 
+// One Elsa tenant per Application (#178): the Studio already resolves it from the server-side
+// host; the Runtime hosts name it in cache keys and instance starts the same way.
+builder.Services.AddScoped<Elsa.Common.Multitenancy.ITenantsProvider, ApplicationTenantsProvider>();
+
 // Secrets arrive by reference (#166, shared with #78) and the directory service account
 // resolves a manager DN to a Keycloak user during a Human Task that needs one.
 builder.Services.AddSingleton<ISecretStore, ConfigurationSecretStore>();
@@ -169,6 +173,7 @@ app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
 app.MapFormEndpoints();
 app.MapTaskInboxEndpoints();
+app.MapEntryPointEndpoints();
 app.MapRazorPages();
 app.MapCspReportEndpoints();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" })).AllowAnonymous(); // #190 allowlist: health probes carry no credentials
