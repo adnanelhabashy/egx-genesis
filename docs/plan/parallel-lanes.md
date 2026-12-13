@@ -13,8 +13,8 @@ Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues
 
 | Lane | First | Also free |
 |---|---|---|
-| A | #227 (Phase 6, after #228), #162 (Phase 7). Lane A's Phase 2–4 rows wait on Lane B's #177, #178, #215 and #82: help there (rule 2) | — |
-| B | #177 in review (PR #300; next on the critical path), then #215 and #178 | #82 (Phase 3), #186, #203, #206 |
+| A | #239 (needs #177, now done) | #227 (Phase 6), #162 (Phase 7). Other Lane A rows wait on Lane B's #178, #215 and #82 |
+| B | #178 (next on the critical path) | #215, #82 (Phase 3), #84 (Phase 3), #186, #203, #206 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -81,11 +81,11 @@ Dependency decisions from the review:
 | ~~#58 Tamper-evident audit~~ | M | ~~#59 Applications and Membership (needs A's #56, #58)~~ | M |
 | ~~#60 Permissions in Access~~ | L | ~~#61 Publish and Rollback~~ | L |
 
-## Phase 2: Core workflow (A 11 · B 13) — current
+## Phase 2: Core workflow (A 11 · B 10) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #216, #220, #221. Phase 3 done early: #77, #81, #185, #192. Phase 6 done early: #228.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #216, #220, #221. Phase 3 done early: #77, #81, #185, #192. Phase 6 done early: #228.
 
-**Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/#178 (after #177) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
+**Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/#178 (after ~~#177~~) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
@@ -97,7 +97,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#172 Records: read one, update with revision~~ | M | ~~#72 Evaluate Rule Activity~~ | S |
 | ~~#174 Application Roles and permissions~~ | L | ~~#176 Human Task step: Form, record, outcomes~~ | L |
 | ~~#181 Audit in the action's transaction~~ | M | ~~#214 Studio shell and Drafts~~ | L |
-| ~~#175 Data Model designer~~ | M | #177 Task Inbox page (needs #176, #180, #221) | L |
+| ~~#175 Data Model designer~~ | M | ~~#177 Task Inbox page~~ | L |
 | ~~#211 Runtime reads Definitions by key~~ | L | #215 Admin area in the Runtime (needs #166, #174, #177, #180, #209) | L |
 | ~~#184 Field types: date, date-time, decimal~~ | M | #178 Entry Points: Form and schedule (needs #166, #172, #174, #176, #177, #209, #210, #221) | L |
 | ~~#213 Additive-only model changes at Publish~~ | M | ~~#216 Review screen~~ | M |
