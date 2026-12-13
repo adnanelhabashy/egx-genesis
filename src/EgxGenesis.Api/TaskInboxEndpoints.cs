@@ -183,6 +183,7 @@ public static class TaskInboxEndpoints
                     ["assigneeId"] = request.AssigneeId?.ToString(),
                     ["assignmentRole"] = role,
                     ["assignmentRule"] = rule,
+                    ["reason"] = request.Reason,
                 });
             return Results.Ok(new
             {
@@ -498,7 +499,7 @@ public sealed record CompleteHumanTaskRequest(Guid ApplicationId, int Revision, 
     JsonElement? Data = null);
 public sealed record SaveHumanTaskProgressRequest(Guid ApplicationId, int Revision, JsonElement Data);
 public sealed record ReassignHumanTaskRequest(Guid ApplicationId, int Revision, Guid? AssigneeId,
-    string? AssignmentRole, string? AssignmentRule = null);
+    string? AssignmentRole, string? AssignmentRule = null, string? Reason = null);
 public sealed record ForceReleaseTaskRequest(Guid ApplicationId, int Revision, string Reason);
 public sealed record BulkReassignTasksRequest(Guid ApplicationId, Guid[] TaskIds, Guid? AssigneeId,
     string? AssignmentRole, string Reason);
