@@ -53,6 +53,75 @@ public sealed class DelegationTests(SharedTablesFixture db) : IClassFixture<Shar
             $"SELECT coalesce(partner_owner_id::text, 'none') FROM access.delegations WHERE id = '{result.Id}'"));
     }
 
+    [Fact]
+    public async Task Delegate_without_the_role_is_rejected()
+    {
+        await db.ResetDataAsync();
+        await AddMemberAsync(UserU);
+        await AddMemberAsync(UserV);
+        await access.DefineRoleAsync(AppA, "examiner");
+        await access.GrantRoleToUserAsync(AppA, "examiner", UserU); // only the delegator holds it
+
+        var result = await Delegations().CreateAsync(AppA, UserU, UserV, "examiner",
+            new DateOnly(2026, 1, 5), new DateOnly(2026, 1, 9));
+
+        Assert.Equal(400, result.StatusCode);
+        Assert.Equal("delegate_without_role", result.Error);
+        Assert.Equal(0L, await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM access.delegations"));
+    }
+
+    [Fact]
+    public async Task Cross_partner_rejected()
+    {
+        await db.ResetDataAsync();
+        await SeedExaminersAsync();
+        await SeedPartnerAsync(PartnerA, UserU);
+        await SeedPartnerAsync(PartnerB, UserV);
+
+        var rejected = await Delegations().CreateAsync(AppA, UserU, UserV, "examiner",
+            new DateOnly(2026, 1, 5), new DateOnly(2026, 1, 9));
+
+        Assert.Equal(400, rejected.StatusCode);
+        Assert.Equal("cross_partner", rejected.Error);
+        Assert.Equal(0L, await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM access.delegations"));
+
+        // The same Partner is allowed, and the delegator's Partner is stored for scoping.
+        await db.AdminExecuteAsync(
+            $"UPDATE access.partner_users SET partner_id = '{PartnerA}' WHERE user_id = '{UserV}'");
+        var allowed = await Delegations().CreateAsync(AppA, UserU, UserV, "examiner",
+            new DateOnly(2026, 1, 5), new DateOnly(2026, 1, 9));
+        Assert.Equal(201, allowed.StatusCode);
+        Assert.Equal(PartnerA, await db.AdminQuerySingleAsync<Guid>(
+            $"SELECT partner_owner_id FROM access.delegations WHERE id = '{allowed.Id}'"));
+    }
+
+    [Fact]
+    public async Task Another_application_cannot_reach_it_and_only_the_delegator_revokes()
+    {
+        await db.ResetDataAsync();
+        await SeedExaminersAsync();
+        var created = await Delegations().CreateAsync(AppA, UserU, UserV, "examiner",
+            new DateOnly(2026, 1, 5), new DateOnly(2026, 1, 9));
+        var id = created.Id!.Value;
+
+        Assert.Empty(await Delegations().ListAsync(AppB, UserU));
+        Assert.False(await Delegations().RevokeAsync(AppB, UserU, id));
+
+        // Both are Members of Application A only, so Application B refuses the delegation.
+        var other = await Delegations().CreateAsync(AppB, UserU, UserV, "examiner",
+            new DateOnly(2026, 1, 5), new DateOnly(2026, 1, 9));
+        Assert.Equal(403, other.StatusCode);
+        Assert.Equal("not_a_member", other.Error);
+
+        // Someone else's delegation is a 404-shaped refusal, even for a Member holding the role.
+        Assert.False(await Delegations().RevokeAsync(AppA, UserV, id));
+        Assert.Null(Assert.Single(await Delegations().ListAsync(AppA, UserU)).RevokedAt);
+
+        Assert.True(await Delegations().RevokeAsync(AppA, UserU, id));
+        Assert.NotNull(Assert.Single(await Delegations().ListAsync(AppA, UserU)).RevokedAt);
+        Assert.False(await Delegations().RevokeAsync(AppA, UserU, id)); // already revoked
+    }
+
     private IDelegations Delegations() => new ServiceCollection()
         .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
         .BuildServiceProvider()
@@ -77,11 +146,8 @@ public sealed class DelegationTests(SharedTablesFixture db) : IClassFixture<Shar
         await access.GrantRoleToUserAsync(AppA, "examiner", UserV);
     }
 
-    private async Task AddMemberAsync(Guid userId)
-    {
-        await access.GrantMembershipAsync(AppA, userId, creator: false, reviewer: false);
-        await access.GrantMembershipAsync(AppB, userId, creator: false, reviewer: false);
-    }
+    private Task AddMemberAsync(Guid userId) =>
+        access.GrantMembershipAsync(AppA, userId, creator: false, reviewer: false);
 
     private async Task SeedPartnerAsync(Guid partnerId, Guid userId)
     {

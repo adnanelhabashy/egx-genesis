@@ -33,15 +33,33 @@ internal sealed class DelegationModule(Func<string> connectionString) : IDelegat
     public async Task<DelegationResult> CreateAsync(Guid applicationId, Guid delegatorId, Guid delegateId,
         string roleName, DateOnly fromDate, DateOnly toDate, CancellationToken cancellationToken = default)
     {
+        // own_user shows each person only their own access.partner_users row, so the
+        // delegate's Partner is read under the delegate's scope before the write's scope.
+        var delegatePartner = await PartnerOfAsync(applicationId, delegateId, cancellationToken);
         return await ApplicationScope.RunAsync(ConnectionString(), applicationId, delegatorId,
             PartnerScope.Internal, async conn =>
             {
+                if (!await IsMemberAsync(conn, applicationId, delegatorId, cancellationToken))
+                    return new DelegationResult(403, null, "not_a_member");
+                if (!await IsMemberAsync(conn, applicationId, delegateId, cancellationToken))
+                    return new DelegationResult(403, null, "not_a_member");
+                if (toDate < fromDate)
+                    return new DelegationResult(400, null, "invalid_date_range");
+                if (!await HasDirectRoleAsync(conn, applicationId, roleName, delegatorId, cancellationToken))
+                    return new DelegationResult(400, null, "delegator_without_role");
+                if (!await HasDirectRoleAsync(conn, applicationId, roleName, delegateId, cancellationToken))
+                    return new DelegationResult(400, null, "delegate_without_role");
+                var partnerOwner = await PartnerOfAsync(conn, delegatorId, cancellationToken);
+                if (partnerOwner != delegatePartner)
+                    return new DelegationResult(400, null, "cross_partner");
+
                 var id = Guid.NewGuid();
                 await using var cmd = new NpgsqlCommand(
                     """
                     INSERT INTO access.delegations
-                        (id, application_id, delegator_id, delegate_id, role_name, from_date, to_date)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7)
+                        (id, application_id, delegator_id, delegate_id, role_name, from_date, to_date,
+                         partner_owner_id)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                     """, conn);
                 cmd.Parameters.AddWithValue(id);
                 cmd.Parameters.AddWithValue(applicationId);
@@ -50,9 +68,53 @@ internal sealed class DelegationModule(Func<string> connectionString) : IDelegat
                 cmd.Parameters.AddWithValue(roleName);
                 cmd.Parameters.AddWithValue(fromDate);
                 cmd.Parameters.AddWithValue(toDate);
+                cmd.Parameters.AddWithValue(partnerOwner is { } partner ? partner : DBNull.Value);
                 await cmd.ExecuteNonQueryAsync(cancellationToken);
                 return new DelegationResult(201, id, null);
             });
+    }
+
+    private Task<Guid?> PartnerOfAsync(Guid applicationId, Guid userId, CancellationToken cancellationToken) =>
+        ApplicationScope.RunAsync<Guid?>(ConnectionString(), applicationId, userId, PartnerScope.Internal,
+            conn => PartnerOfAsync(conn, userId, cancellationToken));
+
+    private static async Task<Guid?> PartnerOfAsync(NpgsqlConnection conn, Guid userId,
+        CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            "SELECT partner_id FROM access.partner_users WHERE user_id = $1", conn);
+        cmd.Parameters.AddWithValue(userId);
+        return await cmd.ExecuteScalarAsync(cancellationToken) is Guid partnerId ? partnerId : null;
+    }
+
+    private static async Task<bool> IsMemberAsync(NpgsqlConnection conn, Guid applicationId, Guid userId,
+        CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT EXISTS (SELECT 1 FROM access.application_memberships
+                           WHERE application_id = $1 AND user_id = $2)
+            """, conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(userId);
+        return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    // "Holds the role" is a direct user grant (ADR-0048): a group grant would delegate a
+    // role the delegate holds only through directory membership the platform does not store.
+    private static async Task<bool> HasDirectRoleAsync(NpgsqlConnection conn, Guid applicationId,
+        string roleName, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT EXISTS (SELECT 1 FROM access.role_grants
+                           WHERE application_id = $1 AND role_name = $2
+                             AND grantee_type = 'user' AND grantee = $3)
+            """, conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(roleName);
+        cmd.Parameters.AddWithValue(userId.ToString());
+        return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
     }
 
     public Task<bool> RevokeAsync(Guid applicationId, Guid delegatorId, Guid delegationId,
