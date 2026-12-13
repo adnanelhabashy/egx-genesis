@@ -27,6 +27,10 @@ public sealed class DataModelChangesTests
         """{"fields":[{"name":"amount","type":"number","required":true}]}""",
         "amount", "required_without_default")]
     [InlineData(
+        """{"fields":[{"name":"amount","type":"number"}]}""",
+        """{"fields":[{"name":"amount","type":"number"},{"name":"reason","type":"string","required":true,"default":null}]}""",
+        "reason", "required_without_default")]
+    [InlineData(
         """{"fields":[{"name":"name","type":"string","maxLength":20}]}""",
         """{"fields":[{"name":"name","type":"string","maxLength":10}]}""",
         "name", "narrowed")]

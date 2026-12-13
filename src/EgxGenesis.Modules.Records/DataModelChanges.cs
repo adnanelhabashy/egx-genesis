@@ -63,13 +63,13 @@ public static class DataModelChanges
     private static DataModelChangeError Error(string field, string rule) =>
         new(field, rule, $"{field} is not additive: {rule} (ADR-0018).");
 
-    // Presence of the property, including null: the value stays in the Version JSON for #99.
+    // A JSON null default is no default: nothing to backfill, so a required field cannot pass on it.
     private static HashSet<string> FieldsWithDefault(string definition)
     {
         using var document = JsonDocument.Parse(definition);
         var present = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in document.RootElement.GetProperty("fields").EnumerateArray())
-            if (field.TryGetProperty("default", out _))
+            if (field.TryGetProperty("default", out var value) && value.ValueKind != JsonValueKind.Null)
                 present.Add(field.GetProperty("name").GetString()!);
         return present;
     }
