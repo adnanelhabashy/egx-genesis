@@ -88,8 +88,10 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     {
         await db.ResetDataAsync();
         await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
-        await SaveModelAsync(AppA, "Disclosure", 2,
-            """{"fields": [{"name": "amount", "type": "number", "required": true}]}""");
+        await SaveModelAsync(AppA, "Disclosure", 2, DisclosureModel.Replace(
+            """{"name": "urgent", "type": "boolean"}""",
+            """{"name": "urgent", "type": "boolean"}, {"name": "note", "type": "string"}""",
+            StringComparison.Ordinal));
 
         // A newer Version never rewrites an older one (ADR-0009); the grant-level proof
         // that no UPDATE/DELETE can touch a Version lives in SharedTableIsolationTests.
@@ -119,6 +121,8 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         })
             await Assert.ThrowsAsync<ArgumentException>(() =>
                 SaveModelAsync(AppA, "Disclosure", 3, unenforced));
+        await Assert.ThrowsAsync<InvalidDataModelChangeException>(() =>
+            SaveModelAsync(AppA, "Disclosure", 3, """{"fields":[]}"""));
     }
 
     [Fact]
@@ -205,9 +209,12 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         Assert.Equal(1, await db.AdminQuerySingleAsync<int>(
             $"SELECT data_model_version FROM records.business_records WHERE id = '{created.Id}'"));
 
-        // A stricter Version 2 governs new writes; the stored record keeps its Version.
-        await SaveModelAsync(AppA, "Disclosure", 2,
-            """{"fields": [{"name": "amount", "type": "number", "required": true, "max": 100}]}""");
+        // Version 2 adds a required field; a write that omits it is invalid, and the stored
+        // record keeps the Version it was created under.
+        await SaveModelAsync(AppA, "Disclosure", 2, DisclosureModel.Replace(
+            """{"name": "urgent", "type": "boolean"}""",
+            """{"name": "urgent", "type": "boolean"}, {"name": "ticket", "type": "string", "required": true, "default": "n/a"}""",
+            StringComparison.Ordinal));
         var tooBig = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 2, """{"amount": 500}""");
         Assert.Equal(RecordOutcome.Invalid, tooBig.Outcome);
         Assert.Equal(1, await db.AdminQuerySingleAsync<int>(
@@ -315,13 +322,10 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     {
         await db.ResetDataAsync();
         await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
-        await SaveModelAsync(AppA, "Disclosure", 2, """
-            {"fields": [
-              {"name": "amount", "type": "number", "required": true, "min": 0},
-              {"name": "reason", "type": "string", "required": true, "maxLength": 50},
-              {"name": "category", "type": "string", "required": true}
-            ]}
-            """);
+        await SaveModelAsync(AppA, "Disclosure", 2, DisclosureModel.Replace(
+            """{"name": "reason", "type": "string", "required": true, "maxLength": 10}""",
+            """{"name": "reason", "type": "string", "required": true, "maxLength": 50}, {"name": "category", "type": "string", "required": true, "default": "tax"}""",
+            StringComparison.Ordinal));
         await SeedClerkAsync(AppA, UserU);
         await access.GrantPermissionAsync(AppA, "clerk", "write", "Disclosure", "category");
 
@@ -357,13 +361,10 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
             """{"amount": 500, "reason": "fees"}""");
         Assert.Equal(1, created.DataModelVersion);
 
-        await SaveModelAsync(AppA, "Disclosure", 2, """
-            {"fields": [
-              {"name": "amount", "type": "number", "required": true, "min": 0},
-              {"name": "reason", "type": "string", "required": true, "maxLength": 10},
-              {"name": "category", "type": "string", "required": true}
-            ]}
-            """);
+        await SaveModelAsync(AppA, "Disclosure", 2, DisclosureModel.Replace(
+            """{"name": "urgent", "type": "boolean"}""",
+            """{"name": "urgent", "type": "boolean"}, {"name": "category", "type": "string", "required": true, "default": "n/a"}""",
+            StringComparison.Ordinal));
 
         // Under v2 the merged result is missing the newly required "category": rejected.
         var missing = await records.UpdateAsync(AppA, UserU, NoGroups, "Disclosure", created.Id!.Value,

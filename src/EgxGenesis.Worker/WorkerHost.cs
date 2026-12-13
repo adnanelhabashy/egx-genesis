@@ -59,8 +59,14 @@ public static class WorkerHost
         // #166: resolve "the requester's manager" during a Human Task. Secrets by reference.
         builder.Services.AddSingleton<ISecretStore, ConfigurationSecretStore>();
         builder.Services.AddDirectory(builder.Configuration);
+        builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddHostedService<Worker>();
         builder.Services.AddHostedService<AuditJobs>();
+        if (!string.IsNullOrWhiteSpace(builder.Configuration["Access:ConnectionString"]))
+        {
+            builder.Services.AddBffSessionStore(_ => builder.Configuration["Access:ConnectionString"]!);
+            builder.Services.AddHostedService<BffSessionCleanupService>();
+        }
         var connection = builder.Configuration["Workflows:ConnectionString"];
         if (!string.IsNullOrWhiteSpace(connection))
         {

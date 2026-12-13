@@ -1,4 +1,6 @@
 using System.Net;
+using System.Text.Json;
+using System.Threading.RateLimiting;
 using EgxGenesis.Api;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
@@ -99,6 +101,18 @@ builder.Services.AddSingleton(sp =>
 // The Api is the BFF (ADR-0025): OIDC to Keycloak (ADR-0014), cookie session backed by the
 // Access module's server-side store, so the browser holds only a host-only session cookie.
 builder.Services.AddBffAuthentication(builder.Configuration);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("bff-backchannel", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+            }));
+});
 // Deny by default (#190): an endpoint that forgets its policy answers 401, not 200.
 builder.Services.AddPlatformAuthorization();
 builder.Services.AddAuthorization(options => options.AddPolicy(AdminEndpoints.PlatformAdminPolicy, policy =>
@@ -111,6 +125,7 @@ var app = builder.Build();
 
 // Before anything reads the scheme or the client address (the CSRF origin check, the audit).
 app.UseForwardedHeaders();
+app.UseMiddleware<SecurityHeaders>();
 
 app.UseApplicationHost(builder.Configuration["Platform:Domain"]
     ?? throw new InvalidOperationException("Platform:Domain is required (ADR-0020)."));
@@ -127,6 +142,25 @@ if (app.Environment.IsDevelopment() && Directory.Exists(webDist))
     });
 app.UseAuthentication();
 app.UseAuthorization();
+// ADR-0053 / #181: an audit.append failure rolls the action back; answer 500 RFC 9457 naming
+// the audit without leaking the exception message or SQL.
+app.Use(async (context, next) =>
+{
+    try
+    {
+        await next(context);
+    }
+    catch (AuditUnavailableException exception)
+    {
+        app.Logger.LogError(exception, "Audit append failed; the action was rolled back (ADR-0053).");
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        await context.Response.WriteAsJsonAsync(
+            new { title = "audit_unavailable", status = StatusCodes.Status500InternalServerError },
+            new JsonSerializerOptions(JsonSerializerDefaults.Web),
+            contentType: "application/problem+json");
+    }
+});
+app.UseRateLimiter();
 app.UseMiddleware<CsrfMiddleware>();
 
 app.MapBffEndpoints();
@@ -136,6 +170,7 @@ app.MapRecordsEndpoints();
 app.MapFormEndpoints();
 app.MapTaskInboxEndpoints();
 app.MapRazorPages();
+app.MapCspReportEndpoints();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" })).AllowAnonymous(); // #190 allowlist: health probes carry no credentials
 
 app.Run();

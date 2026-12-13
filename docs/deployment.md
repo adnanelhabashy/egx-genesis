@@ -25,7 +25,9 @@ Every backend health-checks `/healthz` on each host once a second: two failed ch
 out of rotation, two good checks bring it back, and a request whose connection never opened is
 retried on another host. A request already in flight to a host that dies can still fail: its
 outcome is uncertain, so it is not replayed (ADR-0040). Each answer carries `X-Egx-Served-By`
-with the host that served it.
+with the host that served it. The gateway and the load balancer must not strip
+`Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options`,
+`Referrer-Policy`, `Permissions-Policy` or `Cross-Origin-Opener-Policy`.
 
 ## Configuring a host
 
@@ -42,6 +44,7 @@ deployment's secret provider and never committed (ADR-0039).
 | `MIGRATIONS_WORKFLOWS_CONNECTION_STRING` | optional migration-capable connection for the Elsa and Quartz schemas; defaults to `WORKFLOWS_CONNECTION_STRING` |
 | `PLATFORM_HOSTS`, `PLATFORM_INTERNAL_TOKEN` | the private API addresses for Release refresh and the shared internal credential (ADR-0045) |
 | `AUTH_AUTHORITY`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` | the Keycloak realm and the BFF's confidential client (ADR-0014) |
+| `AUTH_SESSION_EXTERNALIDLEMINUTES`, `AUTH_SESSION_INTERNALIDLEHOURS` | idle session timeouts: 30 minutes on Application subdomains, 8 hours on the platform host (#192) |
 | `AUTH_KEYRING_DIR`, `AUTH_KEYRING_CERTIFICATE_PASSWORD` | Data Protection key ring shared by every host, holding `egx-keyring.pfx`. The directory must be writable and the certificate readable by the API's uid 1654 |
 | `EGX_ASSETS_DIR` | shared filesystem directory mounted on every host, separate from the key ring. Bundle containers publish content-hashed assets here before serving HTML. Keep assets for HTML still in use, including rollback versions. Studio and Runtime use separate directories |
 | `EDGE_KNOWN_PROXIES`, `EDGE_KNOWN_NETWORKS` | the load balancer, the only source of trusted `X-Forwarded-*` headers. Empty means every forwarded header is ignored |
@@ -60,6 +63,27 @@ To deploy Studio in a test environment, set `ASPNETCORE_ENVIRONMENT=Test` and
 `COMPOSE_PROFILES=studio` on each host, and enable `EGX_STUDIO_ENABLED=true` with a Studio address
 for every host in the load balancer inventory. The Studio image accepts only `Development` or
 `Test`.
+
+### Ending sessions (OIDC back-channel logout and revalidation)
+
+Configure the Keycloak `bff` client's **Backchannel Logout URL** as
+`https://{PLATFORM_DOMAIN}/bff/backchannel-logout` (and
+`https://{appSlug}.{PLATFORM_DOMAIN}/bff/backchannel-logout` for each Application subdomain; #222
+carries the exact per-environment URI in the realm template). Keycloak posts a signed RS256
+`logout_token` to that URL on logout or session revocation; the endpoint is anonymous and exempt
+from CSRF, verifies the signature against `{AUTH_AUTHORITY}/protocol/openid-connect/certs` plus
+`iss`, `aud`, `exp`, a two-minute `iat` window, the back-channel `events` claim and a one-time
+`jti`, and rate-limits each caller IP to 10 requests per minute (HTTP 429 above that).
+
+Every five minutes (or immediately after an Admin revokes a role or membership) the BFF exchanges
+the session's `refresh_token` at Keycloak; a valid refresh rotates the stored access, refresh and
+ID tokens without extending the 8-hour absolute session lifetime, and `invalid_grant` or a
+provider outage ends the session. The realm's SSO session idle and max lifetimes
+(`ssoSessionIdleTimeout`, `ssoSessionMaxLifespan`) are 28,800 seconds (8 hours), matching the
+platform host's internal idle limit so Keycloak does not end an active internal session first.
+`/bff/logout` deletes every session sharing the Keycloak `sid`. The worker's
+`BffSessionCleanupService` deletes expired session rows once a minute through
+`access.prune_expired_bff_sessions(now)`.
 
 ### Preparing the database: bootstrap and migrations
 

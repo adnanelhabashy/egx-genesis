@@ -27,6 +27,7 @@ public static class DefinitionValidator
         CancellationToken cancellationToken = default)
     {
         var errors = new List<string>();
+        var changes = new List<DataModelChangeError>();
         // A Release's RolePermissions may name only Entities and fields that Release carries;
         // changed DataModel Drafts count, unchanged ones keep their published Version (#174).
         var models = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -55,6 +56,8 @@ public static class DefinitionValidator
                     try
                     {
                         DataModelDefinition.Parse(draft.Content);
+                        if (await records.GetLatestDefinitionAsync(applicationId, draft.Key, cancellationToken) is { } previous)
+                            changes.AddRange(DataModelChanges.Validate(previous, draft.Content));
                     }
                     catch (ArgumentException exception)
                     {
@@ -83,6 +86,9 @@ public static class DefinitionValidator
                     break;
             }
         }
+        // One pass, before Elsa and before any row: a non-additive model activates nothing.
+        if (changes.Count > 0)
+            throw new InvalidDataModelChangeException(changes);
         return errors;
     }
 

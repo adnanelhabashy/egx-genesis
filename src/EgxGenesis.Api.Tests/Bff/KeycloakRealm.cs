@@ -30,13 +30,15 @@ public sealed class KeycloakRealm
 
     public string Authority => $"{BaseUrl}/realms/{RealmName}";
 
-    public async Task InitializeAsync()
+    public async Task InitializeAsync(int? accessTokenLifespanSeconds = null)
     {
         using var http = new HttpClient();
 
         var adminToken = await AdminTokenAsync(http);
         var realm = JsonNode.Parse(await File.ReadAllTextAsync("egx-genesis-realm.json"))!.AsObject();
         realm["realm"] = RealmName;
+        if (accessTokenLifespanSeconds is { } seconds)
+            realm["accessTokenLifespan"] = seconds;
         // Dev user ids make the local Membership seed deterministic; Keycloak ids are global,
         // so every disposable test realm must generate its own instead.
         foreach (var user in realm["users"]!.AsArray())
@@ -367,6 +369,28 @@ public sealed class KeycloakRealm
         search.EnsureSuccessStatusCode();
         using var document = JsonDocument.Parse(await search.Content.ReadAsStringAsync());
         return document.RootElement.EnumerateArray().Single().GetProperty("id").GetGuid();
+    }
+
+    public Task DisableUserAsync(string username) => SetUserEnabledAsync(username, false);
+
+    public Task EnableUserAsync(string username) => SetUserEnabledAsync(username, true);
+
+    private async Task SetUserEnabledAsync(string username, bool enabled)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var userId = await GetUserIdAsync(username);
+
+        using var full = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        full.EnsureSuccessStatusCode();
+        var user = JsonNode.Parse(await full.Content.ReadAsStringAsync())!.AsObject();
+        user["enabled"] = enabled;
+        await SendAsync(http, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}", adminToken,
+            content: new StringContent(user.ToJsonString(), Encoding.UTF8, "application/json"));
     }
 
     private async Task<JsonObject> FindClientAsync(HttpClient http, string adminToken, string clientId)
