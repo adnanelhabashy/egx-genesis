@@ -14,6 +14,7 @@ export type RuleValue =
   | { t: 'decimal'; v: Decimal }
   | { t: 'string'; v: string }
   | { t: 'date'; v: string }
+  | { t: 'datetime'; v: string }
   | { t: 'list'; v: RuleValue[] }
 
 export type RuleResult = { ok: true; value: RuleValue } | { ok: false; code: RuleErrorCode; message: string }
@@ -103,6 +104,8 @@ function evalNode(node: unknown, data: JsonObject, budget: EvaluationBudget, dep
 
 const DECIMAL_PATTERN = /^-?\d+(\.\d+)?$/
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
+// A datetime tagged value is UTC only (ADR-0007): the offset is the literal Z.
+const DATETIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,7})?Z$/
 // `P[nD][T[nH][nM][n(.n)S]]`; years, months and weeks are rejected (issue #199).
 const DURATION_PATTERN = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d{1,8})?)S)?)?$/
 
@@ -124,6 +127,9 @@ function parseValue(json: unknown): RuleValue {
     case 'date':
       if (typeof v.v !== 'string' || !isValidDate(v.v)) fail('invalid_definition', 'date value must be a YYYY-MM-DD calendar date')
       return { t: 'date', v: v.v }
+    case 'datetime':
+      if (typeof v.v !== 'string' || !isValidDateTime(v.v)) fail('invalid_definition', 'datetime value must be a UTC ISO-8601 date-time')
+      return { t: 'datetime', v: canonicalDateTime(v.v) }
     case 'list':
       if (!Array.isArray(v.v)) fail('invalid_definition', 'list value must be an array')
       return { t: 'list', v: v.v.map(parseValue) }
@@ -161,7 +167,21 @@ function resolveField(data: JsonObject, path: string): RuleValue {
   return parseValue(current)
 }
 
-const VALUE_TYPES = new Set(['null', 'bool', 'decimal', 'string', 'date', 'list'])
+function isValidDateTime(s: string): boolean {
+  const m = DATETIME_PATTERN.exec(s)
+  if (!m) return false
+  if (!isValidDate(`${m[1]}-${m[2]}-${m[3]}`)) return false
+  return Number(m[4]) < 24 && Number(m[5]) < 60 && Number(m[6]) < 60
+}
+
+/** UTC ISO-8601 with the fractional trailing zeros trimmed, like System.DateTime (F7). */
+function canonicalDateTime(value: string): string {
+  const [whole, fraction] = value.slice(0, -1).split('.')
+  const trimmed = fraction?.replace(/0+$/, '')
+  return `${whole}${trimmed ? `.${trimmed}` : ''}Z`
+}
+
+const VALUE_TYPES = new Set(['null', 'bool', 'decimal', 'string', 'date', 'datetime', 'list'])
 
 function isTagged(json: unknown): boolean {
   return (
@@ -303,8 +323,20 @@ function compareEq(a: RuleValue, b: RuleValue): boolean {
   if (a.t !== b.t) return false
   if (a.t === 'bool' && b.t === 'bool') return a.v === b.v
   if (a.t === 'decimal' && b.t === 'decimal') return a.v.eq(b.v)
+  if (a.t === 'datetime' && b.t === 'datetime') return compareDateTime(a.v, b.v) === 0
   if ((a.t === 'string' || a.t === 'date') && (b.t === 'string' || b.t === 'date')) return a.v === b.v
   return false
+}
+
+// UTC instants compared exactly: the seconds text is fixed width, the fraction is
+// zero-padded, so lexicographic order is chronological order to 7 digits.
+function compareDateTime(a: string, b: string): number {
+  const [aBase, aFraction = ''] = a.slice(0, -1).split('.')
+  const [bBase, bFraction = ''] = b.slice(0, -1).split('.')
+  if (aBase !== bBase) return aBase < bBase ? -1 : 1
+  const aPadded = aFraction.padEnd(7, '0')
+  const bPadded = bFraction.padEnd(7, '0')
+  return aPadded === bPadded ? 0 : aPadded < bPadded ? -1 : 1
 }
 
 // Ordered comparison requires the same non-null scalar type: decimal numeric,
@@ -315,7 +347,9 @@ function compareOrder(op: string, a: RuleValue, b: RuleValue): boolean {
   if (a.t === 'bool' || a.t === 'list') fail('type', `ordered comparison is not defined on ${a.t}`)
   const cmp = a.t === 'decimal' && b.t === 'decimal'
     ? a.v.cmp(b.v)
-    : a.v < b.v ? -1 : a.v > b.v ? 1 : 0
+    : a.t === 'datetime' && b.t === 'datetime'
+      ? compareDateTime(a.v, b.v)
+      : a.v < b.v ? -1 : a.v > b.v ? 1 : 0
   switch (op) {
     case 'lt':
       return cmp < 0

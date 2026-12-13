@@ -24,8 +24,8 @@ const contentTypes = {
 
 // The palette is the ADR-0017 subset; the Publish allowlist carries the same list.
 const supportedTypes = [
-  "attachment", "button", "checkbox", "columns", "day", "email", "fieldset", "number",
-  "panel", "radio", "select", "selectboxes", "textarea", "textfield",
+  "attachment", "button", "checkbox", "columns", "datetime", "day", "email", "fieldset",
+  "number", "panel", "radio", "select", "selectboxes", "textarea", "textfield",
 ];
 
 async function withBundles(offline, run) {

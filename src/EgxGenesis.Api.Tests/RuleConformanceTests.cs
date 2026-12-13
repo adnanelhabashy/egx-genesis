@@ -68,6 +68,7 @@ public class RuleConformanceTests
             "decimal" => DecimalJson(decimal.Parse(o["v"]!.GetValue<string>(), CultureInfo.InvariantCulture)),
             "string" => StringJson("string", o["v"]!.GetValue<string>()),
             "date" => StringJson("date", o["v"]!.GetValue<string>()),
+            "datetime" => StringJson("datetime", o["v"]!.GetValue<string>()),
             "list" => $"{{\"t\":\"list\",\"v\":[{string.Join(",", o["v"]!.AsArray().Select(CanonicalExpected))}]}}",
             _ => throw new InvalidOperationException($"unexpected expected value type: {o["t"]}"),
         };
@@ -80,6 +81,7 @@ public class RuleConformanceTests
         RuleValue.DecimalValue d => DecimalJson(d.V),
         RuleValue.StringValue s => StringJson("string", s.V),
         RuleValue.DateValue date => StringJson("date", date.V.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+        RuleValue.DateTimeValue at => StringJson("datetime", RuleValues.CanonicalDateTime(at.V)),
         RuleValue.ListValue l => $"{{\"t\":\"list\",\"v\":[{string.Join(",", l.V.Select(CanonicalActual))}]}}",
         null => throw new InvalidOperationException("no value"),
     };

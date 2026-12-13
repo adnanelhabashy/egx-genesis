@@ -19,6 +19,22 @@ public sealed class DataModelChangesTests
         """{"fields":[{"name":"amount","type":"string"}]}""",
         "amount", "type_changed")]
     [InlineData(
+        """{"fields":[{"name":"amount","type":"decimal","precision":12,"scale":2}]}""",
+        """{"fields":[{"name":"amount","type":"number"}]}""",
+        "amount", "type_changed")]
+    [InlineData(
+        """{"fields":[{"name":"amount","type":"decimal","precision":12,"scale":2}]}""",
+        """{"fields":[{"name":"amount","type":"decimal","precision":10,"scale":2}]}""",
+        "amount", "narrowed")]
+    [InlineData(
+        """{"fields":[{"name":"amount","type":"decimal","precision":12,"scale":2}]}""",
+        """{"fields":[{"name":"amount","type":"decimal","precision":12,"scale":1}]}""",
+        "amount", "narrowed")]
+    [InlineData(
+        """{"fields":[{"name":"amount","type":"decimal","precision":12,"scale":2}]}""",
+        """{"fields":[{"name":"amount","type":"decimal","precision":12,"scale":3}]}""",
+        "amount", "narrowed")]
+    [InlineData(
         """{"fields":[{"name":"amount","type":"number"}]}""",
         """{"fields":[{"name":"amount","type":"number"},{"name":"reason","type":"string","required":true}]}""",
         "reason", "required_without_default")]
@@ -77,6 +93,12 @@ public sealed class DataModelChangesTests
     [InlineData(
         """{"fields":[{"name":"amount","type":"number","min":1,"max":5}]}""",
         """{"fields":[{"name":"amount","type":"number"}]}""")]
+    [InlineData(
+        """{"fields":[{"name":"amount","type":"decimal","precision":12,"scale":2}]}""",
+        """{"fields":[{"name":"amount","type":"decimal","precision":14,"scale":2}]}""")]
+    [InlineData(
+        """{"fields":[{"name":"amount","type":"decimal","precision":12,"scale":2}]}""",
+        """{"fields":[{"name":"amount","type":"decimal","precision":13,"scale":3}]}""")]
     public void Allowed_changes(string previous, string next)
     {
         Assert.Empty(DataModelChanges.Validate(previous, next));

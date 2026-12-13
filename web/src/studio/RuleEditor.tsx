@@ -648,6 +648,7 @@ function describeExpectation(expect: { value?: TaggedValue; error?: true }, t: (
     case 'decimal': return value.v
     case 'string': return value.v.length === 0 ? t('rules.emptyText') : JSON.stringify(value.v)
     case 'date': return value.v
+    case 'datetime': return value.v
     case 'list': return `[${value.v.map((item) => describeTagged(item)).join(', ')}]`
   }
 }

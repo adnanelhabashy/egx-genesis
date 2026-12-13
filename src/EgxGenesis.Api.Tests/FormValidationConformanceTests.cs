@@ -15,6 +15,16 @@ public class FormValidationConformanceTests
     public static IEnumerable<object[]> Cases() => Corpus["cases"]!.AsArray()
         .Select((c, i) => new object[] { c!["name"]!.GetValue<string>(), i });
 
+    [Fact]
+    public void Datetime_component_requires_an_offset()
+    {
+        var component = JsonNode.Parse("""{"type":"datetime","key":"at"}""");
+
+        Assert.Equal(["invalid_datetime"], FormioValidation.Validate(component, "2026-12-11T14:30:00"));
+        Assert.Empty(FormioValidation.Validate(component, "2026-12-11T14:30:00Z"));
+        Assert.Empty(FormioValidation.Validate(component, "2026-12-11T14:30:00+02:00"));
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void ConformanceCase(string name, int index)

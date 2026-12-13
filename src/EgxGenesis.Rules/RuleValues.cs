@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace EgxGenesis.Rules;
 
@@ -8,7 +9,10 @@ namespace EgxGenesis.Rules;
 public static class RuleValues
 {
     private static readonly HashSet<string> Types =
-        new(StringComparer.Ordinal) { "null", "bool", "decimal", "string", "date", "list" };
+        new(StringComparer.Ordinal) { "null", "bool", "decimal", "string", "date", "datetime", "list" };
+    // A datetime tagged value is UTC only (ADR-0007): the offset is the literal Z.
+    private static readonly Regex UtcDateTime = new(
+        @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?Z$", RegexOptions.CultureInvariant);
 
     /// <summary>Parses a tagged value; throws <see cref="RuleFormatException"/> when invalid.</summary>
     public static RuleValue Parse(JsonNode? json)
@@ -42,6 +46,14 @@ public static class RuleValues
                         DateTimeStyles.None, out var dateOnly))
                     throw new RuleFormatException("date value must be a YYYY-MM-DD calendar date");
                 return new RuleValue.DateValue(dateOnly);
+            case "datetime":
+                if (value["v"] is not JsonValue dateTimeValue
+                    || dateTimeValue.TryGetValue<string>(out var dateTime) != true
+                    || !UtcDateTime.IsMatch(dateTime)
+                    || !DateTimeOffset.TryParse(dateTime, CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var at))
+                    throw new RuleFormatException("datetime value must be a UTC ISO-8601 date-time");
+                return new RuleValue.DateTimeValue(at);
             case "list":
                 if (value["v"] is not JsonArray list)
                     throw new RuleFormatException("list value must be an array");
@@ -62,6 +74,11 @@ public static class RuleValues
         {
             ["t"] = "date",
             ["v"] = date.V.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        },
+        RuleValue.DateTimeValue dateTime => new JsonObject
+        {
+            ["t"] = "datetime",
+            ["v"] = CanonicalDateTime(dateTime.V),
         },
         RuleValue.ListValue l => new JsonObject { ["t"] = "list", ["v"] = new JsonArray(l.V.Select(v => (JsonNode)ToJson(v)).ToArray()) },
         _ => throw new ArgumentOutOfRangeException(nameof(value)),
@@ -96,6 +113,10 @@ public static class RuleValues
                 builder.Append("{\"t\":\"date\",\"v\":").Append(JsonValue.Create(
                     date.V.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))!.ToJsonString()).Append('}');
                 break;
+            case RuleValue.DateTimeValue dateTime:
+                builder.Append("{\"t\":\"datetime\",\"v\":").Append(JsonValue.Create(
+                    CanonicalDateTime(dateTime.V))!.ToJsonString()).Append('}');
+                break;
             case RuleValue.ListValue list:
                 builder.Append("{\"t\":\"list\",\"v\":[");
                 for (var index = 0; index < list.V.Count; index++)
@@ -109,6 +130,10 @@ public static class RuleValues
                 throw new ArgumentOutOfRangeException(nameof(value));
         }
     }
+
+    /// <summary>UTC ISO-8601 with up to 7 fractional digits, trailing zeros trimmed.</summary>
+    public static string CanonicalDateTime(DateTimeOffset value) =>
+        value.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture);
 
     public static string CanonicalDecimal(decimal d)
     {

@@ -163,7 +163,7 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     [InlineData(
         """{"name":"copies","type":"integer"}""",
         """{"type":"number","key":"copies"}""",
-        """component "copies": type number is looser than Entity "Disclosure" field "copies" type integer""")]
+        "component key \"copies\" is a \"number\" component but field \"copies\" is \"integer\"")]
     [InlineData(
         """{"name":"reason","type":"string"}""",
         """{"type":"selectboxes","key":"reason"}""",
@@ -181,6 +181,42 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
 
         Assert.Contains(error.Errors, e => e == $"Form/main: {expectedError}");
         Assert.Null(await applications.GetActiveReleaseNoAsync(AppA));
+    }
+
+    [Fact]
+    public async Task Mismatched_component_type_fails_publish()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync("Disclosure", 1, """
+            {"fields": [
+              {"name": "eventDate", "type": "date", "required": true},
+              {"name": "amount", "type": "decimal", "precision": 12, "scale": 2, "required": true}
+            ]}
+            """);
+        var actor = Guid.NewGuid();
+
+        // A text field cannot carry an exact decimal; Publish names both types and releases nothing.
+        await applications.SaveDraftAsync(AppA, actor, DefinitionKind.Form, "main", """
+            {"entity": "Disclosure", "components": [
+              {"type": "day", "key": "eventDate", "validate": {"required": true}},
+              {"type": "textfield", "key": "amount", "validate": {"required": true}}
+            ]}
+            """, 0);
+        var error = await Assert.ThrowsAsync<InvalidFormSchemaException>(
+            () => PublishAsync(applications, AppA, actor));
+
+        Assert.Contains(error.Errors, e => e
+            == "Form/main: component key \"amount\" is a \"textfield\" component but field \"amount\" is \"decimal\"");
+        Assert.Null(await applications.GetActiveReleaseNoAsync(AppA));
+
+        // A day component is a date and a number component is an exact decimal: both publish.
+        await applications.SaveDraftAsync(AppA, actor, DefinitionKind.Form, "main", """
+            {"entity": "Disclosure", "components": [
+              {"type": "day", "key": "eventDate", "validate": {"required": true}},
+              {"type": "number", "key": "amount", "validate": {"required": true}}
+            ]}
+            """, 1);
+        Assert.Equal(1, await PublishAsync(applications, AppA, actor));
     }
 
     [Fact]

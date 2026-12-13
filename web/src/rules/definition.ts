@@ -57,6 +57,8 @@ export function canonicalRuleValue(value: RuleValue): TaggedValue {
       return { t: 'string', v: value.v }
     case 'date':
       return { t: 'date', v: value.v }
+    case 'datetime':
+      return { t: 'datetime', v: value.v }
     case 'list':
       return { t: 'list', v: value.v.map(canonicalRuleValue) }
   }
@@ -104,7 +106,8 @@ export function sameTaggedValue(a: TaggedValue | null | undefined, b: TaggedValu
       return new Decimal(a.v).eq((b as { t: 'decimal'; v: string }).v)
     case 'string':
     case 'date':
-      return a.v === (b as { t: 'string' | 'date'; v: string }).v
+    case 'datetime':
+      return a.v === (b as { t: 'string' | 'date' | 'datetime'; v: string }).v
     case 'list': {
       const other = (b as { t: 'list'; v: TaggedValue[] }).v
       return a.v.length === other.length && a.v.every((item, index) => sameTaggedValue(item, other[index]))

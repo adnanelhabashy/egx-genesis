@@ -12,6 +12,7 @@ public abstract record RuleValue
     public sealed record DecimalValue(decimal V) : RuleValue;
     public sealed record StringValue(string V) : RuleValue;
     public sealed record DateValue(DateOnly V) : RuleValue;
+    public sealed record DateTimeValue(DateTimeOffset V) : RuleValue;
     public sealed record ListValue(IReadOnlyList<RuleValue> V) : RuleValue;
 }
 

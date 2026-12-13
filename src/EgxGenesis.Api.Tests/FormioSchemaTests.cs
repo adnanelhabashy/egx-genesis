@@ -61,6 +61,14 @@ public class FormioSchemaTests
     }
 
     [Fact]
+    public void Datetime_component_is_supported()
+    {
+        Assert.Contains("datetime", FormioSchema.SupportedTypes);
+        Assert.Empty(FormioSchema.UnsupportedFeatures(
+            """{"components":[{"type":"datetime","key":"at"}]}"""));
+    }
+
+    [Fact]
     public void Entity_at_the_root_is_allowed()
     {
         Assert.Empty(FormioSchema.UnsupportedFeatures(

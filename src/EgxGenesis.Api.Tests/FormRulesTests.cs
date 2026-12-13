@@ -105,6 +105,39 @@ public class FormRulesTests
     }
 
     [Fact]
+    public void Rules_tag_a_day_as_a_date_and_a_datetime_as_utc()
+    {
+        const string form = """
+            {
+              "display": "form",
+              "components": [
+                {"type": "day", "key": "eventDate", "dayFirst": true},
+                {"type": "datetime", "key": "at"}
+              ],
+              "rules": [
+                {"key": "day-visible", "kind": "visibility", "target": "eventDate",
+                 "expression": {"op": "eq", "args": [
+                   {"field": "eventDate"}, {"lit": {"t": "date", "v": "2026-03-15"}}]},
+                 "tests": [{"name": "date", "data": {},
+                            "expect": {"value": {"t": "bool", "v": true}}}]},
+                {"key": "datetime-visible", "kind": "visibility", "target": "at",
+                 "expression": {"op": "eq", "args": [
+                   {"field": "at"}, {"lit": {"t": "datetime", "v": "2026-12-11T12:30:00Z"}}]},
+                 "tests": [{"name": "utc", "data": {},
+                            "expect": {"value": {"t": "bool", "v": true}}}]}
+              ]
+            }
+            """;
+
+        // 15/03/2026 is dd/MM/yyyy (dayFirst); the +02:00 datetime is the same UTC instant.
+        var effects = FormRules.Effects(form, JsonNode.Parse(
+            """{"eventDate": "15/03/2026", "at": "2026-12-11T14:30:00+02:00"}""")!.AsObject());
+
+        Assert.Empty(effects.Errors);
+        Assert.Empty(effects.Hidden);
+    }
+
+    [Fact]
     public void Calculations_are_exact_and_run_in_declaration_order()
     {
         const string form = """

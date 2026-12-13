@@ -78,7 +78,15 @@ public static class DataModelChanges
         Inward(previous.MaxLength, next.MaxLength, smaller: true)
         || Inward(previous.MinLength, next.MinLength, smaller: false)
         || Inward(previous.Max, next.Max, smaller: true)
-        || Inward(previous.Min, next.Min, smaller: false);
+        || Inward(previous.Min, next.Min, smaller: false)
+        || NarrowedDecimal(previous, next);
+
+    // Every stored decimal must still fit: fewer fraction digits, or less whole-number
+    // room, rejects values the previous Version accepted (precision - scale is the room).
+    private static bool NarrowedDecimal(DataModelField previous, DataModelField next) =>
+        (next.Scale ?? 0) < (previous.Scale ?? 0)
+        || (next.Precision ?? 28) - (next.Scale ?? 0)
+            < (previous.Precision ?? 28) - (previous.Scale ?? 0);
 
     // Adding a bound, or moving it inward, is narrowed. Removing a bound is widening.
     private static bool Inward(int? previous, int? next, bool smaller)

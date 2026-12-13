@@ -16,7 +16,7 @@ public static class FormioSchema
     public static readonly IReadOnlySet<string> SupportedTypes = new HashSet<string>(StringComparer.Ordinal)
     {
         "textfield", "textarea", "number", "checkbox", "select", "selectboxes", "radio",
-        "email", "day", "button", "attachment", "columns", "fieldset", "panel",
+        "email", "day", "datetime", "button", "attachment", "columns", "fieldset", "panel",
     };
 
     // Keys that carry the features ADR-0017 excludes: JavaScript (custom validation,
@@ -106,6 +106,47 @@ public static class FormioSchema
         return types;
     }
 
+    /// <summary>Each day component's key and dayFirst flag (Form.io's default is
+    /// month-first). Records rewrites its text to the Data Model's calendar date.</summary>
+    public static IReadOnlyDictionary<string, bool> DayFirstComponents(string content)
+    {
+        var flags = new Dictionary<string, bool>(StringComparer.Ordinal);
+        JsonNode? form;
+        try
+        {
+            form = JsonNode.Parse(content, documentOptions: new JsonDocumentOptions { MaxDepth = 64 });
+        }
+        catch (JsonException)
+        {
+            return flags;
+        }
+        if (form is JsonObject root)
+            CollectDayFirst(root["components"], flags);
+        return flags;
+    }
+
+    private static void CollectDayFirst(JsonNode? node, Dictionary<string, bool> flags)
+    {
+        switch (node)
+        {
+            case JsonObject component:
+                if (component["type"] is JsonValue typeValue
+                    && typeValue.TryGetValue<string>(out var type) && type == "day"
+                    && component["key"] is JsonValue keyValue
+                    && keyValue.TryGetValue<string>(out var key)
+                    && key.Trim().Length > 0)
+                    flags[key] = component["dayFirst"] is JsonValue flag
+                        && flag.TryGetValue<bool>(out var dayFirst) && dayFirst;
+                foreach (var (_, value) in component)
+                    CollectDayFirst(value, flags);
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                    CollectDayFirst(item, flags);
+                break;
+        }
+    }
+
     private static readonly HashSet<string> LayoutTypes =
         new(StringComparer.Ordinal) { "columns", "panel", "fieldset", "button" };
 
@@ -172,7 +213,9 @@ public static class FormioSchema
         var settings = component["validate"] as JsonObject;
         var componentType = type switch
         {
-            "textfield" or "textarea" or "email" or "day" or "select" or "radio" or "attachment" => "string",
+            "textfield" or "textarea" or "email" or "select" or "radio" or "attachment" => "string",
+            "day" => "date",
+            "datetime" => "datetime",
             "number" => Flag(settings, "integer") ? "integer" : "number",
             "checkbox" => "boolean",
             _ => null,
@@ -190,10 +233,13 @@ public static class FormioSchema
             "number" => componentType is "number" or "integer",
             "integer" => componentType == "integer",
             "boolean" => componentType == "boolean",
+            "date" => componentType == "date",
+            "datetime" => componentType == "datetime",
+            "decimal" => componentType is "number" or "integer",
             _ => false,
         };
         if (!compatible)
-            errors.Add($"""component "{key}": type {componentType} is looser than Entity "{entity}" field "{field.Key}" type {field.Type}""");
+            errors.Add($"component key \"{key}\" is a \"{type}\" component but field \"{key}\" is \"{field.Type}\"");
 
         if (field.Required && !Flag(settings, "required"))
             errors.Add(LooserError(key, "required", "false", entity, field.Key, "true"));

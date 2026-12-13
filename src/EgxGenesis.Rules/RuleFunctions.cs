@@ -99,6 +99,7 @@ public static class RuleFunctions
         (RuleValue.DecimalValue x, RuleValue.DecimalValue y) => x.V == y.V,
         (RuleValue.StringValue x, RuleValue.StringValue y) => x.V == y.V,
         (RuleValue.DateValue x, RuleValue.DateValue y) => x.V == y.V,
+        (RuleValue.DateTimeValue x, RuleValue.DateTimeValue y) => x.V.UtcDateTime == y.V.UtcDateTime,
         _ => false,
     };
 
@@ -115,6 +116,7 @@ public static class RuleFunctions
             (RuleValue.DecimalValue x, RuleValue.DecimalValue y) => x.V.CompareTo(y.V),
             (RuleValue.StringValue x, RuleValue.StringValue y) => string.CompareOrdinal(x.V, y.V),
             (RuleValue.DateValue x, RuleValue.DateValue y) => x.V.CompareTo(y.V),
+            (RuleValue.DateTimeValue x, RuleValue.DateTimeValue y) => x.V.UtcDateTime.CompareTo(y.V.UtcDateTime),
             _ => throw new RuleException(RuleErrorCodes.Type, "ordered comparison across different types"),
         };
         return op switch

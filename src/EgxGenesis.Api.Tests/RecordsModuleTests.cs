@@ -15,6 +15,25 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     private static readonly Guid UserU = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     private static readonly string[] NoGroups = [];
 
+    // A Disclosure with an event date and an EGP amount: typed fields, never unvalidated
+    // strings or binary floating point (ADR-0007).
+    private const string DateDecimalModel =
+        """
+        {"fields": [
+          {"name": "eventDate", "type": "date", "required": true},
+          {"name": "amount", "type": "decimal", "precision": 12, "scale": 2, "required": true}
+        ]}
+        """;
+
+    private const string TypedModel =
+        """
+        {"fields": [
+          {"name": "eventDate", "type": "date"},
+          {"name": "at", "type": "datetime"},
+          {"name": "amount", "type": "decimal", "precision": 12, "scale": 2}
+        ]}
+        """;
+
     private const string DisclosureModel =
         """
         {
@@ -64,6 +83,20 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         await access.GrantPermissionAsync(app, "clerk", "create", "Disclosure");
         foreach (var field in new[] { "amount", "reason", "copies", "urgent" })
             await access.GrantPermissionAsync(app, "clerk", "write", "Disclosure", field);
+        await access.GrantRoleToUserAsync(app, "clerk", user);
+    }
+
+    private async Task SeedDateClerkAsync(Guid app, Guid user)
+    {
+        await access.GrantMembershipAsync(app, user, creator: false, reviewer: false);
+        await access.DefineRoleAsync(app, "clerk");
+        await access.GrantPermissionAsync(app, "clerk", "create", "Disclosure");
+        await access.GrantPermissionAsync(app, "clerk", "read", "Disclosure");
+        foreach (var field in new[] { "eventDate", "at", "amount" })
+        {
+            await access.GrantPermissionAsync(app, "clerk", "write", "Disclosure", field);
+            await access.GrantPermissionAsync(app, "clerk", "read", "Disclosure", field);
+        }
         await access.GrantRoleToUserAsync(app, "clerk", user);
     }
 
@@ -163,6 +196,190 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         Assert.Equal(RecordOutcome.Invalid, result.Outcome);
         Assert.Contains(result.Errors!, error => error.Field == field);
         Assert.Equal(0L, await StoredCountAsync(AppA));
+    }
+
+    [Fact]
+    public async Task Date_datetime_decimal_validation()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, DateDecimalModel);
+        await SeedDateClerkAsync(AppA, UserU);
+
+        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"eventDate": "2026-02-30", "amount": "5.50"}""");
+
+        Assert.Equal(RecordOutcome.Invalid, result.Outcome);
+        Assert.Contains(result.Errors!, error => error.Field == "eventDate");
+        Assert.Equal(0L, await StoredCountAsync(AppA));
+    }
+
+    [Fact]
+    public async Task Decimal_precision_and_scale_are_enforced_at_publish()
+    {
+        await db.ResetDataAsync();
+        foreach (var invalid in new[]
+        {
+            """{"fields": [{"name": "amount", "type": "decimal"}]}""",
+            """{"fields": [{"name": "amount", "type": "decimal", "precision": 0}]}""",
+            """{"fields": [{"name": "amount", "type": "decimal", "precision": 29}]}""",
+            """{"fields": [{"name": "amount", "type": "decimal", "precision": 12, "scale": 13}]}""",
+            """{"fields": [{"name": "amount", "type": "decimal", "scale": 2}]}""",
+            """{"fields": [{"name": "amount", "type": "string", "precision": 12}]}""",
+            """{"fields": [{"name": "eventDate", "type": "date", "min": 1}]}""",
+        })
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                SaveModelAsync(AppA, "Disclosure", 1, invalid));
+
+        await SaveModelAsync(AppA, "Disclosure", 1, DateDecimalModel);
+    }
+
+    [Theory]
+    [InlineData("\"0.10\"", "0.10")]
+    [InlineData("\"0.20\"", "0.20")]
+    [InlineData("0.1", "0.1")]
+    [InlineData("100", "100")]
+    [InlineData("\"-12.34\"", "-12.34")]
+    public async Task Decimal_round_trips_exactly(string sent, string stored)
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, DateDecimalModel);
+        await SeedDateClerkAsync(AppA, UserU);
+
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            $$"""{"eventDate": "2026-03-15", "amount": {{sent}}}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+
+        var storedJson = await db.AdminQuerySingleAsync<string>(
+            $"SELECT data::text FROM records.business_records WHERE id = '{created.Id}'");
+        Assert.Contains($"\"amount\": \"{stored}\"", storedJson);
+        var read = await records.GetAsync(AppA, UserU, NoGroups, "Disclosure", created.Id!.Value);
+        Assert.Equal(stored, read.Record!.Data["amount"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Update_canonicalizes_datetime_and_decimal()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, """
+            {"fields": [
+              {"name": "at", "type": "datetime"},
+              {"name": "amount", "type": "decimal", "precision": 12, "scale": 2}
+            ]}
+            """);
+        await SeedDateClerkAsync(AppA, UserU);
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"at": "2026-03-01T10:00:00Z", "amount": "0.00"}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+
+        // #176's Human Task completion writes through UpdateAsync too: the stored value
+        // must be canonical even when the sent one is not.
+        var updated = await records.UpdateAsync(AppA, UserU, NoGroups, "Disclosure", created.Id!.Value,
+            revision: 1, """{"at": "2026-03-01T10:00:00+02:00", "amount": 5.5}""", dataModelVersion: 1);
+
+        Assert.Equal(RecordOutcome.Ok, updated.Outcome);
+        Assert.Equal("2026-03-01T08:00:00Z", updated.Record!.Data["at"]!.GetValue<string>());
+        Assert.Equal("5.5", updated.Record.Data["amount"]!.GetValue<string>());
+        var stored = await db.AdminQuerySingleAsync<string>(
+            $"SELECT data::text FROM records.business_records WHERE id = '{created.Id}'");
+        Assert.Contains("\"at\": \"2026-03-01T08:00:00Z\"", stored);
+        Assert.Contains("\"amount\": \"5.5\"", stored);
+    }
+
+    [Fact]
+    public async Task Decimal_scale_defaults_to_zero()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1,
+            """{"fields": [{"name": "amount", "type": "decimal", "precision": 10}]}""");
+        await SeedDateClerkAsync(AppA, UserU);
+
+        var fraction = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"amount": "1.5"}""");
+        Assert.Equal(RecordOutcome.Invalid, fraction.Outcome);
+        Assert.Contains(fraction.Errors!, error => error.Field == "amount");
+
+        var whole = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"amount": "15"}""");
+        Assert.Equal(RecordOutcome.Ok, whole.Outcome);
+    }
+
+    [Fact]
+    public async Task Datetime_is_canonicalised_to_utc()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, """{"fields": [{"name": "at", "type": "datetime", "required": true}]}""");
+        await SeedDateClerkAsync(AppA, UserU);
+
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"at": "2026-12-11T14:30:00+02:00"}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+
+        var stored = await db.AdminQuerySingleAsync<string>(
+            $"SELECT data::text FROM records.business_records WHERE id = '{created.Id}'");
+        Assert.Contains("\"at\": \"2026-12-11T12:30:00Z\"", stored);
+        var read = await records.GetAsync(AppA, UserU, NoGroups, "Disclosure", created.Id!.Value);
+        Assert.Equal("2026-12-11T12:30:00Z", read.Record!.Data["at"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("""{"eventDate": "2026-02-30"}""", "eventDate")] // not a calendar day
+    [InlineData("""{"eventDate": "15/03/2026"}""", "eventDate")] // not YYYY-MM-DD
+    [InlineData("""{"eventDate": 20260315}""", "eventDate")] // not a string
+    [InlineData("""{"at": "2026-12-11T14:30:00"}""", "at")] // no offset
+    [InlineData("""{"at": "2026-13-11T14:30:00Z"}""", "at")] // impossible month
+    [InlineData("""{"amount": "1e5"}""", "amount")] // exponent string
+    [InlineData("""{"amount": 1e5}""", "amount")] // exponent number
+    [InlineData("""{"amount": "+5"}""", "amount")] // leading plus
+    [InlineData("""{"amount": ".5"}""", "amount")] // bare point
+    [InlineData("""{"amount": "5."}""", "amount")] // trailing point
+    [InlineData("""{"amount": "0.123"}""", "amount")] // scale 2
+    [InlineData("""{"amount": "1000000000000"}""", "amount")] // precision 12, scale 2
+    public async Task Invalid_date_datetime_decimal(string payload, string field)
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, TypedModel);
+        await SeedDateClerkAsync(AppA, UserU);
+
+        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1, payload);
+
+        Assert.Equal(RecordOutcome.Invalid, result.Outcome);
+        Assert.Contains(result.Errors!, error => error.Field == field);
+        Assert.Equal(0L, await StoredCountAsync(AppA));
+    }
+
+    [Fact]
+    public async Task Form_day_value_is_stored_as_a_calendar_date()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, """{"fields": [{"name": "eventDate", "type": "date", "required": true}]}""");
+        await SeedDateClerkAsync(AppA, UserU);
+        const string form = """
+            {"entity": "Disclosure", "components": [{"type": "day", "key": "eventDate", "dayFirst": true}]}
+            """;
+
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"eventDate": "15/03/2026"}""", formContent: form);
+
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+        var stored = await db.AdminQuerySingleAsync<string>(
+            $"SELECT data::text FROM records.business_records WHERE id = '{created.Id}'");
+        Assert.Contains("\"eventDate\": \"2026-03-15\"", stored);
+    }
+
+    [Fact]
+    public async Task Disclosure_entity_publishes_and_saves()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, DateDecimalModel);
+        await SeedDateClerkAsync(AppA, UserU);
+
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"eventDate": "2026-03-15", "amount": "2500.00"}""");
+
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+        var read = await records.GetAsync(AppA, UserU, NoGroups, "Disclosure", created.Id!.Value);
+        Assert.Equal("2026-03-15", read.Record!.Data["eventDate"]!.GetValue<string>());
+        Assert.Equal("2500.00", read.Record.Data["amount"]!.GetValue<string>());
     }
 
     [Fact]

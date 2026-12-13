@@ -84,7 +84,7 @@ function ignore(...keys: string[]) {
  * EgxGenesis.Forms/FormioSchema.cs. */
 export const SUPPORTED_TYPES = [
   'textfield', 'textarea', 'number', 'checkbox', 'select', 'selectboxes', 'radio',
-  'email', 'day', 'button', 'attachment', 'columns', 'fieldset', 'panel',
+  'email', 'day', 'datetime', 'button', 'attachment', 'columns', 'fieldset', 'panel',
 ]
 
 /** `editForm` option: the same lockdown for every supported component type. */

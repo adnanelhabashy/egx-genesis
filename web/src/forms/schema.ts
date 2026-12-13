@@ -13,6 +13,7 @@ export interface FormFieldInfo {
   key: string
   label: string
   type: string
+  dayFirst?: boolean
 }
 
 export function isFormSchema(value: unknown): value is FormSchema {
@@ -37,6 +38,7 @@ export function formFields(components: unknown[] | undefined): FormFieldInfo[] {
       fields.push({
         key: node.key,
         type: node.type,
+        dayFirst: node.type === 'day' ? 'dayFirst' in node && node.dayFirst === true : undefined,
         label: 'label' in node && typeof node.label === 'string' && node.label.trim().length > 0
           ? node.label
           : node.key,
