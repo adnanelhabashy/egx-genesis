@@ -123,18 +123,26 @@ function ApplicationAdminScreen({ slug, onBack }: { slug: string; onBack: () => 
   const [error, setError] = useState<StringKey | null>(null)
 
   const loadMemberships = useCallback(async () => {
-    const response = await fetch(`/api/admin/applications/${encodeURIComponent(slug)}/memberships`,
-      { credentials: 'same-origin' })
-    if (!response.ok) { setError('admin.loadFailed'); return }
-    setMemberships(await response.json() as MembershipList)
+    try {
+      const response = await fetch(`/api/admin/applications/${encodeURIComponent(slug)}/memberships`,
+        { credentials: 'same-origin' })
+      if (!response.ok) { setError('admin.loadFailed'); return }
+      setMemberships(await response.json() as MembershipList)
+    } catch {
+      setError('admin.loadFailed')
+    }
   }, [slug])
 
   const loadRoles = useCallback(async () => {
-    const response = await fetch(`/api/admin/applications/${encodeURIComponent(slug)}/roles`,
-      { credentials: 'same-origin' })
-    if (!response.ok) { setError('admin.loadFailed'); return }
-    const body = await response.json() as { roles: Role[] }
-    setRoles(body.roles)
+    try {
+      const response = await fetch(`/api/admin/applications/${encodeURIComponent(slug)}/roles`,
+        { credentials: 'same-origin' })
+      if (!response.ok) { setError('admin.loadFailed'); return }
+      const body = await response.json() as { roles: Role[] }
+      setRoles(body.roles)
+    } catch {
+      setError('admin.loadFailed')
+    }
   }, [slug])
 
   useEffect(() => {

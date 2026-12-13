@@ -95,19 +95,27 @@ export function OffboardScreen({ userId }: OffboardScreenProps) {
 
   const revokeMembership = async (application: AdminApplication) => {
     setError(null)
-    const response = await adminWrite('DELETE',
-      `/api/admin/applications/${encodeURIComponent(application.slug)}/memberships/${encodeURIComponent(userId)}`)
-    if (!response.ok) setError('admin.grantFailed')
-    else await load()
+    try {
+      const response = await adminWrite('DELETE',
+        `/api/admin/applications/${encodeURIComponent(application.slug)}/memberships/${encodeURIComponent(userId)}`)
+      if (!response.ok) setError('admin.grantFailed')
+      else await load()
+    } catch {
+      setError('admin.grantFailed')
+    }
   }
 
   const revokeRole = async (application: AdminApplication, role: string) => {
     setError(null)
-    const response = await adminWrite('DELETE',
-      `/api/admin/applications/${encodeURIComponent(application.slug)}/roles/${encodeURIComponent(role)}`
-      + `/grants/user/${encodeURIComponent(userId)}`)
-    if (!response.ok) { setError('admin.grantFailed'); return }
-    setRevokedRoles(previous => [...previous, `${application.id}:${role}`])
+    try {
+      const response = await adminWrite('DELETE',
+        `/api/admin/applications/${encodeURIComponent(application.slug)}/roles/${encodeURIComponent(role)}`
+        + `/grants/user/${encodeURIComponent(userId)}`)
+      if (!response.ok) { setError('admin.grantFailed'); return }
+      setRevokedRoles(previous => [...previous, `${application.id}:${role}`])
+    } catch {
+      setError('admin.grantFailed')
+    }
   }
 
   return (
