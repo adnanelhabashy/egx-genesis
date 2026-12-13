@@ -1,0 +1,68 @@
+# The platform database host: PostgreSQL with pgBackRest (ADR-0044, issue #228). Separate from
+# deploy/compose.yml because the database runs on its own hosts. Configuration comes from the
+# environment; deploy/.env.example lists the keys.
+name: egx-postgres
+
+services:
+  postgres:
+    image: ${EGX_REGISTRY:-egx}/egx-genesis-postgres:${EGX_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: deploy/images/postgres.Dockerfile
+    restart: always
+    environment:
+      POSTGRES_USER: egx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: egx_genesis
+      PGDATA: /var/lib/postgresql/19/docker
+    # config_file instead of a file inside $PGDATA: initdb refuses a non-empty data directory.
+    command: ["postgres", "-c", "config_file=/etc/egx/postgresql.conf"]
+    volumes:
+      - type: volume
+        source: postgres-data
+        target: /var/lib/postgresql
+      - type: volume
+        source: pgbackrest-repo
+        target: /var/lib/pgbackrest
+      - type: volume
+        source: pgbackrest-offsite
+        target: /mnt/backup-offsite
+      - type: volume
+        source: pgbackrest-log
+        target: /var/log/pgbackrest
+      - ../postgres/postgresql.conf:/etc/egx/postgresql.conf:ro
+      - ../postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
+      - ${EGX_BACKUP_CIPHER_KEY_FILE:?EGX_BACKUP_CIPHER_KEY_FILE must point to the backup cipher key}:/run/secrets/egx_backup_cipher_key:ro
+    ports:
+      - "${EGX_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U egx -d egx_genesis"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # The drill's scratch node (scripts/drills/restore.sh --restore). Its data directory starts
+  # empty and the repository is read-only here, so a drill can never damage the primary.
+  egx-restore-drill:
+    image: ${EGX_REGISTRY:-egx}/egx-genesis-postgres:${EGX_IMAGE_TAG:-local}
+    entrypoint: ["sh", "-c", "exec sleep infinity"]
+    environment:
+      PGDATA: /var/lib/postgresql/19/docker
+    volumes:
+      - type: volume
+        source: drill-data
+        target: /var/lib/postgresql
+      - type: volume
+        source: pgbackrest-repo
+        target: /var/lib/pgbackrest
+        read_only: true
+      - ../postgres/postgresql.conf:/etc/egx/postgresql.conf:ro
+      - ../postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
+      - ${EGX_BACKUP_CIPHER_KEY_FILE:?EGX_BACKUP_CIPHER_KEY_FILE must point to the backup cipher key}:/run/secrets/egx_backup_cipher_key:ro
+
+volumes:
+  postgres-data:
+  pgbackrest-repo:
+  pgbackrest-offsite:
+  pgbackrest-log:
+  drill-data:

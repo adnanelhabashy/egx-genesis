@@ -40,10 +40,11 @@ public sealed class HumanTaskGraphTests(SharedTablesFixture db) : IClassFixture<
 
         var drafts = await applications.GetChangedDraftsAsync(App);
         var errors = await DefinitionValidator.ValidateAsync(App, drafts, Records(), applications);
-        var error = Assert.Throws<InvalidFormSchemaException>(() => DefinitionValidator.ThrowIfInvalid(errors));
+        var error = Assert.Throws<DefinitionValidationException>(() => DefinitionValidator.ThrowIfInvalid(errors));
 
-        Assert.Contains(error.Errors, item => item.Contains(message, StringComparison.Ordinal)
-            && item.StartsWith("Workflow/intake:", StringComparison.Ordinal));
+        Assert.Equal(DefinitionKind.Workflow, error.Kind);
+        Assert.Equal("intake", error.Key);
+        Assert.Contains(error.Errors, item => item.Contains(message, StringComparison.Ordinal));
         Assert.Equal(1, await applications.GetActiveReleaseNoAsync(App));
     }
 

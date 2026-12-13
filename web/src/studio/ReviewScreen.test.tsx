@@ -1,0 +1,102 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { Locale } from '../i18n/strings'
+import ReviewScreen from './ReviewScreen'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+const lang: Locale = 'en'
+
+const definitions = [
+  { kind: 'Form', key: 'case', active: '{"components":[]}', draft: '{"components":[{"key":"status","type":"textfield"}]}' },
+  { kind: 'Workflow', key: 'approve', active: '{"expressions":{"amount":"1"}}', draft: '{"expressions":{"amount":"2"}}' },
+]
+
+const returns = [{
+  kind: 'Form', key: 'case', note: 'Use a select for status.',
+  returnedBy: '8f14e45f-ceea-467e-bd0e-6a1a3f2c9b10', returnedAt: '2026-12-11T09:30:00Z',
+}]
+
+function review(role = 'reviewer', extra: Record<string, unknown> = {}) {
+  return json({ role, definitions, returns: [], submittedBy: null, submittedAt: null, ...extra })
+}
+
+test('Diff_covers_each_kind shows Form components and Workflow expressions', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => review('reviewer', { returns })))
+  render(<ReviewScreen application="hr" lang={lang} />)
+  expect(await screen.findByText('components.status')).toBeTruthy()
+  expect(await screen.findByText('expressions.amount')).toBeTruthy()
+  expect(screen.getByText(/Use a select for status./)).toBeTruthy()
+})
+
+test('Error_next_to_definition puts publish errors in the failing row', async () => {
+  const send = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = String(input)
+    if (url === '/api/design/applications/hr/review') return review()
+    if (url === '/bff/csrf') return json({ token: 't' })
+    if (url === '/api/design/applications/hr/publish' && options?.method === 'POST')
+      return json({
+        error: 'invalid_form', kind: 'Form', key: 'case',
+        errors: ['component key "status" is not a field of Entity "Case"'],
+      }, 400)
+    throw new Error(`unexpected ${url}`)
+  })
+  vi.stubGlobal('fetch', send)
+
+  render(<ReviewScreen application="hr" lang={lang} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Publish' }))
+
+  const formRow = await screen.findByRole('region', { name: 'Form · case' })
+  expect(await within(formRow).findByText('component key "status" is not a field of Entity "Case"')).toBeTruthy()
+  expect(within(formRow).getByText('components.status')).toBeTruthy()
+  const workflowRow = screen.getByRole('region', { name: 'Workflow · approve' })
+  expect(within(workflowRow).queryByText('component key "status" is not a field of Entity "Case"')).toBeNull()
+  expect(within(workflowRow).getByText('expressions.amount')).toBeTruthy()
+})
+
+test('Review_screen_is_keyboard_accessible', async () => {
+  const send = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = String(input)
+    if (url === '/api/design/applications/hr/review') return review()
+    if (url === '/bff/csrf') return json({ token: 't' })
+    if (url === '/api/design/applications/hr/review/return' && options?.method === 'POST')
+      return new Response(null, { status: 204 })
+    throw new Error(`unexpected ${url}`)
+  })
+  vi.stubGlobal('fetch', send)
+
+  render(<ReviewScreen application="hr" lang={lang} />)
+  const note = await screen.findByLabelText('Note for Form · case')
+  const returnButtons = screen.getAllByRole('button', { name: 'Return to Creator' })
+  const publish = screen.getByRole('button', { name: 'Publish' })
+
+  // Diffs (plain text, first in the document), then each row's note and Return, then Publish.
+  expect(note.compareDocumentPosition(returnButtons[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(returnButtons[returnButtons.length - 1].compareDocumentPosition(publish) & Node.DOCUMENT_POSITION_FOLLOWING)
+    .toBeTruthy()
+  expect(screen.getByText('components.status').compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING)
+    .toBeTruthy()
+  expect(screen.getByRole('status').getAttribute('aria-live')).toBe('polite')
+
+  fireEvent.change(note, { target: { value: 'Use a select.' } })
+  fireEvent.click(returnButtons[0])
+  await waitFor(() => expect(send).toHaveBeenCalledWith('/api/design/applications/hr/review/return', expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify({ kind: 'Form', key: 'case', note: 'Use a select.' }),
+  })))
+})
+
+test('Creator_has_no_publish_button', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => review('creator')))
+  render(<ReviewScreen application="hr" lang={lang} />)
+  expect(await screen.findByText('components.status')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Return to Creator' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Submit for review' })).toBeTruthy()
+})
