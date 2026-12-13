@@ -39,6 +39,9 @@ services:
       Auth__Authority: ${AUTH_AUTHORITY:?AUTH_AUTHORITY is required}
       Auth__ClientId: ${AUTH_CLIENT_ID:?AUTH_CLIENT_ID is required}
       Auth__ClientSecret: ${AUTH_CLIENT_SECRET:?AUTH_CLIENT_SECRET is required}
+      # #218: a dedicated client with only realm-management view-clients and manage-clients.
+      Auth__AdminClientId: ${AUTH_ADMIN_CLIENT_ID:?AUTH_ADMIN_CLIENT_ID is required}
+      Auth__AdminClientSecret: ${AUTH_ADMIN_CLIENT_SECRET:?AUTH_ADMIN_CLIENT_SECRET is required}
       # A Data Protection key ring shared by every host: without it a session started on one
       # host cannot be read on the other (docs/deployment.md).
       Auth__KeyRingDirectory: /var/lib/egx/keyring

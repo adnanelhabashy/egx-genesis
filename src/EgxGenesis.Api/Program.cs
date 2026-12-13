@@ -56,6 +56,8 @@ builder.Services
     .AddEndpointsModule()
     .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
         ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
+// #218: a dedicated least-privileged Keycloak client manages the BFF client's redirect URIs.
+builder.Services.AddKeycloakRedirects(builder.Configuration);
 
 // Secrets arrive by reference (#166, shared with #78) and the directory service account
 // resolves a manager DN to a Keycloak user during a Human Task that needs one.

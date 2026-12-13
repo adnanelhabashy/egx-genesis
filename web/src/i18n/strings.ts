@@ -195,6 +195,7 @@ export const strings = {
   'admin.name': { ar: 'الاسم', en: 'Name' },
   'admin.create': { ar: 'إنشاء', en: 'Create' },
   'admin.slugTaken': { ar: 'هذا المعرّف مستخدم.', en: 'That slug is already taken.' },
+  'admin.keycloakUnavailable': { ar: 'تعذّر تحديث تسجيل الدخول في Keycloak. حاول لاحقًا.', en: 'Could not update the Keycloak sign-in registration. Try again later.' },
   'admin.createFailed': { ar: 'تعذّر إنشاء التطبيق.', en: 'Could not create the Application.' },
   'admin.noApplications': { ar: 'لا توجد تطبيقات بعد.', en: 'No Applications yet.' },
   'admin.chooseApplication': { ar: 'فتح', en: 'Open' },

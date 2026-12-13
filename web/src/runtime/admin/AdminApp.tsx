@@ -71,6 +71,7 @@ function ApplicationsTable({ onOpen }: { onOpen: (slug: string) => void }) {
     try {
       const response = await adminWrite('POST', '/api/admin/applications', { slug, name })
       if (response.status === 409) { setError('admin.slugTaken'); return }
+      if (response.status === 502) { setError('admin.keycloakUnavailable'); return }
       if (!response.ok) { setError('admin.createFailed'); return }
       setSlug('')
       setName('')
