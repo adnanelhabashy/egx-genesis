@@ -40,11 +40,14 @@ chmod 0700 /var/lib/postgresql/19/docker
 chown -R postgres:postgres /var/lib/postgresql /var/lib/etcd /var/lib/pgbackrest /var/log/pgbackrest /var/spool/pgbackrest /mnt/backup-offsite
 cd /var/lib/postgresql/19/docker
 
+# If etcd exits on its own, SIGTERM Patroni (PID 1 after the execs) so it stops PostgreSQL cleanly
+# and the container's restart policy brings both back, instead of a node silently without etcd.
 exec su-exec postgres sh -c '
-    etcd --name "$0" --data-dir /var/lib/etcd \
+    { etcd --name "$0" --data-dir /var/lib/etcd \
         --listen-client-urls "http://$1:2379,http://127.0.0.1:2379" --advertise-client-urls "http://$0:2379" \
         --listen-peer-urls "http://$1:2380" --initial-advertise-peer-urls "http://$0:2380" \
         --initial-cluster "pg-1=http://pg-1:2380,pg-2=http://pg-2:2380,pg-3=http://pg-3:2380" \
-        --initial-cluster-state new &
+        --initial-cluster-state new
+      echo "etcd exited; stopping Patroni so the container restarts" >&2; kill -TERM 1; } &
     exec patroni /tmp/patroni.yml
 ' "$node" "$self_ip"

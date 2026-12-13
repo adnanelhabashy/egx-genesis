@@ -10,6 +10,8 @@ when the primary dies.
 |---|---|
 | Cluster config | `deploy/postgres/patroni.yml`, rendered per node by `deploy/postgres/patroni-entrypoint.sh` |
 | Client connections | `pg_hba`: application subnet `10.0.0.0/24` only; replication from `10.0.1.0/24` |
+| etcd and Patroni API | etcd listens only on the database network and loopback; Patroni's unsafe REST endpoints (switchover, restart, reload) accept only `10.0.1.0/24`. `failover.sh --check` proves both from the app network |
+| etcd supervision | If a node's etcd exits, the entrypoint stops Patroni and the container restarts; `--check` kills a replica's etcd and waits for it to come back healthy |
 | App connection strings | `Host=pg-1,pg-2,pg-3;...;Target Session Attributes=read-write` in `deploy/.env.example` |
 | Drill | `scripts/drills/failover.sh`, nightly job `failover` in `.github/workflows/nightly-drills.yml` |
 
