@@ -605,4 +605,12 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         Guid? applicationId = null, int take = 50, int skip = 0, string? state = null,
         CancellationToken cancellationToken = default) =>
         inner.Inbox(actorId, groups, applicationId, take, skip, state, cancellationToken);
+
+    public Task<IReadOnlyList<HumanTaskInfo>> ListTasksAsync(Guid applicationId, Guid? assigneeId, string? state,
+        CancellationToken cancellationToken = default) =>
+        inner.ListTasksAsync(applicationId, assigneeId, state, cancellationToken);
+
+    public Task<HumanTaskActionResult> ForceReleaseTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
+        int revision, CancellationToken cancellationToken = default) =>
+        inner.ForceReleaseTaskAsync(applicationId, taskId, actorId, revision, cancellationToken);
 }

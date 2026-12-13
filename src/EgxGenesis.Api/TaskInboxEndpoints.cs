@@ -290,7 +290,108 @@ public static class TaskInboxEndpoints
             return Results.Ok(new { id, revision = result.Revision, state = result.State });
         }).RequireAuthorization(sessionRequired);
 
+        // #177: a leaver's tasks, found by assignee and state, force-released or bulk
+        // reassigned with a reason. Admin or the Application's 'reassign' permission only.
+        var admin = app.MapGroup("/api/admin/tasks").RequireAuthorization(sessionRequired);
+
+        admin.MapGet("", async (Guid? application, Guid? assignee, string? state, HttpContext context,
+            IWorkflows workflows, IAccess access) =>
+        {
+            if (application is null)
+                return Results.BadRequest(new { error = "invalid_query" });
+            if (state is not null && state is not ("Pending" or "Queued" or "Claimed" or "Escalated"))
+                return Results.BadRequest(new { error = "invalid_query" });
+            if (!await CanReassignAsync(context, application.Value, access))
+                return Results.Forbid();
+
+            var tasks = await workflows.ListTasksAsync(application.Value, assignee, state,
+                context.RequestAborted);
+            return Results.Ok(tasks.Select(task => new
+            {
+                id = task.Id,
+                applicationId = task.ApplicationId,
+                assigneeId = task.AssigneeId,
+                state = task.State,
+                revision = task.Revision,
+                name = task.Name,
+                assignmentRole = task.AssignmentRole,
+            }));
+        });
+
+        admin.MapPost("/{id:guid}/force-release", async (Guid id, ForceReleaseTaskRequest request,
+            HttpContext context, IWorkflows workflows, IAccess access) =>
+        {
+            if (!await CanReassignAsync(context, request.ApplicationId, access))
+                return Results.Forbid();
+            if (string.IsNullOrWhiteSpace(request.Reason))
+                return Results.BadRequest(new { error = "invalid_reason" });
+
+            var result = await workflows.ForceReleaseTaskAsync(request.ApplicationId, id,
+                ActorAuthorization.ActorId(context)!.Value, request.Revision, context.RequestAborted);
+            if (result.Status != TaskActionStatus.Applied)
+                return ActionFailure(result);
+
+            await BffEndpoints.RecordAuditAsync(context, context.User, "human_task.force_released",
+                new Dictionary<string, string?>
+                {
+                    ["applicationId"] = request.ApplicationId.ToString(),
+                    ["humanTaskId"] = id.ToString(),
+                    ["revision"] = result.Revision.ToString(),
+                    ["reason"] = request.Reason.Trim(),
+                });
+            return Results.Ok(new { id, revision = result.Revision, state = "Queued" });
+        });
+
+        admin.MapPost("/reassign", async (BulkReassignTasksRequest request, HttpContext context,
+            IWorkflows workflows, IAccess access) =>
+        {
+            if (!await CanReassignAsync(context, request.ApplicationId, access))
+                return Results.Forbid();
+            if (string.IsNullOrWhiteSpace(request.Reason))
+                return Results.BadRequest(new { error = "invalid_reason" });
+            var role = string.IsNullOrWhiteSpace(request.AssignmentRole) ? null : request.AssignmentRole;
+            if ((request.AssigneeId is null) == (role is null))
+                return Results.BadRequest(new { error = "invalid_assignment" });
+
+            var actor = ActorAuthorization.ActorId(context)!.Value;
+            var rule = role is null ? "user" : "role";
+            var tasks = await workflows.ListTasksAsync(request.ApplicationId, null, null,
+                context.RequestAborted);
+            var reassigned = 0;
+            foreach (var task in tasks.Where(task => request.TaskIds.Contains(task.Id) && task.State != "Completed"))
+            {
+                var result = await workflows.ReassignTask(request.ApplicationId, task.Id, actor,
+                    request.AssigneeId, role, rule, task.Revision, context.RequestAborted);
+                if (result.Status == TaskActionStatus.Applied)
+                    reassigned++;
+            }
+
+            await BffEndpoints.RecordAuditAsync(context, context.User, "human_task.reassigned",
+                new Dictionary<string, string?>
+                {
+                    ["applicationId"] = request.ApplicationId.ToString(),
+                    ["humanTaskId"] = string.Join(',', request.TaskIds),
+                    ["count"] = reassigned.ToString(),
+                    ["assigneeId"] = request.AssigneeId?.ToString(),
+                    ["assignmentRole"] = role,
+                    ["reason"] = request.Reason.Trim(),
+                });
+            return Results.Ok(new { reassigned });
+        });
+
         return app;
+    }
+
+    /// <summary>Platform Admin, or the 'reassign' permission on the Application's HumanTask.</summary>
+    private static async Task<bool> CanReassignAsync(HttpContext context, Guid applicationId, IAccess access)
+    {
+        if (ActorAuthorization.ActorId(context) is not { } actorId)
+            return false;
+        if (context.User.Claims.Any(claim =>
+                claim.Type == "groups" && claim.Value == AdminEndpoints.PlatformAdminGroup))
+            return true;
+        return await access.CanAsync(applicationId, actorId, Groups(context), "reassign", "HumanTask",
+            context.RequestAborted);
     }
 
     // ADR-0012: listing tasks across Applications is a deliberate, audited policy. One row per
@@ -398,3 +499,6 @@ public sealed record CompleteHumanTaskRequest(Guid ApplicationId, int Revision, 
 public sealed record SaveHumanTaskProgressRequest(Guid ApplicationId, int Revision, JsonElement Data);
 public sealed record ReassignHumanTaskRequest(Guid ApplicationId, int Revision, Guid? AssigneeId,
     string? AssignmentRole, string? AssignmentRule = null);
+public sealed record ForceReleaseTaskRequest(Guid ApplicationId, int Revision, string Reason);
+public sealed record BulkReassignTasksRequest(Guid ApplicationId, Guid[] TaskIds, Guid? AssigneeId,
+    string? AssignmentRole, string Reason);

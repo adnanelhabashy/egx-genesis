@@ -12,7 +12,7 @@ namespace EgxGenesis.Api.Tests.Bff;
 [Collection("Postgres")]
 public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
 {
-    private static readonly Uri PlatformOrigin = new($"https://{BffLoginFixture.PlatformDomain}");
+    internal static readonly Uri PlatformOrigin = new($"https://{BffLoginFixture.PlatformDomain}");
 
     [Fact]
     public async Task Assignee_reads_and_completes_a_task_without_seeing_Elsa_ids()
@@ -271,7 +271,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
     private static Task<HttpResponseMessage> SendAsync(HttpClient browser, Guid id, object body) =>
         SendTaskAsync(browser, id, "complete", body);
 
-    private static async Task<HttpResponseMessage> SendTaskAsync(HttpClient browser, Guid id, string action,
+    internal static async Task<HttpResponseMessage> SendTaskAsync(HttpClient browser, Guid id, string action,
         object body)
     {
         using var csrf = await browser.GetAsync(new Uri(PlatformOrigin, "/bff/csrf"));
@@ -287,14 +287,14 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         return await browser.SendAsync(request);
     }
 
-    private static async Task<Guid> ActorIdAsync() => Guid.Parse(await ScalarAsync<string>(
+    internal static async Task<Guid> ActorIdAsync() => Guid.Parse(await ScalarAsync<string>(
         """
         SELECT actor FROM audit.audit_records
         WHERE event_type = 'login' AND details->>'username' = $1
         ORDER BY seq DESC LIMIT 1
         """, KeycloakRealm.Username));
 
-    private static async Task<T> ScalarAsync<T>(string sql, params object[] args)
+    internal static async Task<T> ScalarAsync<T>(string sql, params object[] args)
     {
         await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
         await conn.OpenAsync();
@@ -310,7 +310,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
 [Collection("Postgres")]
 public sealed class TaskInboxRuntimeTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
 {
-    private static readonly Uri PlatformOrigin = new($"https://{BffLoginFixture.PlatformDomain}");
+    internal static readonly Uri PlatformOrigin = new($"https://{BffLoginFixture.PlatformDomain}");
 
     [Fact]
     public async Task Application_host_filters_to_its_application()
@@ -458,6 +458,228 @@ public sealed class TaskInboxRuntimeTests(BffLoginFixture fixture) : IClassFixtu
             .RootElement.GetProperty("error").GetString());
     }
 
+    [Fact]
+    public async Task Two_user_claim_one_wins()
+    {
+        using var first = await LoginAsync(PlatformOrigin);
+        using var second = fixture.CreateBrowser();
+        Assert.True((await KeycloakBrowser.TryLoginAsync(second, new Uri(PlatformOrigin, "/bff/login"),
+            "sara.adel", "sara-dev-only")).LoggedIn);
+        var firstActor = await ActorIdAsync(KeycloakRealm.Username);
+        var secondActor = await ActorIdAsync("sara.adel");
+        var application = await fixture.Factory.Services.GetRequiredService<IApplications>().FindBySlugAsync("hr");
+        Assert.NotNull(application);
+        var role = $"claim-{Guid.NewGuid():N}";
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        foreach (var actor in new[] { firstActor, secondActor })
+        {
+            await access.GrantMembershipAsync(application.Id, actor, false, false);
+            await ExecuteAccessAsync(application.Id,
+                "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+                role);
+            await ExecuteAccessAsync(application.Id,
+                """
+                INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+                VALUES ($1, $2, 'user', $3) ON CONFLICT DO NOTHING
+                """, role, actor.ToString());
+        }
+        var id = await AddQueuedTaskAsync(application.Id, role);
+
+        var claims = await Task.WhenAll(
+            TaskInboxEndpointsTests.SendTaskAsync(first, id, "claim", new { applicationId = application.Id, revision = 1 }),
+            TaskInboxEndpointsTests.SendTaskAsync(second, id, "claim", new { applicationId = application.Id, revision = 1 }));
+        var bodies = new[] { await claims[0].Content.ReadAsStringAsync(), await claims[1].Content.ReadAsStringAsync() };
+        Assert.True(claims[0].StatusCode == HttpStatusCode.OK || claims[1].StatusCode == HttpStatusCode.OK,
+            $"claims: {claims[0].StatusCode} {bodies[0]} / {claims[1].StatusCode} {bodies[1]}");
+        var won = Assert.Single(claims, claim => claim.StatusCode == HttpStatusCode.OK);
+        var lost = Assert.Single(claims, claim => claim.StatusCode == HttpStatusCode.Conflict);
+        Assert.Equal("stale_revision", JsonDocument.Parse(await lost.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error").GetString());
+
+        // A refresh shows the winner's claim and not a second claim button.
+        var winner = won == claims[0] ? first : second;
+        var tasks = JsonDocument.Parse(await (await winner.GetAsync(new Uri(PlatformOrigin, "/api/tasks")))
+            .Content.ReadAsStringAsync()).RootElement.EnumerateArray().ToArray();
+        Assert.Contains(tasks, task => task.GetProperty("id").GetGuid() == id
+            && task.GetProperty("state").GetString() == "Claimed");
+        foreach (var claim in claims) claim.Dispose();
+    }
+
+    [Fact]
+    public async Task Reassign_requires_permission()
+    {
+        // ahmed holds no other role on hr, so no earlier grant can make this pass by accident.
+        using var browser = fixture.CreateBrowser();
+        Assert.True((await KeycloakBrowser.TryLoginAsync(browser, new Uri(PlatformOrigin, "/bff/login"),
+            "ahmed.mahmoud", "ahmed-dev-only")).LoggedIn);
+        var actor = await ActorIdAsync("ahmed.mahmoud");
+        var application = await fixture.Factory.Services.GetRequiredService<IApplications>().FindBySlugAsync("hr");
+        Assert.NotNull(application);
+        await fixture.Factory.Services.GetRequiredService<IAccess>()
+            .GrantMembershipAsync(application.Id, actor, false, false);
+        var role = $"reassign-{Guid.NewGuid():N}";
+        await ExecuteAccessAsync(application.Id,
+            "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, $2)", role);
+        await ExecuteAccessAsync(application.Id,
+            """
+            INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+            VALUES ($1, $2, 'user', $3)
+            """, role, actor.ToString());
+        var id = await AddQueuedTaskAsync(application.Id, role);
+        using var claim = await TaskInboxEndpointsTests.SendTaskAsync(browser, id, "claim",
+            new { applicationId = application.Id, revision = 1 });
+        Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
+
+        using var refusedRelease = await SendAdminAsync(browser, id, "force-release", new
+        {
+            applicationId = application.Id,
+            revision = 2,
+            reason = "Leaver",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, refusedRelease.StatusCode);
+        using var refusedBulk = await PostAdminAsync(browser, "/api/admin/tasks/reassign", new
+        {
+            applicationId = application.Id,
+            taskIds = new[] { id },
+            assigneeId = actor,
+            reason = "Leaver cover",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, refusedBulk.StatusCode);
+
+        await ExecuteAccessAsync(application.Id,
+            """
+            INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+            VALUES ($1, $2, 'reassign', 'HumanTask', '') ON CONFLICT DO NOTHING
+            """, role);
+
+        using var released = await SendAdminAsync(browser, id, "force-release", new
+        {
+            applicationId = application.Id,
+            revision = 2,
+            reason = "Leaver",
+        });
+        Assert.Equal(HttpStatusCode.OK, released.StatusCode);
+        var releasedBody = JsonDocument.Parse(await released.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(3, releasedBody.GetProperty("revision").GetInt32());
+        Assert.Equal("Queued", releasedBody.GetProperty("state").GetString());
+
+        using var reassigned = await PostAdminAsync(browser, "/api/admin/tasks/reassign", new
+        {
+            applicationId = application.Id,
+            taskIds = new[] { id },
+            assigneeId = actor,
+            reason = "Leaver cover",
+        });
+        Assert.Equal(HttpStatusCode.OK, reassigned.StatusCode);
+        Assert.Equal(1, JsonDocument.Parse(await reassigned.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("reassigned").GetInt32());
+        Assert.True(await TaskInboxEndpointsTests.ScalarAsync<bool>(
+            """
+            SELECT EXISTS (SELECT 1 FROM audit.audit_records
+                           WHERE event_type = 'human_task.force_released'
+                             AND details->>'humanTaskId' = $1 AND details->>'reason' = 'Leaver')
+               AND EXISTS (SELECT 1 FROM audit.audit_records
+                           WHERE event_type = 'human_task.reassigned'
+                             AND details->>'humanTaskId' LIKE '%' || $1 || '%'
+                             AND details->>'reason' = 'Leaver cover')
+            """, id.ToString()));
+    }
+
+    [Fact]
+    public async Task Reassign_holder_finds_leavers_tasks()
+    {
+        using var browser = await LoginAsync(PlatformOrigin);
+        var actor = await ActorIdAsync(KeycloakRealm.Username);
+        var application = await fixture.Factory.Services.GetRequiredService<IApplications>().FindBySlugAsync("hr");
+        Assert.NotNull(application);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantMembershipAsync(application.Id, actor, false, false);
+        var role = $"leaver-view-{Guid.NewGuid():N}";
+        await ExecuteAccessAsync(application.Id,
+            "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, $2)", role);
+        await ExecuteAccessAsync(application.Id,
+            """
+            INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+            VALUES ($1, $2, 'user', $3)
+            """, role, actor.ToString());
+        await ExecuteAccessAsync(application.Id,
+            """
+            INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+            VALUES ($1, $2, 'reassign', 'HumanTask', '') ON CONFLICT DO NOTHING
+            """, role);
+
+        var leaver = Guid.NewGuid();
+        var leaverTask = await AddQueuedTaskAsync(application.Id, role);
+        var otherTask = await AddQueuedTaskAsync(application.Id, role);
+        await WorkflowsAsync(application.Id,
+            "UPDATE workflows.human_tasks SET state = 'Claimed', claimed_by = $3 WHERE id = $1 AND application_id = $2",
+            leaverTask, application.Id, leaver);
+
+        using var listed = await browser.GetAsync(new Uri(PlatformOrigin,
+            $"/api/admin/tasks?application={application.Id}&assignee={leaver}&state=Claimed"));
+        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+        var text = await listed.Content.ReadAsStringAsync();
+        var tasks = JsonDocument.Parse(text).RootElement.EnumerateArray().ToArray();
+        Assert.Contains(tasks, task => task.GetProperty("id").GetGuid() == leaverTask);
+        Assert.DoesNotContain(tasks, task => task.GetProperty("id").GetGuid() == otherTask);
+        Assert.DoesNotContain("\"data\"", text);
+        Assert.DoesNotContain("formSchema", text);
+    }
+
+    [Fact]
+    public async Task Admin_sees_no_record_data()
+    {
+        using var admin = fixture.CreateBrowser();
+        Assert.True((await KeycloakBrowser.TryLoginAsync(admin, new Uri(PlatformOrigin, "/bff/login"),
+            "sara.adel", "sara-dev-only")).LoggedIn);
+        var application = await fixture.Factory.Services.GetRequiredService<IApplications>().FindBySlugAsync("hr");
+        Assert.NotNull(application);
+        await AddQueuedTaskAsync(application.Id, $"admin-view-{Guid.NewGuid():N}");
+
+        using var listed = await admin.GetAsync(new Uri(PlatformOrigin,
+            $"/api/admin/tasks?application={application.Id}"));
+        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+        var text = await listed.Content.ReadAsStringAsync();
+        var tasks = JsonDocument.Parse(text).RootElement.EnumerateArray().ToArray();
+        Assert.NotEmpty(tasks);
+        Assert.All(tasks, task =>
+        {
+            Assert.True(task.TryGetProperty("name", out _));
+            Assert.True(task.TryGetProperty("state", out _));
+            Assert.True(task.TryGetProperty("revision", out _));
+            Assert.True(task.TryGetProperty("applicationId", out _));
+        });
+        Assert.DoesNotContain("\"data\"", text);
+        Assert.DoesNotContain("formSchema", text);
+        Assert.DoesNotContain("recordId", text);
+    }
+
+    private static Task ExecuteAccessAsync(Guid applicationId, string sql, params object[] args) =>
+        TaskInboxEndpointsTests.ExecuteAccess(applicationId, sql, args);
+
+    private static Task WorkflowsAsync(Guid applicationId, string sql, params object[] args) =>
+        ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(sql, conn);
+            foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+            return await cmd.ExecuteNonQueryAsync();
+        });
+
+    private static Task<HttpResponseMessage> SendAdminAsync(HttpClient browser, Guid id, string action, object body) =>
+        PostAdminAsync(browser, $"/api/admin/tasks/{id}/{action}", body);
+
+    private static async Task<HttpResponseMessage> PostAdminAsync(HttpClient browser, string path, object body)
+    {
+        using var csrf = await browser.GetAsync(new Uri(PlatformOrigin, "/bff/csrf"));
+        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync()).RootElement.GetProperty("token").GetString()!;
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(PlatformOrigin, path))
+        {
+            Content = JsonContent.Create(body),
+        };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        return await browser.SendAsync(request);
+    }
+
     private async Task<HttpClient> LoginAsync(Uri origin)
     {
         var browser = fixture.CreateBrowser();
@@ -485,10 +707,7 @@ public sealed class TaskInboxRuntimeTests(BffLoginFixture fixture) : IClassFixtu
         Guid[]? excludedActorIds = null) => await TaskInboxEndpointsTests.AddQueuedAsync(applicationId, role,
         excludedActorIds);
 
-    private static Task ExecuteAccessAsync(Guid applicationId, string sql, params object[] args) =>
-        TaskInboxEndpointsTests.ExecuteAccess(applicationId, sql, args);
-
-    private static async Task<T> ScalarAsync<T>(string sql, params object[] args)
+    internal static async Task<T> ScalarAsync<T>(string sql, params object[] args)
     {
         await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
         await conn.OpenAsync();

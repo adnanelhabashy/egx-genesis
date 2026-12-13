@@ -247,6 +247,64 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
         Assert.Equal("Filed:1", await LoadRecordStateAsync(seed.RecordId));
     }
 
+    // #177: the Approver sees a field they may read but not write (amount), and completes
+    // with the one field they may write (note). The server re-checks writable fields.
+    [Fact]
+    public async Task Review_step_with_readable_unwritable_field_completes()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync();
+
+        using var step = await browser.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
+        Assert.Equal(HttpStatusCode.OK, step.StatusCode);
+        var body = JsonDocument.Parse(await step.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(1200, body.GetProperty("record").GetProperty("data").GetProperty("amount").GetInt32());
+        Assert.DoesNotContain("amount", body.GetProperty("writableFields").EnumerateArray()
+            .Select(field => field.GetString()!).ToArray());
+
+        using var completed = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            outcome = "Accept",
+            data = new { note = "Approved" },
+        });
+        Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+        Assert.Equal("Approved:2", await LoadRecordStateAsync(seed.RecordId));
+        Assert.Equal(1200, await ScalarAsync<int>(
+            "SELECT (data->>'amount')::int FROM records.business_records WHERE id = $1", seed.RecordId));
+    }
+
+    // #177: opening a task on the platform host (another Application's task) is audited once
+    // per BFF session and task; a refresh never repeats the record.
+    [Fact]
+    public async Task Opening_a_foreign_task_is_audited_once()
+    {
+        var platform = new Uri($"https://{BffLoginFixture.PlatformDomain}");
+        using var browser = fixture.CreateBrowser();
+        Assert.True((await KeycloakBrowser.TryLoginAsync(browser, new Uri(platform, "/bff/login"),
+            KeycloakRealm.Username, KeycloakRealm.UserPassword)).LoggedIn);
+        var seed = await SeedAsync();
+        var before = await ScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'human_task.opened' AND details->>'humanTaskId' = $1",
+            seed.TaskId.ToString());
+
+        using var first = await browser.GetAsync(new Uri(platform,
+            $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(before + 1, await ScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'human_task.opened' AND details->>'humanTaskId' = $1",
+            seed.TaskId.ToString()));
+
+        using var second = await browser.GetAsync(new Uri(platform,
+            $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(before + 1, await ScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'human_task.opened' AND details->>'humanTaskId' = $1",
+            seed.TaskId.ToString()));
+    }
+
     private sealed record StepSeed(Guid ApplicationId, string Entity, string FormKey, Guid RecordId, Guid TaskId);
 
     private async Task<HttpClient> LoginAsync()
