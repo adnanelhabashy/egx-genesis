@@ -75,6 +75,76 @@ public sealed class ManifestTests(SharedTablesFixture db) : IClassFixture<Shared
     }
 
     [Fact]
+    public async Task Active_versions_listed()
+    {
+        var services = new ServiceCollection();
+        var access = new ServiceCollection()
+            .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
+            .BuildServiceProvider().GetRequiredService<IAccess>();
+        services.AddSingleton(access);
+        services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
+        services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"),
+            _ => SharedTablesFixture.ConnectionStringFor("app"));
+        await using var provider = services.BuildServiceProvider();
+        var applications = provider.GetRequiredService<IApplications>();
+        var records = provider.GetRequiredService<IRecords>();
+
+        var application = (await applications.CreateAsync("a" + Guid.NewGuid().ToString("N")[..12], "Active"))!;
+        var actor = Guid.NewGuid();
+
+        // No active Release yet: the Application has no active Definitions.
+        Assert.Empty(await applications.GetActiveDefinitionsAsync(application.Id));
+
+        // #212: every kind the active Release pins, ordered by kind then key.
+        const string formV1 = """{"display":"form","components":[{"type":"textfield","key":"name"}]}""";
+        const string model = """{"fields":[{"name":"name","type":"string"}]}""";
+        await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.Form, "main", formV1, 0);
+        await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.DataModel, "customer", model, 0);
+        await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.Rule, "intake",
+            """{"marker":"v1"}""", 0);
+        var changed = await applications.GetChangedDraftsAsync(application.Id);
+        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(application.Id, changed, records, applications));
+        Assert.Equal(1, await applications.PublishAsync(application.Id, actor, "sara", changed, []));
+
+        var active = await applications.GetActiveDefinitionsAsync(application.Id);
+        Assert.Equal(new[] { "DataModel/customer@1", "Form/main@1", "Rule/intake@1" },
+            active.Select(definition => $"{definition.Kind}/{definition.Key}@{definition.Version}"));
+
+        // A newer Form Version moves only its own pin; the other kinds keep theirs.
+        const string formV2 = """{"display":"form","components":[{"type":"textfield","key":"name","label":"v2"}]}""";
+        await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.Form, "main", formV2, 1);
+        var second = await applications.GetChangedDraftsAsync(application.Id);
+        DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(application.Id, second, records, applications));
+        Assert.Equal(2, await applications.PublishAsync(application.Id, actor, "sara", second, []));
+        active = await applications.GetActiveDefinitionsAsync(application.Id);
+        Assert.Equal(new[] { "DataModel/customer@1", "Form/main@2", "Rule/intake@1" },
+            active.Select(definition => $"{definition.Kind}/{definition.Key}@{definition.Version}"));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(formV2),
+            JsonNode.Parse(active.Single(definition => definition.Kind == DefinitionKind.Form).Content)));
+
+        // A Release with no definitions lists nothing, whatever earlier Releases pinned.
+        await using (var conn = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString))
+        {
+            await conn.OpenAsync();
+            await using (var release = new Npgsql.NpgsqlCommand(
+                """
+                INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
+                VALUES ($1, 3, '{"schemaVersion":2,"definitions":[],"workflows":[]}'::jsonb, $2)
+                """, conn))
+            {
+                release.Parameters.AddWithValue(application.Id);
+                release.Parameters.AddWithValue(actor);
+                await release.ExecuteNonQueryAsync();
+            }
+            await using var activate = new Npgsql.NpgsqlCommand(
+                "UPDATE applications.applications SET active_release = 3 WHERE id = $1", conn);
+            activate.Parameters.AddWithValue(application.Id);
+            await activate.ExecuteNonQueryAsync();
+        }
+        Assert.Empty(await applications.GetActiveDefinitionsAsync(application.Id));
+    }
+
+    [Fact]
     public async Task Conversion_of_existing_release()
     {
         await using var throwaway = await ThrowawayDatabase.CreateAsync();

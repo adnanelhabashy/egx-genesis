@@ -13,12 +13,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Runner choice: CI_RUNS_ON_<github user> (that person's own runner) if set, else CI_RUNS_ON
-# (this repo's local runners), else GitHub-hosted. Local runners skip the GitHub npm cache:
-# its download stalls there, and npm keeps its own cache on the runner's disk.
 jobs:
   build-and-test:
-    runs-on: ${{ fromJSON(vars[format('CI_RUNS_ON_{0}', github.actor)] || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -27,23 +24,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          cache: npm
           cache-dependency-path: web/package-lock.json
       - run: scripts/build.sh
-      # Browser system libraries: preinstalled on GitHub-hosted runners, not on local ones.
-      - run: npm exec --prefix web --no -- playwright install-deps chromium
       # PRs run the fast suite; main also runs the Phase 0 spikes.
       - run: scripts/test.sh ${{ github.event_name == 'push' && '--all' || '' }}
 
   # Issue #69: the real Studio and Runtime bundles, with the network blocked (AC1, AC2, AC4).
   formio-bundles:
-    runs-on: ${{ fromJSON(vars[format('CI_RUNS_ON_{0}', github.actor)] || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --prefix web
       - run: npm exec --prefix web --no -- playwright install --with-deps --only-shell chromium
@@ -55,15 +50,15 @@ jobs:
       - run: node --test web/tests/csp.mjs
 
   compose-smoke:
-    runs-on: ${{ fromJSON(vars[format('CI_RUNS_ON_{0}', github.actor)] || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: scripts/smoke.sh
 
   # Two identical hosts behind the load balancer: failover, host-by-host deploy, idempotency.
-  # Always on main; on a PR only when it touches what this job exercises (it takes ~25 min).
+  # Always on main; on a PR only when it touches what this job exercises (a few minutes).
   two-host-deploy:
-    runs-on: ${{ fromJSON(vars[format('CI_RUNS_ON_{0}', github.actor)] || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:

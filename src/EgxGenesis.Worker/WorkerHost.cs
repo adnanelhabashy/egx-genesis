@@ -49,7 +49,8 @@ public static class WorkerHost
             .AddRecordsModule(sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
                 ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."))
             .AddWorkflowsModule(sp => sp.GetRequiredService<IConfiguration>()["Workflows:ConnectionString"]
-                ?? throw new InvalidOperationException("Workflows:ConnectionString is required (Human Tasks, ADR-0013)."))
+                ?? throw new InvalidOperationException("Workflows:ConnectionString is required (Human Tasks, ADR-0013)."),
+                sp => sp.GetRequiredService<IConfiguration>()["Applications:AppConnectionString"])
             .AddRulesModule()
             .AddIntegrationsModule()
             .AddEndpointsModule()

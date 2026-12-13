@@ -13,12 +13,11 @@ Read this once. Then follow the issue, not the repository.
 9. Before the PR: the issue's filter, `scripts/test.sh` once, skill `code-review`. PR title ends `(fixes #N)`.
 10. CI green. Never merge, never push to `main`, never weaken or delete a test to pass.
 
-## CI runs on the owner's PC
+## CI
 
-The repository is private, so GitHub-hosted CI minutes are limited. CI runs on two self-hosted runners on the owner's PC (`deploy/ci-runner/compose.yml`, `scripts/ci-runner.sh`). Each runner has its own Docker engine, so CI never touches the shared dev containers.
+CI runs on GitHub-hosted runners (the repository is public, so minutes are free).
 
-- A job that stays **Queued** means the runners are off. Ask the lead; do not re-run it in a loop.
-- Never start, stop or change the runners, and never change `runs-on` or the `CI_RUNS_ON` repository variable.
+- Never change `runs-on` or add self-hosted runners: on a public repository anyone's pull request could run code on them.
 - Push only when a step is done and its filter passes locally. Each push runs the whole CI.
 
 ## CodeGraph

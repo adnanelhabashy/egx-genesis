@@ -3,10 +3,14 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using EgxGenesis.Api.Tests.Bff;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.StudioHost;
+using Elsa.Api.Client.Resources.ActivityDescriptors.Models;
+using Elsa.Studio.Workflows.Domain.Contexts;
+using Elsa.Studio.Workflows.Domain.Contracts;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
@@ -446,6 +450,52 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
 
         using var published = await fixture.PublishInternalAsync(fixture.ApplicationA, "studio-test-internal");
         Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Allowed_outcomes_drive_ports()
+    {
+        var userId = await fixture.UserIdAsync();
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: false);
+        var creatorToken = await fixture.UserTokenAsync();
+
+        using var descriptors = await fixture.SendApiAsync(fixture.ApplicationA, creatorToken, HttpMethod.Get,
+            "/descriptors/activities");
+        Assert.Equal(HttpStatusCode.OK, descriptors.StatusCode);
+        var body = JsonDocument.Parse(await descriptors.Content.ReadAsStringAsync()).RootElement;
+        var descriptorJson = body.GetProperty("items").EnumerateArray().Single(item =>
+            item.GetProperty("typeName").GetString() == "EgxGenesis.Modules.Workflows.HumanTaskActivity");
+        // The Studio's own dynamic-outcomes port provider reads this UI hint and the saved
+        // literal outcomes: the step offers exactly its configured ports (#176).
+        var descriptor = new ActivityDescriptor
+        {
+            TypeName = descriptorJson.GetProperty("typeName").GetString()!,
+            Inputs = descriptorJson.GetProperty("inputs").EnumerateArray()
+                .Where(input => input.TryGetProperty("uiHint", out _))
+                .Select(input => new InputDescriptor
+                {
+                    Name = input.GetProperty("name").GetString()!,
+                    TypeName = input.GetProperty("typeName").GetString()!,
+                    UIHint = input.GetProperty("uiHint").GetString()!,
+                })
+                .ToArray(),
+        };
+        Assert.Contains(descriptor.Inputs,
+            input => input.Name == "AllowedOutcomes" && input.UIHint == "dynamic-outcomes");
+
+        var activity = JsonNode.Parse("""
+            {"type":"EgxGenesis.Modules.Workflows.HumanTaskActivity","id":"task-1",
+             "allowedOutcomes":{"typeName":"String[]","expression":{"type":"Literal","value":["Submit","Return"]}}}
+            """)!.AsObject();
+        await using var scope = fixture.StudioServices.CreateAsyncScope();
+        var ports = scope.ServiceProvider.GetRequiredService<IActivityPortService>()
+            .GetPorts(new PortProviderContext(descriptor, activity))
+            .Select(port => port.Name)
+            .ToArray();
+
+        Assert.Equal(["Submit", "Return"], ports);
+        Assert.DoesNotContain("Accept", ports);
+        Assert.DoesNotContain("Reject", ports);
     }
 
     [Fact]

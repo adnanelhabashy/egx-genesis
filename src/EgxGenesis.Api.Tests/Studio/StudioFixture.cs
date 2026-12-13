@@ -33,6 +33,7 @@ public sealed class StudioFixture : IAsyncLifetime
     public ApplicationInfo ApplicationA { get; private set; } = null!;
     public ApplicationInfo ApplicationB { get; private set; } = null!;
     public IAccess Access => Bff.Factory.Services.GetRequiredService<IAccess>();
+    public IServiceProvider StudioServices => studio.Services;
     public int StudioPort { get; private set; }
     public StudioHostOptions Options { get; private set; } = null!;
 

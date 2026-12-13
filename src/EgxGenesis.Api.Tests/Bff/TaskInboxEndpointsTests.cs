@@ -34,8 +34,10 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
                 await using var cmd = new NpgsqlCommand(
                     """
                     INSERT INTO workflows.human_tasks
-                        (id, application_id, assignee_id, name, workflow_instance_id, activity_id)
-                    VALUES ($1, $2, $3, 'Review disclosure', $4, 'activity-1')
+                        (id, application_id, assignee_id, name, workflow_instance_id, activity_id,
+                         allowed_outcomes)
+                    VALUES ($1, $2, $3, 'Review disclosure', $4, 'activity-1',
+                            '{Accept,Return,Reject}')
                     """, conn);
                 cmd.Parameters.AddWithValue(id);
                 cmd.Parameters.AddWithValue(application.Id);
@@ -240,9 +242,9 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
                     INSERT INTO workflows.human_tasks
                         (id, application_id, name, state, assignment_role, assignment_rule,
                          workflow_instance_id, activity_id, activity_instance_id,
-                         excluded_actor_ids, escalation_role)
+                         excluded_actor_ids, escalation_role, allowed_outcomes)
                     VALUES ($1, $2, 'Review disclosure', 'Queued', $3, 'role', $4, 'activity-1', 'execution-1',
-                            $5, $6)
+                            $5, $6, '{Accept,Return,Reject}')
                     """, conn);
                 cmd.Parameters.AddWithValue(id);
                 cmd.Parameters.AddWithValue(applicationId);

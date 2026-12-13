@@ -73,9 +73,10 @@ public interface IApplications
     Task<IReadOnlyList<WorkflowReleasePin>> GetActiveReleaseWorkflowsAsync(Guid applicationId,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Every Definition Version of one kind pinned by the active Release (#210).</summary>
+    /// <summary>Every Definition Version the active Release pins, ordered by kind then key;
+    /// every kind when <paramref name="kind"/> is null (#210, #212).</summary>
     Task<IReadOnlyList<ActiveDefinition>> GetActiveDefinitionsAsync(Guid applicationId,
-        DefinitionKind kind, CancellationToken cancellationToken = default);
+        DefinitionKind? kind = null, CancellationToken cancellationToken = default);
 
     /// <summary>One Definition Version pinned by the active Release, or null (#210).</summary>
     Task<ActiveDefinition?> GetActiveDefinitionAsync(Guid applicationId,
@@ -84,6 +85,12 @@ public interface IApplications
     /// <summary>One Definition Version pinned by a specific Release, or null (#210).</summary>
     Task<ActiveDefinition?> GetReleaseDefinitionAsync(Guid applicationId, int releaseNo,
         DefinitionKind kind, string key, CancellationToken cancellationToken = default);
+
+    /// <summary>One exact Definition Version, or null. A Workflow step pins its Form by
+    /// Version (#176); the Version content is immutable, so this never reads the active
+    /// Release or the latest Version.</summary>
+    Task<ActiveDefinition?> GetDefinitionVersionAsync(Guid applicationId, DefinitionKind kind,
+        string key, int version, CancellationToken cancellationToken = default);
 
     /// <summary>Re-activates an earlier Release for new work; false when that Release
     /// does not exist. Running instances keep their pinned Versions (ADR-0006).</summary>
@@ -572,7 +579,7 @@ internal sealed class ApplicationsModule(
     }
 
     public Task<IReadOnlyList<ActiveDefinition>> GetActiveDefinitionsAsync(Guid applicationId,
-        DefinitionKind kind, CancellationToken cancellationToken = default) =>
+        DefinitionKind? kind = null, CancellationToken cancellationToken = default) =>
         ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
@@ -604,14 +611,40 @@ internal sealed class ApplicationsModule(
             return definitions.FirstOrDefault();
         });
 
+    public async Task<ActiveDefinition?> GetDefinitionVersionAsync(Guid applicationId,
+        DefinitionKind kind, string key, int version, CancellationToken cancellationToken = default) =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT kind, key, version, content::text
+                FROM applications.definition_versions
+                WHERE application_id = $1 AND kind = $2 AND key = $3 AND version = $4
+                """, conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(kind.ToString());
+            cmd.Parameters.AddWithValue(key);
+            cmd.Parameters.AddWithValue(version);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken)
+                ? new ActiveDefinition(
+                    DefinitionKinds.TryParse(reader.GetString(0), out var parsed)
+                        ? parsed
+                        : throw new InvalidOperationException($"\"{reader.GetString(0)}\" is not a DefinitionKind."),
+                    reader.GetString(1), reader.GetInt32(2), reader.GetString(3))
+                : null;
+        });
+
     private static async Task<IReadOnlyList<ActiveDefinition>> ReadReleaseDefinitionsAsync(
-        NpgsqlConnection conn, Guid applicationId, int releaseNo, DefinitionKind kind, string? key,
+        NpgsqlConnection conn, Guid applicationId, int releaseNo, DefinitionKind? kind, string? key,
         CancellationToken cancellationToken)
     {
-        // A v1 manifest reads as one Form Definition keyed "main" (#210).
+        // A v1 manifest reads as one Form Definition keyed "main" (#210). The pin, not the
+        // Version row, names kind/key/version: a Release may pin a Version the row lacks.
         await using var cmd = new NpgsqlCommand(
             """
-            SELECT v.kind, v.key, v.version, coalesce(v.content::text, r.manifest->>'content')
+            SELECT pin->>'kind', pin->>'key', (pin->>'version')::int,
+                   coalesce(v.content::text, r.manifest->>'content')
             FROM applications.releases r
             CROSS JOIN LATERAL jsonb_array_elements(
                 CASE WHEN r.manifest->>'schemaVersion' = '2'
@@ -625,20 +658,21 @@ internal sealed class ApplicationsModule(
              AND v.kind = pin->>'kind' AND v.key = pin->>'key'
              AND v.version = (pin->>'version')::int
             WHERE r.application_id = $1 AND r.release_no = $2
-              AND pin->>'kind' = $3
+              AND ($3::text IS NULL OR pin->>'kind' = $3)
               AND ($4::text IS NULL OR pin->>'key' = $4)
-            ORDER BY v.key
+            ORDER BY 1, 2
             """, conn);
         cmd.Parameters.AddWithValue(applicationId);
         cmd.Parameters.AddWithValue(releaseNo);
-        cmd.Parameters.AddWithValue(kind.ToString());
+        cmd.Parameters.AddWithValue(kind is null ? DBNull.Value : kind.Value.ToString());
         cmd.Parameters.AddWithValue(key is null ? DBNull.Value : key);
         var definitions = new List<ActiveDefinition>();
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            if (reader.GetString(0) == kind.ToString() && !reader.IsDBNull(3))
-                definitions.Add(new ActiveDefinition(kind, reader.GetString(1), reader.GetInt32(2), reader.GetString(3)));
+            if (DefinitionKinds.TryParse(reader.GetString(0), out var parsedKind) && !reader.IsDBNull(3))
+                definitions.Add(new ActiveDefinition(parsedKind, reader.GetString(1), reader.GetInt32(2),
+                    reader.GetString(3)));
         }
         return definitions;
     }

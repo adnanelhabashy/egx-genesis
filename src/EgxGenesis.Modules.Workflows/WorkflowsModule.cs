@@ -1,3 +1,8 @@
+using System.Text.Json;
+using EgxGenesis.Forms;
+using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Records;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -6,26 +11,59 @@ namespace EgxGenesis.Modules.Workflows;
 
 // Assignment is stored resolved at creation (ADR-0016): a user id or an Application Role
 // (Task Queue), plus the rule that produced it. Issue #166 adds the 'requesters-manager'
-// rule through the same columns; no schema change is needed for it.
+// rule through the same columns; #176 adds 'requester' and 'actor-of-step:<activityId>'.
 // The Distinct-Actor Rule (ADR-0049) is snapshotted at creation too: excluded_actor_ids
 // names the people who acted on the earlier steps the Creator marked, and escalation_role
 // is the Application Role that receives the task when the rule leaves nobody eligible.
+// A step also owns its Form Version, its Business Record and the outcomes it allows (#176).
 public sealed record HumanTaskInfo(Guid Id, Guid ApplicationId, string Name, int Revision, string State,
     string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy);
-public enum TaskCompletionStatus { Completed, NotFound, Denied, StaleRevision, Excluded }
-public sealed record HumanTaskCompletion(TaskCompletionStatus Status, int Revision, string? Outcome = null);
-public enum TaskActionStatus { Applied, NotFound, Denied, StaleRevision, Invalid, Excluded }
-public sealed record HumanTaskActionResult(TaskActionStatus Status, int Revision);
 
-/// <summary>The outcomes a Human Task can be completed with (#67). They are the Activity's
-/// Flowchart ports, so a Creator can wire Accept, Return and Reject to different steps.</summary>
+/// <summary>A Human Task step's task row (#176): its Form Version, its Business Record and
+/// the outcomes it allows.</summary>
+public sealed record HumanTaskStepInfo(Guid Id, Guid ApplicationId, string Name, int Revision, string State,
+    string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy,
+    string FormKey, int FormVersion, Guid RecordId, IReadOnlyList<string> AllowedOutcomes);
+
+/// <summary>Who completed a Human Task, with which outcome and when (#176): later steps read
+/// it, e.g. to assign the work back to the earlier actor.</summary>
+public sealed record HumanTaskCompletedFacts(Guid CompletedBy, string Outcome, DateTimeOffset CompletedAt);
+
+/// <summary>The step a person opens (#176): the pinned Form Version's schema, the Business
+/// Record with unreadable fields stripped, the caller's writable fields, and the completion
+/// facts once the task is done.</summary>
+public sealed record HumanTaskStep(HumanTaskStepInfo Task, string FormSchema, BusinessRecord Record,
+    string Entity, IReadOnlyList<string> WritableFields, HumanTaskCompletedFacts? CompletedFacts);
+
+public enum TaskCompletionStatus
+{
+    Completed, NotFound, Denied, StaleRevision, Excluded,
+    /// <summary>The outcome is outside the step's allowed outcomes (#176).</summary>
+    OutcomeNotAllowed,
+    /// <summary>A submitted field is not a bound component of the pinned Form Version (#176).</summary>
+    FieldNotOnForm,
+    /// <summary>The submitted data violates the Form, the Data Model or field permissions.</summary>
+    Invalid,
+    /// <summary>The Business Record changed since the step read it; reload and retry.</summary>
+    RecordConflict,
+}
+
+public sealed record HumanTaskCompletion(TaskCompletionStatus Status, int Revision, string? Outcome = null,
+    string? Field = null, IReadOnlyList<RecordError>? Errors = null);
+
+public enum TaskActionStatus { Applied, NotFound, Denied, StaleRevision, Invalid, Excluded, FieldNotOnForm, RecordConflict }
+public sealed record HumanTaskActionResult(TaskActionStatus Status, int Revision, string? Field = null,
+    IReadOnlyList<RecordError>? Errors = null, string? State = null);
+
+/// <summary>The conventional outcomes (#67). A step configures its own set (#176); these
+/// names remain the defaults a Creator usually wires.</summary>
 public static class HumanTaskOutcomes
 {
     public const string Accept = "Accept";
+    public const string Submit = "Submit";
     public const string Return = "Return";
     public const string Reject = "Reject";
-    public static readonly string[] All = [Accept, Return, Reject];
-    public static bool IsValid(string outcome) => Array.IndexOf(All, outcome) >= 0;
+    public static readonly string[] All = [Accept, Submit, Return, Reject];
 }
 
 // Indicative interface (ADR-0001); signatures are refined on the module's own ticket.
@@ -33,26 +71,30 @@ public interface IWorkflows
 {
     Task<Guid> Start(string definitionId, Guid actorId);
 
-    /// <summary>Stores the Human Task with its already-resolved Assignment and returns the
-    /// stored id. Replaying the same Workflow Instance and Activity (a crash between this
-    /// row and Elsa's bookmark) updates the activity instance instead of creating a second
-    /// task — the duplicate in #66's finding. <paramref name="distinctFromActivityIds"/>
-    /// resolves the Distinct-Actor Rule against completed earlier steps of the same
-    /// instance and snapshots the result on the task; when the rule leaves nobody eligible,
-    /// the task starts Escalated and <paramref name="escalationRole"/> receives it.</summary>
+    /// <summary>Stores the Human Task with its already-resolved Assignment, its pinned Form
+    /// Version, its Business Record and its allowed outcomes, and returns the stored id.
+    /// Replaying the same Workflow Instance and Activity (a crash between this row and
+    /// Elsa's bookmark) updates the activity instance instead of creating a second task —
+    /// the duplicate in #66's finding. <paramref name="distinctFromActivityIds"/> resolves
+    /// the Distinct-Actor Rule against completed earlier steps of the same instance and
+    /// snapshots the result on the task; when the rule leaves nobody eligible, the task
+    /// starts Escalated and <paramref name="escalationRole"/> receives it. An empty outcome
+    /// set or a blank Form is refused: a step that offers nothing fails closed (#176).</summary>
     Task<Guid> OpenTask(Guid applicationId, Guid? assigneeId, string? assignmentRole, string assignmentRule,
         string name, string workflowInstanceId, string activityId, string activityInstanceId,
+        string formKey, int formVersion, Guid recordId, IReadOnlyCollection<string> allowedOutcomes,
         IReadOnlyCollection<string>? distinctFromActivityIds = null, string? escalationRole = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>Stores a Human Task whose Assignment could not be resolved — no manager, an
-    /// unknown DN, a manager without Membership, or a failed directory call (#166). It starts
-    /// <c>Escalated</c> in its Escalation Application Role queue, with no assignee, and its
-    /// history records <c>assignment_unresolved</c>, so the outcome is visible, never silent.
-    /// Replaying the same Activity updates the stored task instead of creating a second one.</summary>
+    /// unknown DN, a manager without Membership, a failed directory call, a missing Requester
+    /// or an actor-of-step with no earlier actor (#166, #176). It starts <c>Escalated</c> in
+    /// its Escalation Application Role queue, with no assignee, and its history records
+    /// <c>assignment_unresolved</c>, so the outcome is visible, never silent. Replaying the
+    /// same Activity updates the stored task instead of creating a second one.</summary>
     Task<Guid> OpenUnresolvedTask(Guid applicationId, string escalationRole, string name,
         string workflowInstanceId, string activityId, string activityInstanceId,
-        CancellationToken cancellationToken = default);
+        string assignmentRule = "requesters-manager", CancellationToken cancellationToken = default);
 
     /// <summary>Queued task: one eligible holder of its Application Role wins the claim.
     /// The authorization and the state change are the same SQL statement (#67). A holder
@@ -71,14 +113,40 @@ public interface IWorkflows
         Guid? assigneeId, string? assignmentRole, string assignmentRule, int revision,
         CancellationToken cancellationToken = default);
 
+    /// <summary>One step for its assignee or claimer (#176): the pinned Form Version's schema,
+    /// the Business Record with unreadable fields stripped, the fields the caller may write,
+    /// the allowed outcomes and the completion facts. Null (a 404) for anyone else, so an
+    /// unknown task and a task the caller may not see are indistinguishable.</summary>
+    Task<HumanTaskStep?> GetTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
+
+    /// <summary>Completes the step: the task's <c>Completed</c> state, its resume request and
+    /// the Business Record write commit in one PostgreSQL transaction (ADR-0013, ADR-0053).
+    /// <paramref name="data"/> is validated against the pinned Form Version and the record's
+    /// Data Model Version; a field that is not a bound component is refused (#176).</summary>
     Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
-        IReadOnlyCollection<string> groups, int revision, string outcome,
+        IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Saves progress without completing: the record update and the task revision
+    /// commit together and no resume request is written (#176).</summary>
+    Task<HumanTaskActionResult> SaveTaskProgress(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, int revision, JsonElement data,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Whether the Business Record belongs to a Workflow — any Human Task names it,
+    /// open or completed. Such a record changes only through a step, never a direct write
+    /// (#176).</summary>
+    Task<bool> HasOpenTaskForRecordAsync(Guid applicationId, Guid recordId, Guid actorId,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<HumanTaskInfo>> Inbox(Guid actorId, IReadOnlyCollection<string> groups,
         CancellationToken cancellationToken = default);
 }
 
-internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflows
+internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? records = null,
+    IApplications? applications = null, IAccess? access = null, Func<string?>? appConnectionString = null)
+    : IWorkflows
 {
     private string? resolved;
 
@@ -86,7 +154,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
 
     public async Task<Guid> OpenTask(Guid applicationId, Guid? assigneeId, string? assignmentRole,
         string assignmentRule, string name, string workflowInstanceId, string activityId,
-        string activityInstanceId, IReadOnlyCollection<string>? distinctFromActivityIds = null,
+        string activityInstanceId, string formKey, int formVersion, Guid recordId,
+        IReadOnlyCollection<string> allowedOutcomes, IReadOnlyCollection<string>? distinctFromActivityIds = null,
         string? escalationRole = null, CancellationToken cancellationToken = default)
     {
         assignmentRole = string.IsNullOrWhiteSpace(assignmentRole) ? null : assignmentRole;
@@ -95,6 +164,21 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
         if (string.IsNullOrWhiteSpace(assignmentRule) || string.IsNullOrWhiteSpace(name)
             || string.IsNullOrWhiteSpace(workflowInstanceId) || string.IsNullOrWhiteSpace(activityId))
             throw new ArgumentException("Assignment rule, name, Workflow Instance and Activity are required.");
+        // #176: a step that offers no outcome, names no Form or no record fails closed.
+        if (string.IsNullOrWhiteSpace(formKey))
+            throw new ArgumentException("A Human Task step needs its Form key.", nameof(formKey));
+        if (formVersion <= 0)
+            throw new ArgumentException("A Human Task step needs a pinned Form Version.", nameof(formVersion));
+        if (recordId == Guid.Empty)
+            throw new ArgumentException("A Human Task step needs its Business Record.", nameof(recordId));
+        var outcomes = (allowedOutcomes ?? [])
+            .Where(outcome => !string.IsNullOrWhiteSpace(outcome))
+            .Select(outcome => outcome.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (outcomes.Length == 0)
+            throw new ArgumentException("A Human Task step needs at least one allowed outcome.",
+                nameof(allowedOutcomes));
 
         var distinctFrom = (distinctFromActivityIds ?? [])
             .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -127,8 +211,9 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
                     INSERT INTO workflows.human_tasks
                         (id, application_id, assignee_id, assignment_role, assignment_rule, name,
                          workflow_instance_id, activity_id, activity_instance_id, state,
-                         excluded_actor_ids, escalation_role)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                         excluded_actor_ids, escalation_role, form_key, form_version, record_id,
+                         allowed_outcomes)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
                     ON CONFLICT (application_id, workflow_instance_id, activity_id)
                         WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
                     DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id
@@ -159,13 +244,17 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
             cmd.Parameters.AddWithValue(state);
             cmd.Parameters.AddWithValue(excluded);
             cmd.Parameters.AddWithValue(escalationRole is null ? DBNull.Value : escalationRole);
+            cmd.Parameters.AddWithValue(formKey.Trim());
+            cmd.Parameters.AddWithValue(formVersion);
+            cmd.Parameters.AddWithValue(recordId);
+            cmd.Parameters.AddWithValue(outcomes);
             return (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
         });
     }
 
     public async Task<Guid> OpenUnresolvedTask(Guid applicationId, string escalationRole, string name,
         string workflowInstanceId, string activityId, string activityInstanceId,
-        CancellationToken cancellationToken = default)
+        string assignmentRule = "requesters-manager", CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(escalationRole) || string.IsNullOrWhiteSpace(name)
             || string.IsNullOrWhiteSpace(workflowInstanceId) || string.IsNullOrWhiteSpace(activityId))
@@ -183,7 +272,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
                     INSERT INTO workflows.human_tasks
                         (id, application_id, assignee_id, assignment_role, assignment_rule, name,
                          workflow_instance_id, activity_id, activity_instance_id, state, escalation_role)
-                    VALUES ($1, $2, NULL, $3, 'requesters-manager', $4, $5, $6, $7, 'Escalated', $3)
+                    VALUES ($1, $2, NULL, $3, $8, $4, $5, $6, $7, 'Escalated', $3)
                     ON CONFLICT (application_id, workflow_instance_id, activity_id)
                         WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
                     DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id
@@ -203,6 +292,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
             cmd.Parameters.AddWithValue(workflowInstanceId);
             cmd.Parameters.AddWithValue(activityId);
             cmd.Parameters.AddWithValue(activityInstanceId);
+            cmd.Parameters.AddWithValue(string.IsNullOrWhiteSpace(assignmentRule)
+                ? "requesters-manager" : assignmentRule.Trim());
             return (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
         });
     }
@@ -383,122 +474,429 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
     }
 
     public async Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
-        IReadOnlyCollection<string> groups, int revision, string outcome,
+        IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(outcome))
             throw new ArgumentException("A completion outcome is required.", nameof(outcome));
-        if (!HumanTaskOutcomes.IsValid(outcome))
-            throw new ArgumentException("The outcome must be Accept, Return or Reject.", nameof(outcome));
         groups ??= [];
+        if (data is { ValueKind: not JsonValueKind.Object })
+            return new HumanTaskCompletion(TaskCompletionStatus.Invalid, revision,
+                Errors: [new RecordError("$", "The step data is a JSON object.")]);
 
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        // Authorize, check the revision and the outcome before any write, in the task's scope.
+        StepRow? row = null;
+        HumanTaskCompletion? failure = null;
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
         {
-            Guid? assignee, claimedBy, completedBy;
-            string? assignmentRole;
-            string? state;
-            int currentRevision;
-            string? committedOutcome;
-            bool member, roleHolder;
-            Guid[] excluded;
-            await using (var read = new NpgsqlCommand(
-                """
-                SELECT assignee_id, assignment_role, claimed_by, state, revision, outcome, completed_by,
-                       EXISTS (SELECT 1 FROM access.application_memberships
-                               WHERE application_id = $1 AND user_id = $2),
-                       excluded_actor_ids,
-                       EXISTS (SELECT 1 FROM access.role_grants g
-                               WHERE g.application_id = task.application_id
-                                 AND g.role_name = task.assignment_role
-                                 AND ((g.grantee_type = 'user' AND g.grantee = $2::text)
-                                   OR (g.grantee_type = 'group' AND g.grantee = ANY($4))))
-                FROM workflows.human_tasks task
-                WHERE task.application_id = $1 AND task.id = $3
-                """, conn))
-            {
-                read.Parameters.AddWithValue(applicationId);
-                read.Parameters.AddWithValue(actorId);
-                read.Parameters.AddWithValue(taskId);
-                read.Parameters.AddWithValue(groups.ToArray());
-                await using var row = await read.ExecuteReaderAsync(cancellationToken);
-                if (!await row.ReadAsync(cancellationToken))
-                    return new HumanTaskCompletion(TaskCompletionStatus.NotFound, 0);
-                assignee = row.IsDBNull(0) ? null : row.GetGuid(0);
-                assignmentRole = row.IsDBNull(1) ? null : row.GetString(1);
-                claimedBy = row.IsDBNull(2) ? null : row.GetGuid(2);
-                state = row.GetString(3);
-                currentRevision = row.GetInt32(4);
-                committedOutcome = row.IsDBNull(5) ? null : row.GetString(5);
-                completedBy = row.IsDBNull(6) ? null : row.GetGuid(6);
-                member = row.GetBoolean(7);
-                excluded = (Guid[])row.GetValue(8);
-                roleHolder = row.GetBoolean(9);
-            }
-
-            if (!member)
-                return new HumanTaskCompletion(TaskCompletionStatus.Denied, currentRevision);
-            if (currentRevision != revision)
-                return new HumanTaskCompletion(TaskCompletionStatus.StaleRevision, currentRevision);
-            if (state == "Completed")
-                return completedBy == actorId
-                    ? new HumanTaskCompletion(TaskCompletionStatus.Completed, currentRevision, committedOutcome)
-                    : new HumanTaskCompletion(TaskCompletionStatus.Denied, currentRevision);
-            // ADR-0049: the rule binds on completion as well as claim, on every path. The
-            // attempt is kept in the task history even though no state changes. The claimer
-            // is checked too, so an exclusion present on the row cannot slip through when a
-            // caller supplies no directory groups.
-            if (IsExcludedActor(excluded, actorId, assignee, claimedBy, roleHolder))
-            {
-                await RecordRefusalAsync(conn, applicationId, taskId, actorId, cancellationToken);
-                return new HumanTaskCompletion(TaskCompletionStatus.Excluded, currentRevision);
-            }
-            var eligible = assignmentRole is null
-                ? assignee == actorId && state == "Pending"
-                : claimedBy == actorId && state == "Claimed";
-            if (!eligible)
-                return new HumanTaskCompletion(TaskCompletionStatus.Denied, currentRevision);
-
-            await using var complete = new NpgsqlCommand(
-                """
-                WITH completed AS (
-                    UPDATE workflows.human_tasks task
-                    SET state = 'Completed', revision = revision + 1, outcome = $4,
-                        completed_by = $2, completed_at = now()
-                    WHERE task.application_id = $1 AND task.id = $3 AND task.revision = $5
-                      AND NOT ($2 = ANY(task.excluded_actor_ids))
-                      AND ((task.assignment_role IS NULL AND task.assignee_id = $2 AND task.state = 'Pending')
-                        OR (task.assignment_role IS NOT NULL AND task.claimed_by = $2 AND task.state = 'Claimed'))
-                      AND EXISTS (SELECT 1 FROM access.application_memberships
-                                  WHERE application_id = $1 AND user_id = $2)
-                    RETURNING task.application_id, task.id, task.outcome
-                ), queued AS (
-                    INSERT INTO workflows.resume_outbox (application_id, human_task_id, outcome)
-                    SELECT application_id, id, outcome FROM completed
-                    RETURNING human_task_id
-                ), logged AS (
-                    INSERT INTO workflows.human_task_events
-                        (application_id, human_task_id, event, actor_id, outcome)
-                    SELECT application_id, id,
-                           CASE outcome WHEN 'Accept' THEN 'accepted'
-                                        WHEN 'Return' THEN 'returned'
-                                        WHEN 'Reject' THEN 'rejected'
-                                        ELSE 'completed' END,
-                           $2, outcome
-                    FROM completed
-                    RETURNING 1
-                )
-                SELECT outcome FROM completed
-                """, conn);
-            complete.Parameters.AddWithValue(applicationId);
-            complete.Parameters.AddWithValue(actorId);
-            complete.Parameters.AddWithValue(taskId);
-            complete.Parameters.AddWithValue(outcome);
-            complete.Parameters.AddWithValue(revision);
-            var inserted = await complete.ExecuteScalarAsync(cancellationToken);
-            return inserted is null
-                ? new HumanTaskCompletion(TaskCompletionStatus.StaleRevision, currentRevision)
-                : new HumanTaskCompletion(TaskCompletionStatus.Completed, revision + 1, outcome);
+            row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false, cancellationToken);
+            failure = row is null
+                ? new HumanTaskCompletion(TaskCompletionStatus.NotFound, 0)
+                : await CheckCompletionAsync(conn, row, actorId, revision, outcome, cancellationToken);
+            return 0;
         });
+        if (failure is not null || row is null)
+            return failure!;
+
+        // No data: the task, its outbox row and its history commit in one statement.
+        if (data is null)
+        {
+            var committed = await ApplicationScope.RunAsync(ConnectionString(), applicationId, null,
+                conn => CompleteRowAsync(conn, null, applicationId, taskId, actorId, revision, outcome,
+                    cancellationToken));
+            return committed is not null
+                ? new HumanTaskCompletion(TaskCompletionStatus.Completed, revision + 1, outcome)
+                : new HumanTaskCompletion(TaskCompletionStatus.StaleRevision, row.Revision);
+        }
+
+        // #176: only a bound component of the pinned Form Version may be submitted, and the
+        // record write, the completion and the resume commit together (ADR-0013, ADR-0053).
+        var form = await PinnedFormAsync(applicationId, row, cancellationToken);
+        if (form is null)
+            return new HumanTaskCompletion(TaskCompletionStatus.Invalid, row.Revision,
+                Errors: [new RecordError("$", "The step Form Version is missing from its Release.")]);
+        var binding = FormioSchema.Binding(form.Content);
+        if (binding.Entity is null)
+            return new HumanTaskCompletion(TaskCompletionStatus.Invalid, row.Revision,
+                Errors: [new RecordError("$", "The step Form is not bound to an Entity.")]);
+        var bound = binding.Keys.ToHashSet(StringComparer.Ordinal);
+        foreach (var property in data.Value.EnumerateObject())
+            if (!bound.Contains(property.Name))
+                return new HumanTaskCompletion(TaskCompletionStatus.FieldNotOnForm, row.Revision,
+                    Field: property.Name);
+
+        var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, row.RecordId!.Value,
+            cancellationToken);
+        if (current.Outcome != RecordOutcome.Ok || current.Record is null)
+            return new HumanTaskCompletion(TaskCompletionStatus.Invalid, row.Revision,
+                Errors: [new RecordError("$", "The step's Business Record is not readable.")]);
+        var record = current.Record;
+        var appConnection = AppConnectionString();
+        await using var tx = await ApplicationScope.BeginAsync(appConnection, "egx_workflows", applicationId,
+            actorId, cancellationToken, groups);
+        var locked = await ReadStepAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId, groups,
+            true, cancellationToken);
+        var recheck = locked is null
+            ? new HumanTaskCompletion(TaskCompletionStatus.NotFound, 0)
+            : await CheckCompletionAsync(tx.Connection, locked, actorId, revision, outcome,
+                cancellationToken, recordRefusal: false);
+        if (recheck is not null)
+        {
+            await tx.Transaction.RollbackAsync(cancellationToken);
+            if (recheck.Status == TaskCompletionStatus.Excluded)
+                await RecordRefusalOutsideAsync(applicationId, taskId, actorId, cancellationToken);
+            return recheck;
+        }
+
+        var written = await Records().UpdateAsync(applicationId, actorId, groups, binding.Entity, record.Id,
+            record.Revision, data.Value.GetRawText(), record.DataModelVersion, form.Content, tx,
+            cancellationToken);
+        if (written.Outcome != RecordOutcome.Ok)
+        {
+            await tx.Transaction.RollbackAsync(cancellationToken);
+            return MapRecordFailure(written, locked!.Revision);
+        }
+
+        tx.SetRole("egx_workflows");
+        var inserted = await CompleteRowAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId,
+            revision, outcome, cancellationToken);
+        if (inserted is null)
+        {
+            await tx.Transaction.RollbackAsync(cancellationToken);
+            return new HumanTaskCompletion(TaskCompletionStatus.StaleRevision, locked!.Revision);
+        }
+        await tx.Transaction.CommitAsync(cancellationToken);
+        return new HumanTaskCompletion(TaskCompletionStatus.Completed, revision + 1, outcome);
+    }
+
+    public async Task<HumanTaskStep?> GetTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
+    {
+        groups ??= [];
+        StepRow? row = null;
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, async conn =>
+        {
+            row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false, cancellationToken);
+            return 0;
+        });
+        // The assignee or claimant only: anyone else gets the same 404 as an unknown task.
+        if (row is null || !row.Member || (row.AssigneeId != actorId && row.ClaimedBy != actorId))
+            return null;
+        var form = await PinnedFormAsync(applicationId, row, cancellationToken);
+        if (form is null)
+            return null;
+        var binding = FormioSchema.Binding(form.Content);
+        if (binding.Entity is null || row.RecordId is null)
+            return null;
+        var read = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, row.RecordId.Value,
+            cancellationToken);
+        if (read.Outcome != RecordOutcome.Ok || read.Record is null)
+            return null;
+
+        var writable = new List<string>();
+        foreach (var key in binding.Keys)
+            if (await Access().CanAsync(applicationId, actorId, groups, "write", $"{binding.Entity}.{key}",
+                    cancellationToken))
+                writable.Add(key);
+        var facts = row.State == "Completed" && row.CompletedBy is { } completedBy
+            && row.CompletedAt is { } completedAt && row.Outcome is { } completedOutcome
+            ? new HumanTaskCompletedFacts(completedBy, completedOutcome, completedAt)
+            : null;
+        return new HumanTaskStep(
+            new HumanTaskStepInfo(row.Id, row.ApplicationId, row.Name, row.Revision, row.State,
+                row.AssignmentRule, row.AssigneeId, row.AssignmentRole, row.ClaimedBy, row.FormKey!,
+                row.FormVersion!.Value, row.RecordId.Value, row.AllowedOutcomes),
+            form.Content, read.Record, binding.Entity, writable, facts);
+    }
+
+    public async Task<HumanTaskActionResult> SaveTaskProgress(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, int revision, JsonElement data,
+        CancellationToken cancellationToken = default)
+    {
+        groups ??= [];
+        if (data.ValueKind != JsonValueKind.Object)
+            return new HumanTaskActionResult(TaskActionStatus.Invalid, revision,
+                Errors: [new RecordError("$", "The step data is a JSON object.")]);
+
+        StepRow? row = null;
+        HumanTaskActionResult? failure = null;
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false, cancellationToken);
+            failure = row is null
+                ? new HumanTaskActionResult(TaskActionStatus.NotFound, 0)
+                : await CheckActionAsync(conn, row, actorId, revision, cancellationToken);
+            return 0;
+        });
+        if (failure is not null || row is null)
+            return failure!;
+
+        var form = await PinnedFormAsync(applicationId, row, cancellationToken);
+        if (form is null)
+            return new HumanTaskActionResult(TaskActionStatus.Invalid, row.Revision,
+                Errors: [new RecordError("$", "The step Form Version is missing from its Release.")]);
+        var binding = FormioSchema.Binding(form.Content);
+        if (binding.Entity is null)
+            return new HumanTaskActionResult(TaskActionStatus.Invalid, row.Revision,
+                Errors: [new RecordError("$", "The step Form is not bound to an Entity.")]);
+        var bound = binding.Keys.ToHashSet(StringComparer.Ordinal);
+        foreach (var property in data.EnumerateObject())
+            if (!bound.Contains(property.Name))
+                return new HumanTaskActionResult(TaskActionStatus.FieldNotOnForm, row.Revision,
+                    Field: property.Name);
+
+        var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, row.RecordId!.Value,
+            cancellationToken);
+        if (current.Outcome != RecordOutcome.Ok || current.Record is null)
+            return new HumanTaskActionResult(TaskActionStatus.Invalid, row.Revision,
+                Errors: [new RecordError("$", "The step's Business Record is not readable.")]);
+        var record = current.Record;
+
+        await using var tx = await ApplicationScope.BeginAsync(AppConnectionString(), "egx_workflows",
+            applicationId, actorId, cancellationToken, groups);
+        var locked = await ReadStepAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId, groups,
+            true, cancellationToken);
+        var recheck = locked is null
+            ? new HumanTaskActionResult(TaskActionStatus.NotFound, 0)
+            : await CheckActionAsync(tx.Connection, locked, actorId, revision, cancellationToken,
+                recordRefusal: false);
+        if (recheck is not null)
+        {
+            await tx.Transaction.RollbackAsync(cancellationToken);
+            if (recheck.Status == TaskActionStatus.Excluded)
+                await RecordRefusalOutsideAsync(applicationId, taskId, actorId, cancellationToken);
+            return recheck;
+        }
+
+        var written = await Records().UpdateAsync(applicationId, actorId, groups, binding.Entity, record.Id,
+            record.Revision, data.GetRawText(), record.DataModelVersion, form.Content, tx, cancellationToken);
+        if (written.Outcome != RecordOutcome.Ok)
+        {
+            await tx.Transaction.RollbackAsync(cancellationToken);
+            return MapRecordFailure(written, locked!.Revision) switch
+            {
+                { Status: TaskCompletionStatus.Denied } => new(TaskActionStatus.Denied, locked!.Revision),
+                { Status: TaskCompletionStatus.RecordConflict } =>
+                    new(TaskActionStatus.RecordConflict, locked!.Revision),
+                var other => new(TaskActionStatus.Invalid, locked!.Revision, Errors: other.Errors),
+            };
+        }
+
+        tx.SetRole("egx_workflows");
+        await using var progress = new NpgsqlCommand(
+            """
+            UPDATE workflows.human_tasks SET revision = revision + 1
+            WHERE application_id = $1 AND id = $2 AND revision = $3
+            RETURNING revision
+            """, tx.Connection, tx.Transaction);
+        progress.Parameters.AddWithValue(applicationId);
+        progress.Parameters.AddWithValue(taskId);
+        progress.Parameters.AddWithValue(revision);
+        if (await progress.ExecuteScalarAsync(cancellationToken) is not int newRevision)
+        {
+            await tx.Transaction.RollbackAsync(cancellationToken);
+            return new HumanTaskActionResult(TaskActionStatus.StaleRevision, locked!.Revision);
+        }
+        await tx.Transaction.CommitAsync(cancellationToken);
+        return new HumanTaskActionResult(TaskActionStatus.Applied, newRevision, State: locked!.State);
+    }
+
+    public Task<bool> HasOpenTaskForRecordAsync(Guid applicationId, Guid recordId, Guid actorId,
+        CancellationToken cancellationToken = default) =>
+        // The record belongs to a Workflow for everyone, not only its task holders: a direct
+        // write is refused while the instance runs and after it ends (#176). actorId is part
+        // of the call's context (Step Endpoints, #90) but does not narrow the check.
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT EXISTS (SELECT 1 FROM workflows.human_tasks
+                               WHERE application_id = $1 AND record_id = $2)
+                """, conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(recordId);
+            return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+        });
+
+    private static async Task<HumanTaskCompletion?> CheckCompletionAsync(NpgsqlConnection conn, StepRow row,
+        Guid actorId, int revision, string outcome, CancellationToken cancellationToken,
+        bool recordRefusal = true)
+    {
+        if (!row.Member)
+            return new HumanTaskCompletion(TaskCompletionStatus.Denied, row.Revision);
+        if (row.Revision != revision)
+            return new HumanTaskCompletion(TaskCompletionStatus.StaleRevision, row.Revision);
+        if (row.State == "Completed")
+            return row.CompletedBy == actorId
+                ? new HumanTaskCompletion(TaskCompletionStatus.Completed, row.Revision, row.Outcome)
+                : new HumanTaskCompletion(TaskCompletionStatus.Denied, row.Revision);
+        if (IsExcludedActor(row.Excluded, actorId, row.AssigneeId, row.ClaimedBy, row.RoleHolder))
+        {
+            if (recordRefusal)
+                await RecordRefusalAsync(conn, row.ApplicationId, row.Id, actorId, cancellationToken);
+            return new HumanTaskCompletion(TaskCompletionStatus.Excluded, row.Revision);
+        }
+        if (!Eligible(row, actorId))
+            return new HumanTaskCompletion(TaskCompletionStatus.Denied, row.Revision);
+        if (!row.AllowedOutcomes.Contains(outcome, StringComparer.Ordinal))
+            return new HumanTaskCompletion(TaskCompletionStatus.OutcomeNotAllowed, row.Revision, outcome);
+        return null;
+    }
+
+    private static async Task<HumanTaskActionResult?> CheckActionAsync(NpgsqlConnection conn, StepRow row,
+        Guid actorId, int revision, CancellationToken cancellationToken, bool recordRefusal = true)
+    {
+        if (!row.Member)
+            return new HumanTaskActionResult(TaskActionStatus.Denied, row.Revision);
+        if (row.Revision != revision)
+            return new HumanTaskActionResult(TaskActionStatus.StaleRevision, row.Revision);
+        if (row.State == "Completed")
+            return new HumanTaskActionResult(TaskActionStatus.Denied, row.Revision);
+        if (IsExcludedActor(row.Excluded, actorId, row.AssigneeId, row.ClaimedBy, row.RoleHolder))
+        {
+            if (recordRefusal)
+                await RecordRefusalAsync(conn, row.ApplicationId, row.Id, actorId, cancellationToken);
+            return new HumanTaskActionResult(TaskActionStatus.Excluded, row.Revision);
+        }
+        return Eligible(row, actorId) ? null : new HumanTaskActionResult(TaskActionStatus.Denied, row.Revision);
+    }
+
+    private static bool Eligible(StepRow row, Guid actorId) => row.AssignmentRole is null
+        ? row.AssigneeId == actorId && row.State == "Pending"
+        : row.ClaimedBy == actorId && row.State == "Claimed";
+
+    // The exact Form Version the task stored at creation (#176): never the active Release or
+    // a newer Version, so a running instance keeps its schema (ADR-0006).
+    private async Task<ActiveDefinition?> PinnedFormAsync(Guid applicationId, StepRow row,
+        CancellationToken cancellationToken)
+    {
+        if (row.FormKey is null || row.FormVersion is null)
+            return null;
+        var definition = await Applications().GetDefinitionVersionAsync(applicationId,
+            DefinitionKind.Form, row.FormKey, row.FormVersion.Value, cancellationToken);
+        return definition is { } pinned && pinned.Kind == DefinitionKind.Form ? pinned : null;
+    }
+
+    private static HumanTaskCompletion MapRecordFailure(RecordWriteResult written, int revision) =>
+        written.Outcome switch
+        {
+            RecordOutcome.Denied => new HumanTaskCompletion(TaskCompletionStatus.Denied, revision),
+            RecordOutcome.StaleRevision => new HumanTaskCompletion(TaskCompletionStatus.RecordConflict, revision),
+            RecordOutcome.Invalid => new HumanTaskCompletion(TaskCompletionStatus.Invalid, revision,
+                Errors: written.Errors),
+            _ => new HumanTaskCompletion(TaskCompletionStatus.Invalid, revision,
+                Errors: [new RecordError("$", "The step's Business Record is not writable.")]),
+        };
+
+    // The task's Completed state, its resume request and its history row (#67): one
+    // statement on the caller's connection or transaction, so nothing half-applies.
+    private static async Task<string?> CompleteRowAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
+        Guid applicationId, Guid taskId, Guid actorId, int revision, string outcome,
+        CancellationToken cancellationToken)
+    {
+        await using var complete = new NpgsqlCommand(
+            """
+            WITH completed AS (
+                UPDATE workflows.human_tasks task
+                SET state = 'Completed', revision = revision + 1, outcome = $4,
+                    completed_by = $2, completed_at = now()
+                WHERE task.application_id = $1 AND task.id = $3 AND task.revision = $5
+                  AND NOT ($2 = ANY(task.excluded_actor_ids))
+                  AND $4 = ANY(task.allowed_outcomes)
+                  AND ((task.assignment_role IS NULL AND task.assignee_id = $2 AND task.state = 'Pending')
+                    OR (task.assignment_role IS NOT NULL AND task.claimed_by = $2 AND task.state = 'Claimed'))
+                  AND EXISTS (SELECT 1 FROM access.application_memberships
+                              WHERE application_id = $1 AND user_id = $2)
+                RETURNING task.application_id, task.id, task.outcome
+            ), queued AS (
+                INSERT INTO workflows.resume_outbox (application_id, human_task_id, outcome)
+                SELECT application_id, id, outcome FROM completed
+                RETURNING human_task_id
+            ), logged AS (
+                INSERT INTO workflows.human_task_events
+                    (application_id, human_task_id, event, actor_id, outcome)
+                SELECT application_id, id,
+                       CASE outcome WHEN 'Accept' THEN 'accepted'
+                                    WHEN 'Return' THEN 'returned'
+                                    WHEN 'Reject' THEN 'rejected'
+                                    ELSE 'completed' END,
+                       $2, outcome
+                FROM completed
+                RETURNING 1
+            )
+            SELECT outcome FROM completed
+            """, conn, transaction);
+        complete.Parameters.AddWithValue(applicationId);
+        complete.Parameters.AddWithValue(actorId);
+        complete.Parameters.AddWithValue(taskId);
+        complete.Parameters.AddWithValue(outcome);
+        complete.Parameters.AddWithValue(revision);
+        return (string?)await complete.ExecuteScalarAsync(cancellationToken);
+    }
+
+    private Task RecordRefusalOutsideAsync(Guid applicationId, Guid taskId, Guid actorId,
+        CancellationToken cancellationToken) =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        {
+            await RecordRefusalAsync(conn, applicationId, taskId, actorId, cancellationToken);
+            return true;
+        });
+
+    private IRecords Records() => records ?? throw new InvalidOperationException(
+        "The Records module is required to complete a Human Task step (ADR-0001).");
+
+    private IApplications Applications() => applications ?? throw new InvalidOperationException(
+        "The Applications module is required to read a step's pinned Form (ADR-0006).");
+
+    private IAccess Access() => access ?? throw new InvalidOperationException(
+        "The Access module is required to list a step's writable fields (ADR-0047).");
+
+    private string AppConnectionString() => appConnectionString?.Invoke() ?? throw new InvalidOperationException(
+        "Applications:AppConnectionString is required to commit a step's record and completion together (ADR-0053).");
+
+    private sealed record StepRow(Guid Id, Guid ApplicationId, string Name, string State, int Revision,
+        string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy, string? Outcome,
+        Guid? CompletedBy, DateTimeOffset? CompletedAt, Guid[] Excluded, string? EscalationRole,
+        string? FormKey, int? FormVersion, Guid? RecordId, string[] AllowedOutcomes, bool Member, bool RoleHolder);
+
+    private static async Task<StepRow?> ReadStepAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
+        Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups, bool lockRow,
+        CancellationToken cancellationToken)
+    {
+        await using var read = new NpgsqlCommand(
+            $"""
+            SELECT task.id, task.application_id, task.name, task.state, task.revision, task.assignment_rule,
+                   task.assignee_id, task.assignment_role, task.claimed_by, task.outcome, task.completed_by,
+                   task.completed_at, task.excluded_actor_ids, task.escalation_role, task.form_key,
+                   task.form_version, task.record_id, task.allowed_outcomes,
+                   EXISTS (SELECT 1 FROM access.application_memberships
+                           WHERE application_id = $1 AND user_id = $2),
+                   EXISTS (SELECT 1 FROM access.role_grants g
+                           WHERE g.application_id = task.application_id
+                             AND g.role_name = task.assignment_role
+                             AND ((g.grantee_type = 'user' AND g.grantee = $2::text)
+                               OR (g.grantee_type = 'group' AND g.grantee = ANY($4))))
+            FROM workflows.human_tasks task
+            WHERE task.application_id = $1 AND task.id = $3
+            {(lockRow ? "FOR UPDATE" : "")}
+            """, conn, transaction);
+        read.Parameters.AddWithValue(applicationId);
+        read.Parameters.AddWithValue(actorId);
+        read.Parameters.AddWithValue(taskId);
+        read.Parameters.AddWithValue(groups.ToArray());
+        await using var row = await read.ExecuteReaderAsync(cancellationToken);
+        if (!await row.ReadAsync(cancellationToken))
+            return null;
+        return new StepRow(
+            row.GetGuid(0), row.GetGuid(1), row.GetString(2), row.GetString(3), row.GetInt32(4),
+            row.GetString(5), row.IsDBNull(6) ? null : row.GetGuid(6),
+            row.IsDBNull(7) ? null : row.GetString(7), row.IsDBNull(8) ? null : row.GetGuid(8),
+            row.IsDBNull(9) ? null : row.GetString(9), row.IsDBNull(10) ? null : row.GetGuid(10),
+            row.IsDBNull(11) ? null : row.GetFieldValue<DateTimeOffset>(11),
+            (Guid[])row.GetValue(12), row.IsDBNull(13) ? null : row.GetString(13),
+            row.IsDBNull(14) ? null : row.GetString(14), row.IsDBNull(15) ? null : row.GetInt32(15),
+            row.IsDBNull(16) ? null : row.GetGuid(16), (string[])row.GetValue(17),
+            row.GetBoolean(18), row.GetBoolean(19));
     }
 
     // The cross-Application Task Inbox: the actor's Memberships are read through the
@@ -740,6 +1138,9 @@ internal sealed class WorkflowsModule(Func<string> connectionString) : IWorkflow
 public static partial class WorkflowsModuleRegistration
 {
     public static IServiceCollection AddWorkflowsModule(
-        this IServiceCollection services, Func<IServiceProvider, string> connectionString)
-        => services.AddSingleton<IWorkflows>(sp => new WorkflowsModule(() => connectionString(sp)));
+        this IServiceCollection services, Func<IServiceProvider, string> connectionString,
+        Func<IServiceProvider, string?>? appConnectionString = null)
+        => services.AddSingleton<IWorkflows>(sp => new WorkflowsModule(() => connectionString(sp),
+            sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
+            appConnectionString is null ? null : () => appConnectionString(sp)));
 }

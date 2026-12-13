@@ -2,6 +2,9 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Worker;
 using Medallion.Threading;
@@ -78,6 +81,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         await WorkerHost.MigrateWorkflowsAsync(
             [$"--Workflows:ConnectionString={connection}", $"--Workflows:RuntimeRole={runtimeRole}"]);
         await ExecuteAsync($"grant insert on p3_activity_log, p3_trigger_log to {runtimeRole}");
+        await SeedHumanTaskReleaseAsync();
         await StartHostsAsync();
     }
 
@@ -87,10 +91,11 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
             throw new InvalidOperationException("Stop both hosts before starting the cluster.");
 
         // Start one at a time, as in a rolling deployment.
-        hostA = await ClusterHost.StartAsync("host-a", runtimeConnection, InternalToken, applicationsConnection,
-            resumePollInterval, lockAcquisitionTimeoutSeconds);
-        hostB = await ClusterHost.StartAsync("host-b", runtimeConnection, emptyPeerToken ? "" : InternalToken,
+        hostA = await ClusterHost.StartAsync("host-a", runtimeConnection, connection, InternalToken,
             applicationsConnection, resumePollInterval, lockAcquisitionTimeoutSeconds);
+        hostB = await ClusterHost.StartAsync("host-b", runtimeConnection, connection,
+            emptyPeerToken ? "" : InternalToken, applicationsConnection, resumePollInterval,
+            lockAcquisitionTimeoutSeconds);
         Assert.NotEqual(HostA.SchedulerId, HostB.SchedulerId);
         await Eventually.WaitAsync(async () =>
         {
@@ -230,15 +235,131 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     }
 
     /// <summary>Empties the cluster's own tables between tests; xunit does not guarantee order.</summary>
-    public Task ResetDataAsync() => ExecuteAsync("""
-        truncate workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks,
-                 access.application_memberships, access.role_grants, access.role_permissions,
-                 access.application_roles, applications.drafts, applications.releases,
-                 p3_activity_log, p3_trigger_log
-        """);
+    public async Task ResetDataAsync()
+    {
+        await ExecuteAsync("""
+            truncate workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks,
+                     access.application_memberships, access.role_grants, access.role_permissions,
+                     access.application_roles, applications.drafts, applications.releases,
+                     p3_activity_log, p3_trigger_log
+            """);
+        await SeedHumanTaskReleaseAsync();
+    }
+
+    // #176: the Human Task steps in this cluster pin a Form from Release 1, write one
+    // record, and their assignees hold the Application Role the step reads and writes with.
+    private async Task SeedHumanTaskReleaseAsync()
+    {
+        var actor = Guid.NewGuid();
+        await ExecuteAsync("""
+            INSERT INTO applications.applications (id, slug, name, active_release)
+            VALUES (@app, 'human-task-cluster', 'Human Task Cluster', 1)
+            ON CONFLICT (id) DO UPDATE SET active_release = 1
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId));
+        await ExecuteAsync("""
+            INSERT INTO applications.definition_versions
+                (application_id, kind, key, version, draft_revision, content, published_by)
+            VALUES (@app, 'Form', 'review', 1, 0,
+                    '{"title":"review-v1","entity":"Disclosure","components":[{"type":"textfield","key":"note","label":"Note"}]}'::jsonb,
+                    @actor)
+            ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
+        await ExecuteAsync("""
+            INSERT INTO applications.definition_versions
+                (application_id, kind, key, version, draft_revision, content, published_by)
+            VALUES (@app, 'Form', 'approval', 1, 0,
+                    '{"title":"approval-v1","entity":"Disclosure","components":[{"type":"textfield","key":"note","label":"Note"}]}'::jsonb,
+                    @actor)
+            ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
+        await ExecuteAsync("""
+            INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
+            VALUES (@app, 1,
+                    '{"schemaVersion":"2","definitions":[{"kind":"Form","key":"approval","version":1},{"kind":"Form","key":"review","version":1}],"workflows":[]}'::jsonb,
+                    @actor)
+            ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
+        await ExecuteAsync("""
+            INSERT INTO records.data_model_versions (application_id, entity, version, definition, published_by)
+            VALUES (@app, 'Disclosure', 1, '{"fields":[{"name":"note","type":"string"}]}'::jsonb, @actor)
+            ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
+        await ExecuteAsync("""
+            INSERT INTO records.business_records
+                (id, application_id, entity, data, revision, data_model_version)
+            VALUES (@record, @app, 'Disclosure', '{"note":"Filed"}'::jsonb, 1, 1)
+            ON CONFLICT DO NOTHING
+            """, ("record", TwoHostElsaWorker.HumanTaskRecordId),
+            ("app", TwoHostElsaWorker.HumanTaskApplicationId));
+        foreach (var assignee in new[] { TwoHostElsaWorker.HumanTaskAssigneeId, TwoHostElsaWorker.HumanTaskApproverId })
+            await ExecuteAsync("""
+                INSERT INTO access.application_memberships (application_id, user_id)
+                VALUES (@app, @user) ON CONFLICT DO NOTHING
+                """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("user", assignee));
+        await ExecuteAsync("""
+            INSERT INTO access.application_roles (application_id, role_name)
+            VALUES (@app, 'step-clerk') ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId));
+        await ExecuteAsync("""
+            INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+            VALUES (@app, 'step-clerk', 'read', 'Disclosure', ''),
+                   (@app, 'step-clerk', 'read', 'Disclosure', 'note'),
+                   (@app, 'step-clerk', 'write', 'Disclosure', 'note')
+            ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId));
+        foreach (var assignee in new[] { TwoHostElsaWorker.HumanTaskAssigneeId, TwoHostElsaWorker.HumanTaskApproverId })
+            await ExecuteAsync("""
+                INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+                VALUES (@app, 'step-clerk', 'user', @grantee) ON CONFLICT DO NOTHING
+                """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("grantee", assignee.ToString()));
+    }
+
+    /// <summary>The step as its assignee reads it (#176), through the real modules.</summary>
+    public async Task<HumanTaskStep?> TaskStepAsync(Guid taskId, Guid actorId)
+    {
+        using var services = ModuleServices();
+        return await services.GetRequiredService<IWorkflows>().GetTaskAsync(
+            TwoHostElsaWorker.HumanTaskApplicationId, taskId, actorId, []);
+    }
+
+    private ServiceProvider ModuleServices()
+    {
+        var services = new ServiceCollection();
+        services.AddAccessModule(_ => connection);
+        services.AddRecordsModule(_ => connection);
+        services.AddApplicationsModule(_ => connection, _ => connection);
+        services.AddWorkflowsModule(_ => connection, _ => connection);
+        return services.BuildServiceProvider();
+    }
+
+    /// <summary>Marks the task completed and queues the given resume outcome (#176 fail-closed).</summary>
+    public async Task QueueResumeAsync(Guid taskId, string outcome)
+    {
+        await ExecuteAsync("""
+            UPDATE workflows.human_tasks
+            SET state = 'Completed', completed_by = @actor, completed_at = now(), revision = revision + 1
+            WHERE id = @task
+            """, ("task", taskId), ("actor", TwoHostElsaWorker.HumanTaskAssigneeId));
+        await ExecuteAsync("""
+            INSERT INTO workflows.resume_outbox (application_id, human_task_id, outcome)
+            VALUES (@app, @task, @outcome)
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("task", taskId), ("outcome", outcome));
+    }
+
+    public async Task<string> PendingNameAsync(string instanceId) => (await QueryAsync(
+        "select name from workflows.human_tasks where workflow_instance_id = @instance and state = 'Pending'",
+        row => row.GetString(0), ("instance", instanceId))).Single();
+
+    public async Task<Guid?> TaskAssigneeAsync(Guid taskId) => await QueryAsync(
+        "select assignee_id from workflows.human_tasks where id = @task",
+        row => row.IsDBNull(0) ? (Guid?)null : row.GetGuid(0), ("task", taskId))
+        .ContinueWith(rows => rows.Result.Single());
 
     public Task AddMembershipAsync(Guid applicationId, Guid actorId) => ExecuteAsync(
-        "insert into access.application_memberships (application_id, user_id) values (@application, @actor)",
+        """
+        insert into access.application_memberships (application_id, user_id)
+        values (@application, @actor) on conflict do nothing
+        """,
         ("application", applicationId), ("actor", actorId));
 
     public async Task<long> HumanTaskCountAsync(string instanceId) => (await QueryAsync(
@@ -369,8 +490,9 @@ internal sealed class ClusterHost : IAsyncDisposable
         });
     }
 
-    public static async Task<ClusterHost> StartAsync(string name, string connection, string internalToken,
-        string? applicationsConnection, string? resumePollInterval = null, int lockAcquisitionTimeoutSeconds = 10)
+    public static async Task<ClusterHost> StartAsync(string name, string connection, string moduleConnection,
+        string internalToken, string? applicationsConnection, string? resumePollInterval = null,
+        int lockAcquisitionTimeoutSeconds = 10)
     {
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
@@ -388,11 +510,14 @@ internal sealed class ClusterHost : IAsyncDisposable
             start.Environment["EGX_TEST_RESUME_INTERVAL"] = resumePollInterval;
 
         start.Environment["Platform__InternalToken"] = internalToken;
+        // Every schema lives in this throwaway database, so the module connections resolve
+        // there too (a Human Task step reads its pinned Form and its record, #176).
+        start.Environment["Access__ConnectionString"] = moduleConnection;
+        start.Environment["Records__ConnectionString"] = moduleConnection;
+        start.Environment["Applications__ConnectionString"] = applicationsConnection ?? moduleConnection;
+        start.Environment["Applications__AppConnectionString"] = applicationsConnection ?? moduleConnection;
         if (applicationsConnection is not null)
-        {
-            start.Environment["Applications__ConnectionString"] = applicationsConnection;
             start.Environment["Platform__ReleaseSyncInterval"] = "00:00:01";
-        }
 
         var worker = new ClusterHost(Process.Start(start) ?? throw new InvalidOperationException("Cannot start the P3 worker."));
         try

@@ -1,5 +1,7 @@
 using EgxGenesis.Api.Tests.Bff;
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Persistence;
 using Elsa.Extensions;
@@ -24,6 +26,7 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
     private const string Rule = "requesters-manager";
     private const string Escalation = "compliance";
     private const string ManagerDn = "CN=Manager One,OU=EGX";
+    private static readonly Guid ManagerRecordId = Guid.Parse("16616616-0000-0000-0000-0000000000b0");
 
     [Fact]
     public async Task Task_goes_to_the_managers_user_id()
@@ -317,15 +320,21 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
         await using var provider = Provider(realm,
             realm.DirectoryClientSecret ?? throw new InvalidOperationException("Call EnsureDirectoryClientAsync first."),
             directoryUrl ?? KeycloakRealm.BaseUrl, logs);
+        await SeedReleaseAsync();
         var activity = new HumanTaskActivity
         {
             TaskName = new Input<string>("Approve the request"),
             AssignmentRule = new Input<string>(Rule),
             EscalationRole = escalationRole is null ? null : new Input<string>(escalationRole),
+            FormKey = new Input<string>("manager-review"),
+            AllowedOutcomes = new Input<string[]>([HumanTaskOutcomes.Accept, HumanTaskOutcomes.Return]),
+            RecordId = new Input<Guid>(ManagerRecordId),
         };
         var workflow = new Workflow(activity);
         // The start path (#178) puts these on the instance; the Activity reads them as variables.
         workflow.Variables.Add(new Variable("ApplicationId", App));
+        workflow.Variables.Add(new Variable("ReleaseNo", 1));
+        workflow.Variables.Add(new Variable("RecordId", ManagerRecordId));
         workflow.Variables.Add(new Variable("RequesterId", requesterId));
         if (managerDn is not null)
             workflow.Variables.Add(new Variable("RequesterManagerDn", managerDn));
@@ -347,6 +356,9 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
         services.AddSingleton<IConfiguration>(configuration);
         services.AddSingleton<ISecretStore>(new ConfigurationSecretStore(configuration));
         services.AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"));
+        services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
+        services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"),
+            _ => SharedTablesFixture.ConnectionStringFor("app"));
         services.AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"));
         services.AddDirectory(configuration);
         services.AddLogging(builder =>
@@ -356,6 +368,33 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
         });
         services.AddElsa(elsa => elsa.AddPlatformActivities());
         return services.BuildServiceProvider();
+    }
+
+    // #176: the step's Form Version is pinned by Release 1 of this Application.
+    private static async Task SeedReleaseAsync()
+    {
+        await using var connection = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO applications.applications (id, slug, name, active_release)
+            VALUES (@app, 'manager-assignment', 'Manager Assignment', 1)
+            ON CONFLICT (id) DO UPDATE SET active_release = 1;
+            INSERT INTO applications.definition_versions
+                (application_id, kind, key, version, draft_revision, content, published_by)
+            VALUES (@app, 'Form', 'manager-review', 1, 0,
+                    '{"name":"Manager review","entity":"Request","components":[{"type":"textfield","key":"note","label":"Note"}]}'::jsonb,
+                    @actor)
+            ON CONFLICT DO NOTHING;
+            INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
+            VALUES (@app, 1,
+                    '{"schemaVersion":"2","definitions":[{"kind":"Form","key":"manager-review","version":1}],"workflows":[]}'::jsonb,
+                    @actor)
+            ON CONFLICT DO NOTHING;
+            """, connection);
+        command.Parameters.AddWithValue("app", App);
+        command.Parameters.AddWithValue("actor", Guid.NewGuid());
+        await command.ExecuteNonQueryAsync();
     }
 
     private static DirectoryService Directory(KeycloakRealm realm, string secret) =>
