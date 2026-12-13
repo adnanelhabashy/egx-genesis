@@ -325,7 +325,7 @@ public sealed class SessionEndingTests(BffLoginFixture fixture) : IClassFixture<
             insert.Parameters.AddWithValue(expiredKey);
             insert.Parameters.AddWithValue(clock.GetUtcNow().AddMinutes(-1).UtcDateTime);
             insert.Parameters.AddWithValue(liveKey);
-            insert.Parameters.AddWithValue(clock.GetUtcNow().AddHours(1).UtcDateTime);
+            insert.Parameters.AddWithValue(clock.GetUtcNow().AddDays(1).UtcDateTime);
             await insert.ExecuteNonQueryAsync();
         }
 
@@ -337,7 +337,6 @@ public sealed class SessionEndingTests(BffLoginFixture fixture) : IClassFixture<
             services => services.AddSingleton<TimeProvider>(clock)))
         {
             await worker.StartAsync();
-            clock.Advance(TimeSpan.FromMinutes(1));
 
             await using var conn = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
             await conn.OpenAsync();
@@ -349,6 +348,8 @@ public sealed class SessionEndingTests(BffLoginFixture fixture) : IClassFixture<
                 if (await count.ExecuteScalarAsync() is 0L)
                     break;
                 Assert.True(attempt < 100, "The cleanup service did not prune the expired row.");
+                // StartAsync can return before ExecuteAsync creates its timer, so keep ticking the clock.
+                clock.Advance(TimeSpan.FromMinutes(1));
                 await Task.Delay(TimeSpan.FromMilliseconds(20));
             }
 
