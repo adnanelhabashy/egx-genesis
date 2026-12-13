@@ -156,7 +156,11 @@ public sealed class TamperEvidentAuditTests(AuditFixture db) : IClassFixture<Aud
             Assert.Equal(HttpStatusCode.OK, modelPublished.StatusCode);
 
         Assert.Equal(5L, await AdminScalarAsync<long>(
-            "SELECT count(*) FROM audit.audit_records WHERE event_type IN ('release.published', 'release.rolled_back', 'membership.granted')"));
+            """
+            SELECT count(*) FROM audit.audit_records
+            WHERE details->>'application' = $1
+              AND event_type IN ('release.published', 'release.rolled_back', 'membership.granted')
+            """, app.Id.ToString()));
         Assert.Empty(await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString));
     }
 
@@ -322,11 +326,12 @@ public sealed class TamperEvidentAuditTests(AuditFixture db) : IClassFixture<Aud
         await cmd.ExecuteNonQueryAsync();
     }
 
-    private static async Task<T> AdminScalarAsync<T>(string sql)
+    private static async Task<T> AdminScalarAsync<T>(string sql, params object[] args)
     {
         await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
         return (T)(await cmd.ExecuteScalarAsync())!;
     }
 
