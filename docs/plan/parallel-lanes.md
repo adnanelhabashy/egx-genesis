@@ -14,7 +14,7 @@ Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues
 | Lane | First | Also free |
 |---|---|---|
 | A | #227 (Phase 6, after #228), #162 (Phase 7). Lane A's Phase 2–4 rows wait on Lane B's #177, #178, #215 and #82: help there (rule 2) | — |
-| B | #177 (next on the critical path), then #215 and #178 | #82 (Phase 3), #186, #203, #206 |
+| B | #177 in review (PR #300; next on the critical path), then #215 and #178 | #82 (Phase 3), #186, #203, #206 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
