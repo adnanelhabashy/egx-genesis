@@ -215,11 +215,63 @@ public sealed class DelegationTests(SharedTablesFixture db) : IClassFixture<Shar
              """));
     }
 
+    [Fact]
+    public async Task Distinct_actor_uses_delegate()
+    {
+        await db.ResetDataAsync();
+        await SeedExaminersAsync();
+        await Delegations().CreateAsync(AppA, UserU, UserV, "examiner",
+            new DateOnly(2026, 1, 5), new DateOnly(2026, 1, 9));
+        var first = await OpenTask(AppA, UserU, "instance-da", "step-1");
+        Assert.Equal(TaskCompletionStatus.Completed,
+            (await Workflows().CompleteTask(AppA, first, UserV, [], 1, HumanTaskOutcomes.Accept)).Status);
+
+        var next = await OpenTask(AppA, UserV, "instance-da", "step-2", ["step-1"], "compliance");
+
+        // Both the delegate who acted and the delegator count as actors of the earlier step.
+        Assert.Equal("Escalated", await StateAsync(next));
+        Assert.True(await db.AdminQuerySingleAsync<bool>(
+            $"SELECT excluded_actor_ids @> ARRAY['{UserU}','{UserV}']::uuid[] " +
+            $"AND excluded_actor_ids <@ ARRAY['{UserU}','{UserV}']::uuid[] " +
+            $"FROM workflows.human_tasks WHERE id = '{next}'"));
+        Assert.Equal(TaskCompletionStatus.Excluded,
+            (await Workflows().CompleteTask(AppA, next, UserV, [], 1, HumanTaskOutcomes.Accept)).Status);
+    }
+
+    [Fact]
+    public async Task Delegator_cannot_do_next_step_after_delegate_acted()
+    {
+        await db.ResetDataAsync();
+        await SeedExaminersAsync();
+        await Delegations().CreateAsync(AppA, UserU, UserV, "examiner",
+            new DateOnly(2026, 1, 5), new DateOnly(2026, 1, 9));
+        var first = await OpenTask(AppA, UserU, "instance-da2", "step-1");
+        Assert.Equal(TaskCompletionStatus.Completed,
+            (await Workflows().CompleteTask(AppA, first, UserV, [], 1, HumanTaskOutcomes.Accept)).Status);
+
+        // The delegation ends before the later step, so this one is named to the delegator.
+        await Delegations().RevokeAsync(AppA, UserU, (await Delegations().ListAsync(AppA, UserU))[0].Id);
+        var next = await OpenTask(AppA, UserU, "instance-da2", "step-2", ["step-1"], "compliance");
+
+        Assert.Equal($"{UserU}:user", await AssignmentAsync(next));
+        Assert.Equal("Escalated", await StateAsync(next));
+        Assert.Equal(TaskCompletionStatus.Excluded,
+            (await Workflows().CompleteTask(AppA, next, UserU, [], 1, HumanTaskOutcomes.Accept)).Status);
+        // Nor can either person be handed the excluded step.
+        Assert.Equal(TaskActionStatus.Invalid,
+            (await Workflows().ReassignTask(AppA, next, UserU, UserV, null, "user", 1)).Status);
+        Assert.Equal(TaskActionStatus.Invalid,
+            (await Workflows().ReassignTask(AppA, next, UserV, UserU, null, "user", 1)).Status);
+    }
+
+    private Task<string> StateAsync(Guid taskId) =>
+        db.AdminQuerySingleAsync<string>($"SELECT state FROM workflows.human_tasks WHERE id = '{taskId}'");
+
     private Task<Guid> OpenTask(Guid applicationId, Guid assigneeId, string workflowInstanceId,
-        string activityId) =>
+        string activityId, IReadOnlyCollection<string>? distinctFrom = null, string? escalationRole = null) =>
         Workflows().OpenTask(applicationId, assigneeId, null, "user", "Review disclosure",
             workflowInstanceId, activityId, $"execution-{activityId}", "review", 1, RecordId,
-            HumanTaskOutcomes.All);
+            HumanTaskOutcomes.All, distinctFrom, escalationRole);
 
     private Task<string> AssignmentAsync(Guid taskId) =>
         db.AdminQuerySingleAsync<string>(
