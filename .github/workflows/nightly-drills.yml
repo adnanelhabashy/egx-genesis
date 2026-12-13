@@ -57,3 +57,17 @@ jobs:
       - name: Remove the drill stack
         if: always()
         run: docker compose -p egx-drill -f deploy/postgres/compose.yml down -v --remove-orphans
+
+  # scripts/drills/failover.sh: three-node Patroni cluster, two app hosts behind TLS + Keycloak,
+  # kill the leader during concurrent task completions, and prove a single commit (#227).
+  failover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the database image
+        run: docker build -t egx/egx-genesis-postgres:local -f deploy/images/postgres.Dockerfile .
+
+      - name: Fail over the Patroni primary during a two-host task completion
+        run: scripts/drills/failover.sh

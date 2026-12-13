@@ -158,7 +158,10 @@ and CC0-1.0. Some upstream declarations need clarification from package text:
 | SeaweedFS | ≥ 4.55.0 | Apache-2.0 | GitHub releases → Harbor | Object storage, Object Lock (ADR-0023) |
 | OpenBao | 2.7.3 | MPL-2.0 | openbao.org → Harbor | Secrets by reference |
 | Valkey | only if a cache is measured necessary | BSD-3-Clause | — | Optional cache |
-| Patroni | 4.1.5 | MIT | PyPI | PostgreSQL HA (ADR-0033) |
+| Patroni (`patroni[psycopg3,etcd3]`) | 4.1.5 | MIT | PyPI | PostgreSQL HA (ADR-0033, issue #227), in `deploy/images/postgres.Dockerfile` |
+| psycopg + psycopg-binary | 3.3.10 (resolved at image build) | MIT | PyPI → Harbor | Patroni PostgreSQL driver (transitive) |
+| python-etcd | 0.4.5 (resolved at image build) | MIT | PyPI → Harbor | Patroni etcd v3 client (transitive) |
+| etcd | 3.6.17 @ `sha256:316f5d367455f75a327f9dc72f669cbf645651859fa2e272f692a1f2dee6f5c9` | Apache-2.0 | quay.io/coreos/etcd → Harbor | Patroni DCS on the database hosts (ADR-0044, issue #227) |
 | pgBackRest | 2.60.1 | MIT | pgbackrest.org | PITR backups; maintenance-funding watch (see audit §7) |
 | NGINX (open source) | 1.30.7 | BSD-2-Clause | nginx.org | External gateway (ADR-0027) |
 | ModSecurity v3 + nginx connector | 3.0.17 + 1.0.4 | Apache-2.0 | GitHub → Harbor | WAF engine |
