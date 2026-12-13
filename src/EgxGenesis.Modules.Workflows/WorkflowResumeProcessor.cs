@@ -44,7 +44,12 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
                         ActivityInstanceId = request.ActivityInstanceId,
                         TenantAgnostic = true,
                     }, cancellationToken);
-                if (bookmark?.TenantId is { Length: > 0 } tenantId)
+                // The bookmark is consumed before the host writes Delivered; if that write is
+                // lost, the instance row is the only remaining record of its tenant.
+                var tenantId = bookmark?.TenantId;
+                if (string.IsNullOrEmpty(tenantId))
+                    tenantId = await InstanceTenantAsync(request.WorkflowInstanceId, cancellationToken);
+                if (tenantId is { Length: > 0 })
                     tenant = services.GetRequiredService<ITenantScopeFactory>().CreateScope(
                         new Tenant { Id = tenantId, Name = tenantId });
                 var scoped = tenant?.ServiceProvider ?? services;
@@ -88,6 +93,20 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
                     tenant?.ServiceScope.Dispose();
             }
         }
+    }
+
+    // Elsa 3.7.1's WorkflowInstanceFilter has no TenantAgnostic switch (checked against the
+    // pinned package), so this one column is the tenant-agnostic instance read. The runtime
+    // role SELECTs the Elsa tables; the outbox queries already use the same connection.
+    private async Task<string?> InstanceTenantAsync(string workflowInstanceId,
+        CancellationToken cancellationToken)
+    {
+        await using var database = new NpgsqlConnection(connection);
+        await database.OpenAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            "SELECT \"TenantId\" FROM \"Elsa\".\"WorkflowInstances\" WHERE \"Id\" = $1", database);
+        command.Parameters.AddWithValue(workflowInstanceId);
+        return await command.ExecuteScalarAsync(cancellationToken) as string;
     }
 
     private static async Task<bool> IsFaultedAsync(IServiceProvider scoped, ResumeRequest request,
