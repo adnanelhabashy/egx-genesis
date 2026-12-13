@@ -36,7 +36,17 @@ test("Language_switch_keeps_state", async (t) => {
         contentType: "application/json",
         body: JSON.stringify({ token: "test-token" }),
       }));
-      await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
+      await page.route("**/api/runtime/context", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        applicationId: "5eed0000-0000-4000-8000-000000000001",
+        slug: "hr",
+        name: "HR",
+        partnerMode: "internal",
+      }),
+    }));
+    await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ kind: "Form", key: "main", version: 1, content: JSON.stringify(schema) }),

@@ -10,6 +10,21 @@ async function stubPlatformApis(page) {
     contentType: "application/json",
     body: JSON.stringify({ language: "en" }),
   }));
+  await page.route("**/api/runtime/context", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({
+      applicationId: "5eed0000-0000-4000-8000-000000000001",
+      slug: "hr",
+      name: "HR",
+      partnerMode: "internal",
+    }),
+  }));
+  await page.route("**/api/tasks**", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: "[]",
+  }));
   await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
     status: 200,
     contentType: "application/json",

@@ -46,6 +46,7 @@ done
 export Applications__AppConnectionString="Host=127.0.0.1;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=$db"
 export Directory__KeycloakAdminUrl=http://127.0.0.1:8080 Directory__Realm=egx-genesis
 export Platform__InternalToken=internal-dev-only-token Platform__WorkerUrl=http://127.0.0.1:5238
+export Audit__ReaderConnectionString="Host=127.0.0.1;Port=5432;Username=egx_audit_reader;Password=egx-audit-reader-dev-only;Database=$db"
 
 echo "3/4 Workflow tables"
 dll() { echo "$root/src/EgxGenesis.$1/bin/Debug/net10.0/EgxGenesis.$1.dll"; }

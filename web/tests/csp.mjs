@@ -42,6 +42,12 @@ async function withCsp(offline, run) {
 async function stubPlatform(page) {
   await page.route("**/bff/preferences", (route) => fulfill(route, { language: "en" }));
   await page.route("**/bff/csrf", (route) => fulfill(route, { token: "test-token" }));
+  await page.route("**/api/runtime/context", (route) => fulfill(route, {
+    applicationId: "5eed0000-0000-4000-8000-000000000001",
+    slug: "hr",
+    name: "HR",
+    partnerMode: "internal",
+  }));
   await page.route("**/api/runtime/forms/main", (route) => fulfill(route, {
     kind: "Form",
     key: "main",

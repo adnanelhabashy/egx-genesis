@@ -59,6 +59,18 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
         Assert.Empty(inbox);
     }
 
+    // #177 / ADR-0012, negative: being the assignee is not enough; the policy also needs a
+    // Membership of the task's own Application.
+    [Fact]
+    public async Task MemberOfAnotherApplication_SeesAnAssignedTaskOfAnotherApplicationNo()
+    {
+        await db.ResetDataAsync();
+        await AddMemberAsync(AppA, UserU);
+        await AddTaskAsync(AppB, UserU);
+
+        Assert.Empty(await InboxAsync(UserU));
+    }
+
     [Fact]
     public async Task MemberWhoIsNotTheAssignee_SeesNothing()
     {

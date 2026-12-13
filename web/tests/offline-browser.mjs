@@ -38,7 +38,7 @@ export function offlineReport() {
   return { externalRequests: [], sameOriginFailures: [], consoleErrors: [], pageErrors: [] };
 }
 
-export async function withOfflineBrowser(allowedOrigin, offline, run) {
+export async function withOfflineBrowsers(allowedOrigin, offline, count, run) {
   // Chromium follows redirects below Playwright's request routing layer.
   // Bypass the proxy only for the preview origin, and reject every other
   // connection here, including tunnels and WebSocket upgrades.
@@ -63,24 +63,31 @@ export async function withOfflineBrowser(allowedOrigin, offline, run) {
       proxy: { server: `http://127.0.0.1:${proxy.address().port}` },
       args: [`--proxy-bypass-list=<-loopback>;${allowedOrigin}`],
     });
-    const context = await browser.newContext({ serviceWorkers: "block" });
-    context.on("response", (response) => {
-      if (new URL(response.url()).origin === allowedOrigin && response.status() >= 400) {
-        offline.sameOriginFailures.push({ url: response.url(), status: response.status() });
-      }
-    });
-    context.on("requestfailed", (request) => {
-      if (new URL(request.url()).origin === allowedOrigin) {
-        offline.sameOriginFailures.push({ url: request.url(), error: request.failure()?.errorText });
-      }
-    });
-    const page = await context.newPage();
-    page.setDefaultTimeout(20_000);
-    page.on("pageerror", (error) => offline.pageErrors.push(error.message));
-    page.on("console", (message) => {
-      if (message.type() === "error") offline.consoleErrors.push(message.text());
-    });
-    return await run(page);
+    const pages = [];
+    for (let index = 0; index < count; index++) {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      context.on("response", (response) => {
+        if (new URL(response.url()).origin === allowedOrigin && response.status() >= 400) {
+          offline.sameOriginFailures.push({ url: response.url(), status: response.status() });
+        }
+      });
+      context.on("requestfailed", (request) => {
+        // A navigation aborts in-flight assets (e.g. a webfont): Playwright reports those
+        // as requestfailed, but they are not a failed request.
+        const error = request.failure()?.errorText;
+        if (new URL(request.url()).origin === allowedOrigin && error !== "net::ERR_ABORTED") {
+          offline.sameOriginFailures.push({ url: request.url(), error });
+        }
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(20_000);
+      page.on("pageerror", (error) => offline.pageErrors.push(error.message));
+      page.on("console", (message) => {
+        if (message.type() === "error") offline.consoleErrors.push(message.text());
+      });
+      pages.push(page);
+    }
+    return await run(pages);
   } finally {
     try {
       await browser?.close();
@@ -88,6 +95,10 @@ export async function withOfflineBrowser(allowedOrigin, offline, run) {
       await new Promise((resolve) => proxy.close(resolve));
     }
   }
+}
+
+export async function withOfflineBrowser(allowedOrigin, offline, run) {
+  return withOfflineBrowsers(allowedOrigin, offline, 1, ([page]) => run(page));
 }
 
 export async function withDistServer(run) {

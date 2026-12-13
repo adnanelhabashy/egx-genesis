@@ -42,6 +42,26 @@ test("a11y_baseline", async (t) => {
         const page = await browser.newPage({ locale: locale === "ar" ? "ar-EG" : "en-US" });
         page.setDefaultTimeout(20_000);
         page.on("pageerror", (error) => offline.pageErrors.push(error.message));
+        await page.route("**/api/runtime/context", (route) => route.fulfill({
+          status: 404,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "not_an_application_host" }),
+        }));
+        await page.route("**/api/tasks**", (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(route.request().method() === "GET" ? [{
+            id: "5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f",
+            applicationId: "5eed0000-0000-4000-8000-000000000001",
+            name: "Review disclosure",
+            revision: 1,
+            state: "Queued",
+            assignmentRule: "role",
+            assigneeId: null,
+            assignmentRole: "examiner",
+            claimedBy: null,
+          }] : {}),
+        }));
         await page.route("**/bff/preferences", (route) => route.fulfill({
           status: 200,
           contentType: "application/json",

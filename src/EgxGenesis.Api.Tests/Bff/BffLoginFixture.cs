@@ -157,6 +157,7 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Records:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("records"),
                     ["Workflows:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("workflows"),
                     ["Audit:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("audit"),
+                    ["Audit:ReaderConnectionString"] = AuditFixture.ReaderConnectionString,
                 };
                 foreach (var (key, value) in overrides ?? new Dictionary<string, string?>())
                     settings[key] = value;

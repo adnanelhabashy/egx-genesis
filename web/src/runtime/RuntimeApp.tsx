@@ -1,31 +1,42 @@
-// The Runtime's Form screen (ADR-0003, ADR-0025): the active Release's Form by stable key
-// (#211), scoped to the Application subdomain the Browser is on (ADR-0020). Submissions go
-// through Records with the Form binding (AC3, after #63).
+// The Runtime shell (#177): a header with the Application's name, the language switch and
+// sign-out, a Home / My tasks navigation, and routes on location.pathname without a router
+// dependency. Home keeps the active Release's Form by stable key (#211) as its Start
+// section; #178 replaces it with the Entry Points.
 import { useEffect, useState } from 'react'
+import { csrfToken } from '../csrf'
 import FormRenderer from '../forms/FormRenderer'
 import { isFormSchema, type FormSchema } from '../forms/schema'
 import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import TaskInbox from './TaskInbox'
+import TaskScreen from './TaskScreen'
 
 type Message = { key: StringKey; detail?: string }
+
+interface RuntimeContext {
+  applicationId: string
+  slug: string
+  name: string
+  partnerMode: string
+}
+
+type RuntimeAppProps = { formKey?: string }
 
 function readContent(body: unknown): string | undefined {
   return typeof body === 'object' && body !== null && 'content' in body
     && typeof body.content === 'string' ? body.content : undefined
 }
 
-type RuntimeAppProps = { formKey: string }
+const TASK_PATH = /^\/tasks\/([^/]+)$/
 
-export default function RuntimeApp({ formKey }: RuntimeAppProps) {
+function StartSection({ formKey }: { formKey: string }) {
   const { t } = useLocale()
-  const notFound = location.pathname !== '/' && location.pathname !== '/runtime.html'
   const [form, setForm] = useState<FormSchema | null>(null)
   const [message, setMessage] = useState<Message | null>({ key: 'common.loading' })
   const [signIn, setSignIn] = useState(false)
 
   useEffect(() => {
-    if (notFound) return
     let active = true
     void (async () => {
       const response = await fetch(`/api/runtime/forms/${encodeURIComponent(formKey)}`, {
@@ -37,57 +48,137 @@ export default function RuntimeApp({ formKey }: RuntimeAppProps) {
         setSignIn(true)
         return
       }
-      if (response.status === 403) {
-        setMessage({ key: 'runtime.noMembership' })
-        return
-      }
-      if (response.status === 404) {
-        setMessage({ key: 'runtime.noForm' })
-        return
-      }
-      if (!response.ok) {
-        setMessage({ key: 'runtime.loadFailed', detail: `${response.status}` })
-        return
-      }
+      if (response.status === 403) { setMessage({ key: 'runtime.noMembership' }); return }
+      if (response.status === 404) { setMessage({ key: 'runtime.noForm' }); return }
+      if (!response.ok) { setMessage({ key: 'runtime.loadFailed', detail: `${response.status}` }); return }
       const content = readContent(await response.json())
       const parsed: unknown = content === undefined ? undefined : JSON.parse(content)
-      if (!isFormSchema(parsed)) {
-        setMessage({ key: 'runtime.invalidSchema' })
-        return
-      }
+      if (!isFormSchema(parsed)) { setMessage({ key: 'runtime.invalidSchema' }); return }
       setMessage(null)
       setForm(parsed)
-    })().catch(() => {
-      if (active) setMessage({ key: 'runtime.loadFailed' })
-    })
+    })().catch(() => { if (active) setMessage({ key: 'runtime.loadFailed' }) })
     return () => { active = false }
-  }, [notFound, formKey])
+  }, [formKey])
 
   return (
-    <main className="egx-page">
-      <header>
-        <h1>EGX Genesis</h1>
-        <LanguageSwitch />
-      </header>
-      {notFound ? (
-        <p role="alert">{t('error.notFound')}</p>
-      ) : (
-        <>
-          {message && (
-            <p role="status" aria-live="polite">
-              {t(message.key)}{message.detail ? ` (${message.detail})` : ''}
-            </p>
-          )}
-          {signIn && (
+    <section aria-labelledby="start-title">
+      <h2 id="start-title">{t('runtime.start')}</h2>
+      {message && (
+        <p role="status" aria-live="polite">
+          {t(message.key)}{message.detail ? ` (${message.detail})` : ''}
+        </p>
+      )}
+      {signIn && (
+        <p>
+          <a href={`/bff/login?returnUrl=${encodeURIComponent(location.pathname)}`}>
+            {t('common.signIn')}
+          </a>
+        </p>
+      )}
+      {form && <FormRenderer schema={form} />}
+    </section>
+  )
+}
+
+export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
+  const { t } = useLocale()
+  const [path, setPath] = useState(location.pathname)
+  const [context, setContext] = useState<RuntimeContext | null>(null)
+  const [contextMessage, setContextMessage] = useState<StringKey | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch('/api/runtime/context', { credentials: 'same-origin' })
+        if (!active) return
+        if (response.status === 401) { setContextMessage('runtime.signIn'); return }
+        if (response.status === 403) { setContextMessage('runtime.noMembership'); return }
+        if (!response.ok) return // the platform host: Home lists every Application's tasks
+        const body: unknown = await response.json()
+        if (typeof body === 'object' && body !== null && 'name' in body && typeof body.name === 'string')
+          setContext(body as RuntimeContext)
+      } catch {
+        // A non-JSON answer is the platform host too; the header keeps the platform name.
+      }
+    })()
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    const onPop = () => setPath(location.pathname)
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const navigate = (to: string) => (event: { preventDefault: () => void }) => {
+    event.preventDefault()
+    if (location.pathname !== to) history.pushState(null, '', to)
+    setPath(location.pathname)
+  }
+
+  const signOut = async () => {
+    try {
+      const token = await csrfToken()
+      await fetch('/bff/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-CSRF-Token': token },
+      })
+    } finally {
+      location.assign('/')
+    }
+  }
+
+  const taskId = TASK_PATH.exec(path)?.[1]
+  const screen = () => {
+    if (path === '/' || path === '/runtime.html') {
+      if (contextMessage) return (
+        <section aria-live="polite">
+          <p role="alert">{t(contextMessage)}</p>
+          {contextMessage === 'runtime.signIn' && (
             <p>
               <a href={`/bff/login?returnUrl=${encodeURIComponent(location.pathname)}`}>
                 {t('common.signIn')}
               </a>
             </p>
           )}
-          {form && <FormRenderer schema={form} />}
-        </>
-      )}
+        </section>
+      )
+      return <StartSection formKey={formKey} />
+    }
+    if (path === '/tasks')
+      return (
+        <TaskInbox applicationId={context?.applicationId} onOpenTask={(id) => {
+          const href = `/tasks/${id}${context ? `?applicationId=${context.applicationId}` : ''}`
+          history.pushState(null, '', href)
+          setPath(location.pathname)
+        }} />
+      )
+    if (taskId)
+      return (
+        <TaskScreen
+          key={taskId}
+          taskId={taskId}
+          applicationId={context?.applicationId}
+          onReleased={() => { history.pushState(null, '', '/tasks'); setPath('/tasks') }}
+        />
+      )
+    return <p role="alert">{t('error.notFound')}</p>
+  }
+
+  return (
+    <main className="egx-page">
+      <header>
+        <h1>{context?.name ?? 'EGX Genesis'}</h1>
+        <LanguageSwitch />
+        <button type="button" onClick={() => void signOut()}>{t('runtime.signOut')}</button>
+      </header>
+      <nav aria-label={t('runtime.home')}>
+        <a href="/" onClick={navigate('/')}>{t('runtime.home')}</a>{' '}
+        <a href="/tasks" onClick={navigate('/tasks')}>{t('runtime.myTasks')}</a>
+      </nav>
+      {screen()}
     </main>
   )
 }
