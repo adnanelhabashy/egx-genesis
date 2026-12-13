@@ -43,19 +43,22 @@ public static class TaskInboxEndpoints
 
         // The Runtime shell's header (#177): the Application it is served for, or a 404 on the
         // platform host. Partner scoping arrives with #77; internal until then.
-        app.MapGet("/api/runtime/context", (HttpContext context) =>
+        app.MapGet("/api/runtime/context", async (HttpContext context, IPartnerScope partnerScope) =>
         {
-            if (ActorAuthorization.ActorId(context) is null)
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
             var application = ApplicationHost.ApplicationOf(context);
             if (application is null)
                 return Results.NotFound(new { error = "not_an_application_host" });
+            // ADR-0022 / #77: the Partner scope is resolved server-side on every request.
+            var partner = await partnerScope.ResolveAsync(application.Id, actorId, Groups(context),
+                context.RequestAborted);
             return Results.Ok(new
             {
                 applicationId = application.Id,
                 slug = application.Slug,
                 name = application.Name,
-                partnerMode = "internal",
+                partnerMode = partner.Mode,
             });
         }).RequireAuthorization(sessionRequired);
 
@@ -305,7 +308,8 @@ public static class TaskInboxEndpoints
             if (!await CanReassignAsync(context, application.Value, access))
                 return Results.Forbid();
 
-            var tasks = await workflows.ListTasksAsync(application.Value, assignee, state, null,
+            var tasks = await workflows.ListTasksAsync(application.Value,
+                ActorAuthorization.ActorId(context)!.Value, Groups(context), assignee, state, null,
                 context.RequestAborted);
             return Results.Ok(tasks.Select(task => new
             {
@@ -328,7 +332,8 @@ public static class TaskInboxEndpoints
                 return Results.BadRequest(new { error = "invalid_reason" });
 
             var result = await workflows.ForceReleaseTaskAsync(request.ApplicationId, id,
-                ActorAuthorization.ActorId(context)!.Value, request.Revision, context.RequestAborted);
+                ActorAuthorization.ActorId(context)!.Value, Groups(context), request.Revision,
+                context.RequestAborted);
             if (result.Status != TaskActionStatus.Applied)
                 return ActionFailure(result);
 
@@ -356,8 +361,8 @@ public static class TaskInboxEndpoints
 
             var actor = ActorAuthorization.ActorId(context)!.Value;
             var rule = role is null ? "user" : "role";
-            var tasks = await workflows.ListTasksAsync(request.ApplicationId, null, null, request.TaskIds,
-                context.RequestAborted);
+            var tasks = await workflows.ListTasksAsync(request.ApplicationId, actor, Groups(context),
+                null, null, request.TaskIds, context.RequestAborted);
             var reassigned = 0;
             foreach (var task in tasks.Where(task => task.State != "Completed"))
             {

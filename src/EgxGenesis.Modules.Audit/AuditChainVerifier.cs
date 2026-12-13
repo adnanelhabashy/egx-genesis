@@ -16,7 +16,7 @@ public static class AuditChainVerifier
     public static async Task<IReadOnlyList<AuditChainBreak>> VerifyAsync(
         string readerConnectionString, CancellationToken cancellationToken = default)
     {
-        return await ApplicationScope.RunAsync(readerConnectionString, null, null, async conn =>
+        return await ApplicationScope.RunAsync(readerConnectionString, null, null, PartnerScope.Internal, async conn =>
         {
             var breaks = new List<AuditChainBreak>();
             await using var cmd = new Npgsql.NpgsqlCommand(

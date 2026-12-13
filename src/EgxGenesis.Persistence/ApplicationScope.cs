@@ -2,23 +2,32 @@ using Npgsql;
 
 namespace EgxGenesis.Persistence;
 
+public sealed record PartnerScope(string Mode, Guid? PartnerId)
+{
+    public static PartnerScope Internal { get; } = new("internal", null);
+    public static PartnerScope ForPartner(Guid partnerId) => new("partner", partnerId);
+}
+
 // The only way runtime code reaches PostgreSQL (ADR-0005): every call runs inside an
-// explicit transaction that first declares its Application (and, for the Task Inbox,
-// its user) with SET LOCAL, so the row-level security policies always see a scope.
-// SET LOCAL outside a transaction is a silent no-op, which is why this wrapper is the
-// single entry point; a call without an Application is denied by every policy.
+// explicit transaction that first declares its Application, user and Partner scope with
+// SET LOCAL, so the row-level security policies always see a scope. SET LOCAL outside a
+// transaction is a silent no-op, which is why this wrapper is the single entry point;
+// a call without an Application or Partner mode is denied by the policies.
 public static class ApplicationScope
 {
     public static async Task<T> RunAsync<T>(
         string connectionString,
         Guid? applicationId,
         Guid? userId,
+        PartnerScope partner,
         Func<NpgsqlConnection, Task<T>> work,
         IReadOnlyCollection<string>? groups = null)
     {
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
+        await DeclareAsync(conn, "app.partner_mode", partner.Mode);
+        await DeclareAsync(conn, "app.partner_id", partner.PartnerId?.ToString() ?? "");
         if (applicationId is not null)
         {
             await DeclareAsync(conn, "app.application_id", applicationId.Value);
@@ -41,6 +50,7 @@ public static class ApplicationScope
         string role,
         Guid? applicationId,
         Guid? userId,
+        PartnerScope partner,
         CancellationToken cancellationToken = default,
         IReadOnlyCollection<string>? groups = null)
     {
@@ -52,6 +62,8 @@ public static class ApplicationScope
             var tx = await conn.BeginTransactionAsync(cancellationToken);
             try
             {
+                await DeclareAsync(conn, "app.partner_mode", partner.Mode);
+                await DeclareAsync(conn, "app.partner_id", partner.PartnerId?.ToString() ?? "");
                 if (applicationId is not null)
                     await DeclareAsync(conn, "app.application_id", applicationId.Value);
                 if (userId is not null)
@@ -75,11 +87,14 @@ public static class ApplicationScope
         }
     }
 
-    private static async Task DeclareAsync(NpgsqlConnection conn, string setting, Guid value)
+    private static async Task DeclareAsync(NpgsqlConnection conn, string setting, Guid value) =>
+        await DeclareAsync(conn, setting, value.ToString());
+
+    private static async Task DeclareAsync(NpgsqlConnection conn, string setting, string value)
     {
         await using var cmd = new NpgsqlCommand("SELECT set_config($1, $2, true)", conn);
         cmd.Parameters.AddWithValue(setting);
-        cmd.Parameters.AddWithValue(value.ToString());
+        cmd.Parameters.AddWithValue(value);
         await cmd.ExecuteNonQueryAsync();
     }
 

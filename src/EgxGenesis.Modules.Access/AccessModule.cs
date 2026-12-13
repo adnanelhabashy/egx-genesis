@@ -120,7 +120,7 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
 
     public async Task<Membership?> GetMembershipAsync(Guid applicationId, Guid actorId,
         CancellationToken cancellationToken = default)
-        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
@@ -140,7 +140,7 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
         string action, string resource, CancellationToken cancellationToken = default)
     {
         if (!TryParseResource(resource, out var entity, out var field)) return false;
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
@@ -187,7 +187,7 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
 
     public async Task<IReadOnlyList<string>> ListRoleNamesAsync(Guid applicationId,
         CancellationToken cancellationToken = default)
-        => await ApplicationScope.RunAsync<IReadOnlyList<string>>(ConnectionString(), applicationId, null, async conn =>
+        => await ApplicationScope.RunAsync<IReadOnlyList<string>>(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 "SELECT role_name FROM access.application_roles WHERE application_id = $1 ORDER BY role_name",
@@ -234,7 +234,7 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
     private async Task ExecuteAsync(Guid applicationId, CancellationToken cancellationToken,
         string sql, params object[] args)
     {
-        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(sql, conn);
             foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
@@ -248,7 +248,7 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
     public async Task GrantMembershipAsync(Guid applicationId, Guid userId, bool creator, bool reviewer,
         CancellationToken cancellationToken = default)
     {
-        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
@@ -269,7 +269,7 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
 
     public Task<ApplicationTransaction> BeginAsync(Guid applicationId,
         CancellationToken cancellationToken = default) =>
-        ApplicationScope.BeginAsync(ConnectionString(), "egx_access", applicationId, null, cancellationToken);
+        ApplicationScope.BeginAsync(ConnectionString(), "egx_access", applicationId, null, PartnerScope.Internal, cancellationToken);
 
     public async Task GrantMembershipAsync(ApplicationTransaction tx, Guid applicationId, Guid userId,
         bool creator, bool reviewer, CancellationToken cancellationToken = default)
@@ -402,7 +402,7 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
     public Task<IReadOnlyList<RoleSummary>> ListRolesAsync(Guid applicationId,
         CancellationToken cancellationToken = default) =>
         ApplicationScope.RunAsync<IReadOnlyList<RoleSummary>>(ConnectionString(), applicationId, null,
-            async conn =>
+            PartnerScope.Internal, async conn =>
             {
                 await using var cmd = new NpgsqlCommand(
                     """
@@ -432,7 +432,7 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
 
     public Task<MembershipList> ListMembershipsAsync(Guid applicationId,
         CancellationToken cancellationToken = default) =>
-        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             var memberships = new List<MembershipSummary>();
             await using (var users = new NpgsqlCommand(
@@ -469,5 +469,6 @@ public static class AccessModuleRegistration
 {
     public static IServiceCollection AddAccessModule(
         this IServiceCollection services, Func<IServiceProvider, string> connectionString)
-        => services.AddSingleton<IAccess>(sp => new AccessModule(() => connectionString(sp)));
+        => services.AddSingleton<IAccess>(sp => new AccessModule(() => connectionString(sp)))
+            .AddSingleton<IPartnerScope>(sp => new PartnerScopeResolver(() => connectionString(sp)));
 }

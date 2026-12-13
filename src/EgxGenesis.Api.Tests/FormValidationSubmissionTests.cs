@@ -36,12 +36,13 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     public FormValidationSubmissionTests(SharedTablesFixture db)
     {
         this.db = db;
-        access = new ServiceCollection()
+        var accessProvider = new ServiceCollection()
             .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
-            .BuildServiceProvider()
-            .GetRequiredService<IAccess>();
+            .BuildServiceProvider();
+        access = accessProvider.GetRequiredService<IAccess>();
         var services = new ServiceCollection();
         services.AddSingleton(access);
+        services.AddSingleton(accessProvider.GetRequiredService<IPartnerScope>());
         services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
         // Publish materialises RolePermissions as egx_access inside the egx_app transaction (ADR-0053).
         services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"),
@@ -55,7 +56,7 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     private async Task SaveModelAsync(string entity, int version, string definition)
     {
         await using var scope = await ApplicationScope.BeginAsync(
-            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", AppA, null);
+            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", AppA, null, PartnerScope.Internal);
         await records.SaveDataModelVersionAsync(AppA, UserU, entity, version, definition, scope);
         await scope.Transaction.CommitAsync();
     }

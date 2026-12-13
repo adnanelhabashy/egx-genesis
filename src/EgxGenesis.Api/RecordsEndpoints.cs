@@ -53,6 +53,7 @@ public static class RecordsEndpoints
                     RecordOutcome.Denied when result.UnwritableFields is { Count: > 0 } fields => Results.Json(
                         new { error = "unwritable_fields", fields }, statusCode: StatusCodes.Status403Forbidden),
                     RecordOutcome.Denied => Results.Forbid(),
+                    RecordOutcome.PartnerOwnerNotSettable => Results.BadRequest(new { error = "partner_owner_not_settable" }),
                     _ => Results.ValidationProblem(result.Errors!
                         .GroupBy(error => error.Field)
                         .ToDictionary(group => group.Key, group => group.Select(e => e.Message).ToArray())),
@@ -146,6 +147,7 @@ public static class RecordsEndpoints
                         new { title = "unwritable_fields", status = 403, error = "unwritable_fields", fields },
                         contentType: "application/problem+json", statusCode: StatusCodes.Status403Forbidden),
                     RecordOutcome.Denied => Results.Forbid(),
+                    RecordOutcome.PartnerOwnerNotSettable => Results.BadRequest(new { error = "partner_owner_not_settable" }),
                     _ => Results.ValidationProblem(result.Errors!
                         .GroupBy(error => error.Field)
                         .ToDictionary(group => group.Key, group => group.Select(e => e.Message).ToArray())),

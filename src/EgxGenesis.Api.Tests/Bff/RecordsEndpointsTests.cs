@@ -206,6 +206,23 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
     }
 
     [Fact]
+    public async Task Create_with_partner_owner_id_is_400_and_stores_nothing()
+    {
+        var (clerk, _, entity) = await SeedAsync();
+        using var _clerk = clerk;
+
+        using var response = await SendAsync(clerk, HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"),
+            new { amount = 5, reason = "ok", partner_owner_id = Guid.NewGuid() });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("partner_owner_not_settable", body.GetProperty("error").GetString());
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            $"SELECT count(*) FROM records.business_records WHERE entity = '{entity}'"));
+    }
+
+    [Fact]
     public async Task Publishing_an_entity_requires_a_reviewer_and_a_valid_model()
     {
         using var admin = fixture.CreateBrowser();

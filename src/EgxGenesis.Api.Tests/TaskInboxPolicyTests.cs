@@ -1,4 +1,8 @@
+using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Records;
+using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Persistence;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 // The cross-application Task Inbox (ADR-0012, issue #56): a Human Task is visible
@@ -18,7 +22,7 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
     {
         await db.ResetDataAsync();
         await AddMemberAsync(AppA, UserU);
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), AppA, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), AppA, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn,
                 """
                 INSERT INTO workflows.human_tasks
@@ -86,7 +90,7 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
         await AddTaskAsync(AppA, UserU);
 
         var visible = await ApplicationScope.RunAsync(
-            SharedTablesFixture.ConnectionStringFor("workflows"), null, null,
+            SharedTablesFixture.ConnectionStringFor("workflows"), null, null, PartnerScope.Internal,
             conn => CountAsync(conn, "SELECT count(*) FROM workflows.human_tasks"));
         Assert.Equal(0L, visible);
     }
@@ -101,7 +105,7 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
         await AddTaskAsync(AppB, UserU);
 
         var visible = await ApplicationScope.RunAsync(
-            SharedTablesFixture.ConnectionStringFor("workflows"), AppA, UserU,
+            SharedTablesFixture.ConnectionStringFor("workflows"), AppA, UserU, PartnerScope.Internal,
             async conn =>
             {
                 await using var cmd = new NpgsqlCommand("SELECT application_id FROM workflows.human_tasks", conn);
@@ -122,7 +126,7 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
 
         // The task_inbox policy is FOR SELECT: the same scope cannot change a row it sees.
         var updated = await ApplicationScope.RunAsync(
-            SharedTablesFixture.ConnectionStringFor("workflows"), null, UserU,
+            SharedTablesFixture.ConnectionStringFor("workflows"), null, UserU, PartnerScope.Internal,
             conn => ExecuteAsync(conn, "UPDATE workflows.human_tasks SET assignee_id = $1", UserV));
         Assert.Equal(0, updated);
     }
@@ -137,8 +141,9 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
             """,
             reader => (Name: reader.GetString(0), Cmd: reader.GetString(1)));
 
-        Assert.Equal(["isolation", "resume_worker", "task_inbox"], policies.Select(p => p.Name));
+        Assert.Equal(["isolation", "partner_scope", "resume_worker", "task_inbox"], policies.Select(p => p.Name));
         Assert.Equal("*", policies.Single(p => p.Name == "isolation").Cmd);
+        Assert.Equal("*", policies.Single(p => p.Name == "partner_scope").Cmd);
         Assert.Equal("r", policies.Single(p => p.Name == "resume_worker").Cmd);
         Assert.Equal("r", policies.Single(p => p.Name == "task_inbox").Cmd);
     }
@@ -146,7 +151,7 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
     private async Task<IReadOnlyList<Guid>> InboxAsync(Guid userId,
         IReadOnlyCollection<string>? groups = null) =>
         await ApplicationScope.RunAsync(
-            SharedTablesFixture.ConnectionStringFor("workflows"), null, userId,
+            SharedTablesFixture.ConnectionStringFor("workflows"), null, userId, PartnerScope.Internal,
             async conn =>
             {
                 var rows = new List<Guid>();
@@ -172,19 +177,19 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
     }
 
     private async Task AddGroupMembershipAsync(Guid applicationId, string group) =>
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn,
                 "INSERT INTO access.group_memberships (application_id, group_name) VALUES ($1, $2)",
                 applicationId, group));
 
     private async Task AddMemberAsync(Guid applicationId, Guid userId) =>
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn,
                 "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, $2)",
                 applicationId, userId));
 
     private async Task AddTaskAsync(Guid applicationId, Guid assigneeId) =>
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), applicationId, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), applicationId, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn,
                 """
                 INSERT INTO workflows.human_tasks
@@ -192,6 +197,99 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
                 VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, 'activity-1')
                 """,
                 applicationId, assigneeId));
+
+    [Fact]
+    public async Task Queue_task_of_another_partner_is_hidden_and_404()
+    {
+        await db.ResetDataAsync();
+        var partnerA = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");
+        var partnerB = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002");
+        await SeedPartnerAsync(partnerA, UserU);
+        await SeedPartnerAsync(partnerB, UserV);
+
+        var services = new ServiceCollection();
+        services.AddSingleton(access);
+        services.AddSingleton(partnerScope);
+        services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
+        var provider = services.BuildServiceProvider();
+        var records = provider.GetRequiredService<IRecords>();
+        var workflows = new ServiceCollection()
+            .AddSingleton(records)
+            .AddSingleton(partnerScope)
+            .AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"))
+            .BuildServiceProvider()
+            .GetRequiredService<IWorkflows>();
+
+        var created = await records.CreateAsync(AppA, UserU, [], "Disclosure", 1,
+            """{"amount": 10, "reason": "ok"}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+        var taskId = await workflows.OpenTask(AppA, null, "approver", "role", "Approve disclosure",
+            $"instance-{created.Id:N}", "activity-1", "execution-1", "review", 1, created.Id!.Value,
+            [HumanTaskOutcomes.Accept, HumanTaskOutcomes.Return]);
+
+        // Company B's approver holds the same Application Role, yet the queue task is absent
+        // from the inbox and both claim and complete answer as an unknown task (404).
+        Assert.Empty(await workflows.Inbox(UserV, []));
+        Assert.Equal(TaskActionStatus.NotFound,
+            (await workflows.ClaimTask(AppA, taskId, UserV, [], 1)).Status);
+        Assert.Equal(TaskCompletionStatus.NotFound,
+            (await workflows.CompleteTask(AppA, taskId, UserV, [], 1, HumanTaskOutcomes.Accept)).Status);
+
+        Assert.Single(await workflows.Inbox(UserU, []));
+        Assert.Equal(TaskActionStatus.Applied,
+            (await workflows.ClaimTask(AppA, taskId, UserU, [], 1)).Status);
+        Assert.Equal(TaskCompletionStatus.Completed,
+            (await workflows.CompleteTask(AppA, taskId, UserU, [], 2, HumanTaskOutcomes.Accept)).Status);
+    }
+
+    private readonly IAccess access = new ServiceCollection()
+        .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
+        .BuildServiceProvider()
+        .GetRequiredService<IAccess>();
+    private readonly IPartnerScope partnerScope = new ServiceCollection()
+        .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
+        .BuildServiceProvider()
+        .GetRequiredService<IPartnerScope>();
+
+    private async Task SeedPartnerAsync(Guid partnerId, Guid userId)
+    {
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), AppA, userId,
+            PartnerScope.ForPartner(partnerId), async conn =>
+            {
+                await using var partner = new NpgsqlCommand(
+                    "INSERT INTO access.partners (id, key, name) VALUES ($1, $2, 'Partner')", conn);
+                partner.Parameters.AddWithValue(partnerId);
+                partner.Parameters.AddWithValue($"partner-{partnerId:N}");
+                await partner.ExecuteNonQueryAsync();
+                await using var member = new NpgsqlCommand(
+                    "INSERT INTO access.partner_users (user_id, partner_id) VALUES ($1, $2)", conn);
+                member.Parameters.AddWithValue(userId);
+                member.Parameters.AddWithValue(partnerId);
+                await member.ExecuteNonQueryAsync();
+                return 0;
+            });
+
+        await AddMemberAsync(AppA, userId);
+        await access.DefineRoleAsync(AppA, "approver");
+        await access.GrantPermissionAsync(AppA, "approver", "create", "Disclosure");
+        await access.GrantPermissionAsync(AppA, "approver", "write", "Disclosure", "amount");
+        await access.GrantPermissionAsync(AppA, "approver", "write", "Disclosure", "reason");
+        await access.GrantRoleToUserAsync(AppA, "approver", userId);
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("records"), AppA, userId,
+            PartnerScope.Internal, async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(
+                    """
+                    INSERT INTO records.data_model_versions (application_id, entity, version, definition, published_by)
+                    VALUES ($1, 'Disclosure', 1,
+                        '{"fields":[{"name":"amount","type":"number"},{"name":"reason","type":"string"}]}'::jsonb, $2)
+                    ON CONFLICT DO NOTHING
+                    """, conn);
+                cmd.Parameters.AddWithValue(AppA);
+                cmd.Parameters.AddWithValue(userId);
+                return await cmd.ExecuteNonQueryAsync();
+            });
+    }
 
     private static async Task<int> ExecuteAsync(NpgsqlConnection conn, string sql, params object[] args)
     {

@@ -28,7 +28,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         await fixture.Factory.Services.GetRequiredService<IAccess>()
             .GrantMembershipAsync(application.Id, actor, false, false);
         var id = Guid.NewGuid();
-        await ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), application.Id, null,
+        await ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), application.Id, null, PartnerScope.Internal,
             async conn =>
             {
                 await using var cmd = new NpgsqlCommand(
@@ -234,7 +234,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         Guid[]? excludedActorIds = null, string? escalationRole = null)
     {
         var id = Guid.NewGuid();
-        await ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), applicationId, null,
+        await ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), applicationId, null, PartnerScope.Internal,
             async conn =>
             {
                 await using var cmd = new NpgsqlCommand(
@@ -259,7 +259,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
     }
 
     internal static Task ExecuteAccess(Guid applicationId, string sql, params object[] args) =>
-        ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("access"), applicationId, null,
+        ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("access"), applicationId, null, PartnerScope.Internal,
             async conn =>
             {
                 await using var cmd = new NpgsqlCommand(sql, conn);
@@ -658,7 +658,8 @@ public sealed class TaskInboxRuntimeTests(BffLoginFixture fixture) : IClassFixtu
         TaskInboxEndpointsTests.ExecuteAccess(applicationId, sql, args);
 
     private static Task WorkflowsAsync(Guid applicationId, string sql, params object[] args) =>
-        ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), applicationId, null, async conn =>
+        ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), applicationId, null,
+            PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(sql, conn);
             foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
