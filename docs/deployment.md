@@ -42,6 +42,7 @@ deployment's secret provider and never committed (ADR-0039).
 | `MIGRATIONS_WORKFLOWS_CONNECTION_STRING` | optional migration-capable connection for the Elsa and Quartz schemas; defaults to `WORKFLOWS_CONNECTION_STRING` |
 | `PLATFORM_HOSTS`, `PLATFORM_INTERNAL_TOKEN` | the private API addresses for Release refresh and the shared internal credential (ADR-0045) |
 | `AUTH_AUTHORITY`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` | the Keycloak realm and the BFF's confidential client (ADR-0014) |
+| `AUTH_SESSION_EXTERNALIDLEMINUTES`, `AUTH_SESSION_INTERNALIDLEHOURS` | idle session timeouts: 30 minutes on Application subdomains, 8 hours on the platform host (#192) |
 | `AUTH_KEYRING_DIR`, `AUTH_KEYRING_CERTIFICATE_PASSWORD` | Data Protection key ring shared by every host, holding `egx-keyring.pfx`. The directory must be writable and the certificate readable by the API's uid 1654 |
 | `EGX_ASSETS_DIR` | shared filesystem directory mounted on every host, separate from the key ring. Bundle containers publish content-hashed assets here before serving HTML. Keep assets for HTML still in use, including rollback versions. Studio and Runtime use separate directories |
 | `EDGE_KNOWN_PROXIES`, `EDGE_KNOWN_NETWORKS` | the load balancer, the only source of trusted `X-Forwarded-*` headers. Empty means every forwarded header is ignored |
@@ -60,6 +61,25 @@ To deploy Studio in a test environment, set `ASPNETCORE_ENVIRONMENT=Test` and
 `COMPOSE_PROFILES=studio` on each host, and enable `EGX_STUDIO_ENABLED=true` with a Studio address
 for every host in the load balancer inventory. The Studio image accepts only `Development` or
 `Test`.
+
+### Ending sessions (OIDC back-channel logout and revalidation)
+
+Configure the Keycloak `bff` client's **Backchannel Logout URL** as
+`https://{PLATFORM_DOMAIN}/bff/backchannel-logout` (and
+`https://{appSlug}.{PLATFORM_DOMAIN}/bff/backchannel-logout` for each Application subdomain; #222
+carries the exact per-environment URI in the realm template). Keycloak posts a signed RS256
+`logout_token` to that URL on logout or session revocation; the endpoint is anonymous and exempt
+from CSRF, verifies the signature against `{AUTH_AUTHORITY}/protocol/openid-connect/certs` plus
+`iss`, `aud`, `exp`, a two-minute `iat` window, the back-channel `events` claim and a one-time
+`jti`, and rate-limits each caller IP to 10 requests per minute (HTTP 429 above that).
+
+The `bff` client must include itself in the access-token `aud` claim (`oidc-audience-mapper` with
+`access.token.claim: true`, as in `docker/keycloak/egx-genesis-realm.json`): Keycloak 26.6.2+
+rejects token introspection from a client absent from `aud`. Every session re-checks token
+introspection after five minutes (or immediately after an Admin revokes a role or membership), and
+`/bff/logout` deletes every session sharing the Keycloak `sid`. The worker's
+`BffSessionCleanupService` deletes expired session rows once a minute through
+`access.prune_expired_bff_sessions(now)`.
 
 ### Preparing the database: bootstrap and migrations
 
