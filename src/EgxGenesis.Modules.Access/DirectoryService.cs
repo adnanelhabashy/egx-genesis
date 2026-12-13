@@ -12,9 +12,18 @@ public interface IDirectory
     Task<Guid?> FindByDistinguishedNameAsync(string distinguishedName, CancellationToken cancellationToken = default);
     Task<Guid?> FindByIdAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<DirectoryUser>> SearchAsync(string query, int take, CancellationToken cancellationToken = default);
+    /// <summary>Directory groups by name, for the Admin picker (#215). Keycloak's
+    /// <c>view-users</c> role also permits the group search, so the service account stays
+    /// least-privileged.</summary>
+    Task<IReadOnlyList<DirectoryGroup>> SearchGroupsAsync(string query, int take,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed record DirectoryUser(Guid Id, string Username, string? Name);
+
+/// <summary>A directory group. The platform's grants name groups, and the session's
+/// <c>groups</c> claim carries group names (ADR-0015), so the name is the identity.</summary>
+public sealed record DirectoryGroup(string Name);
 
 /// <summary>
 /// Keycloak Admin REST client for the directory service account. It authenticates with client
@@ -84,6 +93,26 @@ public sealed class DirectoryService(
                 Text(user, "username") ?? "", string.IsNullOrWhiteSpace(name) ? null : name));
         }
         return users;
+    }
+
+    public async Task<IReadOnlyList<DirectoryGroup>> SearchGroupsAsync(string query, int take,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"{AdminBase}/groups?search={Uri.EscapeDataString(query)}&max={take}&briefRepresentation=true");
+        request.Headers.Authorization = new("Bearer", await TokenAsync(cancellationToken));
+        using var response = await http.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+
+        var groups = new List<DirectoryGroup>();
+        foreach (var group in document.RootElement.EnumerateArray())
+        {
+            var name = Text(group, "name");
+            if (!string.IsNullOrWhiteSpace(name))
+                groups.Add(new DirectoryGroup(name));
+        }
+        return groups;
     }
 
     private async Task<string> TokenAsync(CancellationToken cancellationToken)
