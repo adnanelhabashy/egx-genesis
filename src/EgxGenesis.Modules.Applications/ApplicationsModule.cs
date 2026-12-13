@@ -141,6 +141,8 @@ public interface IApplications
     /// periodic safety-net check (ADR-0045).</summary>
     Task<IReadOnlyDictionary<Guid, ActiveRelease>> GetActiveReleasesAsync(CancellationToken cancellationToken = default);
 
+    Task<ApplicationInfo?> GetAsync(Guid applicationId, CancellationToken cancellationToken = default);
+
     Task<ApplicationInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<ApplicationInfo>> ListAsync(CancellationToken cancellationToken = default);
@@ -158,7 +160,8 @@ public interface IApplications
 // The connection string is read lazily so composing the host never requires database
 // configuration.
 internal sealed class ApplicationsModule(
-    Func<string> connectionString, IRecords records, Func<string>? appConnectionString = null) : IApplications
+    Func<string> connectionString, IRecords records, Func<string>? appConnectionString = null,
+    IAccess? access = null, IOutbox? outbox = null) : IApplications
 {
     private readonly DefinitionsModule definitions = new(connectionString);
     private string? resolved;
@@ -715,7 +718,19 @@ internal sealed class ApplicationsModule(
     public async Task ReturnAsync(Guid applicationId, Guid reviewerId, DefinitionKind kind, string key, string note,
         CancellationToken cancellationToken = default)
     {
+        var creators = access is null
+            ? []
+            : (await access.ListMembershipsAsync(applicationId, cancellationToken)).Memberships
+                .Where(membership => membership.Creator).Select(membership => membership.UserId).ToArray();
         await using var scope = await BeginAsync(applicationId, cancellationToken);
+        Guid? creator = null;
+        await using (var submission = new NpgsqlCommand(
+            "SELECT submitted_by FROM applications.review_submissions WHERE application_id = $1",
+            scope.Connection, scope.Transaction))
+        {
+            submission.Parameters.AddWithValue(applicationId);
+            creator = await submission.ExecuteScalarAsync(cancellationToken) as Guid?;
+        }
         await using (var upsert = new NpgsqlCommand(
             """
             INSERT INTO applications.review_notes (application_id, kind, key, note, returned_by)
@@ -740,12 +755,19 @@ internal sealed class ApplicationsModule(
             clear.Parameters.AddWithValue(applicationId);
             await clear.ExecuteNonQueryAsync(cancellationToken);
         }
+        if (outbox is not null)
+            await EnqueueReviewAsync(scope.Connection, scope.Transaction, applicationId,
+                creator is { } previous ? [previous] : creators, "returned", cancellationToken);
         await scope.Transaction.CommitAsync(cancellationToken);
     }
 
     public async Task SubmitAsync(Guid applicationId, Guid creatorId,
         CancellationToken cancellationToken = default)
     {
+        var reviewers = access is null
+            ? []
+            : (await access.ListMembershipsAsync(applicationId, cancellationToken)).Memberships
+                .Where(membership => membership.Reviewer).Select(membership => membership.UserId).ToArray();
         await using var scope = await BeginAsync(applicationId, cancellationToken);
         await using var upsert = new NpgsqlCommand(
             """
@@ -757,7 +779,49 @@ internal sealed class ApplicationsModule(
         upsert.Parameters.AddWithValue(applicationId);
         upsert.Parameters.AddWithValue(creatorId);
         await upsert.ExecuteNonQueryAsync(cancellationToken);
+        if (outbox is not null)
+            await EnqueueReviewAsync(scope.Connection, scope.Transaction, applicationId, reviewers,
+                "submitted", cancellationToken);
         await scope.Transaction.CommitAsync(cancellationToken);
+    }
+
+    // #82: one row per recipient; the per-recipient dedup key keeps an unedited re-submit or
+    // re-return to one notification.
+    private async Task EnqueueReviewAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid applicationId, IReadOnlyList<Guid> recipients, string outcome, CancellationToken cancellationToken)
+    {
+        var (applicationName, revision) = await ReviewTargetAsync(connection, transaction, applicationId,
+            cancellationToken);
+        foreach (var recipient in recipients)
+            await outbox!.Enqueue(NotificationTemplates.DraftReview,
+                ReviewPayload(recipient, applicationName, outcome),
+                ReviewDedupKey(applicationId, revision, outcome, recipient));
+    }
+
+    // #82: the notification payload carries the Application name and the Review link only,
+    // never a Definition's content (ADR-0037).
+    private static object ReviewPayload(Guid userId, string applicationName, string outcome) =>
+        new { userId, applicationName, link = "/review", language = "en", outcome };
+
+    private static string ReviewDedupKey(Guid applicationId, int revision, string outcome, Guid userId) =>
+        $"draft:{applicationId}:{revision}:{outcome}:{userId}";
+
+    private static async Task<(string Name, int Revision)> ReviewTargetAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Guid applicationId,
+        CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT a.name,
+                   COALESCE((SELECT max(draft_revision) FROM applications.definitions
+                             WHERE application_id = a.id), 0)
+            FROM applications.applications a WHERE a.id = $1
+            """, connection, transaction);
+        cmd.Parameters.AddWithValue(applicationId);
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? (reader.GetString(0), reader.GetInt32(1))
+            : ("", 0);
     }
 
     public async Task<ActiveDefinition?> GetDefinitionVersionAsync(Guid applicationId,
@@ -868,6 +932,18 @@ internal sealed class ApplicationsModule(
             return (IReadOnlyDictionary<Guid, ActiveRelease>)active;
         });
 
+    public async Task<ApplicationInfo?> GetAsync(Guid applicationId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var cmd = new NpgsqlCommand(
+            "SELECT id, slug, name FROM applications.applications WHERE id = $1", connection);
+        cmd.Parameters.AddWithValue(applicationId);
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new ApplicationInfo(reader.GetGuid(0), reader.GetString(1), reader.GetString(2))
+            : null;
+    }
+
     public async Task<ApplicationInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken);
@@ -949,7 +1025,8 @@ public static class ApplicationsModuleRegistration
     {
         services.AddSingleton<IApplications>(sp => new ApplicationsModule(
             () => connectionString(sp), sp.GetRequiredService<IRecords>(),
-            appConnectionString is null ? null : () => appConnectionString(sp) ?? connectionString(sp)));
+            appConnectionString is null ? null : () => appConnectionString(sp) ?? connectionString(sp),
+            sp.GetService<IAccess>(), sp.GetService<IOutbox>()));
         services.AddSingleton<IDefinitions>(sp => new DefinitionsModule(() => connectionString(sp)));
         return services;
     }

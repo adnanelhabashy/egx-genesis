@@ -42,6 +42,9 @@ deployment's secret provider and never committed (ADR-0039).
 | `WORKFLOWS_CONNECTION_STRING` | the Workflows runtime role on the shared PostgreSQL database, using the same database on every host |
 | `MIGRATIONS_CONNECTION_STRING` | the `egx_deploy` login used only by `scripts/deploy.sh`'s one-shot `worker migrate` run (`SET ROLE egx_migrator`) |
 | `MIGRATIONS_WORKFLOWS_CONNECTION_STRING` | optional migration-capable connection for the Elsa and Quartz schemas; defaults to `WORKFLOWS_CONNECTION_STRING` |
+| `OUTBOX_RELAY_HOST`, `OUTBOX_RELAY_PORT` | EGX's mail relay, the only outbound email path (ADR-0037). Port defaults to 587. Empty host disables the relay worker; nothing is sent |
+| `OUTBOX_FROM_ADDRESS` | the `From` address on every notification email; plain text only, no attachments or HTML |
+| `OUTBOX_RELAY_USERNAME`, `OUTBOX_RELAY_PASSWORD_SECRET` | optional SMTP username, and the **secret reference** whose value is the relay password (ADR-0046). The password is resolved from `Secrets:<reference>` at send time and never stored, logged or written to the outbox |
 | `PLATFORM_HOSTS`, `PLATFORM_INTERNAL_TOKEN` | the private API addresses for Release refresh and the shared internal credential (ADR-0045) |
 | `AUTH_AUTHORITY`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` | the Keycloak realm and the BFF's confidential client (ADR-0014) |
 | `AUTH_ADMIN_CLIENT_ID`, `AUTH_ADMIN_CLIENT_SECRET` | a dedicated confidential client with only `realm-management` `view-clients` and `manage-clients`, used to register each Application's redirect URI (#218). The BFF client needs no realm role |

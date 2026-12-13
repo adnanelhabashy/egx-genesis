@@ -2,6 +2,7 @@ using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Audit;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -164,7 +165,7 @@ public interface IWorkflows
 
 internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? records = null,
     IApplications? applications = null, IAccess? access = null, Func<string?>? appConnectionString = null,
-    IPartnerScope? partnerScope = null, TimeProvider? timeProvider = null)
+    IPartnerScope? partnerScope = null, TimeProvider? timeProvider = null, IOutbox? outbox = null)
     : IWorkflows
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -214,6 +215,10 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         var owner = records is null
             ? null
             : await Records().GetPartnerOwnerAsync(applicationId, recordId, cancellationToken);
+        // #82: the payload carries only these facts, never a record value (ADR-0037).
+        var applicationName = outbox is null || applications is null
+            ? ""
+            : (await applications.GetAsync(applicationId, cancellationToken))?.Name ?? "";
         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
         return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
@@ -288,7 +293,24 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
             cmd.Parameters.AddWithValue(outcomes);
             cmd.Parameters.AddWithValue(owner is { } partnerId ? partnerId : DBNull.Value);
             cmd.Parameters.AddWithValue(onBehalfOf is { } delegator ? delegator : DBNull.Value);
-            return (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+            var taskId = (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+            if (outbox is not null)
+            {
+                var link = $"/tasks/{taskId}";
+                // ADR-0048 / #84: the task belongs to the delegate when a delegation moved it.
+                if (state == "Pending" && target is { } assigned)
+                    await outbox.Enqueue(NotificationTemplates.TaskAssigned,
+                        new { userId = assigned, applicationName, link, language = "en", escalated = false },
+                        $"task:{taskId}:assigned");
+                else if (state == "Queued" && assignmentRole is not null)
+                    foreach (var holder in await RoleHolderIdsAsync(conn, applicationId, assignmentRole,
+                                 excluded, cancellationToken))
+                        // One dedup key per holder: a replayed Activity still notifies each once.
+                        await outbox.Enqueue(NotificationTemplates.TaskQueued,
+                            new { userId = holder, applicationName, link, language = "en", escalated = false },
+                            $"task:{taskId}:queued:{holder}");
+            }
+            return taskId;
         });
     }
 
@@ -1283,6 +1305,31 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         return (Guid[])(await cmd.ExecuteScalarAsync(cancellationToken))!;
     }
 
+    // #82: the queue's direct user grantees, the holders the platform can name without a
+    // directory group-members call. A group grant's holders are checked at claim time and
+    // are not notified by name; #166's directory API exposes no group members.
+    private static async Task<IReadOnlyList<Guid>> RoleHolderIdsAsync(NpgsqlConnection conn, Guid applicationId,
+        string role, Guid[] excludedActors, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT g.grantee::uuid
+            FROM access.role_grants g
+            JOIN access.application_memberships m
+              ON m.application_id = g.application_id AND m.user_id::text = g.grantee
+            WHERE g.application_id = $1 AND g.role_name = $2
+              AND g.grantee_type = 'user' AND NOT (g.grantee = ANY($3))
+            """, conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(role);
+        cmd.Parameters.AddWithValue(excludedActors.Select(id => id.ToString()).ToArray());
+        var holders = new List<Guid>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+            holders.Add(reader.GetGuid(0));
+        return holders;
+    }
+
     // A role still has a possible actor unless every known holder is excluded. Group
     // grants stay eligible here because directory membership is not stored in the
     // platform; their holders are checked at claim time instead.
@@ -1356,7 +1403,7 @@ public static partial class WorkflowsModuleRegistration
         services.AddSingleton<IWorkflows>(sp => new WorkflowsModule(() => connectionString(sp),
             sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
             appConnectionString is null ? null : () => appConnectionString(sp),
-            sp.GetService<IPartnerScope>(), sp.GetService<TimeProvider>()));
+            sp.GetService<IPartnerScope>(), sp.GetService<TimeProvider>(), sp.GetService<IOutbox>()));
         // #239: the Record page's history. The Partner scope resolves the caller per request.
         services.AddSingleton<IWorkflowHistory>(sp =>
             new WorkflowHistory(() => connectionString(sp), sp.GetRequiredService<IPartnerScope>()));

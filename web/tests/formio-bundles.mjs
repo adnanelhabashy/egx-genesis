@@ -105,6 +105,12 @@ test("the Runtime bundle renders the active Form offline and holds noeval", asyn
       contentType: "application/json",
       body: JSON.stringify({ groups: [] }),
     }));
+    // #82: the Runtime header's bell fetches the signed-in user's notifications.
+    await page.route("**/api/notifications**", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items: [] }),
+    }));
     await page.route("**/api/runtime/context", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -209,6 +215,12 @@ test("the Runtime applies visibility, conditional required and calculations Rule
       contentType: "application/json",
       body: JSON.stringify({ groups: [] }),
     }));
+    // #82: the Runtime header's bell fetches the signed-in user's notifications.
+    await page.route("**/api/notifications**", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items: [] }),
+    }));
     await page.route("**/api/runtime/context", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -305,6 +317,12 @@ test("the Runtime shows RFC 9457 field errors from Records", async () => {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ groups: [] }),
+    }));
+    // #82: the Runtime header's bell fetches the signed-in user's notifications.
+    await page.route("**/api/notifications**", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items: [] }),
     }));
     await page.route("**/api/runtime/context", (route) => route.fulfill({
       status: 200,

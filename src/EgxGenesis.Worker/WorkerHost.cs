@@ -59,9 +59,20 @@ public static class WorkerHost
         // #166: resolve "the requester's manager" during a Human Task. Secrets by reference.
         builder.Services.AddSingleton<ISecretStore, ConfigurationSecretStore>();
         builder.Services.AddDirectory(builder.Configuration);
+        // #82: a relay email follows the recipient's stored UI language; the payload's
+        // language is the fallback when the user has none.
+        builder.Services.AddUserPreferencesStore(sp => builder.Configuration["Access:ConnectionString"]!);
         builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<IRelaySender>(sp => new SmtpRelaySender(
+            builder.Configuration["Outbox:RelayHost"] ?? "",
+            builder.Configuration.GetValue("Outbox:RelayPort", 587),
+            builder.Configuration["Outbox:FromAddress"] ?? "",
+            builder.Configuration["Outbox:RelayUsername"],
+            builder.Configuration["Outbox:RelayPasswordSecret"],
+            sp.GetRequiredService<ISecretStore>()));
         builder.Services.AddHostedService<Worker>();
         builder.Services.AddHostedService<AuditJobs>();
+        builder.Services.AddHostedService<OutboxWorker>();
         if (!string.IsNullOrWhiteSpace(builder.Configuration["Access:ConnectionString"]))
         {
             builder.Services.AddBffSessionStore(_ => builder.Configuration["Access:ConnectionString"]!);

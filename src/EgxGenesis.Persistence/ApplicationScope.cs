@@ -15,6 +15,34 @@ public sealed record PartnerScope(string Mode, Guid? PartnerId)
 // a call without an Application or Partner mode is denied by the policies.
 public static class ApplicationScope
 {
+    // The ambient transaction is a mutable slot, not the transaction itself: BeginAsync sets
+    // the slot in the caller's execution context synchronously, before its first await, so
+    // the caller sees Current after awaiting. The asynchronous setup then fills the slot.
+    private static readonly AsyncLocal<ScopeSlot?> ambient = new();
+
+    internal sealed class ScopeSlot
+    {
+        public ApplicationTransaction? Scope { get; set; }
+    }
+
+    /// <summary>The transaction the current async flow opened, for a module that must write
+    /// through another module in the caller's transaction without being handed it (#82:
+    /// <c>IOutbox.Enqueue</c>). Null outside a scope.</summary>
+    public static ApplicationTransaction? Current => ambient.Value?.Scope;
+
+    internal static ScopeSlot? Enter(ApplicationTransaction scope)
+    {
+        var previous = ambient.Value;
+        ambient.Value = new ScopeSlot { Scope = scope };
+        return previous;
+    }
+
+    internal static void Exit(ApplicationTransaction scope, ScopeSlot? previous)
+    {
+        if (ReferenceEquals(ambient.Value?.Scope, scope))
+            ambient.Value = previous;
+    }
+
     public static async Task<T> RunAsync<T>(
         string connectionString,
         Guid? applicationId,
@@ -40,12 +68,21 @@ public static class ApplicationScope
         {
             await DeclareGroupsAsync(conn, groups);
         }
-        var result = await work(conn);
-        await tx.CommitAsync();
-        return result;
+        var scope = new ApplicationTransaction(conn, tx);
+        var previous = Enter(scope);
+        try
+        {
+            var result = await work(conn);
+            await tx.CommitAsync();
+            return result;
+        }
+        finally
+        {
+            Exit(scope, previous);
+        }
     }
 
-    public static async Task<ApplicationTransaction> BeginAsync(
+    public static Task<ApplicationTransaction> BeginAsync(
         string connectionString,
         string role,
         Guid? applicationId,
@@ -55,6 +92,26 @@ public static class ApplicationScope
         IReadOnlyCollection<string>? groups = null)
     {
         ApplicationTransaction.EnsureModuleRole(role);
+        // Runs before the first await, in the caller's context: the caller must see
+        // ApplicationScope.Current once its own await resumes.
+        var previous = ambient.Value;
+        var slot = new ScopeSlot();
+        ambient.Value = slot;
+        return BeginCoreAsync(connectionString, role, applicationId, userId, partner, slot, previous,
+            cancellationToken, groups);
+    }
+
+    private static async Task<ApplicationTransaction> BeginCoreAsync(
+        string connectionString,
+        string role,
+        Guid? applicationId,
+        Guid? userId,
+        PartnerScope partner,
+        ScopeSlot slot,
+        ScopeSlot? previous,
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? groups)
+    {
         var conn = new NpgsqlConnection(connectionString);
         try
         {
@@ -70,8 +127,9 @@ public static class ApplicationScope
                     await DeclareAsync(conn, "app.user_id", userId.Value);
                 if (groups is not null)
                     await DeclareGroupsAsync(conn, groups);
-                var scope = new ApplicationTransaction(conn, tx);
+                var scope = new ApplicationTransaction(conn, tx) { AmbientPrevious = previous };
                 scope.SetRole(role);
+                slot.Scope = scope;
                 return scope;
             }
             catch
