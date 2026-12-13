@@ -4,6 +4,9 @@
 # Jobs go to these runners only while the repository variable CI_RUNS_ON is set:
 #   gh variable set CI_RUNS_ON --body '["self-hosted","egx-local"]'   # local runners
 #   gh variable delete CI_RUNS_ON                                     # back to GitHub-hosted
+# A teammate's own runner: register it on this repo with its own label (e.g. egx-hossam), then
+#   gh variable set CI_RUNS_ON_<github user> --body '["self-hosted","egx-hossam"]'
+# and that person's pushes run there; delete the variable to share these runners again.
 set -euo pipefail
 cd "$(dirname "$0")/../deploy/ci-runner"
 case "${1:-status}" in
