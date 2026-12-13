@@ -18,15 +18,19 @@ export interface HumanTaskInfo {
   assignmentRole: string | null
   claimedBy: string | null
   onBehalfOf: string | null
+  recordId?: string | null
+  entity?: string | null
 }
 
 export interface TaskInboxProps {
   /** Present on an Application host; absent on the platform host. */
   applicationId?: string
   onOpenTask: (id: string) => void
+  /** #239: the Record page is Application-scoped, so the link exists only on its host. */
+  onOpenRecord?: (entity: string, id: string) => void
 }
 
-export default function TaskInbox({ applicationId, onOpenTask }: TaskInboxProps) {
+export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord }: TaskInboxProps) {
   const { t } = useLocale()
   const [tasks, setTasks] = useState<HumanTaskInfo[] | null>(null)
   const [state, setState] = useState('')
@@ -105,6 +109,7 @@ export default function TaskInbox({ applicationId, onOpenTask }: TaskInboxProps)
             <tr>
               <th scope="col">{t('runtime.taskTitle')}</th>
               <th scope="col">{t('runtime.filterState')}</th>
+              <th scope="col">{t('record.title')}</th>
               <th scope="col">{t('runtime.claim')}</th>
             </tr>
           </thead>
@@ -112,6 +117,8 @@ export default function TaskInbox({ applicationId, onOpenTask }: TaskInboxProps)
             {tasks.map((task) => {
               const label = taskStateKey(task.state)
               const href = `/tasks/${encodeURIComponent(task.id)}${applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : ''}`
+              const recordEntity = task.entity
+              const recordId = task.recordId
               return (
                 <tr key={task.id}>
                   <td>
@@ -124,6 +131,17 @@ export default function TaskInbox({ applicationId, onOpenTask }: TaskInboxProps)
                     )}
                   </td>
                   <td>{label ? t(label) : task.state}</td>
+                  <td>
+                    {applicationId && onOpenRecord && recordEntity && recordId && (
+                      <a
+                        href={`/records/${encodeURIComponent(recordEntity)}/${encodeURIComponent(recordId)}`}
+                        onClick={(event) => {
+                          event.preventDefault()
+                          onOpenRecord(recordEntity, recordId)
+                        }}
+                      >{t('record.title')}</a>
+                    )}
+                  </td>
                   <td>
                     {task.state === 'Queued' && (
                       <button type="button" disabled={claiming === task.id} onClick={() => void claim(task)}>

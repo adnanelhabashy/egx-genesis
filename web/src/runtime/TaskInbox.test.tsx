@@ -67,3 +67,25 @@ test('TaskInbox_names_the_delegator_on_behalf_of', async () => {
 
   expect(await screen.findByText(/on behalf of aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/)).toBeTruthy()
 })
+
+test('Links_open_record_page', async () => {
+  const recordId = '9a2f4b6c-1d3e-4f5a-8b7c-6d5e4f3a2b1c'
+  vi.stubGlobal('fetch', vi.fn(async () =>
+    new Response(JSON.stringify([{ ...task, entity: 'Disclosure', recordId }]),
+      { status: 200, headers: { 'Content-Type': 'application/json' } })))
+  const opened: [string, string][] = []
+  render(
+    <LocaleProvider initialLocale="en">
+      <TaskInbox
+        applicationId={task.applicationId}
+        onOpenTask={() => {}}
+        onOpenRecord={(entity, id) => opened.push([entity, id])}
+      />
+    </LocaleProvider>,
+  )
+
+  const link = await screen.findByRole('link', { name: 'Record' })
+  expect(link.getAttribute('href')).toBe(`/records/Disclosure/${recordId}`)
+  link.click()
+  expect(opened).toEqual([['Disclosure', recordId]])
+})

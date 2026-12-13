@@ -167,6 +167,7 @@ app.MapBffEndpoints();
 app.MapAdminEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
+app.MapHistoryEndpoints();
 app.MapFormEndpoints();
 app.MapTaskInboxEndpoints();
 app.MapDelegationEndpoints();

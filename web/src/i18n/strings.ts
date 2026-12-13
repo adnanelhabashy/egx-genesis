@@ -217,6 +217,16 @@ export const strings = {
   'review.publish': { ar: 'نشر', en: 'Publish' },
   'review.publishFailed': { ar: 'فشل النشر', en: 'Publish failed' },
   'review.published': { ar: 'تم نشر الإصدار {release}.', en: 'Release {release} published.' },
+  // Record page and history (#239).
+  'record.title': { ar: 'السجل', en: 'Record' },
+  'record.loading': { ar: 'جارٍ تحميل السجل…', en: 'Loading the record…' },
+  'record.emptyHistory': { ar: 'لا توجد خطوات مكتملة بعد.', en: 'No completed steps yet.' },
+  'record.notAvailable': { ar: 'السجل غير موجود أو غير متاح.', en: 'Record not found or not available.' },
+  'record.error': { ar: 'تعذّر تحميل السجل.', en: 'Could not load the record.' },
+  'record.history.step': { ar: 'الخطوة', en: 'Step' },
+  'record.history.actor': { ar: 'المستخدم', en: 'Actor' },
+  'record.history.outcome': { ar: 'النتيجة', en: 'Outcome' },
+  'record.history.at': { ar: 'الوقت', en: 'When' },
 } satisfies Record<string, Record<Locale, string>>
 
 export type StringKey = keyof typeof strings
