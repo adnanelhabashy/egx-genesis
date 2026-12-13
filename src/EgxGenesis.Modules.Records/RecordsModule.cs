@@ -48,6 +48,11 @@ public interface IRecords
     /// or null when the Entity has none (the Form Publish binding check, issue #69, #70).</summary>
     Task<IReadOnlyList<DataModelField>?> GetFieldDefinitionsAsync(
         Guid applicationId, string entity, CancellationToken cancellationToken = default);
+
+    /// <summary>Raw JSON of the Entity's latest Data Model Version, or null (ADR-0018).
+    /// Publish compares a Draft to this row, not to the active Release pin.</summary>
+    Task<string?> GetLatestDefinitionAsync(Guid applicationId, string entity,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed record DataModelField(
@@ -102,6 +107,15 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             throw new ArgumentException("An Entity needs a name.", nameof(entity));
         DataModelDefinition.Parse(definition);
         transaction.SetRole("egx_records");
+        // The pre-Publish pass collects every error; this is the append that cannot skip it.
+        var previous = await LatestDefinitionJsonAsync(transaction.Connection, applicationId, entity,
+            cancellationToken, transaction.Transaction);
+        if (previous is not null)
+        {
+            var errors = DataModelChanges.Validate(previous, definition);
+            if (errors.Count > 0)
+                throw new InvalidDataModelChangeException(errors);
+        }
         await using var cmd = new NpgsqlCommand(
             """
             INSERT INTO records.data_model_versions (application_id, entity, version, definition, published_by)
@@ -439,6 +453,11 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             return definitions;
         });
 
+    public Task<string?> GetLatestDefinitionAsync(Guid applicationId, string entity,
+        CancellationToken cancellationToken = default)
+        => ApplicationScope.RunAsync(ConnectionString(), applicationId, null, conn =>
+            LatestDefinitionJsonAsync(conn, applicationId, entity, cancellationToken));
+
     // The exact Data Model Version the active Release pins (#211): never the newest row.
     private static async Task<IReadOnlyList<DataModelField>?> VersionFieldsAsync(
         NpgsqlConnection conn, Guid applicationId, string entity, int version, CancellationToken cancellationToken)
@@ -456,6 +475,23 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         return await reader.ReadAsync(cancellationToken)
             ? DataModelDefinition.Parse(reader.GetString(0))
             : null;
+    }
+
+    private static async Task<string?> LatestDefinitionJsonAsync(
+        NpgsqlConnection conn, Guid applicationId, string entity, CancellationToken cancellationToken,
+        NpgsqlTransaction? transaction = null)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT definition FROM records.data_model_versions
+            WHERE application_id = $1 AND entity = $2
+            ORDER BY version DESC LIMIT 1
+            """,
+            conn, transaction);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(entity);
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? reader.GetString(0) : null;
     }
 
     // The newest stored Data Model Version, for the Publish-time Form binding check only
