@@ -16,10 +16,7 @@ public sealed class ManifestTests(SharedTablesFixture db) : IClassFixture<Shared
     {
         await db.ResetDataAsync();
         var services = new ServiceCollection();
-        var access = new ServiceCollection()
-            .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
-            .BuildServiceProvider().GetRequiredService<IAccess>();
-        services.AddSingleton(access);
+        services.AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"));
         services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
         services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"),
             _ => SharedTablesFixture.ConnectionStringFor("app"));
@@ -78,10 +75,7 @@ public sealed class ManifestTests(SharedTablesFixture db) : IClassFixture<Shared
     public async Task Active_versions_listed()
     {
         var services = new ServiceCollection();
-        var access = new ServiceCollection()
-            .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
-            .BuildServiceProvider().GetRequiredService<IAccess>();
-        services.AddSingleton(access);
+        services.AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"));
         services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
         services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"),
             _ => SharedTablesFixture.ConnectionStringFor("app"));
@@ -190,11 +184,8 @@ public sealed class ManifestTests(SharedTablesFixture db) : IClassFixture<Shared
             Assert.Equal(0, await throwaway.ScalarAsync<int>(
                 "SELECT applications.backfill_definition_versions()"));
 
-            var access = new ServiceCollection()
-                .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
-                .BuildServiceProvider().GetRequiredService<IAccess>();
             var services = new ServiceCollection();
-            services.AddSingleton(access);
+            services.AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"));
             var dbName = await throwaway.ScalarAsync<string>("SELECT current_database()");
             var appConnection = new Npgsql.NpgsqlConnectionStringBuilder(
                 SharedTablesFixture.ConnectionStringFor("applications")) { Database = dbName }.ConnectionString;

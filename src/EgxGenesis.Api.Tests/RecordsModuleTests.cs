@@ -54,12 +54,13 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public RecordsModuleTests(SharedTablesFixture db)
     {
         this.db = db;
-        access = new ServiceCollection()
+        var accessProvider = new ServiceCollection()
             .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
-            .BuildServiceProvider()
-            .GetRequiredService<IAccess>();
+            .BuildServiceProvider();
+        access = accessProvider.GetRequiredService<IAccess>();
         var services = new ServiceCollection();
         services.AddSingleton(access);
+        services.AddSingleton(accessProvider.GetRequiredService<IPartnerScope>());
         services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
         records = services.BuildServiceProvider().GetRequiredService<IRecords>();
     }

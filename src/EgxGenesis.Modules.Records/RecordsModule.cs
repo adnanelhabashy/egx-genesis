@@ -162,7 +162,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         if (RecordPartnerScope.HasCallerPartnerOwner(payload))
             return new RecordWriteResult(RecordOutcome.PartnerOwnerNotSettable);
 
-        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups, async (conn, partner) =>
+        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
+            async (conn, partner) =>
         {
             var fields = await VersionFieldsAsync(conn, applicationId, entity, dataModelVersion,
                 cancellationToken);
@@ -235,7 +236,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
             return new RecordQueryResult(RecordOutcome.Denied);
 
-        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups, async (conn, _) =>
+        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
+            async (conn, _) =>
         {
             var fields = await VersionFieldsAsync(conn, applicationId, entity, dataModelVersion,
                 cancellationToken);
@@ -281,7 +283,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
             return new RecordReadResult(RecordOutcome.Denied);
 
-        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups, async (conn, _) =>
+        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
+            async (conn, _) =>
         {
             await using var cmd = new NpgsqlCommand(
                 """

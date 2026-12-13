@@ -192,7 +192,9 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
             throw new ArgumentException("A step with the Distinct-Actor Rule needs an escalation Application Role.",
                 nameof(escalationRole));
 
-        var owner = await Records().GetPartnerOwnerAsync(applicationId, recordId, cancellationToken);
+        var owner = records is null
+            ? null
+            : await Records().GetPartnerOwnerAsync(applicationId, recordId, cancellationToken);
         return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             var excluded = distinctFrom.Length == 0

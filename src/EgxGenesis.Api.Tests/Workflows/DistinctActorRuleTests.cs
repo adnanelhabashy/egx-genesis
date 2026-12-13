@@ -1,3 +1,4 @@
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -202,6 +203,7 @@ public sealed class DistinctActorRuleTests(SharedTablesFixture db) : IClassFixtu
     private static readonly Guid RecordId = Guid.Parse("17617617-0000-0000-0000-0000000000b0");
 
     private IWorkflows Workflows() => new ServiceCollection()
+        .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
         .AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"))
         .BuildServiceProvider().GetRequiredService<IWorkflows>();
 

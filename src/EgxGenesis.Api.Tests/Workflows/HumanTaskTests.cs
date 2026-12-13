@@ -1,3 +1,4 @@
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -335,9 +336,13 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         Assert.Equal("42501", delete.SqlState);
     }
 
-    private IWorkflows Workflows() => new ServiceCollection()
-        .AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"))
-        .BuildServiceProvider().GetRequiredService<IWorkflows>();
+    private IWorkflows Workflows()
+    {
+        var services = new ServiceCollection();
+        services.AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"));
+        services.AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"));
+        return services.BuildServiceProvider().GetRequiredService<IWorkflows>();
+    }
 
     // #176: every task names its Form Version, its record and its outcomes.
     private static readonly Guid RecordId = Guid.Parse("17617617-0000-0000-0000-0000000000a0");
