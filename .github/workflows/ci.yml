@@ -3,11 +3,22 @@ name: ci
 on:
   push:
     branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
+  # Docs-only changes skip the test suite; security-scans still runs on them.
   pull_request:
+    paths-ignore: ['docs/**', '**/*.md']
 
+# A newer push to the same PR cancels the older run; main runs every merge to the end.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Runner choice: CI_RUNS_ON_<github user> (that person's own runner) if set, else CI_RUNS_ON
+# (this repo's local runners), else GitHub-hosted. Local runners skip the GitHub npm cache:
+# its download stalls there, and npm keeps its own cache on the runner's disk.
 jobs:
   build-and-test:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON(vars[format('CI_RUNS_ON_{0}', github.actor)] || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -16,7 +27,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
           cache-dependency-path: web/package-lock.json
       - run: scripts/build.sh
       # Browser system libraries: preinstalled on GitHub-hosted runners, not on local ones.
@@ -26,13 +37,13 @@ jobs:
 
   # Issue #69: the real Studio and Runtime bundles, with the network blocked (AC1, AC2, AC4).
   formio-bundles:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON(vars[format('CI_RUNS_ON_{0}', github.actor)] || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
           cache-dependency-path: web/package-lock.json
       - run: npm ci --prefix web
       - run: npm exec --prefix web --no -- playwright install --with-deps --only-shell chromium
@@ -43,14 +54,14 @@ jobs:
       - run: node --test web/tests/a11y.mjs
 
   compose-smoke:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON(vars[format('CI_RUNS_ON_{0}', github.actor)] || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
       - run: scripts/smoke.sh
 
   # Two identical hosts behind the load balancer: failover, host-by-host deploy, idempotency.
   two-host-deploy:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON(vars[format('CI_RUNS_ON_{0}', github.actor)] || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
       - run: scripts/two-host-smoke.sh
