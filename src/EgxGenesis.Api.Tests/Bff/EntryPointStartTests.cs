@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Workflows;
 
 namespace EgxGenesis.Api.Tests.Bff;
 
@@ -86,6 +87,11 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
         Assert.Equal(1L, await fixture.ScalarAsync<long>("SELECT count(*) FROM records.business_records"));
 
         await fixture.Processor.ProcessPendingAsync();
+        // The worker's 0.2s start poll may hold the claim while the instance is being
+        // created; wait for its commit instead of reading between the claim and the write.
+        await Eventually.WaitAsync(async () =>
+                (await fixture.InstancesAsync($"{first.RecordId}:{startId}")).Count == 1,
+            "the start's Workflow Instance");
         Assert.Single(await fixture.InstancesAsync($"{first.RecordId}:{startId}"));
         Assert.Equal(1L, await fixture.ScalarAsync<long>(
             "SELECT count(*) FROM workflows.workflow_instances WHERE instance_id = $1",
@@ -140,6 +146,10 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
             """, startId);
 
         await fixture.Starts.ReconcileStartsAsync();
+        // The worker's background sweep may claim the same stale row; wait for either pass's
+        // Started write instead of reading between its claim and its update.
+        await Eventually.WaitAsync(async () => await fixture.StartInstanceIdAsync(startId) is not null,
+            "the reconciled start to record its instance");
 
         // Adopted by CorrelationId: the same instance, not a second start.
         var reconciled = Assert.Single(await fixture.InstancesAsync($"{outcome.RecordId}:{startId}"));
@@ -276,8 +286,11 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
         var items = body.GetProperty("items").EnumerateArray().ToArray();
-        var item = Assert.Single(items);
-        Assert.Equal(EntryPointStartFixture.EntryPointKey, item.GetProperty("key").GetString());
+        // Both startable seeds are listed; the Workflow the Clerk holds no start grant for is not.
+        Assert.Equal([EntryPointStartFixture.EntryPointKey, EntryPointStartFixture.ReviewEntryPointKey],
+            items.Select(candidate => candidate.GetProperty("key").GetString()!).ToArray());
+        var item = items.Single(candidate =>
+            candidate.GetProperty("key").GetString() == EntryPointStartFixture.EntryPointKey);
         Assert.Equal(EntryPointStartFixture.FormKey, item.GetProperty("formKey").GetString());
         Assert.Equal(fixture.WorkflowKey, item.GetProperty("workflowKey").GetString());
         Assert.Equal(EntryPointStartFixture.Entity, item.GetProperty("recordEntity").GetString());
@@ -311,6 +324,72 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
         Assert.Null(await fixture.Applications.GetDefinitionVersionAsync(fixture.Application.Id,
             DefinitionKind.EntryPoint, "broken", 1));
     }
+
+    [Fact]
+    public async Task A_human_task_opened_by_a_start_resumes_in_the_applications_tenant()
+    {
+        var (startId, outcome, taskId) = await StartReviewAndCompleteTaskAsync();
+
+        // The bookmark and the instance live in the Application's Elsa tenant (#178); the
+        // worker's resume must reach that tenant, not only the host's.
+        await Eventually.WaitAsync(async () => await ResumeStateAsync(taskId) == "Delivered",
+            "the Human Task resume to be delivered");
+        await Eventually.WaitAsync(async () =>
+                (await fixture.InstancesAsync($"{outcome.RecordId}:{startId}")).Single().State == "Finished",
+            "the started instance to finish after the resume");
+    }
+
+    [Fact]
+    public async Task A_resume_whose_bookmark_is_gone_still_finds_the_instance_tenant()
+    {
+        var (startId, outcome, taskId) = await StartReviewAndCompleteTaskAsync();
+        await Eventually.WaitAsync(async () => await ResumeStateAsync(taskId) == "Delivered",
+            "the first Human Task resume to be delivered");
+        await Eventually.WaitAsync(async () =>
+                (await fixture.InstancesAsync($"{outcome.RecordId}:{startId}")).Single().State == "Finished",
+            "the started instance to finish after the first resume");
+
+        // The crash: the resume consumed the bookmark, then the host died before the
+        // Delivered write. The next pass finds no bookmark, so the instance row is the only
+        // record of its Elsa tenant; a host-tenant lookup would leave the row Pending forever.
+        await fixture.ExecuteAsync(
+            """
+            UPDATE workflows.resume_outbox
+            SET state = 'Claimed', claimed_at = now() - interval '3 minutes', failed_attempts = 0
+            WHERE human_task_id = $1
+            """, taskId);
+        await fixture.Worker.Services.GetRequiredService<IWorkflowResumeProcessor>().ReconcileAsync();
+
+        await Eventually.WaitAsync(async () => await ResumeStateAsync(taskId) == "Delivered",
+            "the reclaimed resume to be delivered without its bookmark");
+    }
+
+    /// <summary>Starts the review Workflow, completes its Human Task and returns the pieces the
+    /// two resume tests assert on.</summary>
+    private async Task<(Guid StartId, StartBody Outcome, Guid TaskId)> StartReviewAndCompleteTaskAsync()
+    {
+        using var browser = await LoginAsync();
+        var startId = Guid.NewGuid();
+        using var response = await StartAsync(browser, EntryPointStartFixture.ReviewEntryPointKey,
+            new { startId, data = new { amount = 100, reason = "review" } });
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var outcome = await ReadAsync<StartBody>(response);
+
+        Assert.True(await fixture.Processor.ProcessAsync(fixture.Application.Id, fixture.ActorId, startId));
+        var instanceId = await fixture.StartInstanceIdAsync(startId);
+        Assert.NotNull(instanceId);
+        var taskId = await fixture.ScalarAsync<Guid>(
+            "SELECT id FROM workflows.human_tasks WHERE workflow_instance_id = $1", instanceId!);
+
+        var workflows = fixture.Bff.Factory.Services.GetRequiredService<IWorkflows>();
+        var completion = await workflows.CompleteTask(fixture.Application.Id, taskId,
+            fixture.ActorId, [], 1, HumanTaskOutcomes.Accept);
+        Assert.Equal(TaskCompletionStatus.Completed, completion.Status);
+        return (startId, outcome, taskId);
+    }
+
+    private Task<string> ResumeStateAsync(Guid taskId) => fixture.ScalarAsync<string>(
+        "SELECT state FROM workflows.resume_outbox WHERE human_task_id = $1", taskId);
 
     private Task<int> ReleaseOfAsync(Guid startId) => fixture.ScalarAsync<int>(
         "SELECT release_no FROM workflows.workflow_starts WHERE start_id = $1", startId);

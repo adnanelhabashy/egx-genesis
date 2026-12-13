@@ -61,6 +61,10 @@ test("directory provisioning grants view-users only and is idempotent on re-run"
     defaultScopes: ["profile"],
     users: [],
     posts: 0,
+    amira: { id: "amira-uuid", username: "amira.hassan", attributes: { department: ["Disclosure Operations"] } },
+    profile: { attributes: [{ name: "username" }, { name: "email" }] },
+    profilePuts: 0,
+    userPuts: 0,
   };
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
@@ -131,6 +135,28 @@ test("directory provisioning grants view-users only and is idempotent on re-run"
       res.end(JSON.stringify(state.users));
       return;
     }
+    if (url.pathname === "/admin/realms/egx-genesis/users/profile" && req.method === "GET") {
+      res.end(JSON.stringify(state.profile));
+      return;
+    }
+    if (url.pathname === "/admin/realms/egx-genesis/users/profile" && req.method === "PUT") {
+      state.profilePuts += 1;
+      state.profile = body;
+      res.statusCode = 200;
+      res.end(JSON.stringify(state.profile));
+      return;
+    }
+    if (url.pathname === "/admin/realms/egx-genesis/users" && url.searchParams.get("username") === "amira.hassan") {
+      res.end(JSON.stringify([state.amira]));
+      return;
+    }
+    if (url.pathname === "/admin/realms/egx-genesis/users/amira-uuid" && req.method === "PUT") {
+      state.userPuts += 1;
+      state.amira = { ...state.amira, ...body };
+      res.statusCode = 204;
+      res.end("{}");
+      return;
+    }
     if (url.pathname === "/admin/realms/egx-genesis/users" && req.method === "POST") {
       state.users.push({ id: "manager-uuid", ...body });
       res.statusCode = 201;
@@ -171,6 +197,11 @@ test("directory provisioning grants view-users only and is idempotent on re-run"
     assert.equal(state.users[0].firstName, "Ahmed");
     assert.equal(state.users[0].lastName, "Mahmoud");
     assert.equal(state.posts, 1);
+    assert.deepEqual(state.amira.attributes.manager,
+      ["CN=Ahmed Mahmoud,OU=Disclosure,DC=egx,DC=local"]);
+    assert.ok(state.profile.attributes.some((attribute) => attribute.name === "manager"));
+    assert.equal(state.profilePuts, 1);
+    assert.equal(state.userPuts, 1);
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));

@@ -38,26 +38,31 @@ public static class DefinitionValidator
         var changes = new List<DataModelChangeError>();
         // A Release's RolePermissions may name only Entities and fields that Release carries;
         // changed DataModel Drafts count, unchanged ones keep their published Version (#174).
-        var models = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        // A Form bound to a Data Model of the same Release validates against that Draft too,
+        // so a Creator can introduce an Entity and its Form in one Publish.
+        var changedModels = new Dictionary<string, IReadOnlyList<DataModelField>>(StringComparer.Ordinal);
         foreach (var draft in drafts.Where(draft => draft.Kind == DefinitionKind.DataModel))
         {
             try
             {
-                models[draft.Key] = DataModelDefinition.Parse(draft.Content)
-                    .Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
+                changedModels[draft.Key] = DataModelDefinition.Parse(draft.Content);
             }
             catch (ArgumentException)
             {
                 // Reported by the DataModel case below.
             }
         }
+        var models = changedModels.ToDictionary(model => model.Key,
+            model => model.Value.Select(field => field.Name).ToHashSet(StringComparer.Ordinal),
+            StringComparer.Ordinal);
 
         foreach (var draft in drafts.OrderBy(draft => draft.Kind).ThenBy(draft => draft.Key, StringComparer.Ordinal))
         {
             switch (draft.Kind)
             {
                 case DefinitionKind.Form:
-                    foreach (var error in await ValidateFormAsync(applicationId, draft.Content, records, cancellationToken))
+                    foreach (var error in await ValidateFormAsync(applicationId, draft.Content, changedModels,
+                                 records, cancellationToken))
                         errors.Add(new DefinitionError(DefinitionKind.Form, draft.Key, error));
                     break;
                 case DefinitionKind.DataModel:
@@ -128,7 +133,8 @@ public static class DefinitionValidator
     }
 
     private static async Task<IReadOnlyList<string>> ValidateFormAsync(Guid applicationId,
-        string content, IRecords records, CancellationToken cancellationToken)
+        string content, IReadOnlyDictionary<string, IReadOnlyList<DataModelField>> changedModels,
+        IRecords records, CancellationToken cancellationToken)
     {
         var errors = FormioSchema.UnsupportedFeatures(content);
         if (errors.Count > 0)
@@ -137,9 +143,14 @@ public static class DefinitionValidator
         var binding = FormioSchema.Binding(content);
         if (binding.Entity is not null)
         {
-            var fields = await records.GetFieldDefinitionsAsync(applicationId, binding.Entity, cancellationToken);
-            if (fields is null)
-                return [$"""entity: no published Data Model Version for "{binding.Entity}" """];
+            // A changed Data Model Draft is part of this Release; an unchanged Entity keeps the
+            // Version the active Release carries.
+            if (!changedModels.TryGetValue(binding.Entity, out var fields))
+            {
+                fields = await records.GetFieldDefinitionsAsync(applicationId, binding.Entity, cancellationToken);
+                if (fields is null)
+                    return [$"""entity: no published Data Model Version for "{binding.Entity}" """];
+            }
             var known = fields.ToDictionary(
                 field => field.Name,
                 field => new FormModelField(field.Name, field.Type, field.Required,
@@ -518,9 +529,12 @@ public static class DefinitionValidator
         }
     }
 
-    // Reserved runtime Resources do not come from a Data Model (issue #174).
+    // Reserved runtime Resources do not come from a Data Model (issue #174). A start
+    // permission names the Workflow key as its field (#178), so "Workflow" itself is
+    // reserved exactly as Form and HumanTask are.
     private static bool IsReservedResource(string entity) =>
-        entity is "Form" or "HumanTask" || entity.StartsWith("Workflow.", StringComparison.Ordinal);
+        entity is "Form" or "HumanTask" or "Workflow"
+        || entity.StartsWith("Workflow.", StringComparison.Ordinal);
 
     private static async Task ValidateRoleReferencesAsync(string content,
         Dictionary<string, HashSet<string>> models, Guid applicationId, IRecords records,

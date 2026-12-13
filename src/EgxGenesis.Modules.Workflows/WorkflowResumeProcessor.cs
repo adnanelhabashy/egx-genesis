@@ -1,3 +1,4 @@
+using Elsa.Common.Multitenancy;
 using Elsa.Workflows;
 using Elsa.Workflows.Management;
 using Elsa.Workflows.Management.Filters;
@@ -28,16 +29,30 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
         await ReclaimStaleAsync(cancellationToken);
         foreach (var request in await ClaimPendingAsync(cancellationToken))
         {
+            ITenantScope? tenant = null;
             try
             {
-                await using var scope = services.CreateAsyncScope();
-                var filter = new BookmarkFilter
-                {
-                    WorkflowInstanceId = request.WorkflowInstanceId,
-                    ActivityInstanceId = request.ActivityInstanceId,
-                };
-                var bookmark = await scope.ServiceProvider.GetRequiredService<IBookmarkStore>()
-                    .FindAsync(filter, cancellationToken);
+                // A Workflow an Entry Point started lives in the Application's Elsa tenant
+                // (#178), so its bookmark and instance are invisible from the host tenant.
+                // The bookmark names the owning tenant; find it tenant-agnostically and
+                // resume inside that tenant. A Workflow outside any tenant (the two-host
+                // cluster tests) resumes in the host.
+                var bookmark = await services.GetRequiredService<IBookmarkStore>().FindAsync(
+                    new BookmarkFilter
+                    {
+                        WorkflowInstanceId = request.WorkflowInstanceId,
+                        ActivityInstanceId = request.ActivityInstanceId,
+                        TenantAgnostic = true,
+                    }, cancellationToken);
+                // The bookmark is consumed before the host writes Delivered; if that write is
+                // lost, the instance row is the only remaining record of its tenant.
+                var tenantId = bookmark?.TenantId;
+                if (string.IsNullOrEmpty(tenantId))
+                    tenantId = await InstanceTenantAsync(request.WorkflowInstanceId, cancellationToken);
+                if (tenantId is { Length: > 0 })
+                    tenant = services.GetRequiredService<ITenantScopeFactory>().CreateScope(
+                        new Tenant { Id = tenantId, Name = tenantId });
+                var scoped = tenant?.ServiceProvider ?? services;
                 if (bookmark is not null)
                 {
                     // The step's outputs (#176): who completed it, with which outcome, when.
@@ -46,15 +61,15 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
                         input["CompletedBy"] = completedBy;
                     if (request.CompletedAt is { } completedAt)
                         input["CompletedAt"] = completedAt;
-                    await scope.ServiceProvider.GetRequiredService<IWorkflowResumer>().ResumeAsync(
+                    await scoped.GetRequiredService<IWorkflowResumer>().ResumeAsync(
                         bookmark.Id, input);
                     // A resume that faults the Activity (a missing or unknown outcome, #176)
                     // is a failed delivery, not an acknowledgement (#95, ADR-0040).
-                    if (await IsFaultedAsync(request, cancellationToken))
+                    if (await IsFaultedAsync(scoped, request, cancellationToken))
                         throw new InvalidOperationException("The resumed Workflow Instance faulted.");
                 }
 
-                if (bookmark is not null || await HasFinishedAsync(request, cancellationToken))
+                if (bookmark is not null || await HasFinishedAsync(scoped, request, cancellationToken))
                     await UpdateAsync(request, "Delivered", cancellationToken);
                 else
                     await UpdateAsync(request, null, cancellationToken);
@@ -64,30 +79,52 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
                 services.GetRequiredService<ILogger<WorkflowResumeProcessor>>().LogWarning(
                     "Elsa resume for Human Task {HumanTaskId} failed with {ErrorType}.",
                     request.HumanTaskId, error.GetType().Name);
-                if (await HasFinishedAsync(request, cancellationToken))
+                if (await HasFinishedAsync(tenant?.ServiceProvider ?? services, request, cancellationToken))
                     await UpdateAsync(request, "Delivered", cancellationToken);
                 else
                     await UpdateAsync(request, null, cancellationToken);
             }
+            finally
+            {
+                // TenantScope restores the previous tenant only through its async dispose.
+                if (tenant is IAsyncDisposable disposable)
+                    await disposable.DisposeAsync();
+                else
+                    tenant?.ServiceScope.Dispose();
+            }
         }
     }
 
-    private async Task<bool> IsFaultedAsync(ResumeRequest request, CancellationToken cancellationToken)
+    // Elsa 3.7.1's WorkflowInstanceFilter has no TenantAgnostic switch (checked against the
+    // pinned package), so this one column is the tenant-agnostic instance read. The runtime
+    // role SELECTs the Elsa tables; the outbox queries already use the same connection.
+    private async Task<string?> InstanceTenantAsync(string workflowInstanceId,
+        CancellationToken cancellationToken)
     {
-        await using var scope = services.CreateAsyncScope();
-        var instance = await scope.ServiceProvider.GetRequiredService<IWorkflowInstanceStore>().FindAsync(
+        await using var database = new NpgsqlConnection(connection);
+        await database.OpenAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            "SELECT \"TenantId\" FROM \"Elsa\".\"WorkflowInstances\" WHERE \"Id\" = $1", database);
+        command.Parameters.AddWithValue(workflowInstanceId);
+        return await command.ExecuteScalarAsync(cancellationToken) as string;
+    }
+
+    private static async Task<bool> IsFaultedAsync(IServiceProvider scoped, ResumeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var instance = await scoped.GetRequiredService<IWorkflowInstanceStore>().FindAsync(
             new WorkflowInstanceFilter { Id = request.WorkflowInstanceId }, cancellationToken);
         return instance?.SubStatus == WorkflowSubStatus.Faulted;
     }
 
-    private async Task<bool> HasFinishedAsync(ResumeRequest request, CancellationToken cancellationToken)
+    private static async Task<bool> HasFinishedAsync(IServiceProvider scoped, ResumeRequest request,
+        CancellationToken cancellationToken)
     {
-        await using var scope = services.CreateAsyncScope();
-        var instance = await scope.ServiceProvider.GetRequiredService<IWorkflowInstanceStore>().FindAsync(
+        var instance = await scoped.GetRequiredService<IWorkflowInstanceStore>().FindAsync(
             new WorkflowInstanceFilter { Id = request.WorkflowInstanceId }, cancellationToken);
         if (instance?.SubStatus != WorkflowSubStatus.Finished)
             return false;
-        return await scope.ServiceProvider.GetRequiredService<IBookmarkStore>().FindAsync(
+        return await scoped.GetRequiredService<IBookmarkStore>().FindAsync(
             new BookmarkFilter
             {
                 WorkflowInstanceId = request.WorkflowInstanceId,

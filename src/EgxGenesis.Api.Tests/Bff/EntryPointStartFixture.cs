@@ -10,6 +10,7 @@ using Elsa.Common.Models;
 using Elsa.Workflows;
 using Elsa.Workflows.Activities;
 using Elsa.Workflows.Management;
+using Elsa.Workflows.Models;
 using Elsa.Workflows.Management.Filters;
 using Elsa.Workflows.Management;
 using Microsoft.AspNetCore.Builder;
@@ -28,6 +29,7 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
     public const string FormKey = "disclosure";
     public const string EntryPointKey = "disclosure";
     public const string SealedEntryPointKey = "sealed";
+    public const string ReviewEntryPointKey = "review";
 
     public BffLoginFixture Bff { get; } = new();
     /// <summary>A started worker host: its own Elsa engine, Quartz scheduler and start poll.</summary>
@@ -39,6 +41,9 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
     /// pinned by each Release, as the Studio's Publish path pins them.</summary>
     public string WorkflowKey { get; private set; } = "";
     public string SealedWorkflowKey { get; private set; } = "";
+    /// <summary>A Workflow that opens a Human Task assigned to the Clerk, so the test can
+    /// prove the resume reaches the instance in the Application's Elsa tenant (#178).</summary>
+    public string ReviewWorkflowKey { get; private set; } = "";
     public IReadOnlyList<WorkflowReleasePin> WorkflowPins { get; private set; } = [];
 
     public async Task InitializeAsync()
@@ -77,8 +82,8 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
         await SeedAsync();
     }
 
-    /// <summary>Releases the Entry Points of the active Release: one the Clerk may start, one
-    /// whose Workflow permission the Clerk does not hold.</summary>
+    /// <summary>Releases the Entry Points of the active Release: two the Clerk may start
+    /// (one opens a Human Task), and one whose Workflow permission the Clerk does not hold.</summary>
     public async Task SeedAsync()
     {
         // A real Elsa Definition Version in the Application's tenant, published the way the
@@ -86,15 +91,31 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
         // it, so the start resolves the published Definition (the worker's pattern).
         var startPin = await PublishWorkflowAsync(Application.Id);
         var sealedPin = await PublishWorkflowAsync(Application.Id);
+        var reviewPin = await PublishWorkflowAsync(Application.Id, new Sequence
+        {
+            Activities =
+            {
+                new HumanTaskActivity
+                {
+                    TaskName = new Input<string>("Review the disclosure"),
+                    AssigneeId = new Input<Guid>(ActorId),
+                    FormKey = new Input<string>(FormKey),
+                    AllowedOutcomes = new Input<string[]>([HumanTaskOutcomes.Accept]),
+                },
+            },
+        });
         WorkflowKey = startPin.DefinitionId;
         SealedWorkflowKey = sealedPin.DefinitionId;
-        WorkflowPins = [startPin, sealedPin];
+        ReviewWorkflowKey = reviewPin.DefinitionId;
+        WorkflowPins = [startPin, sealedPin, reviewPin];
         await SaveDraftAsync(DefinitionKind.DataModel, Entity, Model);
         await SaveDraftAsync(DefinitionKind.Form, FormKey, Form);
         await SaveDraftAsync(DefinitionKind.EntryPoint, EntryPointKey,
             $$"""{"formKey":"{{FormKey}}","workflowKey":"{{WorkflowKey}}","recordEntity":"{{Entity}}"}""");
         await SaveDraftAsync(DefinitionKind.EntryPoint, SealedEntryPointKey,
             $$"""{"formKey":"{{FormKey}}","workflowKey":"{{SealedWorkflowKey}}","recordEntity":"{{Entity}}"}""");
+        await SaveDraftAsync(DefinitionKind.EntryPoint, ReviewEntryPointKey,
+            $$"""{"formKey":"{{FormKey}}","workflowKey":"{{ReviewWorkflowKey}}","recordEntity":"{{Entity}}"}""");
         await SaveDraftAsync(DefinitionKind.RolePermissions, "clerk", Roles());
         var drafts = await Applications.GetChangedDraftsAsync(Application.Id);
         Assert.NotNull(await Applications.PublishAsync(Application.Id, ActorId, "test", drafts, WorkflowPins));
@@ -167,7 +188,7 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
 
     /// <summary>Publishes a no-op Workflow Definition into the Application's Elsa tenant and
     /// returns its DefinitionId, the way the Studio publishes a Workflow.</summary>
-    private async Task<WorkflowReleasePin> PublishWorkflowAsync(Guid applicationId)
+    private async Task<WorkflowReleasePin> PublishWorkflowAsync(Guid applicationId, Activity? root = null)
     {
         await using var tenant = Worker.Services.GetRequiredService<ITenantScopeFactory>().CreateScope(new Tenant
         {
@@ -175,7 +196,7 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
             Name = applicationId.ToString(),
         });
         var publisher = tenant.ServiceProvider.GetRequiredService<IWorkflowDefinitionPublisher>();
-        var draft = await publisher.NewAsync(new Sequence());
+        var draft = await publisher.NewAsync(root ?? new Sequence());
         var published = await publisher.PublishAsync(draft);
         Assert.True(published.Succeeded, string.Join("; ", published.ValidationErrors.Select(e => e.Message)));
         var definition = await tenant.ServiceProvider.GetRequiredService<IWorkflowDefinitionStore>()
@@ -225,12 +246,13 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
         ]}
         """;
 
-    // The Clerk starts the Disclosure Workflow, and creates and writes its record through the
-    // Entry Point; the sealed Workflow has no grant.
+    // The Clerk starts both released Workflows, and creates and writes the record through
+    // the Entry Points; the sealed Workflow has no grant.
     private string Roles() =>
         $$"""
         {"permissions":[
           {"action":"start","entity":"Workflow","field":"{{WorkflowKey}}"},
+          {"action":"start","entity":"Workflow","field":"{{ReviewWorkflowKey}}"},
           {"action":"create","entity":"{{Entity}}","field":""},
           {"action":"write","entity":"{{Entity}}","field":"amount"},
           {"action":"write","entity":"{{Entity}}","field":"reason"}

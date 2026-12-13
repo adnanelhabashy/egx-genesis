@@ -28,6 +28,7 @@ About 25 minutes. First do "Start the system" in the [README](README.md). This c
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
+| C0 | As Sara, open https://hr.dev.localhost:5235/studio.html?application=hr and press **Publish** | "Release N published."; the seeded Disclosure Data Model, Forms, Workflow, Entry Point and roles become the active Release | ☐ |
 | C1 | As Amira, open https://hr.dev.localhost:5235/ and go to the **Start** section by link (no typing addresses) | The Disclosure Entry Point | ☐ |
 | C2 | Fill the Form and double-click **Submit** | One record and one Workflow Instance; both clicks show the same result | ☐ |
 | C3 | Submit with an invalid value | Field error; no record is created | ☐ |
