@@ -1,0 +1,255 @@
+using System.Text.Json;
+using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Audit;
+using EgxGenesis.Persistence;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+namespace EgxGenesis.Worker;
+
+/// <summary>The relay half of the outbox (ADR-0037, #82): claims pending messages across
+/// Applications on the audit connection, sends one plain-text email each through
+/// <see cref="IRelaySender"/>, then records the in-app row and marks the message Sent in one
+/// transaction. A failure returns the message to Pending with a growing delay and, at
+/// <c>Outbox:MaxAttempts</c>, marks it Failed. Claiming and acknowledging are separate
+/// short transactions, so no transaction is held across the external send.</summary>
+internal sealed class OutboxWorker(
+    IServiceScopeFactory scopes, IConfiguration configuration, ILogger<OutboxWorker> logger)
+    : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (string.IsNullOrWhiteSpace(configuration["Outbox:RelayHost"]))
+        {
+            logger.LogInformation("Outbox worker disabled: set Outbox:RelayHost (ADR-0037).");
+            return;
+        }
+
+        var interval = TimeSpan.FromSeconds(configuration.GetValue("Outbox:PollIntervalSeconds", 1));
+        using var timer = new PeriodicTimer(interval);
+        do
+        {
+            try
+            {
+                await RunOnceAsync(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Outbox iteration failed; the next tick retries.");
+            }
+        } while (await timer.WaitForNextTickAsync(stoppingToken));
+    }
+
+    /// <summary>One claim, send and acknowledge pass. Exposed so tests run it deterministically.</summary>
+    internal async Task<int> RunOnceAsync(CancellationToken cancellationToken)
+    {
+        var batch = await ClaimAsync(cancellationToken);
+        if (batch.Count == 0)
+            return 0;
+
+        await using var scope = scopes.CreateAsyncScope();
+        var sender = scope.ServiceProvider.GetRequiredService<IRelaySender>();
+        var directory = scope.ServiceProvider.GetRequiredService<IDirectory>();
+        var preferences = scope.ServiceProvider.GetService<IUserPreferencesStore>();
+        foreach (var message in batch)
+        {
+            try
+            {
+                var values = PayloadStrings(message.Payload);
+                if (!Guid.TryParse(values.GetValueOrDefault("userId"), out var userId))
+                {
+                    await FailAsync(message.Id, "the payload names no user", cancellationToken);
+                    continue;
+                }
+                var to = await directory.FindEmailByIdAsync(userId, cancellationToken);
+                if (string.IsNullOrWhiteSpace(to))
+                {
+                    await FailAsync(message.Id, "the user has no directory email", cancellationToken);
+                    continue;
+                }
+
+                var language = await LanguageAsync(preferences, userId, values, cancellationToken);
+                var text = NotificationTemplates.Render(message.Kind, language, values);
+                var link = Link(values);
+                // Plain text, no HTML and no attachments: a short message and a link that
+                // requires a login (ADR-0037).
+                await sender.SendAsync(new RelayEmail(to, text, $"{text}\n\n{link}"), cancellationToken);
+                await DeliverAsync(message, values, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                logger.LogWarning(exception, "Outbox message {MessageId} failed to send; it retries.", message.Id);
+                await RetryAsync(message.Id, cancellationToken);
+            }
+        }
+        return batch.Count;
+    }
+
+    private async Task<IReadOnlyList<ClaimedMessage>> ClaimAsync(CancellationToken cancellationToken)
+    {
+        var batchSize = Math.Clamp(configuration.GetValue("Outbox:BatchSize", 50), 1, 500);
+        var staleSeconds = Math.Max(1, configuration.GetValue("Outbox:StaleClaimSeconds", 300));
+        return await WorkerScopeAsync(async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                WITH claimed AS (
+                    UPDATE audit.outbox_messages message
+                    SET state = 'Claimed', claimed_at = now()
+                    WHERE message.id IN (
+                        SELECT id FROM audit.outbox_messages
+                        WHERE (state = 'Pending'
+                               AND (claimed_at IS NULL
+                                    OR claimed_at < now() - make_interval(
+                                        secs => least(300, power(2, attempts)::int))))
+                           OR (state = 'Claimed'
+                               AND claimed_at < now() - make_interval(secs => $2))
+                        ORDER BY created_at
+                        LIMIT $1
+                        FOR UPDATE SKIP LOCKED)
+                    RETURNING message.id, message.application_id, message.kind, message.payload::text
+                )
+                SELECT id, application_id, kind, payload::text FROM claimed
+                """, conn);
+            cmd.Parameters.AddWithValue(batchSize);
+            cmd.Parameters.AddWithValue(staleSeconds);
+            var messages = new List<ClaimedMessage>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                using var payload = JsonDocument.Parse(reader.GetString(3));
+                messages.Add(new ClaimedMessage(
+                    reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), payload.RootElement.Clone()));
+            }
+            return (IReadOnlyList<ClaimedMessage>)messages;
+        }, cancellationToken);
+    }
+
+    private Task DeliverAsync(ClaimedMessage message, IReadOnlyDictionary<string, string> values,
+        CancellationToken cancellationToken) =>
+        WorkerScopeAsync(async conn =>
+        {
+            await using (var insert = new NpgsqlCommand(
+                """
+                INSERT INTO audit.notifications
+                    (application_id, user_id, outbox_message_id, kind, message_ar, message_en, link)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                """, conn))
+            {
+                insert.Parameters.AddWithValue(message.ApplicationId);
+                insert.Parameters.AddWithValue(Guid.Parse(values.GetValueOrDefault("userId")!));
+                insert.Parameters.AddWithValue(message.Id);
+                insert.Parameters.AddWithValue(message.Kind);
+                insert.Parameters.AddWithValue(NotificationTemplates.Render(message.Kind, "ar", values));
+                insert.Parameters.AddWithValue(NotificationTemplates.Render(message.Kind, "en", values));
+                insert.Parameters.AddWithValue(Link(values));
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await using var sent = new NpgsqlCommand(
+                "UPDATE audit.outbox_messages SET state = 'Sent', sent_at = now(), claimed_at = NULL WHERE id = $1",
+                conn);
+            sent.Parameters.AddWithValue(message.Id);
+            await sent.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        }, cancellationToken);
+
+    private Task FailAsync(Guid id, string reason, CancellationToken cancellationToken) =>
+        WorkerScopeAsync(async conn =>
+        {
+            // Nothing was sent, so this is a permanent failure, not a retry.
+            logger.LogWarning("Outbox message {MessageId} failed: {Reason}.", id, reason);
+            await using var cmd = new NpgsqlCommand(
+                "UPDATE audit.outbox_messages SET state = 'Failed', attempts = attempts + 1, claimed_at = NULL WHERE id = $1",
+                conn);
+            cmd.Parameters.AddWithValue(id);
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        }, cancellationToken);
+
+    private Task RetryAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var maxAttempts = Math.Max(1, configuration.GetValue("Outbox:MaxAttempts", 5));
+        return WorkerScopeAsync(async conn =>
+        {
+            // claimed_at keeps the failure time: the claim query delays the next attempt by
+            // min(300, 2^attempts) seconds from it.
+            await using var cmd = new NpgsqlCommand(
+                """
+                UPDATE audit.outbox_messages
+                SET state = CASE WHEN attempts + 1 >= $2 THEN 'Failed' ELSE 'Pending' END,
+                    attempts = attempts + 1,
+                    claimed_at = now()
+                WHERE id = $1
+                """, conn);
+            cmd.Parameters.AddWithValue(id);
+            cmd.Parameters.AddWithValue(maxAttempts);
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        }, cancellationToken);
+    }
+
+    private async Task<T> WorkerScopeAsync<T>(
+        Func<NpgsqlConnection, Task<T>> work, CancellationToken cancellationToken)
+    {
+        var connectionString = configuration["Audit:ConnectionString"]
+            ?? throw new InvalidOperationException("Audit:ConnectionString is required for the outbox (ADR-0037).");
+        return await ApplicationScope.RunAsync(connectionString, null, null, PartnerScope.Internal, async conn =>
+        {
+            // The worker's claim and acknowledgement cross Applications deliberately, and only
+            // with this setting and no Application scope (docker/postgres/migrations/018_…).
+            await using var setting = new NpgsqlCommand(
+                "SELECT set_config('app.outbox_worker', 'on', true)", conn);
+            await setting.ExecuteNonQueryAsync(cancellationToken);
+            return await work(conn);
+        });
+    }
+
+    // The recipient's stored UI language wins; the enqueue payload's language is the
+    // fallback (#82, #180).
+    private static async Task<string> LanguageAsync(IUserPreferencesStore? preferences, Guid userId,
+        IReadOnlyDictionary<string, string> values, CancellationToken cancellationToken)
+    {
+        var stored = preferences is null ? null : await preferences.GetLanguageAsync(userId, cancellationToken);
+        if (stored is "ar" or "en")
+            return stored;
+        return string.Equals(values.GetValueOrDefault("language"), "ar", StringComparison.OrdinalIgnoreCase)
+            ? "ar" : "en";
+    }
+
+    private static string Link(IReadOnlyDictionary<string, string> values) =>
+        values.TryGetValue("link", out var link) && !string.IsNullOrWhiteSpace(link) ? link : "/";
+
+    // Only the template's allow-listed fields are read; every other payload key is dropped
+    // here, so a record value can never reach the message or the email.
+    private static IReadOnlyDictionary<string, string> PayloadStrings(JsonElement payload)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (payload.ValueKind != JsonValueKind.Object)
+            return values;
+        foreach (var property in payload.EnumerateObject())
+        {
+            values[property.Name] = property.Value.ValueKind switch
+            {
+                JsonValueKind.String => property.Value.GetString() ?? "",
+                JsonValueKind.True => "true",
+                JsonValueKind.False => "false",
+                JsonValueKind.Number => property.Value.GetRawText(),
+                _ => "",
+            };
+        }
+        return values;
+    }
+
+    private sealed record ClaimedMessage(Guid Id, Guid ApplicationId, string Kind, JsonElement Payload);
+}

@@ -56,6 +56,7 @@ public static class TaskInboxEndpoints
             return Results.Ok(new
             {
                 applicationId = application.Id,
+                userId = actorId,
                 slug = application.Slug,
                 name = application.Name,
                 partnerMode = partner.Mode,

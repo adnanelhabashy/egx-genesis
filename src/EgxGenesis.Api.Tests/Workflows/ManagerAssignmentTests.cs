@@ -254,6 +254,9 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
             Assert.Null(await directory.FindByDistinguishedNameAsync("CN=Nobody In The Directory,OU=EGX"));
             Assert.Equal(managerId, await directory.FindByIdAsync(managerId));
             Assert.Null(await directory.FindByIdAsync(Guid.NewGuid()));
+            // #82: the relay resolves the recipient's address at send time.
+            Assert.Equal("manager.one@egx.test", await directory.FindEmailByIdAsync(managerId));
+            Assert.Null(await directory.FindEmailByIdAsync(Guid.NewGuid()));
             var found = await directory.SearchAsync("Manager One", 10);
             Assert.Contains(found, user => user.Id == managerId && user.Name == "Manager One");
         }

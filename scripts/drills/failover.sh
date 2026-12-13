@@ -87,21 +87,46 @@ for attempt in 1 2 3; do
 done
 
 # One leader, one synchronous replica and one asynchronous replica, with WAL archiving working.
-deadline=$((SECONDS + 60))
-while true; do
-    cluster=$(db exec -T pg-1 sh -c 'patronictl -c /tmp/patroni.yml list' 2>/dev/null || true)
-    if awk -F'|' '$4 ~ /Leader/ { leader++ } $4 ~ /Sync Standby/ { sync++ } END { exit !(leader == 1 && sync == 1) }' \
-        <<< "$cluster"; then
-        break
-    fi
-    (( SECONDS < deadline )) || fail "Patroni did not elect a leader with a synchronous standby"
-    sleep 1
-done
+wait_cluster() {
+    local deadline=$((SECONDS + 60))
+    while true; do
+        cluster=$(db exec -T pg-1 sh -c 'patronictl -c /tmp/patroni.yml list' 2>/dev/null || true)
+        if awk -F'|' '$4 ~ /Leader/ { leader++ } $4 ~ /Sync Standby/ { sync++ } END { exit !(leader == 1 && sync == 1) }' \
+            <<< "$cluster"; then
+            return
+        fi
+        (( SECONDS < deadline )) || fail "Patroni did not elect a leader with a synchronous standby"
+        sleep 1
+    done
+}
+wait_cluster
 leader=$(awk -F'|' '$4 ~ /Leader/ {gsub(/ /,"",$2); print $2}' <<< "$cluster")
 db exec -T -u postgres -e PGBACKREST_REPO1_CIPHER_PASS -e PGBACKREST_REPO2_CIPHER_PASS \
     "$leader" pgbackrest --stanza=egx --pg1-user=postgres stanza-create >/dev/null
 db exec -T -u postgres -e PGBACKREST_REPO1_CIPHER_PASS -e PGBACKREST_REPO2_CIPHER_PASS \
     "$leader" pgbackrest --stanza=egx --pg1-user=postgres check >/dev/null
+
+# etcd and Patroni's unsafe REST endpoints answer only on the database network: an app-subnet
+# host must not write the DCS or trigger a restart/switchover. The db-network probes prove the
+# probe itself works, so a refused connection is not a false pass.
+probe() { docker run --rm --network "$project-db_$1" --entrypoint sh \
+    "${EGX_REGISTRY:-egx}/egx-genesis-postgres:${EGX_IMAGE_TAG:-local}" -c "$2" 2>&1; }
+probe db 'wget -q -T 3 -O /dev/null http://pg-1:2379/version' >/dev/null \
+    || fail "etcd does not answer on the database network"
+probe clients 'wget -q -T 3 -O /dev/null http://pg-1:2379/version' >/dev/null \
+    && fail "etcd answers on the app network"
+reload=$(probe clients 'wget -q -T 3 -O /dev/null --post-data={} http://pg-1:8008/reload' || true)
+grep -q 403 <<< "$reload" || fail "Patroni accepts an unsafe REST call from the app network: $reload"
+
+# A replica whose etcd dies restarts as a whole container and comes back healthy.
+replica=$(awk -F'|' '$4 ~ /Replica|Standby/ {gsub(/ /,"",$2); print $2; exit}' <<< "$cluster")
+db exec -T "$replica" pkill -x etcd
+deadline=$((SECONDS + 180))
+until [[ $(docker inspect -f '{{.RestartCount}} {{.State.Health.Status}}' "$project-db-$replica-1") =~ ^[1-9][0-9]*\ healthy$ ]]; do
+    (( SECONDS < deadline )) || fail "$replica did not restart healthy after its etcd died"
+    sleep 2
+done
+wait_cluster
 echo "patroni=ready"
 (( full )) || exit 0
 

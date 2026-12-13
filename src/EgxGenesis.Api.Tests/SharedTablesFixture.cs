@@ -24,9 +24,10 @@ public sealed class SharedTablesFixture : IAsyncLifetime
             "TRUNCATE records.business_records, records.data_model_versions, workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks, " +
             "workflows.workflow_starts, workflows.workflow_instances, access.application_memberships, " +
             "access.group_memberships, access.role_grants, access.role_permissions, access.application_roles, " +
-            "access.partner_users, access.partners, " +
+            "access.delegations, access.partner_users, access.partners, " +
             "applications.drafts, applications.releases, applications.definitions, applications.definition_versions, " +
-            "applications.review_notes, applications.review_submissions", conn);
+            "applications.review_notes, applications.review_submissions, " +
+            "audit.notifications, audit.outbox_messages", conn);
         await cmd.ExecuteNonQueryAsync();
     }
 

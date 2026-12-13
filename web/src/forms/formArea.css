@@ -22,6 +22,15 @@ body {
   gap: 0.5rem;
 }
 
+/* WCAG 2.5.8: the Runtime shell's nav links are real touch targets, not bare text (#84). */
+.egx-page nav a {
+  display: inline-block;
+  min-height: 1.5rem;
+  line-height: 1.5rem;
+  padding-inline: 0.25rem;
+  margin-block: 0.25rem;
+}
+
 .form-area {
   border: var(--bs-border-width) solid var(--bs-border-color);
   border-radius: var(--bs-border-radius-lg);

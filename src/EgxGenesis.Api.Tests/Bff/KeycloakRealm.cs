@@ -226,6 +226,7 @@ public sealed class KeycloakRealm
         {
             username,
             enabled = true,
+            email = $"{username}@egx.test",
             firstName = space < 0 ? name : name[..space],
             lastName = space < 0 ? "" : name[(space + 1)..],
         };

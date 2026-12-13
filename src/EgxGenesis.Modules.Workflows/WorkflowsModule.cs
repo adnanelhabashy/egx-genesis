@@ -2,6 +2,7 @@ using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Audit;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,7 +19,7 @@ namespace EgxGenesis.Modules.Workflows;
 // A step also owns its Form Version, its Business Record and the outcomes it allows (#176).
 public sealed record HumanTaskInfo(Guid Id, Guid ApplicationId, string Name, int Revision, string State,
     string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy,
-    Guid? RecordId = null, string? Entity = null);
+    Guid? RecordId = null, string? Entity = null, Guid? OnBehalfOf = null);
 
 /// <summary>A Human Task step's task row (#176): its Form Version, its Business Record and
 /// the outcomes it allows.</summary>
@@ -164,9 +165,10 @@ public interface IWorkflows
 
 internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? records = null,
     IApplications? applications = null, IAccess? access = null, Func<string?>? appConnectionString = null,
-    IPartnerScope? partnerScope = null)
+    IPartnerScope? partnerScope = null, TimeProvider? timeProvider = null, IOutbox? outbox = null)
     : IWorkflows
 {
+    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private string? resolved;
 
     public Task<Guid> Start(string definitionId, Guid actorId) => throw new NotImplementedException();
@@ -213,14 +215,26 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         var owner = records is null
             ? null
             : await Records().GetPartnerOwnerAsync(applicationId, recordId, cancellationToken);
+        // #82: the payload carries only these facts, never a record value (ADR-0037).
+        var applicationName = outbox is null || applications is null
+            ? ""
+            : (await applications.GetAsync(applicationId, cancellationToken))?.Name ?? "";
+        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
         return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
+            // ADR-0048: only an open task opening looks; a task already assigned never moves.
+            var delegation = assigneeId is null
+                ? null
+                : await ActiveDelegationAsync(conn, applicationId, assigneeId.Value, today, cancellationToken);
+            var target = delegation?.DelegateId ?? assigneeId;
+            var rule = delegation is null ? assignmentRule : "delegation";
+            var onBehalfOf = delegation?.DelegatorId;
             var excluded = distinctFrom.Length == 0
                 ? []
                 : await ActorsOfEarlierStepsAsync(conn, applicationId, workflowInstanceId, distinctFrom,
                     cancellationToken);
-            var state = assigneeId is not null
-                ? (excluded.Contains(assigneeId.Value) ? "Escalated" : "Pending")
+            var state = target is not null
+                ? (excluded.Contains(target.Value) ? "Escalated" : "Pending")
                 : (excluded.Length > 0
                     && !await RoleHasKnownEligibleHolderAsync(conn, applicationId, assignmentRole!, excluded,
                         cancellationToken)
@@ -234,8 +248,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                         (id, application_id, assignee_id, assignment_role, assignment_rule, name,
                          workflow_instance_id, activity_id, activity_instance_id, state,
                          excluded_actor_ids, escalation_role, form_key, form_version, record_id,
-                         allowed_outcomes, partner_owner_id)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                         allowed_outcomes, partner_owner_id, on_behalf_of)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
                     ON CONFLICT (application_id, workflow_instance_id, activity_id)
                         WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
                     DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id
@@ -244,6 +258,13 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                     INSERT INTO workflows.human_task_events
                         (application_id, human_task_id, event, to_assignee_id, to_role, to_rule)
                     SELECT application_id, id, 'created', $3, $4, $5 FROM upsert WHERE inserted
+                    RETURNING 1
+                ), delegated AS (
+                    INSERT INTO workflows.human_task_events
+                        (application_id, human_task_id, event, from_assignee_id, to_assignee_id,
+                         from_rule, to_rule)
+                    SELECT application_id, id, 'delegated', $18::uuid, $3, 'user', 'delegation'
+                    FROM upsert WHERE inserted AND $18::uuid IS NOT NULL
                     RETURNING 1
                 ), escalated AS (
                     INSERT INTO workflows.human_task_events
@@ -256,9 +277,9 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                 """, conn);
             cmd.Parameters.AddWithValue(Guid.NewGuid());
             cmd.Parameters.AddWithValue(applicationId);
-            cmd.Parameters.AddWithValue(assigneeId is null ? DBNull.Value : assigneeId.Value);
+            cmd.Parameters.AddWithValue(target is null ? DBNull.Value : target.Value);
             cmd.Parameters.AddWithValue(assignmentRole is null ? DBNull.Value : assignmentRole);
-            cmd.Parameters.AddWithValue(assignmentRule);
+            cmd.Parameters.AddWithValue(rule);
             cmd.Parameters.AddWithValue(name);
             cmd.Parameters.AddWithValue(workflowInstanceId);
             cmd.Parameters.AddWithValue(activityId);
@@ -271,7 +292,25 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
             cmd.Parameters.AddWithValue(recordId);
             cmd.Parameters.AddWithValue(outcomes);
             cmd.Parameters.AddWithValue(owner is { } partnerId ? partnerId : DBNull.Value);
-            return (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+            cmd.Parameters.AddWithValue(onBehalfOf is { } delegator ? delegator : DBNull.Value);
+            var taskId = (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+            if (outbox is not null)
+            {
+                var link = $"/tasks/{taskId}";
+                // ADR-0048 / #84: the task belongs to the delegate when a delegation moved it.
+                if (state == "Pending" && target is { } assigned)
+                    await outbox.Enqueue(NotificationTemplates.TaskAssigned,
+                        new { userId = assigned, applicationName, link, language = "en", escalated = false },
+                        $"task:{taskId}:assigned");
+                else if (state == "Queued" && assignmentRole is not null)
+                    foreach (var holder in await RoleHolderIdsAsync(conn, applicationId, assignmentRole,
+                                 excluded, cancellationToken))
+                        // One dedup key per holder: a replayed Activity still notifies each once.
+                        await outbox.Enqueue(NotificationTemplates.TaskQueued,
+                            new { userId = holder, applicationName, link, language = "en", escalated = false },
+                            $"task:{taskId}:queued:{holder}");
+            }
+            return taskId;
         });
     }
 
@@ -852,7 +891,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                     OR (task.assignment_role IS NOT NULL AND task.claimed_by = $2 AND task.state = 'Claimed'))
                   AND EXISTS (SELECT 1 FROM access.application_memberships
                               WHERE application_id = $1 AND user_id = $2)
-                RETURNING task.application_id, task.id, task.outcome
+                RETURNING task.application_id, task.id, task.outcome, task.on_behalf_of
             ), queued AS (
                 INSERT INTO workflows.resume_outbox (application_id, human_task_id, outcome)
                 SELECT application_id, id, outcome FROM completed
@@ -868,8 +907,20 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                        $2, outcome
                 FROM completed
                 RETURNING 1
+            ), on_behalf AS (
+                INSERT INTO workflows.human_task_events
+                    (application_id, human_task_id, event, actor_id, to_assignee_id)
+                SELECT application_id, id, 'completed_on_behalf', $2, on_behalf_of
+                FROM completed WHERE on_behalf_of IS NOT NULL
+                RETURNING 1
             )
-            SELECT outcome FROM completed
+            -- ADR-0048: "done by X on behalf of Y" in the same transaction as the act.
+            SELECT outcome,
+                   CASE WHEN on_behalf_of IS NOT NULL
+                        THEN audit.append('task.completed', 'human_task:' || id::text,
+                             jsonb_build_object('actor', $2::text, 'onBehalfOf', on_behalf_of::text))
+                   END
+            FROM completed
             """, conn, transaction);
         complete.Parameters.AddWithValue(applicationId);
         complete.Parameters.AddWithValue(actorId);
@@ -985,7 +1036,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                     await using var cmd = new NpgsqlCommand(
                         """
                         SELECT id, application_id, name, revision, state, assignment_rule,
-                               assignee_id, assignment_role, claimed_by, form_key, form_version, record_id
+                               assignee_id, assignment_role, claimed_by, form_key, form_version, record_id,
+                               on_behalf_of
                         FROM workflows.human_tasks task
                         WHERE ((task.assignment_role IS NULL AND task.assignee_id = $1
                                AND task.state = 'Pending'
@@ -1037,7 +1089,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                             reader.IsDBNull(6) ? null : reader.GetGuid(6),
                             reader.IsDBNull(7) ? null : reader.GetString(7),
                             reader.IsDBNull(8) ? null : reader.GetGuid(8),
-                            reader.IsDBNull(11) ? null : reader.GetGuid(11), entity));
+                            reader.IsDBNull(11) ? null : reader.GetGuid(11), entity,
+                            OnBehalfOf: reader.IsDBNull(12) ? null : reader.GetGuid(12)));
                     }
                     return rows;
                 }));
@@ -1057,7 +1110,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
             await using var cmd = new NpgsqlCommand(
                 """
                 SELECT id, application_id, name, revision, state, assignment_rule,
-                       assignee_id, assignment_role, claimed_by
+                       assignee_id, assignment_role, claimed_by, on_behalf_of
                 FROM workflows.human_tasks
                 WHERE ($1::uuid IS NULL OR assignee_id = $1 OR claimed_by = $1)
                   AND ($2::text IS NULL OR state = $2)
@@ -1075,7 +1128,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                     reader.GetString(4), reader.GetString(5),
                     reader.IsDBNull(6) ? null : reader.GetGuid(6),
                     reader.IsDBNull(7) ? null : reader.GetString(7),
-                    reader.IsDBNull(8) ? null : reader.GetGuid(8)));
+                    reader.IsDBNull(8) ? null : reader.GetGuid(8),
+                    OnBehalfOf: reader.IsDBNull(9) ? null : reader.GetGuid(9)));
             return (IReadOnlyList<HumanTaskInfo>)rows;
         });
         return tasks;
@@ -1200,6 +1254,37 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
             : new HumanTaskActionResult(TaskActionStatus.Denied, currentRevision);
     }
 
+    // ADR-0048: the newest open delegation for the named assignee, but only while the
+    // delegate still has a Membership and the direct Application Role grant. Anything else
+    // leaves the task with the delegator exactly as before.
+    private sealed record ActiveDelegation(Guid DelegatorId, Guid DelegateId);
+
+    private static async Task<ActiveDelegation?> ActiveDelegationAsync(NpgsqlConnection conn,
+        Guid applicationId, Guid delegatorId, DateOnly today, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT d.delegator_id, d.delegate_id
+            FROM access.delegations d
+            WHERE d.application_id = $1 AND d.delegator_id = $2
+              AND d.revoked_at IS NULL AND d.from_date <= $3 AND d.to_date >= $3
+              AND EXISTS (SELECT 1 FROM access.application_memberships m
+                          WHERE m.application_id = d.application_id AND m.user_id = d.delegate_id)
+              AND EXISTS (SELECT 1 FROM access.role_grants g
+                          WHERE g.application_id = d.application_id AND g.role_name = d.role_name
+                            AND g.grantee_type = 'user' AND g.grantee = d.delegate_id::text)
+            ORDER BY d.created_at DESC, d.id DESC
+            LIMIT 1
+            """, conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(delegatorId);
+        cmd.Parameters.AddWithValue(today);
+        await using var row = await cmd.ExecuteReaderAsync(cancellationToken);
+        return await row.ReadAsync(cancellationToken)
+            ? new ActiveDelegation(row.GetGuid(0), row.GetGuid(1))
+            : null;
+    }
+
     // The people who already acted on the configured earlier steps of this Workflow
     // Instance. Completed Human Tasks are the platform's record of who acted on a step;
     // any outcome counts, because the person did act.
@@ -1208,15 +1293,41 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
     {
         await using var cmd = new NpgsqlCommand(
             """
-            SELECT COALESCE(array_agg(DISTINCT completed_by), '{}'::uuid[])
-            FROM workflows.human_tasks
-            WHERE application_id = $1 AND workflow_instance_id = $2
-              AND activity_id = ANY($3) AND state = 'Completed' AND completed_by IS NOT NULL
+            SELECT COALESCE(array_agg(DISTINCT actor_id) FILTER (WHERE actor_id IS NOT NULL), '{}'::uuid[])
+            FROM workflows.human_tasks task
+            CROSS JOIN LATERAL unnest(ARRAY[task.completed_by, task.on_behalf_of]) AS actor_id
+            WHERE task.application_id = $1 AND task.workflow_instance_id = $2
+              AND task.activity_id = ANY($3) AND task.state = 'Completed'
             """, conn);
         cmd.Parameters.AddWithValue(applicationId);
         cmd.Parameters.AddWithValue(workflowInstanceId);
         cmd.Parameters.AddWithValue(activityIds);
         return (Guid[])(await cmd.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    // #82: the queue's direct user grantees, the holders the platform can name without a
+    // directory group-members call. A group grant's holders are checked at claim time and
+    // are not notified by name; #166's directory API exposes no group members.
+    private static async Task<IReadOnlyList<Guid>> RoleHolderIdsAsync(NpgsqlConnection conn, Guid applicationId,
+        string role, Guid[] excludedActors, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT g.grantee::uuid
+            FROM access.role_grants g
+            JOIN access.application_memberships m
+              ON m.application_id = g.application_id AND m.user_id::text = g.grantee
+            WHERE g.application_id = $1 AND g.role_name = $2
+              AND g.grantee_type = 'user' AND NOT (g.grantee = ANY($3))
+            """, conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(role);
+        cmd.Parameters.AddWithValue(excludedActors.Select(id => id.ToString()).ToArray());
+        var holders = new List<Guid>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+            holders.Add(reader.GetGuid(0));
+        return holders;
     }
 
     // A role still has a possible actor unless every known holder is excluded. Group
@@ -1292,7 +1403,7 @@ public static partial class WorkflowsModuleRegistration
         services.AddSingleton<IWorkflows>(sp => new WorkflowsModule(() => connectionString(sp),
             sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
             appConnectionString is null ? null : () => appConnectionString(sp),
-            sp.GetService<IPartnerScope>()));
+            sp.GetService<IPartnerScope>(), sp.GetService<TimeProvider>(), sp.GetService<IOutbox>()));
         // #239: the Record page's history. The Partner scope resolves the caller per request.
         services.AddSingleton<IWorkflowHistory>(sp =>
             new WorkflowHistory(() => connectionString(sp), sp.GetRequiredService<IPartnerScope>()));
