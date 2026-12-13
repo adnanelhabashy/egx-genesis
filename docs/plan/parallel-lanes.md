@@ -15,7 +15,7 @@ Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #239 in progress | #227 (Phase 6) and #162 (Phase 7) in progress. Other Lane A rows wait on Lane B's #178, #215 and #82 |
+| A (Adnan) | #218 in progress (blocks #75) | #227 (Phase 6) in progress. Free: #219, #240. Other Lane A rows wait on Lane B's #178 and #82 |
 | B (Hossam) | #178 in progress (critical path) | #215, #82 (Phase 3) and #84 (Phase 3) in progress. Migrations reserved: 017 (#178), 018 (#82), 019 (#84); Lane A takes 020 onward. Free: #186, #203, #206 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
@@ -83,9 +83,9 @@ Dependency decisions from the review:
 | ~~#58 Tamper-evident audit~~ | M | ~~#59 Applications and Membership (needs A's #56, #58)~~ | M |
 | ~~#60 Permissions in Access~~ | L | ~~#61 Publish and Rollback~~ | L |
 
-## Phase 2: Core workflow (A 11 · B 10) — current
+## Phase 2: Core workflow (A 8 · B 7) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #216, #220, #221. Phase 3 done early: #77, #81, #185, #192. Phase 6 done early: #228.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #220, #221, #239. Phase 3 done early: #77, #81, #185, #192. Phase 6 done early: #228. Phase 7 done early: #162.
 
 **Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/#178 (after ~~#177~~) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
@@ -100,7 +100,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#174 Application Roles and permissions~~ | L | ~~#176 Human Task step: Form, record, outcomes~~ | L |
 | ~~#181 Audit in the action's transaction~~ | M | ~~#214 Studio shell and Drafts~~ | L |
 | ~~#175 Data Model designer~~ | M | ~~#177 Task Inbox page~~ | L |
-| ~~#211 Runtime reads Definitions by key~~ | L | #215 Admin area in the Runtime (needs #166, #174, #177, #180, #209) | L |
+| ~~#211 Runtime reads Definitions by key~~ | L | ~~#215 Admin area in the Runtime~~ | L |
 | ~~#184 Field types: date, date-time, decimal~~ | M | #178 Entry Points: Form and schedule (needs #166, #172, #174, #176, #177, #209, #210, #221) | L |
 | ~~#213 Additive-only model changes at Publish~~ | M | ~~#216 Review screen~~ | M |
 | ~~#212 Rollback across every kind~~ | M | #217 Releases and Rollback screen (needs #181, #212, #215) | M |
@@ -108,7 +108,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#199 Rules parity follow-ups~~ | M |  |  |
 | #218 Keycloak redirect URI per Application (needs #215) | S |  |  |
 | #219 Production build guard (needs #214, #215) | S |  |  |
-| #239 Record page and history (needs #172, #177) | L |  |  |
+| ~~#239 Record page and history~~ | L |  |  |
 | #240 Audit search and chain verification (needs #181, #215) | M |  |  |
 | #75 Internal Disclosure flow (last: browser proof) (needs #70, #74, #172, #174, #175, #176, #177, #178, #180, #184, #209, #210, #211, #214, #215, #216, #218, #239) | M |  |  |
 
@@ -175,18 +175,18 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 
 **Both:** #248 install test and production from empty servers, #112 move to GitLab, #114 pen test and runbooks, #115 pilot go-live (the last issue: its body lists the proof for every acceptance criterion AC-01 to AC-20).
 
-## Phase 7: Plugins, post-MVP (A 3 · B 9)
+## Phase 7: Plugins, post-MVP (A 2 · B 9; ADR-0056)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| #162 ADR: Plugins | S | #163 Code plugins: registry (needs #162) | L |
-| #165 Content plugins (needs #162, #163) | M | #236 Connector plugin kind (needs #163) | M |
+| ~~#162 ADR: Plugins (ADR-0056)~~ | S | #163 Code plugins: registry (needs #162; ADR-0056) | L |
+| #165 Content plugins (needs #162, #163; ADR-0056) | M | #236 Connector plugin kind (needs #163) | M |
 |  |  | #237 Rule function plugin kind (needs #163) | M |
 |  |  | #238 Form component plugin kind (needs #163) | M |
 
 ## Decisions and what still waits for EGX
 
-All software decisions are made; they are in ADR-0053 to ADR-0055 and in the "Amendment (2026-12-11)" sections of the ADRs. Every coding issue is `ready-for-agent` and can be built from its own text. Read `docs/agents/executor-guide.md` once first.
+All software decisions are made; they are in ADR-0053 to ADR-0056 and in the "Amendment (2026-12-11)" sections of the ADRs. Every coding issue is `ready-for-agent` and can be built from its own text. Read `docs/agents/executor-guide.md` once first.
 
 Only EGX can settle these. They block go-live (#115), not coding:
 
@@ -234,4 +234,4 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 - Lane A owner: sign-offs #32, #33, #34, #35, #37, #194.
 - Lane B owner: the names listed above.
 
-**Open weight (MVP, Phases 2–6, one lane only):** Lane A 87 · Lane B 91. Shared issues are extra.
+**Open weight (MVP, Phases 2–6, one lane only):** Lane A 84 · Lane B 85. Shared issues are extra.
