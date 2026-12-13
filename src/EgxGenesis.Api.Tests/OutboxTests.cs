@@ -10,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 
 namespace EgxGenesis.Api.Tests;
@@ -59,6 +60,40 @@ public sealed class OutboxTests(SharedTablesFixture db) : IClassFixture<SharedTa
         Assert.Equal("42501", denied.SqlState);
         await tx.Transaction.RollbackAsync();
         Assert.Equal(0L, await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM audit.outbox_messages"));
+    }
+
+    [Fact]
+    public async Task Module_role_cannot_read_the_outbox_with_the_worker_setting()
+    {
+        await db.ResetDataAsync();
+        await EnqueueAsync(User, "task.assigned", Payload(User, "/tasks/secret"), "task:secret:assigned");
+
+        // The runtime grant is INSERT only: a module role cannot read any outbox row.
+        Assert.False(await db.AdminQuerySingleAsync<bool>(
+            "SELECT has_table_privilege('egx_workflows', 'audit.outbox_messages', 'SELECT')"));
+
+        // And the worker policy itself is granted to egx_audit only: even if a SELECT grant
+        // appeared, declaring the worker scope without an Application reveals nothing.
+        await db.AdminExecuteAsync("GRANT SELECT ON audit.outbox_messages TO egx_workflows");
+        try
+        {
+            var visible = await ApplicationScope.RunAsync(
+                SharedTablesFixture.ConnectionStringFor("workflows"), null, null, PartnerScope.Internal,
+                async conn =>
+                {
+                    await using var setting = new NpgsqlCommand(
+                        "SELECT set_config('app.outbox_worker', 'on', true)", conn);
+                    await setting.ExecuteNonQueryAsync();
+                    await using var count = new NpgsqlCommand(
+                        "SELECT count(*) FROM audit.outbox_messages", conn);
+                    return (long)(await count.ExecuteScalarAsync())!;
+                });
+            Assert.Equal(0L, visible);
+        }
+        finally
+        {
+            await db.AdminExecuteAsync("REVOKE SELECT ON audit.outbox_messages FROM egx_workflows");
+        }
     }
 
     [Theory]
@@ -365,6 +400,44 @@ public sealed class OutboxTests(SharedTablesFixture db) : IClassFixture<SharedTa
              SELECT payload->>'applicationName' FROM audit.outbox_messages
              WHERE dedup_key = 'task:{{taskId}}:assigned'
              """));
+    }
+
+    [Fact]
+    public async Task Task_assigned_notification_goes_to_the_delegate()
+    {
+        await db.ResetDataAsync();
+        var applicationId = Guid.NewGuid();
+        var delegateId = Guid.NewGuid();
+        await db.AdminExecuteAsync(
+            $$"""
+             INSERT INTO access.application_memberships (application_id, user_id)
+             VALUES ('{{applicationId}}', '{{User}}'), ('{{applicationId}}', '{{delegateId}}');
+             INSERT INTO access.application_roles (application_id, role_name)
+             VALUES ('{{applicationId}}', 'examiner');
+             INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+             VALUES ('{{applicationId}}', 'examiner', 'user', '{{User}}'),
+                    ('{{applicationId}}', 'examiner', 'user', '{{delegateId}}');
+             INSERT INTO access.delegations
+                 (id, application_id, delegator_id, delegate_id, role_name, from_date, to_date)
+             VALUES (gen_random_uuid(), '{{applicationId}}', '{{User}}', '{{delegateId}}',
+                     'examiner', '2026-01-05', '2026-01-09');
+             """);
+
+        using var services = new ServiceCollection()
+            .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
+            .AddAuditModule(_ => SharedTablesFixture.ConnectionStringFor("audit"))
+            .AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"))
+            .AddSingleton<TimeProvider>(new FakeTimeProvider(
+                new DateTimeOffset(2026, 1, 7, 12, 0, 0, TimeSpan.Zero)))
+            .BuildServiceProvider();
+        var taskId = await services.GetRequiredService<IWorkflows>().OpenTask(applicationId, User, null, "user",
+            "Review disclosure", "instance-delegated", "activity-1", "execution-1", "review", 1,
+            Guid.NewGuid(), [HumanTaskOutcomes.Accept]);
+
+        Assert.Equal(delegateId, await db.AdminQuerySingleAsync<Guid>(
+            $"SELECT assignee_id FROM workflows.human_tasks WHERE id = '{taskId}'"));
+        Assert.Equal(delegateId.ToString(), await db.AdminQuerySingleAsync<string>(
+            $"SELECT payload->>'userId' FROM audit.outbox_messages WHERE dedup_key = 'task:{taskId}:assigned'"));
     }
 
     [Fact]

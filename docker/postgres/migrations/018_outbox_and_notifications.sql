@@ -50,7 +50,7 @@ CREATE POLICY isolation ON audit.outbox_messages
 -- The relay worker claims and acknowledges across Applications, deliberately and only
 -- when no Application is declared; application-scoped calls still see their own rows.
 DROP POLICY IF EXISTS outbox_worker ON audit.outbox_messages;
-CREATE POLICY outbox_worker ON audit.outbox_messages
+CREATE POLICY outbox_worker ON audit.outbox_messages TO egx_audit
     USING (NULLIF(current_setting('app.application_id', true), '') IS NULL
            AND current_setting('app.outbox_worker', true) = 'on')
     WITH CHECK (NULLIF(current_setting('app.application_id', true), '') IS NULL
@@ -77,7 +77,7 @@ CREATE POLICY user_mark_read ON audit.notifications FOR UPDATE
 
 -- The worker inserts the in-app row it just sent; no Application scope is declared.
 DROP POLICY IF EXISTS outbox_worker ON audit.notifications;
-CREATE POLICY outbox_worker ON audit.notifications FOR INSERT
+CREATE POLICY outbox_worker ON audit.notifications FOR INSERT TO egx_audit
     WITH CHECK (NULLIF(current_setting('app.application_id', true), '') IS NULL
            AND current_setting('app.outbox_worker', true) = 'on');
 
@@ -88,6 +88,9 @@ GRANT SELECT, INSERT, UPDATE ON audit.notifications TO egx_audit;
 -- caller's transaction, and the isolation policy takes application_id from the ambient
 -- setting (IOutbox.Enqueue never sends one from a caller). No SECURITY DEFINER function is
 -- needed: the grant is scoped per schema and row-level security does the isolation.
-GRANT SELECT, INSERT ON audit.outbox_messages
+-- Enqueue needs INSERT only: INSERT ... ON CONFLICT DO NOTHING reads no column and the
+-- app-scoped isolation policy supplies the conflict check. A module role must never read
+-- another Application's outbox.
+GRANT INSERT ON audit.outbox_messages
     TO egx_applications, egx_access, egx_records, egx_workflows,
        egx_rules, egx_integrations, egx_endpoints;
