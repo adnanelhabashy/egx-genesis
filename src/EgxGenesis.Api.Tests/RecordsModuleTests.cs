@@ -69,7 +69,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     private async Task SaveModelAsync(Guid app, string entity, int version, string definition)
     {
         await using var scope = await ApplicationScope.BeginAsync(
-            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", app, null);
+            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", app, null, PartnerScope.Internal);
         await records.SaveDataModelVersionAsync(app, UserU, entity, version, definition, scope);
         await scope.Transaction.CommitAsync();
     }

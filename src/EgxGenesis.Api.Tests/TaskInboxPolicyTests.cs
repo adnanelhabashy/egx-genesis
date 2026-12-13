@@ -18,7 +18,7 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
     {
         await db.ResetDataAsync();
         await AddMemberAsync(AppA, UserU);
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), AppA, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), AppA, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn,
                 """
                 INSERT INTO workflows.human_tasks
@@ -74,7 +74,7 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
         await AddTaskAsync(AppA, UserU);
 
         var visible = await ApplicationScope.RunAsync(
-            SharedTablesFixture.ConnectionStringFor("workflows"), null, null,
+            SharedTablesFixture.ConnectionStringFor("workflows"), null, null, PartnerScope.Internal,
             conn => CountAsync(conn, "SELECT count(*) FROM workflows.human_tasks"));
         Assert.Equal(0L, visible);
     }
@@ -89,7 +89,7 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
         await AddTaskAsync(AppB, UserU);
 
         var visible = await ApplicationScope.RunAsync(
-            SharedTablesFixture.ConnectionStringFor("workflows"), AppA, UserU,
+            SharedTablesFixture.ConnectionStringFor("workflows"), AppA, UserU, PartnerScope.Internal,
             async conn =>
             {
                 await using var cmd = new NpgsqlCommand("SELECT application_id FROM workflows.human_tasks", conn);
@@ -110,7 +110,7 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
 
         // The task_inbox policy is FOR SELECT: the same scope cannot change a row it sees.
         var updated = await ApplicationScope.RunAsync(
-            SharedTablesFixture.ConnectionStringFor("workflows"), null, UserU,
+            SharedTablesFixture.ConnectionStringFor("workflows"), null, UserU, PartnerScope.Internal,
             conn => ExecuteAsync(conn, "UPDATE workflows.human_tasks SET assignee_id = $1", UserV));
         Assert.Equal(0, updated);
     }
@@ -125,8 +125,9 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
             """,
             reader => (Name: reader.GetString(0), Cmd: reader.GetString(1)));
 
-        Assert.Equal(["isolation", "resume_worker", "task_inbox"], policies.Select(p => p.Name));
+        Assert.Equal(["isolation", "partner_scope", "resume_worker", "task_inbox"], policies.Select(p => p.Name));
         Assert.Equal("*", policies.Single(p => p.Name == "isolation").Cmd);
+        Assert.Equal("*", policies.Single(p => p.Name == "partner_scope").Cmd);
         Assert.Equal("r", policies.Single(p => p.Name == "resume_worker").Cmd);
         Assert.Equal("r", policies.Single(p => p.Name == "task_inbox").Cmd);
     }
@@ -134,7 +135,7 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
     private async Task<IReadOnlyList<Guid>> InboxAsync(Guid userId,
         IReadOnlyCollection<string>? groups = null) =>
         await ApplicationScope.RunAsync(
-            SharedTablesFixture.ConnectionStringFor("workflows"), null, userId,
+            SharedTablesFixture.ConnectionStringFor("workflows"), null, userId, PartnerScope.Internal,
             async conn =>
             {
                 var rows = new List<Guid>();
@@ -160,19 +161,19 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
     }
 
     private async Task AddGroupMembershipAsync(Guid applicationId, string group) =>
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn,
                 "INSERT INTO access.group_memberships (application_id, group_name) VALUES ($1, $2)",
                 applicationId, group));
 
     private async Task AddMemberAsync(Guid applicationId, Guid userId) =>
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn,
                 "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, $2)",
                 applicationId, userId));
 
     private async Task AddTaskAsync(Guid applicationId, Guid assigneeId) =>
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), applicationId, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), applicationId, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn,
                 """
                 INSERT INTO workflows.human_tasks

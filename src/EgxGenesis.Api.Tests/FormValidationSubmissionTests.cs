@@ -55,7 +55,7 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     private async Task SaveModelAsync(string entity, int version, string definition)
     {
         await using var scope = await ApplicationScope.BeginAsync(
-            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", AppA, null);
+            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", AppA, null, PartnerScope.Internal);
         await records.SaveDataModelVersionAsync(AppA, UserU, entity, version, definition, scope);
         await scope.Transaction.CommitAsync();
     }

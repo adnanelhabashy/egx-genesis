@@ -213,7 +213,7 @@ public sealed class ApplicationsAdminTests(BffLoginFixture fixture) : IClassFixt
 
         // Functional negative: another module role cannot read the registry at all.
         var ex = await Assert.ThrowsAsync<PostgresException>(() =>
-            ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("records"), null, null,
+            ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("records"), null, null, PartnerScope.Internal,
                 async conn =>
                 {
                     await using var cmd = new NpgsqlCommand("SELECT count(*) FROM applications.applications", conn);
@@ -248,7 +248,7 @@ public sealed class ApplicationsAdminTests(BffLoginFixture fixture) : IClassFixt
     private static async Task<(bool Creator, bool Reviewer)> MembershipAsync(Guid applicationId, Guid userId)
     {
         return await ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("access"),
-            applicationId, null, async conn =>
+            applicationId, null, PartnerScope.Internal, async conn =>
             {
                 await using var cmd = new NpgsqlCommand(
                     "SELECT creator, reviewer FROM access.application_memberships WHERE application_id = $1 AND user_id = $2",

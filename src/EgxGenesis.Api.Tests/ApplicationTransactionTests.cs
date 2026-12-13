@@ -15,7 +15,7 @@ public sealed class ApplicationTransactionTests(AuditTransactionFixture db) : IC
         var taskId = Guid.NewGuid();
 
         await using var scope = await ApplicationScope.BeginAsync(
-            db.ConnectionStringFor("app"), "egx_records", applicationId, null);
+            db.ConnectionStringFor("app"), "egx_records", applicationId, null, PartnerScope.Internal);
 
         await InsertRecordAsync();
         await using (var savepoint = new NpgsqlCommand("SAVEPOINT before_missing_role", scope.Connection, scope.Transaction))
@@ -66,7 +66,7 @@ public sealed class ApplicationTransactionTests(AuditTransactionFixture db) : IC
     {
         var applicationId = Guid.NewGuid();
         await using (var scope = await ApplicationScope.BeginAsync(
-            db.ConnectionStringFor("app"), "egx_records", applicationId, null))
+            db.ConnectionStringFor("app"), "egx_records", applicationId, null, PartnerScope.Internal))
         {
             await using var cmd = new NpgsqlCommand(
                 "INSERT INTO workflows.human_tasks (id, application_id, name) VALUES ($1, $2, 'Approve')",
@@ -79,7 +79,7 @@ public sealed class ApplicationTransactionTests(AuditTransactionFixture db) : IC
         }
 
         await using var invalid = await ApplicationScope.BeginAsync(
-            db.ConnectionStringFor("app"), "egx_records", null, null);
+            db.ConnectionStringFor("app"), "egx_records", null, null, PartnerScope.Internal);
         foreach (var role in new[] { "egx_audit", "egx_migrator", "PUBLIC", "records", "egx_records; DROP SCHEMA audit CASCADE" })
         {
             Assert.Throws<ArgumentException>(() => invalid.SetRole(role));

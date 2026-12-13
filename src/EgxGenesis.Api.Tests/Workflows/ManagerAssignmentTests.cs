@@ -454,7 +454,7 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
     // Membership is the Access module's own table; seed it the same way the other Workflows
     // suites do, under the Application's RLS scope.
     private static Task AddMemberAsync(Guid userId) =>
-        ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), App, null, async conn =>
+        ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), App, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, $2)", conn);

@@ -19,7 +19,7 @@ public static class AuditForwarder
     {
         var cursor = await LastForwardedSeqAsync(forwardPath, cancellationToken);
 
-        var rows = await ApplicationScope.RunAsync(readerConnectionString, null, null, async conn =>
+        var rows = await ApplicationScope.RunAsync(readerConnectionString, null, null, PartnerScope.Internal, async conn =>
         {
             var batch = new List<ForwardedAuditRecord>();
             await using var cmd = new NpgsqlCommand(

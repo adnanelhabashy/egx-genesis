@@ -171,7 +171,7 @@ internal sealed class ApplicationsModule(
 
     public Task<IReadOnlyList<DraftDefinition>> GetChangedDraftsAsync(Guid applicationId,
         CancellationToken cancellationToken = default) =>
-        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
@@ -202,7 +202,8 @@ internal sealed class ApplicationsModule(
         CancellationToken cancellationToken = default)
     {
         await using var scope = await ApplicationScope.BeginAsync(
-            appConnectionString?.Invoke() ?? ConnectionString(), "egx_applications", applicationId, null, cancellationToken);
+            appConnectionString?.Invoke() ?? ConnectionString(), "egx_applications", applicationId, null,
+            PartnerScope.Internal, cancellationToken);
         var conn = scope.Connection;
         var tx = scope.Transaction;
 
@@ -531,7 +532,7 @@ internal sealed class ApplicationsModule(
 
     public async Task<IReadOnlyList<WorkflowReleasePin>> GetActiveReleaseWorkflowsAsync(Guid applicationId,
         CancellationToken cancellationToken = default)
-        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var command = new NpgsqlCommand(
                 """
@@ -566,7 +567,7 @@ internal sealed class ApplicationsModule(
         CancellationToken cancellationToken = default) =>
         ApplicationScope.BeginAsync(
             appConnectionString?.Invoke() ?? ConnectionString(), "egx_applications", applicationId, null,
-            cancellationToken);
+            PartnerScope.Internal, cancellationToken);
 
     public async Task<RollbackResult> RollbackAsync(Guid applicationId, int releaseNo,
         ApplicationTransaction transaction, CancellationToken cancellationToken = default)
@@ -615,7 +616,7 @@ internal sealed class ApplicationsModule(
 
     public Task<IReadOnlyList<ActiveDefinition>> GetActiveDefinitionsAsync(Guid applicationId,
         DefinitionKind? kind = null, CancellationToken cancellationToken = default) =>
-        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 "SELECT active_release FROM applications.applications WHERE id = $1", conn);
@@ -627,7 +628,7 @@ internal sealed class ApplicationsModule(
 
     public async Task<ActiveDefinition?> GetActiveDefinitionAsync(Guid applicationId,
         DefinitionKind kind, string key, CancellationToken cancellationToken = default) =>
-        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 "SELECT active_release FROM applications.applications WHERE id = $1", conn);
@@ -640,7 +641,7 @@ internal sealed class ApplicationsModule(
 
     public async Task<ActiveDefinition?> GetReleaseDefinitionAsync(Guid applicationId, int releaseNo,
         DefinitionKind kind, string key, CancellationToken cancellationToken = default) =>
-        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             var definitions = await ReadReleaseDefinitionsAsync(conn, applicationId, releaseNo, kind, key, cancellationToken);
             return definitions.FirstOrDefault();
@@ -757,7 +758,7 @@ internal sealed class ApplicationsModule(
 
     public async Task<ActiveDefinition?> GetDefinitionVersionAsync(Guid applicationId,
         DefinitionKind kind, string key, int version, CancellationToken cancellationToken = default) =>
-        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
@@ -823,7 +824,7 @@ internal sealed class ApplicationsModule(
 
     public async Task<int?> GetActiveReleaseNoAsync(Guid applicationId,
         CancellationToken cancellationToken = default)
-        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 "SELECT active_release FROM applications.applications WHERE id = $1", conn);
@@ -833,7 +834,7 @@ internal sealed class ApplicationsModule(
 
     public async Task<ActiveRelease?> GetActiveReleaseAsync(Guid applicationId,
         CancellationToken cancellationToken = default)
-        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
@@ -849,7 +850,7 @@ internal sealed class ApplicationsModule(
 
     public async Task<IReadOnlyDictionary<Guid, ActiveRelease>> GetActiveReleasesAsync(
         CancellationToken cancellationToken = default)
-        => await ApplicationScope.RunAsync(ConnectionString(), null, null, async conn =>
+        => await ApplicationScope.RunAsync(ConnectionString(), null, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """

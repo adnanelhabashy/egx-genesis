@@ -84,7 +84,7 @@ internal sealed class DefinitionsModule(Func<string> connectionString) : IDefini
 
     public Task<Draft?> GetDraftAsync(Guid applicationId, DefinitionKey key,
         CancellationToken cancellationToken = default) =>
-        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
@@ -101,7 +101,7 @@ internal sealed class DefinitionsModule(Func<string> connectionString) : IDefini
 
     public Task<IReadOnlyList<DefinitionSummary>> ListDraftsAsync(Guid applicationId, DefinitionKind? kind,
         CancellationToken cancellationToken = default) =>
-        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
@@ -132,7 +132,7 @@ internal sealed class DefinitionsModule(Func<string> connectionString) : IDefini
 
     public Task<DefinitionVersion?> GetActiveVersionAsync(Guid applicationId, DefinitionKey key,
         CancellationToken cancellationToken = default) =>
-        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
@@ -154,7 +154,7 @@ internal sealed class DefinitionsModule(Func<string> connectionString) : IDefini
 
     public Task<Draft> SaveDraftAsync(Guid applicationId, Guid actorId, DefinitionKind kind, string key,
         string content, int expectedRevision, CancellationToken cancellationToken = default) =>
-        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             var definitionKey = new DefinitionKey(kind, key);
             // Revision 0 means "create": a create that loses the race must not overwrite the
@@ -214,7 +214,7 @@ internal sealed class DefinitionsModule(Func<string> connectionString) : IDefini
 
     public Task<int> DeleteDraftAsync(Guid applicationId, Guid actorId, DefinitionKind kind, string key,
         CancellationToken cancellationToken = default) =>
-        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             // Discard restores the active Version's content as a new draft revision (ADR-0006);
             // with nothing published the Draft itself goes away. #210 swaps the highest Version

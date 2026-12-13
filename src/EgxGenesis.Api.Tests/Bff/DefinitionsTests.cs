@@ -154,16 +154,16 @@ public sealed class DefinitionsTests(BffLoginFixture fixture) : IClassFixture<Bf
 
         var connStr = SharedTablesFixture.ConnectionStringFor("applications");
         var update = await Assert.ThrowsAsync<PostgresException>(() =>
-            ApplicationScope.RunAsync(connStr, applicationId, null, conn => ExecuteAsync(conn,
+            ApplicationScope.RunAsync(connStr, applicationId, null, PartnerScope.Internal, conn => ExecuteAsync(conn,
                 "UPDATE applications.definition_versions SET content = '{\"tampered\": true}'::jsonb")));
         Assert.Equal("42501", update.SqlState);
         var delete = await Assert.ThrowsAsync<PostgresException>(() =>
-            ApplicationScope.RunAsync(connStr, applicationId, null, conn => ExecuteAsync(conn,
+            ApplicationScope.RunAsync(connStr, applicationId, null, PartnerScope.Internal, conn => ExecuteAsync(conn,
                 "DELETE FROM applications.definition_versions")));
         Assert.Equal("42501", delete.SqlState);
 
         // Without an Application scope even the read is denied (RLS fails closed).
-        var visible = await ApplicationScope.RunAsync(connStr, null, null, conn =>
+        var visible = await ApplicationScope.RunAsync(connStr, null, null, PartnerScope.Internal, conn =>
             ScalarAsync<long>(conn, "SELECT count(*) FROM applications.definition_versions"));
         Assert.Equal(0L, visible);
     }
