@@ -15,7 +15,7 @@ Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #218 in progress (blocks #75) | #227 (Phase 6) in progress. Free: #219, #240. Other Lane A rows wait on Lane B's #178 and #82 |
+| A (Adnan) | #219, #240 (Phase 2, free) | Phase 6 free: #222, #224, #111, #191, #188. #74 and #75 wait on Lane B's #178; next Lane A migration is 020 |
 | B (Hossam) | #178 in progress (critical path) | #215, #82 (Phase 3) and #84 (Phase 3) in progress. Migrations reserved: 017 (#178), 018 (#82), 019 (#84); Lane A takes 020 onward. Free: #186, #203, #206 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
@@ -83,9 +83,9 @@ Dependency decisions from the review:
 | ~~#58 Tamper-evident audit~~ | M | ~~#59 Applications and Membership (needs A's #56, #58)~~ | M |
 | ~~#60 Permissions in Access~~ | L | ~~#61 Publish and Rollback~~ | L |
 
-## Phase 2: Core workflow (A 8 · B 7) — current
+## Phase 2: Core workflow (A 7 · B 7) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #220, #221, #239. Phase 3 done early: #77, #81, #185, #192. Phase 6 done early: #228. Phase 7 done early: #162.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #220, #221, #239. Phase 3 done early: #77, #81, #185, #192. Phase 6 done early: #227, #228. Phase 7 done early: #162.
 
 **Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/#178 (after ~~#177~~) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
@@ -106,7 +106,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#212 Rollback across every kind~~ | M | #217 Releases and Rollback screen (needs #181, #212, #215) | M |
 | #74 Pinning and Admin bulk actions (needs #178, #210, #221) | M | #249 Read Record and Update Record Activities (needs #172, #173, #176, #178) | M |
 | ~~#199 Rules parity follow-ups~~ | M |  |  |
-| #218 Keycloak redirect URI per Application (needs #215) | S |  |  |
+| ~~#218 Keycloak redirect URI per Application~~ | S |  |  |
 | #219 Production build guard (needs #214, #215) | S |  |  |
 | ~~#239 Record page and history~~ | L |  |  |
 | #240 Audit search and chain verification (needs #181, #215) | M |  |  |
@@ -157,7 +157,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #118 Telerik reports (needs #117, #204) | L | #104 Dashboards (needs #101, #203, #205) | M |
 |  |  | #107 Builders demo (needs #98, #101, #102, #104, #105, #118, #204, #205) | M |
 
-## Phase 6: Production readiness (A 20 · B 16)
+## Phase 6: Production readiness (A 17 · B 16)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
@@ -169,7 +169,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #113 Keycloak upgrade routine (needs #222) | M | #231 Load balancers, gateways and Keycloak two of each (needs #206, #222) | L |
 | #191 Retention and cleanup jobs | M | #232 Scanner signature mirror and the off-platform audit copy (needs #208) | M |
 | ~~#228 pgBackRest, PITR and encrypted backups~~ | L |  |  |
-| #227 Patroni failover and host reconnection (needs #228) | L |  |  |
+| ~~#227 Patroni failover and host reconnection~~ | L |  |  |
 | #229 SeaweedFS, Keycloak and OpenBao backup drills (needs #111, #208, #227, #228, #230, #231) | M |  |  |
 | #188 Archive an Application | M |  |  |
 
@@ -234,4 +234,4 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 - Lane A owner: sign-offs #32, #33, #34, #35, #37, #194.
 - Lane B owner: the names listed above.
 
-**Open weight (MVP, Phases 2–6, one lane only):** Lane A 84 · Lane B 85. Shared issues are extra.
+**Open weight (MVP, Phases 2–6, one lane only):** Lane A 80 · Lane B 85. Shared issues are extra.
