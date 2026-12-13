@@ -23,7 +23,7 @@ namespace EgxGenesis.Api.Tests;
 /// Issue #190: deny by default. An endpoint that forgets its authorization policy must answer
 /// 401, not serve anonymously. The fallback policy requires the cookie session; only the routes
 /// on the static allowlist below are anonymous, and each entry exists for a written reason
-/// (see the issue and the PR). #192 has not merged, so POST /bff/backchannel-logout is absent.
+/// (see the issue and the PR).
 /// </summary>
 public sealed class EndpointAuthorizationTests : IClassFixture<WebApplicationFactory<Program>>
 {
@@ -32,8 +32,10 @@ public sealed class EndpointAuthorizationTests : IClassFixture<WebApplicationFac
     private static readonly (string Method, string Route)[] Allowlist =
     [
         ("GET", "healthz"),                    // API + Studio + worker: health probes carry no credentials
+        ("POST", "api/csp-report"),            // API: browsers post CSP violations with no session and no CSRF token (#185)
         ("GET", "bff/login"),                  // API: starts the OIDC challenge; the challenge itself is the login
         ("GET", "bff/user"),                   // API: the handler answers its own 401 JSON contract
+        ("POST", "bff/backchannel-logout"),    // API: Keycloak posts a signed RS256 logout token (#192)
         ("POST", "internal/releases/refresh"), // API + worker: guarded by the X-Internal-Token check
         ("POST", "internal/workflows/publish"),// Studio: guarded by the X-Internal-Token check
         ("GET", "_framework/blazor.web.js"),   // Studio: the Blazor script loads before the cookie exists

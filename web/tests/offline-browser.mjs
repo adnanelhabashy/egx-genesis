@@ -19,6 +19,21 @@ export function offlinePassed({ externalRequests, sameOriginFailures, consoleErr
   return [externalRequests, sameOriginFailures, consoleErrors, pageErrors].every((errors) => errors.length === 0);
 }
 
+// Keep in sync with SecurityHeaders.ContentSecurityPolicy.
+export const contentSecurityPolicy =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'; report-uri /api/csp-report";
+
+// route.fetch() is sent through the offline proxy, which denies the tunnel, so read the document in Node.
+export async function fulfillDocumentWithCsp(route) {
+  if (route.request().resourceType() !== "document") return route.fallback();
+  const fetched = await fetch(route.request().url());
+  const headers = Object.fromEntries(fetched.headers);
+  delete headers["content-encoding"];
+  delete headers["content-length"];
+  headers["content-security-policy"] = contentSecurityPolicy;
+  await route.fulfill({ status: fetched.status, headers, body: Buffer.from(await fetched.arrayBuffer()) });
+}
+
 export function offlineReport() {
   return { externalRequests: [], sameOriginFailures: [], consoleErrors: [], pageErrors: [] };
 }
@@ -128,6 +143,7 @@ export async function withOfflinePreview(url, offline, run) {
       await response?.body?.cancel();
       if (response?.ok) {
         return await withOfflineBrowser(url.origin, offline, async (page) => {
+          await page.route("**/*", fulfillDocumentWithCsp);
           await page.goto(url.href);
           return run(page);
         });

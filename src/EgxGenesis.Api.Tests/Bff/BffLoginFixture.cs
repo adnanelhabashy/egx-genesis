@@ -58,8 +58,9 @@ public sealed class BffLoginFixture : IAsyncLifetime
     /// its start-up reload and its own <c>ActiveReleaseCache</c> are observable through its
     /// services. The caller disposes it.
     /// </summary>
-    public WebApplicationFactory<Program> CreateHost(IReadOnlyDictionary<string, string?>? overrides = null)
-        => new BffApiFactory(Realm.Authority, overrides);
+    public WebApplicationFactory<Program> CreateHost(
+        IReadOnlyDictionary<string, string?>? overrides = null, KeycloakRealm? realm = null)
+        => new BffApiFactory((realm ?? Realm).Authority, overrides);
 
     private sealed class BrowserSession(Uri realm, HttpMessageHandler app) : DelegatingHandler(app)
     {

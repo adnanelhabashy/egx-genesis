@@ -1,10 +1,8 @@
-using System.Text.Json;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Audit;
 using EgxGenesis.Persistence;
-using Npgsql;
-using NpgsqlTypes;
 
 namespace EgxGenesis.Api;
 
@@ -81,13 +79,15 @@ public static class AdminEndpoints
 
         admin.MapPut("/applications/{slug}/roles/{roleName}/grants/{granteeType}/{grantee}", async (
             string slug, string roleName, string granteeType, string grantee, HttpContext context,
-            IApplications applications, IAccess access) => await ChangeRoleGrantAsync(
-                slug, roleName, granteeType, grantee, grant: true, context, applications, access));
+            IApplications applications, IAccess access, IAudit audit, IBffSessionStore sessions) =>
+            await ChangeRoleGrantAsync(slug, roleName, granteeType, grantee, grant: true, context,
+                applications, access, audit, sessions));
 
         admin.MapDelete("/applications/{slug}/roles/{roleName}/grants/{granteeType}/{grantee}", async (
             string slug, string roleName, string granteeType, string grantee, HttpContext context,
-            IApplications applications, IAccess access) => await ChangeRoleGrantAsync(
-                slug, roleName, granteeType, grantee, grant: false, context, applications, access));
+            IApplications applications, IAccess access, IAudit audit, IBffSessionStore sessions) =>
+            await ChangeRoleGrantAsync(slug, roleName, granteeType, grantee, grant: false, context,
+                applications, access, audit, sessions));
 
         admin.MapGet("/applications/{slug}/memberships", async (
             string slug, HttpContext context, IApplications applications, IAccess access) =>
@@ -116,7 +116,7 @@ public static class AdminEndpoints
 
         admin.MapPut("/applications/{slug}/memberships/{userId:guid}", async (
             string slug, Guid userId, GrantMembershipRequest body,
-            HttpContext context, IApplications applications, IAccess access) =>
+            HttpContext context, IApplications applications, IAccess access, IAudit audit) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -131,14 +131,14 @@ public static class AdminEndpoints
             details["user"] = userId.ToString();
             details["creator"] = body.Creator.ToString();
             details["reviewer"] = body.Reviewer.ToString();
-            await AppendAuditAsync(scope, "membership.granted", actorId, details, context.RequestAborted);
+            await AppendAuditAsync(audit, scope, "membership.granted", actorId, details, context.RequestAborted);
             await scope.Transaction.CommitAsync(context.RequestAborted);
             return Results.NoContent();
         });
 
         admin.MapPut("/applications/{slug}/memberships/groups/{group}", async (
             string slug, string group, GrantMembershipRequest body,
-            HttpContext context, IApplications applications, IAccess access) =>
+            HttpContext context, IApplications applications, IAccess access, IAudit audit) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -153,13 +153,14 @@ public static class AdminEndpoints
             details["group"] = group;
             details["creator"] = body.Creator.ToString();
             details["reviewer"] = body.Reviewer.ToString();
-            await AppendAuditAsync(scope, "membership.granted", actorId, details, context.RequestAborted);
+            await AppendAuditAsync(audit, scope, "membership.granted", actorId, details, context.RequestAborted);
             await scope.Transaction.CommitAsync(context.RequestAborted);
             return Results.NoContent();
         });
 
         admin.MapDelete("/applications/{slug}/memberships/{userId:guid}", async (
-            string slug, Guid userId, HttpContext context, IApplications applications, IAccess access) =>
+            string slug, Guid userId, HttpContext context, IApplications applications, IAccess access,
+            IAudit audit, IBffSessionStore sessions) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -171,13 +172,14 @@ public static class AdminEndpoints
             await access.RemoveMembershipAsync(scope, application.Id, userId, context.RequestAborted);
             var details = Details(context, application);
             details["user"] = userId.ToString();
-            await AppendAuditAsync(scope, "membership.revoked", actorId, details, context.RequestAborted);
+            await AppendAuditAsync(audit, scope, "membership.revoked", actorId, details, context.RequestAborted);
             await scope.Transaction.CommitAsync(context.RequestAborted);
+            await sessions.MarkForRevalidationAsync(userId.ToString(), context.RequestAborted);
             return Results.NoContent();
         });
 
         admin.MapDelete("/applications/{slug}/memberships/groups/{group}", async (
-            string slug, string group, HttpContext context, IApplications applications, IAccess access) =>
+            string slug, string group, HttpContext context, IApplications applications, IAccess access, IAudit audit) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -189,7 +191,7 @@ public static class AdminEndpoints
             await access.RevokeGroupMembershipAsync(scope, application.Id, group, context.RequestAborted);
             var details = Details(context, application);
             details["group"] = group;
-            await AppendAuditAsync(scope, "membership.revoked", actorId, details, context.RequestAborted);
+            await AppendAuditAsync(audit, scope, "membership.revoked", actorId, details, context.RequestAborted);
             await scope.Transaction.CommitAsync(context.RequestAborted);
             return Results.NoContent();
         });
@@ -200,7 +202,7 @@ public static class AdminEndpoints
     // PUT and DELETE share one handler: a grant or revocation on an undefined role is 404.
     private static async Task<IResult> ChangeRoleGrantAsync(string slug, string roleName,
         string granteeType, string grantee, bool grant, HttpContext context,
-        IApplications applications, IAccess access)
+        IApplications applications, IAccess access, IAudit audit, IBffSessionStore sessions)
     {
         if (ActorAuthorization.ActorId(context) is not { } actorId)
             return Results.Forbid();
@@ -243,9 +245,11 @@ public static class AdminEndpoints
         if (granteeType == "group")
             details["group"] = grantee;
         details["selfGranted"] = (userId == actorId).ToString();
-        await AppendAuditAsync(scope, grant ? "role.granted" : "role.revoked", actorId, details,
+        await AppendAuditAsync(audit, scope, grant ? "role.granted" : "role.revoked", actorId, details,
             context.RequestAborted);
         await scope.Transaction.CommitAsync(context.RequestAborted);
+        if (!grant && userId is { } revokedUser)
+            await sessions.MarkForRevalidationAsync(revokedUser.ToString(), context.RequestAborted);
         return Results.NoContent();
     }
 
@@ -257,22 +261,11 @@ public static class AdminEndpoints
     };
 
     // ADR-0053: the audit row is appended inside the caller's transaction, last before COMMIT.
-    private static async Task AppendAuditAsync(ApplicationTransaction scope, string eventType, Guid actor,
-        IReadOnlyDictionary<string, string?> details, CancellationToken cancellationToken)
+    private static async Task AppendAuditAsync(IAudit audit, ApplicationTransaction scope, string eventType,
+        Guid actor, IReadOnlyDictionary<string, string?> details, CancellationToken cancellationToken)
     {
         scope.SetRole("egx_access");
-        await using (var timeout = new NpgsqlCommand("SET LOCAL lock_timeout = '2s'",
-                         scope.Connection, scope.Transaction))
-            await timeout.ExecuteNonQueryAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand("SELECT audit.append($1, $2::text, $3::jsonb)",
-            scope.Connection, scope.Transaction);
-        cmd.Parameters.AddWithValue(eventType);
-        cmd.Parameters.AddWithValue(actor.ToString());
-        cmd.Parameters.Add(new NpgsqlParameter
-        {
-            Value = JsonSerializer.Serialize(details),
-            NpgsqlDbType = NpgsqlDbType.Jsonb,
-        });
-        await cmd.ExecuteScalarAsync(cancellationToken);
+        await audit.RecordAsync(scope.Connection, scope.Transaction,
+            new AuditEvent(eventType, actor.ToString(), details), cancellationToken);
     }
 }

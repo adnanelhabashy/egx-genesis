@@ -41,6 +41,7 @@ public sealed class CsrfMiddleware(RequestDelegate next)
     private static bool Protects(HttpRequest request) =>
         !(HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)
           || HttpMethods.IsOptions(request.Method) || HttpMethods.IsTrace(request.Method))
+        && request.Path != "/api/csp-report"
         && (request.Path.StartsWithSegments("/api") || request.Path.StartsWithSegments("/bff/logout")
             || request.Path.StartsWithSegments("/bff/preferences"));
 

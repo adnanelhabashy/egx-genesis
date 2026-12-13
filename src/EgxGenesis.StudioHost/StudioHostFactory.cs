@@ -61,6 +61,21 @@ public sealed record StudioHostOptions(
     }
 }
 
+/// <summary>The Studio runs only in Development and Test (ADR-0035) and its workflow designer is
+/// Elsa's Monaco editor, which evaluates code, appends inline scripts and starts blob workers; so
+/// this host alone allows <c>script-src 'unsafe-inline' 'unsafe-eval'</c> and <c>worker-src blob:</c>.
+/// Blazor also needs <c>base-uri 'self'</c> (its <c>&lt;base href="/"&gt;</c> is ignored under 'none',
+/// so deep routes resolve every relative asset to /workflows/…), and MudBlazor injects <c>&lt;style&gt;</c>
+/// tags and a <c>data:</c> icon font. The platform policy in <c>SecurityHeaders</c> keeps
+/// <c>script-src 'self'</c> for everything Applications render.</summary>
+public static class StudioSecurityPolicy
+{
+    public const string ContentSecurityPolicy =
+        "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
+        "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; " +
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+}
+
 /// <summary>The real Elsa Studio and its tenant-scoped Draft API, available only in Development and Test.</summary>
 public static class StudioHostFactory
 {
@@ -185,6 +200,19 @@ public static class StudioHostFactory
         if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Test"))
             throw new InvalidOperationException("Elsa Studio runs only in Development and Test (ADR-0035).");
 
+        // Before static files so /_framework and /_content answers carry the policy too.
+        app.Use(async (context, next) =>
+        {
+            var headers = context.Response.Headers;
+            headers["Content-Security-Policy"] = StudioSecurityPolicy.ContentSecurityPolicy;
+            headers["X-Content-Type-Options"] = "nosniff";
+            headers["Referrer-Policy"] = "no-referrer";
+            headers["Cross-Origin-Opener-Policy"] = "same-origin";
+            headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
+            if (context.Request.IsHttps)
+                headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+            await next();
+        });
         app.UseStaticFiles();
         app.UseApplicationHost(options.PlatformDomain);
         app.UseTenants();

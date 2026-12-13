@@ -1,0 +1,142 @@
+using System.Net;
+using System.Text;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace EgxGenesis.Api.Tests;
+
+/// <summary>Issue #185: CSP and the standard browser headers on every API response, including
+/// 401 and 404. HSTS only when the request is HTTPS. The report route stores no payload.</summary>
+public class SecurityHeadersTests
+{
+    private const string Policy =
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+        "font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; " +
+        "object-src 'none'; report-uri /api/csp-report";
+
+    [Fact]
+    public async Task Every_route_has_the_headers()
+    {
+        Assert.Equal(Policy, SecurityHeaders.ContentSecurityPolicy);
+        Assert.Contains("style-src 'self' 'unsafe-inline'", SecurityHeaders.ContentSecurityPolicy);
+        Assert.DoesNotContain("unsafe-eval", SecurityHeaders.ContentSecurityPolicy);
+        Assert.Contains("script-src 'self';", SecurityHeaders.ContentSecurityPolicy);
+        Assert.Contains("frame-ancestors 'none'", SecurityHeaders.ContentSecurityPolicy);
+        Assert.Contains("report-uri /api/csp-report", SecurityHeaders.ContentSecurityPolicy);
+
+        using var factory = new WebApplicationFactory<Program>();
+        using var client = factory.CreateClient();
+        client.BaseAddress = new Uri("https://localhost");
+        client.DefaultRequestHeaders.Host = "dev.localhost";
+
+        foreach (var path in new[] { "/healthz", "/route-that-does-not-exist" })
+        {
+            using var response = await client.GetAsync(path);
+            AssertHeaders(response, https: true);
+        }
+
+        using var denied = await client.GetAsync("/api/design/applications/hr/draft");
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        AssertHeaders(denied, https: true);
+    }
+
+    [Fact]
+    public async Task Plain_http_omits_hsts()
+    {
+        using var factory = new WebApplicationFactory<Program>();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Host = "dev.localhost";
+
+        using var response = await client.GetAsync("/healthz");
+
+        Assert.False(response.Headers.Contains("Strict-Transport-Security"));
+        Assert.Equal(Policy, Header(response, "Content-Security-Policy"));
+    }
+
+    [Fact]
+    public async Task Csp_report_logs_no_payload()
+    {
+        var logs = new List<string>();
+        using var factory = LoggedHost(logs);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Host = "dev.localhost";
+        client.DefaultRequestHeaders.Add("Origin", "http://dev.localhost");
+
+        var report = """
+            {"csp-report":{"document-uri":"https://dev.localhost/records?token=super-secret-token","blocked-uri":"inline","violated-directive":"script-src-elem","effective-directive":"script-src-elem","script-sample":"alert(1) super-secret-token"}}
+            """;
+        using var content = new StringContent(report, Encoding.UTF8, "application/csp-report");
+        using var response = await client.PostAsync("/api/csp-report", content);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var written = string.Join("\n", logs);
+        Assert.Contains("script-src-elem", written);
+        Assert.Contains("https://dev.localhost/records", written);
+        Assert.Contains("inline", written);
+        Assert.DoesNotContain("super-secret-token", written);
+        Assert.DoesNotContain("alert(1)", written);
+
+        using var https = factory.CreateClient();
+        https.BaseAddress = new Uri("https://localhost");
+        https.DefaultRequestHeaders.Host = "dev.localhost";
+        https.DefaultRequestHeaders.Add("Origin", "https://dev.localhost");
+        using var other = await https.PostAsync("/api/runtime/probe", content: null);
+        var otherBody = await other.Content.ReadAsStringAsync();
+        Assert.True(other.StatusCode == HttpStatusCode.BadRequest, otherBody);
+        Assert.Contains("csrf_required", otherBody);
+    }
+
+    [Fact]
+    public async Task Csp_report_rejects_an_oversized_body()
+    {
+        var logs = new List<string>();
+        using var factory = LoggedHost(logs);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Host = "dev.localhost";
+
+        var body = "BODY-SECRET" + new string('x', CspReportEndpoints.MaxReportBytes);
+        using var content = new StringContent(body, Encoding.UTF8, "application/csp-report");
+        using var response = await client.PostAsync("/api/csp-report", content);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.DoesNotContain("BODY-SECRET", string.Join("\n", logs));
+        Assert.Equal(Policy, Header(response, "Content-Security-Policy"));
+    }
+
+    private static WebApplicationFactory<Program> LoggedHost(List<string> logs) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<ILoggerProvider>(new ListLoggerProvider(logs))));
+
+    private static void AssertHeaders(HttpResponseMessage response, bool https)
+    {
+        Assert.Equal(Policy, Header(response, "Content-Security-Policy"));
+        Assert.Equal("max-age=31536000; includeSubDomains", Header(response, "Strict-Transport-Security"));
+        Assert.Equal("nosniff", Header(response, "X-Content-Type-Options"));
+        Assert.Equal("no-referrer", Header(response, "Referrer-Policy"));
+        Assert.Equal("same-origin", Header(response, "Cross-Origin-Opener-Policy"));
+        Assert.Equal("camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+            Header(response, "Permissions-Policy"));
+        Assert.True(https);
+    }
+
+    private static string Header(HttpResponseMessage response, string name) =>
+        response.Headers.TryGetValues(name, out var values) ? values.Single()
+        : response.Content.Headers.TryGetValues(name, out var content) ? content.Single()
+        : throw new Xunit.Sdk.XunitException($"missing header {name}");
+
+    private sealed class ListLoggerProvider(List<string> messages) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new ListLogger(messages);
+        public void Dispose() { }
+
+        private sealed class ListLogger(List<string> messages) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter) =>
+                messages.Add(formatter(state, exception));
+        }
+    }
+}
