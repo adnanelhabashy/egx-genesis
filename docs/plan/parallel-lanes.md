@@ -13,8 +13,8 @@ Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues
 
 | Lane | First | Also free |
 |---|---|---|
-| A | #77 (Phase 3) | #81 |
-| B | #177 (next on the critical path) | #216, #82 (Phase 3) |
+| A | #227 (Phase 6, after #228), #162 (Phase 7). Lane A's Phase 2–4 rows wait on Lane B's #177, #178, #215 and #82: help there (rule 2) | — |
+| B | #177 (next on the critical path), then #215 and #178 | #82 (Phase 3), #186, #203, #206 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -81,9 +81,9 @@ Dependency decisions from the review:
 | ~~#58 Tamper-evident audit~~ | M | ~~#59 Applications and Membership (needs A's #56, #58)~~ | M |
 | ~~#60 Permissions in Access~~ | L | ~~#61 Publish and Rollback~~ | L |
 
-## Phase 2: Core workflow (A 11 · B 15) — current
+## Phase 2: Core workflow (A 11 · B 13) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #220, #221. Phase 3 done early: #185, #192.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #216, #220, #221. Phase 3 done early: #77, #81, #185, #192. Phase 6 done early: #228.
 
 **Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/#178 (after #177) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
@@ -100,7 +100,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#175 Data Model designer~~ | M | #177 Task Inbox page (needs #176, #180, #221) | L |
 | ~~#211 Runtime reads Definitions by key~~ | L | #215 Admin area in the Runtime (needs #166, #174, #177, #180, #209) | L |
 | ~~#184 Field types: date, date-time, decimal~~ | M | #178 Entry Points: Form and schedule (needs #166, #172, #174, #176, #177, #209, #210, #221) | L |
-| ~~#213 Additive-only model changes at Publish~~ | M | #216 Review screen (needs #210, #212, #214) | M |
+| ~~#213 Additive-only model changes at Publish~~ | M | ~~#216 Review screen~~ | M |
 | ~~#212 Rollback across every kind~~ | M | #217 Releases and Rollback screen (needs #181, #212, #215) | M |
 | #74 Pinning and Admin bulk actions (needs #178, #210, #221) | M | #249 Read Record and Update Record Activities (needs #172, #173, #176, #178) | M |
 | ~~#199 Rules parity follow-ups~~ | M |  |  |
@@ -110,15 +110,15 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #240 Audit search and chain verification (needs #181, #215) | M |  |  |
 | #75 Internal Disclosure flow (last: browser proof) (needs #70, #74, #172, #174, #175, #176, #177, #178, #180, #184, #209, #210, #211, #214, #215, #216, #218, #239) | M |  |  |
 
-## Phase 3: Partner-facing (A 17 · B 11)
+## Phase 3: Partner-facing (A 12 · B 11)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
 | ~~#185 Security headers and CSP~~ | M | #79 Attachments (needs #77) | L |
 | ~~#192 End sessions when access ends~~ | L | #82 Notifications | M |
-| #77 Partners and Partner Owner scoping | L | #84 Delegation (needs #77, #192) | M |
+| ~~#77 Partners and Partner Owner scoping~~ | L | #84 Delegation (needs #77, #192) | M |
 | #241 Submissions and Attachment downloads on the record page (needs #79, #80) | M | #80 Submission Points and Receipts (needs #79) | M |
-| #81 Localised Text | M | #83 Due Times, Reminders, Escalation (needs #82, #192) | M |
+| ~~#81 Localised Text~~ | M | #83 Due Times, Reminders, Escalation (needs #82, #192) | M |
 | #76 External Applications (needs #185, #192) | M |  |  |
 | #242 Partner administration API and access review (needs #77, #82, #192) | L |  |  |
 | #243 Partner administration screens (needs #242) | L |  |  |
@@ -155,7 +155,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #118 Telerik reports (needs #117, #204) | L | #104 Dashboards (needs #101, #203, #205) | M |
 |  |  | #107 Builders demo (needs #98, #101, #102, #104, #105, #118, #204, #205) | M |
 
-## Phase 6: Production readiness (A 23 · B 16)
+## Phase 6: Production readiness (A 20 · B 16)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
@@ -166,7 +166,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #111 Outage Notice | S | #230 OpenBao HA, unseal custody and snapshots (needs #206) | M |
 | #113 Keycloak upgrade routine (needs #222) | M | #231 Load balancers, gateways and Keycloak two of each (needs #206, #222) | L |
 | #191 Retention and cleanup jobs | M | #232 Scanner signature mirror and the off-platform audit copy (needs #208) | M |
-| #228 pgBackRest, PITR and encrypted backups | L |  |  |
+| ~~#228 pgBackRest, PITR and encrypted backups~~ | L |  |  |
 | #227 Patroni failover and host reconnection (needs #228) | L |  |  |
 | #229 SeaweedFS, Keycloak and OpenBao backup drills (needs #111, #208, #227, #228, #230, #231) | M |  |  |
 | #188 Archive an Application | M |  |  |
@@ -232,4 +232,4 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 - Lane A owner: sign-offs #32, #33, #34, #35, #37, #194.
 - Lane B owner: the names listed above.
 
-**Open weight (MVP, Phases 2–6, one lane only):** Lane A 99 · Lane B 96. Shared issues are extra.
+**Open weight (MVP, Phases 2–6, one lane only):** Lane A 87 · Lane B 91. Shared issues are extra.

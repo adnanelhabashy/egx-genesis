@@ -25,7 +25,7 @@ About 45 minutes. First do "Start the system" in the [README](README.md). This c
 | B1 | Preparer A starts a Disclosure | Created, owned by Company A | ☐ |
 | B2 | Preparer B lists records and opens the Task Inbox | Nothing of Company A | ☐ |
 | B3 | Preparer B opens Company A's record by its address | "Not found" (404), not "forbidden" | ☐ |
-| B4 | Sara grants an internal user a cross-Partner role; that user opens the record | It opens; the audit shows a cross-Partner read | ☐ |
+| B4 | Sara gives Preparer B an Application Role marked cross-Partner; Preparer B opens Company A's record again | It opens; the audit shows `partner.cross_access`. (EGX staff with no Partner already see every Partner's records; the cross-Partner role is for Partner Users.) | ☐ |
 
 ## C. Attachments (#79, #241)
 
