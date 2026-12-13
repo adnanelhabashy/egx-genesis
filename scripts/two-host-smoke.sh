@@ -185,6 +185,8 @@ WORKFLOWS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_workflows;Passw
 AUTH_AUTHORITY=https://keycloak.egx.test/realms/egx-genesis
 AUTH_CLIENT_ID=bff
 AUTH_CLIENT_SECRET=throwaway-proof-only
+AUTH_ADMIN_CLIENT_ID=egx-keycloak-admin
+AUTH_ADMIN_CLIENT_SECRET=throwaway-proof-only
 AUTH_KEYRING_DIR=${keyring_dir:-$work/keyring}
 AUTH_KEYRING_CERTIFICATE_PASSWORD=throwaway
 PLATFORM_INTERNAL_TOKEN=throwaway-proof-only
