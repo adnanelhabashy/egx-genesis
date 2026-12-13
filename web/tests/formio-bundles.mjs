@@ -99,6 +99,16 @@ test("the Runtime bundle renders the active Form offline and holds noeval", asyn
       contentType: "application/json",
       body: JSON.stringify({ language: "ar" }),
     }));
+    await page.route("**/api/runtime/context", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        applicationId: "5eed0000-0000-4000-8000-000000000001",
+        slug: "hr",
+        name: "HR",
+        partnerMode: "internal",
+      }),
+    }));
     await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -187,6 +197,16 @@ test("the Runtime applies visibility, conditional required and calculations Rule
       contentType: "application/json",
       body: JSON.stringify({ language: "ar" }),
     }));
+    await page.route("**/api/runtime/context", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        applicationId: "5eed0000-0000-4000-8000-000000000001",
+        slug: "hr",
+        name: "HR",
+        partnerMode: "internal",
+      }),
+    }));
     await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -267,6 +287,16 @@ test("the Runtime shows RFC 9457 field errors from Records", async () => {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ language: "ar" }),
+    }));
+    await page.route("**/api/runtime/context", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        applicationId: "5eed0000-0000-4000-8000-000000000001",
+        slug: "hr",
+        name: "HR",
+        partnerMode: "internal",
+      }),
     }));
     await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
       status: 200,
