@@ -112,6 +112,12 @@
           "Microsoft.Extensions.DependencyModel": "10.0.15"
         }
       },
+      "Microsoft.Extensions.TimeProvider.Testing": {
+        "type": "Direct",
+        "requested": "[10.0.0, )",
+        "resolved": "10.0.0",
+        "contentHash": "aX2J/3k8BNWzIVCATarxY3xcS2iZm9kW2aN+tAD/qE29OcaySBU+8DC/KhoDk9gfqfYtptnN/eJ+WOZ4yT/hcQ=="
+      },
       "Microsoft.NET.Test.Sdk": {
         "type": "Direct",
         "requested": "[17.14.1, )",
@@ -1435,6 +1441,7 @@
         "dependencies": {
           "EgxGenesis.Forms": "[1.0.0, )",
           "EgxGenesis.Modules.Access": "[1.0.0, )",
+          "EgxGenesis.Modules.Audit": "[1.0.0, )",
           "EgxGenesis.Modules.Records": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"

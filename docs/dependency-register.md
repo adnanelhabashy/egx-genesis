@@ -35,6 +35,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | SixLabors.Fonts | 1.0.0 | Apache-2.0 | nuget.org | P9 ClosedXML font metrics (transitive) |
 | System.IO.Packaging | 8.0.1 | MIT | nuget.org | P9 Open XML package handling (transitive) |
 | Microsoft.AspNetCore.Mvc.Testing | 10.0.15 | MIT | nuget.org | API smoke tests |
+| Microsoft.Extensions.TimeProvider.Testing | 10.0.0 | MIT | nuget.org | FakeTimeProvider for BFF session revalidation, idle-timeout and cleanup tests (#192) |
 | xunit | 2.9.3 | Apache-2.0 | nuget.org | .NET tests |
 | xunit.runner.visualstudio | 3.1.x | Apache-2.0 | nuget.org | xunit VSTest adapter |
 | Microsoft.NET.Test.Sdk | 17.14.x | MIT | nuget.org | .NET test runner |

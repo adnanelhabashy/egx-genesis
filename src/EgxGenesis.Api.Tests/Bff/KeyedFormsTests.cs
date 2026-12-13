@@ -101,13 +101,24 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
             "SELECT count(*) FROM records.data_model_versions WHERE application_id = $1 AND entity = 'Disclosure'",
             applicationId));
 
-        // Publish makes Version 2 live...
+        // ADR-0018: Publish rejects the narrower Draft, so Version 1 stays the stored schema.
+        using var narrowed = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "publish"));
+        Assert.Equal(HttpStatusCode.BadRequest, narrowed.StatusCode);
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM records.data_model_versions WHERE application_id = $1 AND entity = 'Disclosure'",
+            applicationId));
+
+        // An additive Version 2 is what Publish accepts; Rollback still restores Version 1.
+        await applications.SaveDraftAsync(applicationId, adminSub, DefinitionKind.DataModel, "Disclosure",
+            """{"fields":[{"name":"amount","type":"number","required":true,"max":100},{"name":"note","type":"string"}]}""", 2);
         using var second = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "publish"));
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
-        using var rejected = await SendAsync(clerk, HttpMethod.Post, recordUrl, new { amount = 50 });
-        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        using var underV2 = await SendAsync(clerk, HttpMethod.Post, recordUrl, new { amount = 50 });
+        Assert.Equal(HttpStatusCode.Created, underV2.StatusCode);
+        Assert.Equal(2, JsonDocument.Parse(await underV2.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("dataModelVersion").GetInt32());
 
-        // ...and Rollback makes Version 1 live again, though 2 is still the newest stored row.
+        // Rollback makes Version 1 live again, though 2 is still the newest stored row.
         using var rolledBack = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "rollback"),
             new { releaseNo = 1 });
         Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);

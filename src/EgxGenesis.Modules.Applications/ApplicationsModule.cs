@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Audit;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,6 +33,10 @@ public sealed record ActiveRelease(int ReleaseNo, long Sequence);
 
 public sealed class DuplicateReleaseNumberException(Guid applicationId, Exception innerException)
     : Exception($"Release number already exists for Application {applicationId}.", innerException);
+
+/// <summary>Outcome of a Rollback inside the caller's transaction: the Release that was active
+/// immediately before the switch, so its audit row records the true predecessor (#181).</summary>
+public sealed record RollbackResult(bool Found, int? Previous);
 
 // Applications module (ADR-0001). Issue #59 added the Application registry (ADR-0020): the
 // slug catalog the host middleware resolves and the Admin creates Applications in. Issue #61
@@ -83,6 +88,14 @@ public interface IApplications
     /// <summary>Re-activates an earlier Release for new work; false when that Release
     /// does not exist. Running instances keep their pinned Versions (ADR-0006).</summary>
     Task<bool> RollbackAsync(Guid applicationId, int releaseNo, CancellationToken cancellationToken = default);
+
+    /// <summary>Opens an egx_applications transaction so Rollback and its audit row commit together (#181).</summary>
+    Task<ApplicationTransaction> BeginAsync(Guid applicationId, CancellationToken cancellationToken = default);
+
+    /// <summary>Locks the registry row, switches the active Release and materialises its RolePermissions
+    /// inside the caller's transaction; the caller appends the audit row and commits.</summary>
+    Task<RollbackResult> RollbackAsync(Guid applicationId, int releaseNo,
+        ApplicationTransaction transaction, CancellationToken cancellationToken = default);
 
     /// <summary>The active Release number, or null before the first Publish.</summary>
     Task<int?> GetActiveReleaseNoAsync(Guid applicationId, CancellationToken cancellationToken = default);
@@ -273,36 +286,43 @@ internal sealed class ApplicationsModule(
         }
 
         // ADR-0023 / #220: the audit row commits with the Release, never on a second connection.
-        await using (var auditTimeout = new NpgsqlCommand("SET LOCAL lock_timeout = '2s'", conn, tx))
-            await auditTimeout.ExecuteNonQueryAsync(cancellationToken);
-        foreach (var role in definedRoles)
+        try
         {
-            await using var roleAudit = new NpgsqlCommand(
+            await using (var auditTimeout = new NpgsqlCommand("SET LOCAL lock_timeout = '2s'", conn, tx))
+                await auditTimeout.ExecuteNonQueryAsync(cancellationToken);
+            foreach (var role in definedRoles)
+            {
+                await using var roleAudit = new NpgsqlCommand(
+                    """
+                    SELECT audit.append('role.defined', $2::text,
+                        jsonb_build_object('application', $1::text, 'application_slug', $3,
+                                           'role', $4, 'username', $5))
+                    """, conn, tx);
+                roleAudit.Parameters.AddWithValue(applicationId);
+                roleAudit.Parameters.AddWithValue(actorId.ToString());
+                roleAudit.Parameters.AddWithValue(slug);
+                roleAudit.Parameters.AddWithValue(role);
+                roleAudit.Parameters.AddWithValue(actorName);
+                await roleAudit.ExecuteScalarAsync(cancellationToken);
+            }
+            await using (var audit = new NpgsqlCommand(
                 """
-                SELECT audit.append('role.defined', $2::text,
+                SELECT audit.append('release.published', $2::text,
                     jsonb_build_object('application', $1::text, 'application_slug', $3,
-                                       'role', $4, 'username', $5))
-                """, conn, tx);
-            roleAudit.Parameters.AddWithValue(applicationId);
-            roleAudit.Parameters.AddWithValue(actorId.ToString());
-            roleAudit.Parameters.AddWithValue(slug);
-            roleAudit.Parameters.AddWithValue(role);
-            roleAudit.Parameters.AddWithValue(actorName);
-            await roleAudit.ExecuteScalarAsync(cancellationToken);
+                                       'release', $4::text, 'username', $5))
+                """, conn, tx))
+            {
+                audit.Parameters.AddWithValue(applicationId);
+                audit.Parameters.AddWithValue(actorId.ToString());
+                audit.Parameters.AddWithValue(slug);
+                audit.Parameters.AddWithValue(releaseNo.ToString(CultureInfo.InvariantCulture));
+                audit.Parameters.AddWithValue(actorName);
+                await audit.ExecuteScalarAsync(cancellationToken);
+            }
         }
-        await using (var audit = new NpgsqlCommand(
-            """
-            SELECT audit.append('release.published', $2::text,
-                jsonb_build_object('application', $1::text, 'application_slug', $3,
-                                   'release', $4::text, 'username', $5))
-            """, conn, tx))
+        catch (NpgsqlException exception)
         {
-            audit.Parameters.AddWithValue(applicationId);
-            audit.Parameters.AddWithValue(actorId.ToString());
-            audit.Parameters.AddWithValue(slug);
-            audit.Parameters.AddWithValue(releaseNo.ToString(CultureInfo.InvariantCulture));
-            audit.Parameters.AddWithValue(actorName);
-            await audit.ExecuteScalarAsync(cancellationToken);
+            throw new AuditUnavailableException(exception);
         }
 
         await tx.CommitAsync(cancellationToken);
@@ -489,37 +509,66 @@ internal sealed class ApplicationsModule(
     public async Task<bool> RollbackAsync(Guid applicationId, int releaseNo,
         CancellationToken cancellationToken = default)
     {
-        await using var scope = await ApplicationScope.BeginAsync(
+        await using var scope = await BeginAsync(applicationId, cancellationToken);
+        var result = await RollbackAsync(applicationId, releaseNo, scope, cancellationToken);
+        if (!result.Found)
+        {
+            await scope.Transaction.RollbackAsync(cancellationToken);
+            return false;
+        }
+        await scope.Transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
+    public Task<ApplicationTransaction> BeginAsync(Guid applicationId,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.BeginAsync(
             appConnectionString?.Invoke() ?? ConnectionString(), "egx_applications", applicationId, null,
             cancellationToken);
+
+    public async Task<RollbackResult> RollbackAsync(Guid applicationId, int releaseNo,
+        ApplicationTransaction transaction, CancellationToken cancellationToken = default)
+    {
+        transaction.SetRole("egx_applications");
+        var conn = transaction.Connection;
+        var tx = transaction.Transaction;
+
+        // Lock the registry row before reading the active Release (#181): a concurrent Rollback
+        // waits here and then records the Release this switch actually replaced.
+        int? previous;
+        await using (var lockApp = new NpgsqlCommand(
+            "SELECT active_release FROM applications.applications WHERE id = $1 FOR UPDATE", conn, tx))
+        {
+            lockApp.Parameters.AddWithValue(applicationId);
+            var current = await lockApp.ExecuteScalarAsync(cancellationToken);
+            if (current is null)
+                return new RollbackResult(false, null);
+            previous = current as int?;
+        }
+
         await using (var cmd = new NpgsqlCommand(
             """
-            UPDATE applications.applications a
-            SET active_release = $2, activation_seq = a.activation_seq + 1
-            WHERE a.id = $1 AND EXISTS (
+            UPDATE applications.applications
+            SET active_release = $2, activation_seq = activation_seq + 1
+            WHERE id = $1 AND EXISTS (
                 SELECT 1 FROM applications.releases r
-                WHERE r.application_id = a.id AND r.release_no = $2)
-            """,
-            scope.Connection, scope.Transaction))
+                WHERE r.application_id = $1 AND r.release_no = $2)
+            """, conn, tx))
         {
             cmd.Parameters.AddWithValue(applicationId);
             cmd.Parameters.AddWithValue(releaseNo);
             if (await cmd.ExecuteNonQueryAsync(cancellationToken) != 1)
-            {
-                await scope.Transaction.RollbackAsync(cancellationToken);
-                return false;
-            }
+                return new RollbackResult(false, null);
         }
 
         // The target Release's RolePermissions become the live set (issue #174); a Release
         // with none clears the permissions but keeps existing grants.
-        var pinned = await ReadReleaseDefinitionsAsync(scope.Connection, applicationId, releaseNo,
+        var pinned = await ReadReleaseDefinitionsAsync(conn, applicationId, releaseNo,
             DefinitionKind.RolePermissions, null, cancellationToken);
-        await MaterialiseRolePermissionsAsync(scope, applicationId, ParseRoleDefinitions(pinned),
+        await MaterialiseRolePermissionsAsync(transaction, applicationId, ParseRoleDefinitions(pinned),
             cancellationToken);
 
-        await scope.Transaction.CommitAsync(cancellationToken);
-        return true;
+        return new RollbackResult(true, previous);
     }
 
     public Task<IReadOnlyList<ActiveDefinition>> GetActiveDefinitionsAsync(Guid applicationId,

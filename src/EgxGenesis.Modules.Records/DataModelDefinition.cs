@@ -17,7 +17,10 @@ public static class DataModelDefinition
     private static readonly string[] StringFormats = ["email", "date", "url"];
     // Any other key (e.g. "pattern") would be stored but never enforced.
     private static readonly string[] FieldKeys =
-        ["name", "type", "required", "min", "max", "minLength", "maxLength", "format", "precision", "scale"];
+    [
+        "name", "type", "required", "default", "min", "max", "minLength", "maxLength", "format",
+        "precision", "scale",
+    ];
 
     /// <summary>The fields of a definition, or ArgumentException with the first
     /// <see cref="Validate"/> error. Records and Publish read models through this.</summary>
