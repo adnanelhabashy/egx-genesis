@@ -17,7 +17,9 @@ passphrase lives in OpenBao, never in this repository (ADR-0039).
 ## The key
 
 The cipher passphrase is one secret, in OpenBao, mounted read-only at
-`/run/secrets/egx_backup_cipher_key` (override with `EGX_BACKUP_CIPHER_KEY_FILE`). Every pgBackRest
+`/run/secrets/egx_backup_cipher_key` (override with `EGX_BACKUP_CIPHER_KEY_FILE`). The mounted file must be readable by the
+container's `postgres` user (uid 70 in the Alpine image): `archive_command` reads it on every WAL
+segment, and an unreadable key stops archiving. Every pgBackRest
 caller — `archive_command`, the cron schedule, `restore.sh` — exports
 `PGBACKREST_REPO1_CIPHER_PASS` and `PGBACKREST_REPO2_CIPHER_PASS` from that file. Without it a
 backup, a `check` or a restore fails with `backup_cipher_key_missing`; nothing can read an

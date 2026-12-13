@@ -31,7 +31,8 @@ jobs:
           set -euo pipefail
           key_dir=$(mktemp -d)
           printf '%s' "$(openssl rand -hex 32)" > "$key_dir/egx_backup_cipher_key"
-          chmod 0400 "$key_dir/egx_backup_cipher_key"
+          # Throwaway key; the container's postgres user (uid 70) must read it through the bind mount.
+          chmod 0444 "$key_dir/egx_backup_cipher_key"
           echo "EGX_BACKUP_CIPHER_KEY_FILE=$key_dir/egx_backup_cipher_key" >> "$GITHUB_ENV"
           export EGX_BACKUP_CIPHER_KEY_FILE="$key_dir/egx_backup_cipher_key"
           compose=(docker compose -p egx-drill -f deploy/postgres/compose.yml)
@@ -41,8 +42,10 @@ jobs:
                     -e PGBACKREST_REPO2_CIPHER_PASS="$pass" postgres "$@"; }
           run pgbackrest --stanza=egx stanza-create
           run pgbackrest --stanza=egx --type=full backup
-          run psql -U egx -d egx_genesis -c \
-            'create table drill_row(id int); insert into drill_row values (1); select pg_switch_wal();'
+          run psql -U egx -d egx_genesis -c 'create table drill_row(id int); insert into drill_row values (1);'
+          # One psql -c is one transaction, so a pg_switch_wal there would run before the commit.
+          # check switches the WAL after the commit and waits until the segment is archived.
+          run pgbackrest --stanza=egx check
 
       - name: The drill restores within RPO and RTO
         run: |
