@@ -122,6 +122,109 @@ public sealed class DelegationTests(SharedTablesFixture db) : IClassFixture<Shar
         Assert.False(await Delegations().RevokeAsync(AppA, UserU, id)); // already revoked
     }
 
+    [Fact]
+    public async Task Delegated_task_goes_to_delegate()
+    {
+        await db.ResetDataAsync();
+        await SeedExaminersAsync();
+        await Delegations().CreateAsync(AppA, UserU, UserV, "examiner",
+            new DateOnly(2026, 1, 5), new DateOnly(2026, 1, 9));
+
+        var id = await OpenTask(AppA, UserU, "instance-delegated", "activity-1");
+
+        Assert.Equal($"{UserV}:delegation:Pending:{UserU}", await db.AdminQuerySingleAsync<string>(
+            $"""
+             SELECT assignee_id || ':' || assignment_rule || ':' || state || ':' || on_behalf_of
+             FROM workflows.human_tasks WHERE id = '{id}'
+             """));
+        Assert.Equal($"{UserU}>{UserV}:user>delegation", await db.AdminQuerySingleAsync<string>(
+            $"""
+             SELECT from_assignee_id || '>' || to_assignee_id || ':' || from_rule || '>' || to_rule
+             FROM workflows.human_task_events WHERE human_task_id = '{id}' AND event = 'delegated'
+             """));
+        Assert.Contains(await Workflows().Inbox(UserV, []), task => task.Id == id && task.OnBehalfOf == UserU);
+        Assert.DoesNotContain(await Workflows().Inbox(UserU, []), task => task.Id == id);
+    }
+
+    [Fact]
+    public async Task Existing_tasks_stay()
+    {
+        await db.ResetDataAsync();
+        await SeedExaminersAsync();
+        var before = await OpenTask(AppA, UserU, "instance-before", "activity-1");
+
+        await Delegations().CreateAsync(AppA, UserU, UserV, "examiner",
+            new DateOnly(2026, 1, 5), new DateOnly(2026, 1, 9));
+        var during = await OpenTask(AppA, UserU, "instance-during", "activity-1");
+        Assert.Equal($"{UserV}:delegation", await AssignmentAsync(during));
+
+        await Delegations().RevokeAsync(AppA, UserU, (await Delegations().ListAsync(AppA, UserU))[0].Id);
+
+        // Neither an open task from before the delegation nor the already-delegated one moves.
+        Assert.Equal($"{UserU}:user", await AssignmentAsync(before));
+        Assert.Equal($"{UserV}:delegation", await AssignmentAsync(during));
+        Assert.Equal("none", await db.AdminQuerySingleAsync<string>(
+            $"SELECT coalesce(on_behalf_of::text, 'none') FROM workflows.human_tasks WHERE id = '{before}'"));
+    }
+
+    [Fact]
+    public async Task Expiry_stops_new()
+    {
+        await db.ResetDataAsync();
+        await SeedExaminersAsync();
+
+        await Delegations().CreateAsync(AppA, UserU, UserV, "examiner",
+            new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 6)); // ended yesterday
+        var expired = await OpenTask(AppA, UserU, "instance-expired", "activity-1");
+        Assert.Equal($"{UserU}:user", await AssignmentAsync(expired));
+
+        var active = await Delegations().CreateAsync(AppA, UserU, UserV, "examiner",
+            new DateOnly(2026, 1, 5), new DateOnly(2026, 1, 9));
+        Assert.Equal($"{UserV}:delegation",
+            await AssignmentAsync(await OpenTask(AppA, UserU, "instance-active", "activity-1")));
+
+        await Delegations().RevokeAsync(AppA, UserU, active.Id!.Value);
+        var revoked = await OpenTask(AppA, UserU, "instance-revoked", "activity-1");
+        Assert.Equal($"{UserU}:user", await AssignmentAsync(revoked));
+    }
+
+    [Fact]
+    public async Task Completion_names_both()
+    {
+        await db.ResetDataAsync();
+        await SeedExaminersAsync();
+        await Delegations().CreateAsync(AppA, UserU, UserV, "examiner",
+            new DateOnly(2026, 1, 5), new DateOnly(2026, 1, 9));
+        var id = await OpenTask(AppA, UserU, "instance-completed", "activity-1");
+
+        var completion = await Workflows().CompleteTask(AppA, id, UserV, [], 1, HumanTaskOutcomes.Accept);
+
+        Assert.Equal(TaskCompletionStatus.Completed, completion.Status);
+        Assert.Equal(UserV, await db.AdminQuerySingleAsync<Guid>(
+            $"SELECT completed_by FROM workflows.human_tasks WHERE id = '{id}'"));
+        Assert.Equal($"{UserV}:{UserU}", await db.AdminQuerySingleAsync<string>(
+            $"""
+             SELECT actor_id || ':' || to_assignee_id FROM workflows.human_task_events
+             WHERE human_task_id = '{id}' AND event = 'completed_on_behalf'
+             """));
+        Assert.Equal(1L, await db.AdminQuerySingleAsync<long>(
+            $"""
+             SELECT count(*) FROM audit.audit_records
+             WHERE event_type = 'task.completed' AND actor = 'human_task:{id}'
+               AND details->>'actor' = '{UserV}' AND details->>'onBehalfOf' = '{UserU}'
+             """));
+    }
+
+    private Task<Guid> OpenTask(Guid applicationId, Guid assigneeId, string workflowInstanceId,
+        string activityId) =>
+        Workflows().OpenTask(applicationId, assigneeId, null, "user", "Review disclosure",
+            workflowInstanceId, activityId, $"execution-{activityId}", "review", 1, RecordId,
+            HumanTaskOutcomes.All);
+
+    private Task<string> AssignmentAsync(Guid taskId) =>
+        db.AdminQuerySingleAsync<string>(
+            $"SELECT assignee_id || ':' || assignment_rule FROM workflows.human_tasks WHERE id = '{taskId}'");
+
     private IDelegations Delegations() => new ServiceCollection()
         .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
         .BuildServiceProvider()

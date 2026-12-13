@@ -36,7 +36,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         var inbox = await Workflows().Inbox(Actor, []);
 
         var task = Assert.Single(inbox);
-        Assert.Equal(new HumanTaskInfo(visible, AppA, "Review disclosure", 1, "Pending", "user", Actor, null, null), task);
+        Assert.Equal(new HumanTaskInfo(visible, AppA, "Review disclosure", 1, "Pending", "user", Actor, null, null, null), task);
         Assert.DoesNotContain(typeof(HumanTaskInfo).GetProperties(), property =>
             property.Name.Contains("Bookmark", StringComparison.OrdinalIgnoreCase)
             || property.Name.Contains("WorkflowInstance", StringComparison.OrdinalIgnoreCase));
