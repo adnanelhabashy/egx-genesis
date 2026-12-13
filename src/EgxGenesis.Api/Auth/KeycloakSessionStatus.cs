@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 
 namespace EgxGenesis.Api.Auth;
 
@@ -10,7 +11,8 @@ public interface IBffSessionStatus
 }
 
 internal sealed class KeycloakSessionStatus(
-    IHttpClientFactory httpClientFactory, IConfiguration configuration) : IBffSessionStatus
+    IHttpClientFactory httpClientFactory, IConfiguration configuration,
+    ILogger<KeycloakSessionStatus> logger) : IBffSessionStatus
 {
     public async Task<bool> IsActiveAsync(string sub, string accessToken,
         CancellationToken cancellationToken = default)
@@ -31,9 +33,14 @@ internal sealed class KeycloakSessionStatus(
             Convert.ToBase64String(Encoding.UTF8.GetBytes($"{clientId}:{clientSecret}")));
 
         using var response = await httpClientFactory.CreateClient().SendAsync(request, cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
+        {
+            logger.LogWarning("Keycloak introspection returned {StatusCode} for subject {Subject}: {Body}",
+                (int)response.StatusCode, sub, body);
             return false;
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        }
+        using var document = JsonDocument.Parse(body);
         return document.RootElement.TryGetProperty("active", out var active)
             && active.ValueKind == JsonValueKind.True;
     }
