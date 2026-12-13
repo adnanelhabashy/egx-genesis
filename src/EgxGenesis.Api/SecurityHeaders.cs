@@ -1,6 +1,6 @@
 namespace EgxGenesis.Api;
 
-public sealed class SecurityHeaders(RequestDelegate next)
+public sealed class SecurityHeaders(RequestDelegate next, IConfiguration configuration)
 {
     // style-src 'unsafe-inline': the Form.io builder and Puck inject <style> tags (web/tests/csp.mjs);
     // scripts stay 'self' with no unsafe-inline and no unsafe-eval.
@@ -9,10 +9,21 @@ public sealed class SecurityHeaders(RequestDelegate next)
         "font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; " +
         "object-src 'none'; report-uri /api/csp-report";
 
+    // Sign out is a form POST that the BFF redirects to Keycloak's end-session endpoint, and
+    // form-action is checked against every redirect target. Name the trusted OIDC authority.
+    public static string ContentSecurityPolicyFor(string? authority) =>
+        Uri.TryCreate(authority, UriKind.Absolute, out var uri)
+        && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0
+            ? ContentSecurityPolicy.Replace("form-action 'self';",
+                $"form-action 'self' {uri.GetLeftPart(UriPartial.Authority)};")
+            : ContentSecurityPolicy;
+
+    private readonly string contentSecurityPolicy = ContentSecurityPolicyFor(configuration["Auth:Authority"]);
+
     public Task InvokeAsync(HttpContext context)
     {
         var headers = context.Response.Headers;
-        headers["Content-Security-Policy"] = ContentSecurityPolicy;
+        headers["Content-Security-Policy"] = contentSecurityPolicy;
         headers["X-Content-Type-Options"] = "nosniff";
         headers["Referrer-Policy"] = "no-referrer";
         headers["Cross-Origin-Opener-Policy"] = "same-origin";

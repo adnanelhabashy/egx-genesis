@@ -253,15 +253,24 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
   }
 
   const signOut = async () => {
+    // A top-level form navigation, not fetch: the browser must follow the BFF's redirect to
+    // Keycloak's end-session endpoint in the address bar, which ends the SSO session. A form
+    // cannot set X-CSRF-Token, so the same antiforgery token goes in the standard form field.
     try {
       const token = await csrfToken()
-      await fetch('/bff/logout', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'X-CSRF-Token': token },
-      })
-    } finally {
-      location.assign('/')
+      const form = document.createElement('form')
+      form.method = 'post'
+      form.action = '/bff/logout'
+      const field = document.createElement('input')
+      field.type = 'hidden'
+      field.name = '__RequestVerificationToken'
+      field.value = token
+      form.appendChild(field)
+      document.body.appendChild(form)
+      form.submit()
+    } catch {
+      // The session is already gone or the token read failed: stay put rather than navigating
+      // into a silent re-login; the user can retry Sign out.
     }
   }
 

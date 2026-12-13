@@ -33,8 +33,9 @@ no YARP proxying), against Keycloak 26.8, covered by `BffLoginTests` in the fast
   and initiates Keycloak logout with a client ID, so Keycloak can confirm it without sending
   an ID token through the browser.
 - CSRF uses an HTTP-only antiforgery cookie and a separate request token returned by
-  `/bff/csrf`. Unsafe API and logout requests send the token in `X-CSRF-Token`. If an
-  Origin is present, its scheme, host and port must match the request.
+  `/bff/csrf`. Unsafe API requests send the token in `X-CSRF-Token`; Sign out is a top-level
+  form POST so the browser follows Keycloak's end-session redirect, and sends the same token
+  in the form field. If an Origin is present, its scheme, host and port must match the request.
 - The BFF serves a small authenticated profile page at the login landing URL. The React
   Runtime bundle will render Application screens.
 - Single sign-on across `{slug}` subdomains works through top-level redirects: each subdomain

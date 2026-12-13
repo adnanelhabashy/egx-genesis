@@ -4,9 +4,10 @@ namespace EgxGenesis.Api.Auth;
 
 /// <summary>
 /// CSRF protection for cookie-authenticated APIs (ADR-0025 consequence, RFC 10017): unsafe
-/// methods must carry the antiforgery token (cookie + <c>X-CSRF-Token</c> header pair) and, when
-/// an Origin header is present, it must name this host. SameSite cookies alone are not enough
-/// when Applications share an eTLD+1 (ADR-0020).
+/// methods must carry the antiforgery token (cookie + <c>X-CSRF-Token</c> header pair; the
+/// sign-out form sends it in the standard form field because a navigation cannot set a header)
+/// and, when an Origin header is present, it must name this host. SameSite cookies alone are
+/// not enough when Applications share an eTLD+1 (ADR-0020).
 /// </summary>
 public sealed class CsrfMiddleware(RequestDelegate next)
 {
@@ -49,6 +50,12 @@ public sealed class CsrfMiddleware(RequestDelegate next)
     {
         if (!request.Headers.Origin.Any())
             return true; // non-browser callers; the antiforgery token still gates them
+        // SecurityHeaders sends Referrer-Policy: no-referrer, and Chromium then serializes a
+        // form POST's origin as "null". Sign out depends on it; the antiforgery token is still
+        // required, and a cross-site page cannot read that token.
+        if (request.Headers.Origin == "null" && request.HasFormContentType
+            && request.Path.StartsWithSegments("/bff/logout"))
+            return true;
         return Uri.TryCreate(request.Headers.Origin.ToString(), UriKind.Absolute, out var origin)
             && Uri.TryCreate($"{request.Scheme}://{request.Host}", UriKind.Absolute, out var expected)
             && origin.UserInfo.Length == 0 && origin.PathAndQuery == "/" && origin.Fragment.Length == 0

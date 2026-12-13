@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -26,6 +27,12 @@ public class SecurityHeadersTests
         Assert.Contains("report-uri /api/csp-report", SecurityHeaders.ContentSecurityPolicy);
 
         using var factory = new WebApplicationFactory<Program>();
+        var policy = ExpectedPolicy(factory);
+        // The sign-out form's redirect to Keycloak must pass form-action (ADR-0025).
+        var authority = factory.Services.GetRequiredService<IConfiguration>()["Auth:Authority"]!;
+        Assert.Contains(
+            $"form-action 'self' {new Uri(authority).GetLeftPart(UriPartial.Authority)};", policy);
+
         using var client = factory.CreateClient();
         client.BaseAddress = new Uri("https://localhost");
         client.DefaultRequestHeaders.Host = "dev.localhost";
@@ -33,12 +40,12 @@ public class SecurityHeadersTests
         foreach (var path in new[] { "/healthz", "/route-that-does-not-exist" })
         {
             using var response = await client.GetAsync(path);
-            AssertHeaders(response, https: true);
+            AssertHeaders(response, https: true, policy);
         }
 
         using var denied = await client.GetAsync("/api/design/applications/hr/draft");
         Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
-        AssertHeaders(denied, https: true);
+        AssertHeaders(denied, https: true, policy);
     }
 
     [Fact]
@@ -51,7 +58,7 @@ public class SecurityHeadersTests
         using var response = await client.GetAsync("/healthz");
 
         Assert.False(response.Headers.Contains("Strict-Transport-Security"));
-        Assert.Equal(Policy, Header(response, "Content-Security-Policy"));
+        Assert.Equal(ExpectedPolicy(factory), Header(response, "Content-Security-Policy"));
     }
 
     [Fact]
@@ -101,16 +108,20 @@ public class SecurityHeadersTests
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
         Assert.DoesNotContain("BODY-SECRET", string.Join("\n", logs));
-        Assert.Equal(Policy, Header(response, "Content-Security-Policy"));
+        Assert.Equal(ExpectedPolicy(factory), Header(response, "Content-Security-Policy"));
     }
 
     private static WebApplicationFactory<Program> LoggedHost(List<string> logs) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton<ILoggerProvider>(new ListLoggerProvider(logs))));
 
-    private static void AssertHeaders(HttpResponseMessage response, bool https)
+    private static string ExpectedPolicy(WebApplicationFactory<Program> factory) =>
+        SecurityHeaders.ContentSecurityPolicyFor(
+            factory.Services.GetRequiredService<IConfiguration>()["Auth:Authority"]);
+
+    private static void AssertHeaders(HttpResponseMessage response, bool https, string policy)
     {
-        Assert.Equal(Policy, Header(response, "Content-Security-Policy"));
+        Assert.Equal(policy, Header(response, "Content-Security-Policy"));
         Assert.Equal("max-age=31536000; includeSubDomains", Header(response, "Strict-Transport-Security"));
         Assert.Equal("nosniff", Header(response, "X-Content-Type-Options"));
         Assert.Equal("no-referrer", Header(response, "Referrer-Policy"));
