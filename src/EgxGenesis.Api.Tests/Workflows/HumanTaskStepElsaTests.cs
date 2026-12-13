@@ -1,3 +1,4 @@
+using System.Text.Json;
 using EgxGenesis.Modules.Workflows;
 
 namespace EgxGenesis.Api.Tests.Workflows;
@@ -37,6 +38,26 @@ public sealed class HumanTaskStepElsaTests : IAsyncLifetime
         Assert.Equal("approval", secondStep!.Task.FormKey);
         Assert.Contains("approval-v1", secondStep.FormSchema);
         Assert.Equal(TwoHostElsaWorker.HumanTaskRecordId, secondStep.Task.RecordId);
+    }
+
+    // #177: the Approver's step shows a field they may read but not write, and completes
+    // with the field they may write. The cluster's 'step-clerk' has read on amount and
+    // write on note only.
+    [Fact]
+    public async Task Readable_unwritable_field_is_shown_and_completion_succeeds()
+    {
+        var instance = (await cluster.HostA.RunAsync("start-human-task"))!;
+        var task = await cluster.HumanTaskAsync(instance);
+        var step = await cluster.TaskStepAsync(task.Id, TwoHostElsaWorker.HumanTaskAssigneeId);
+        Assert.NotNull(step);
+        Assert.Equal(1200, step!.Record.Data["amount"]!.GetValue<int>());
+        Assert.DoesNotContain("amount", step.WritableFields);
+        Assert.Contains("note", step.WritableFields);
+
+        var completed = await cluster.CompleteAsync(task.Id, task.Revision, HumanTaskOutcomes.Accept,
+            data: JsonSerializer.SerializeToElement(new { note = "Filed" }));
+        Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
+        Assert.Equal(1200, (await cluster.RecordDataAsync())["amount"]!.GetValue<int>());
     }
 
     [Fact]

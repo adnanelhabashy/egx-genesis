@@ -25,6 +25,8 @@ interface WebformInstance {
   destroy?: () => void
   on?: (event: string, callback: () => void) => void
   setAlert?: (type: string, message: string) => void
+  submission?: { data?: Record<string, unknown> }
+  getValue?: () => Record<string, unknown>
 }
 
 type SubmissionError = { path?: string; message: string; fromServer: true }
@@ -85,13 +87,25 @@ async function postRecord(entity: string, data: unknown, locale: Locale): Promis
 export interface FormRendererProps {
   schema: FormSchema
   theme?: ThemeTokens
+  /** Initial submission data, e.g. the Business Record a Human Task step shows (#177). */
+  initialData?: Record<string, unknown>
+  /** Gives the caller the form's current values, for a Human Task save or completion (#177). */
+  onReady?: (handle: FormRendererHandle) => void
 }
 
-export default function FormRenderer({ schema, theme = defaultTheme }: FormRendererProps) {
+export interface FormRendererHandle {
+  data: () => Record<string, unknown>
+}
+
+export default function FormRenderer({ schema, theme = defaultTheme, initialData, onReady }: FormRendererProps) {
   const host = useRef<HTMLDivElement>(null)
   const { locale, dir } = useLocale()
   const localeRef = useRef(locale)
   useEffect(() => { localeRef.current = locale }, [locale])
+  // A step loads once; the rendered Form.io instance must not be rebuilt by a new callback.
+  const initialDataRef = useRef(initialData)
+  const onReadyRef = useRef(onReady)
+  useEffect(() => { initialDataRef.current = initialData; onReadyRef.current = onReady })
 
   useEffect(() => {
     enableNoEval()
@@ -108,6 +122,7 @@ export default function FormRenderer({ schema, theme = defaultTheme }: FormRende
     // errors to Form.io's error display. No Form.io server is involved (ADR-0003).
     const options = formioOptions({
       language: localeRef.current,
+      submission: { data: initialDataRef.current ?? {} },
       hooks: {
         customValidation: (submission: unknown, done: (errors?: unknown) => void) => {
           savedId = undefined
@@ -145,6 +160,7 @@ export default function FormRenderer({ schema, theme = defaultTheme }: FormRende
       // The adapter drives visibility/required/calculations; Form.io does not evaluate
       // Rules and its conditional logic stays outside the Publish subset (ADR-0007).
       detachRules = attachRuleAdapter(form as unknown as RuleFormInstance, schema, rules)
+      onReadyRef.current?.({ data: () => form?.submission?.data ?? form?.getValue?.() ?? {} })
       form.on?.('submit', () => {
         if (savedId) form?.setAlert?.('success', t(localeRef.current, 'forms.saved').replace('{id}', savedId))
       })

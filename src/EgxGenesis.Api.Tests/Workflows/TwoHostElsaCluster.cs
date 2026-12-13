@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
@@ -281,14 +282,15 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
             """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
         await ExecuteAsync("""
             INSERT INTO records.data_model_versions (application_id, entity, version, definition, published_by)
-            VALUES (@app, 'Disclosure', 1, '{"fields":[{"name":"note","type":"string"}]}'::jsonb, @actor)
-            ON CONFLICT DO NOTHING
+            VALUES (@app, 'Disclosure', 1,
+                    '{"fields":[{"name":"note","type":"string"},{"name":"amount","type":"number"}]}'::jsonb, @actor)
+            ON CONFLICT (application_id, entity, version) DO UPDATE SET definition = excluded.definition
             """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
         await ExecuteAsync("""
             INSERT INTO records.business_records
                 (id, application_id, entity, data, revision, data_model_version)
-            VALUES (@record, @app, 'Disclosure', '{"note":"Filed"}'::jsonb, 1, 1)
-            ON CONFLICT DO NOTHING
+            VALUES (@record, @app, 'Disclosure', '{"note":"Filed","amount":1200}'::jsonb, 1, 1)
+            ON CONFLICT (id) DO UPDATE SET data = excluded.data
             """, ("record", TwoHostElsaWorker.HumanTaskRecordId),
             ("app", TwoHostElsaWorker.HumanTaskApplicationId));
         foreach (var assignee in new[] { TwoHostElsaWorker.HumanTaskAssigneeId, TwoHostElsaWorker.HumanTaskApproverId })
@@ -304,6 +306,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
             INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
             VALUES (@app, 'step-clerk', 'read', 'Disclosure', ''),
                    (@app, 'step-clerk', 'read', 'Disclosure', 'note'),
+                   (@app, 'step-clerk', 'read', 'Disclosure', 'amount'),
                    (@app, 'step-clerk', 'write', 'Disclosure', 'note')
             ON CONFLICT DO NOTHING
             """, ("app", TwoHostElsaWorker.HumanTaskApplicationId));
@@ -315,6 +318,11 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     }
 
     /// <summary>The step as its assignee reads it (#176), through the real modules.</summary>
+    /// <summary>The cluster's one Business Record, after a step wrote it (#177).</summary>
+    public async Task<JsonObject> RecordDataAsync() => JsonNode.Parse((await QueryAsync(
+        "select data::text from records.business_records where id = @record",
+        row => row.GetString(0), ("record", TwoHostElsaWorker.HumanTaskRecordId))).Single())!.AsObject();
+
     public async Task<HumanTaskStep?> TaskStepAsync(Guid taskId, Guid actorId)
     {
         using var services = ModuleServices();
@@ -422,13 +430,14 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         row => row.GetInt32(0), ("task", taskId))).Single();
 
     public async Task<HumanTaskCompletion> CompleteAsync(Guid taskId, int revision, string outcome,
-        Guid? actorId = null)
+        Guid? actorId = null, JsonElement? data = null)
     {
-        using var services = new ServiceCollection()
-            .AddWorkflowsModule(_ => runtimeConnection).BuildServiceProvider();
+        // CompleteTask with data reads the pinned Form and writes the record, so it needs
+        // the Applications and Records modules as well (ADR-0006, #176).
+        using var services = ModuleServices();
         return await services.GetRequiredService<IWorkflows>().CompleteTask(
             TwoHostElsaWorker.HumanTaskApplicationId, taskId, actorId ?? TwoHostElsaWorker.HumanTaskAssigneeId,
-            [], revision, outcome);
+            [], revision, outcome, data);
     }
 
     public async Task<IReadOnlyList<HumanTaskInfo>> InboxAsync(Guid actorId)

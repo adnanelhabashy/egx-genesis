@@ -47,6 +47,8 @@ jobs:
       - run: node --test web/tests/formio-offline.mjs
       - run: node --test web/tests/language-switch.mjs
       - run: node --test web/tests/a11y.mjs
+      # #177: the Runtime shell and Task Inbox in a real browser, two users, network blocked.
+      - run: node --test web/tests/runtime-shell.mjs
       - run: node --test web/tests/csp.mjs
 
   compose-smoke:

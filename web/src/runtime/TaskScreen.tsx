@@ -1,0 +1,262 @@
+// #177: one Human Task step in the Runtime (#176): the pinned Form Version on its Business
+// Record, the fields the caller may write, the step's outcomes, save progress, release and
+// reassign, and the "Completed, processing" poll until the Worker delivered the resume.
+import { useEffect, useRef, useState } from 'react'
+import FormRenderer, { type FormRendererHandle } from '../forms/FormRenderer'
+import type { FormSchema } from '../forms/schema'
+import { csrfToken } from '../csrf'
+import { useLocale } from '../i18n/LocaleProvider'
+import type { StringKey } from '../i18n/strings'
+import { taskFormSchema, taskSubmission } from './taskForm'
+
+interface TaskStepInfo {
+  id: string
+  applicationId: string
+  name: string
+  revision: number
+  state: string
+  formKey: string
+  formVersion: number
+  recordId: string
+  allowedOutcomes: string[]
+}
+
+export interface TaskStep {
+  task: TaskStepInfo
+  formSchema: FormSchema
+  record: { id: string; entity: string; revision: number; data: Record<string, unknown> }
+  allowedOutcomes: string[]
+  writableFields: string[]
+  processing: boolean
+}
+
+export interface TaskScreenProps {
+  taskId: string
+  /** Present on an Application host; the task link also carries it for a refresh. */
+  applicationId?: string
+  onReleased?: () => void
+}
+
+const POLL_MS = 2_000
+const POLL_LIMIT_MS = 30_000
+
+function problemMessages(body: unknown): string[] {
+  if (typeof body !== 'object' || body === null || !('errors' in body)
+    || typeof body.errors !== 'object' || body.errors === null)
+    return []
+  const messages: string[] = []
+  for (const value of Object.values(body.errors))
+    if (Array.isArray(value)) for (const message of value) if (typeof message === 'string') messages.push(message)
+  return messages
+}
+
+export default function TaskScreen({ taskId, applicationId, onReleased }: TaskScreenProps) {
+  const { t } = useLocale()
+  const [step, setStep] = useState<TaskStep | null>(null)
+  const [message, setMessage] = useState<StringKey | null>('common.loading')
+  const [notice, setNotice] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [target, setTarget] = useState<'user' | 'role'>('user')
+  const [targetValue, setTargetValue] = useState('')
+  const [reason, setReason] = useState('')
+  const form = useRef<FormRendererHandle | null>(null)
+  const hostApplicationId = applicationId
+    ?? new URLSearchParams(location.search).get('applicationId')
+    ?? ''
+  const url = `/api/tasks/${encodeURIComponent(taskId)}?applicationId=${encodeURIComponent(hostApplicationId)}`
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch(url, { credentials: 'same-origin' })
+        if (!active) return
+        if (response.status === 401) { setMessage('runtime.signIn'); return }
+        if (response.status === 403) { setMessage('runtime.noAccess'); return }
+        if (response.status === 404) { setMessage('runtime.taskNotFound'); return }
+        if (!response.ok) { setMessage('runtime.openFailed'); return }
+        setMessage(null)
+        setStep((await response.json()) as TaskStep)
+      } catch {
+        if (active) setMessage('runtime.openFailed')
+      }
+    })()
+    return () => { active = false }
+  }, [url])
+
+  // "Completed, processing" clears when the resume request is Delivered (2 s, up to 30 s).
+  useEffect(() => {
+    if (step?.task.state !== 'Completed' || !step.processing) return
+    let active = true
+    const started = Date.now()
+    const timer = setInterval(() => {
+      if (!active) return
+      if (Date.now() - started >= POLL_LIMIT_MS) { clearInterval(timer); return }
+      void (async () => {
+        try {
+          const response = await fetch(url, { credentials: 'same-origin' })
+          if (!active || !response.ok) return
+          const next = (await response.json()) as TaskStep
+          setStep((current) => current ? { ...current, processing: next.processing } : next)
+        } catch {
+          // The next tick retries while the 30 s window lasts.
+        }
+      })()
+    }, POLL_MS)
+    return () => { active = false; clearInterval(timer) }
+  }, [step?.task.state, step?.processing, url])
+
+  if (message && step === null)
+    return (
+      <section aria-live="polite">
+        <p role="status">{t(message)}</p>
+        {message === 'runtime.signIn' && (
+          <p><a href={`/bff/login?returnUrl=${encodeURIComponent(location.pathname + location.search)}`}>
+            {t('common.signIn')}
+          </a></p>
+        )}
+      </section>
+    )
+  if (step === null) return null
+
+  const values = () => taskSubmission(form.current?.data() ?? step.record.data ?? {}, step.writableFields)
+
+  const post = async (action: string, body: Record<string, unknown>) => {
+    setBusy(true)
+    setNotice(null)
+    try {
+      const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/${action}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await csrfToken() },
+        body: JSON.stringify({ applicationId: step.task.applicationId, revision: step.task.revision, ...body }),
+      })
+      const payload: unknown = await response.json().catch(() => undefined)
+      return { response, payload }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const save = async () => {
+    try {
+      const { response, payload } = await post('save', { data: values() })
+      if (response.status === 403) { setMessage('runtime.notAllowed'); return }
+      if (response.status === 409) { setMessage('runtime.taskChanged'); return }
+      if (!response.ok) {
+        setNotice(problemMessages(payload).join(' ') || t('runtime.saveFailed'))
+        return
+      }
+      const revision = (payload as { revision?: number } | undefined)?.revision
+      if (typeof revision === 'number')
+        setStep((current) => current ? { ...current, task: { ...current.task, revision } } : current)
+      setNotice(t('runtime.saved'))
+    } catch {
+      setNotice(t('runtime.saveFailed'))
+    }
+  }
+
+  const complete = async (outcome: string) => {
+    try {
+      const { response, payload } = await post('complete', { outcome, data: values() })
+      if (response.status === 403) { setMessage('runtime.notAllowed'); return }
+      if (response.status === 409) { setMessage('runtime.taskChanged'); return }
+      if (!response.ok) {
+        setNotice(problemMessages(payload).join(' ') || t('runtime.completeFailed'))
+        return
+      }
+      const body = payload as { revision?: number; processing?: boolean } | undefined
+      setStep((current) => current ? {
+        ...current,
+        task: { ...current.task, state: 'Completed', revision: body?.revision ?? current.task.revision },
+        processing: body?.processing ?? false,
+      } : current)
+      setNotice(null)
+    } catch {
+      setNotice(t('runtime.completeFailed'))
+    }
+  }
+
+  const release = async () => {
+    try {
+      const { response } = await post('release', {})
+      if (response.status === 403) { setMessage('runtime.notAllowed'); return }
+      if (response.status === 409) { setMessage('runtime.taskChanged'); return }
+      if (!response.ok) { setNotice(t('runtime.notAllowed')); return }
+      onReleased?.()
+    } catch {
+      setNotice(t('runtime.notAllowed'))
+    }
+  }
+
+  const reassign = async () => {
+    try {
+      const { response } = await post('reassign', {
+        ...(target === 'user' ? { assigneeId: targetValue.trim() } : { assignmentRole: targetValue.trim() }),
+        reason: reason.trim(),
+      })
+      if (response.status === 403) { setMessage('runtime.notAllowed'); return }
+      if (response.status === 409) { setMessage('runtime.taskChanged'); return }
+      if (!response.ok) { setNotice(t('runtime.reassignFailed')); return }
+      setNotice(t('runtime.reassignDone'))
+    } catch {
+      setNotice(t('runtime.reassignFailed'))
+    }
+  }
+
+  const completed = step.task.state === 'Completed'
+  return (
+    <section aria-labelledby="task-title">
+      <h2 id="task-title">{step.task.name}</h2>
+      <p>{t('runtime.taskTitle')}: {step.task.state}</p>
+      {step.task.state === 'Completed' && step.processing && (
+        <p role="status" aria-live="polite">{t('runtime.completedProcessing')}</p>
+      )}
+      <FormRenderer
+        schema={taskFormSchema(step.formSchema, step.writableFields)}
+        initialData={step.record.data}
+        onReady={(handle) => { form.current = handle }}
+      />
+      {notice && <p role="status" aria-live="polite">{notice}</p>}
+      <div>
+        <button type="button" disabled={busy || completed} onClick={() => void save()}>
+          {t('runtime.saveProgress')}
+        </button>
+        {step.allowedOutcomes.map((outcome) => (
+          <button key={outcome} type="button" disabled={busy || completed}
+            onClick={() => void complete(outcome)}>
+            {outcome}
+          </button>
+        ))}
+        {step.task.state === 'Claimed' && (
+          <button type="button" disabled={busy} onClick={() => void release()}>
+            {t('runtime.release')}
+          </button>
+        )}
+      </div>
+      <fieldset>
+        <legend>{t('runtime.reassign')}</legend>
+        <label>
+          <input type="radio" name="reassign-target" checked={target === 'user'}
+            onChange={() => setTarget('user')} /> {t('runtime.reassignUser')}
+        </label>
+        <label>
+          <input type="radio" name="reassign-target" checked={target === 'role'}
+            onChange={() => setTarget('role')} /> {t('runtime.reassignRole')}
+        </label>
+        <label>
+          {target === 'user' ? t('runtime.reassignUser') : t('runtime.reassignRole')}{' '}
+          <input type="text" value={targetValue} onChange={(event) => setTargetValue(event.target.value)} />
+        </label>
+        <label>
+          {t('runtime.reason')}{' '}
+          <input type="text" value={reason} onChange={(event) => setReason(event.target.value)} />
+        </label>
+        <button type="button" disabled={busy || targetValue.trim() === '' || reason.trim() === ''}
+          onClick={() => void reassign()}>
+          {t('runtime.reassign')}
+        </button>
+      </fieldset>
+    </section>
+  )
+}

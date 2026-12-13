@@ -1,0 +1,50 @@
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { LocaleProvider } from '../i18n/LocaleProvider'
+import TaskInbox from './TaskInbox'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+const task = {
+  id: '5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f',
+  applicationId: '11111111-1111-1111-1111-111111111111',
+  name: 'Review disclosure',
+  revision: 3,
+  state: 'Queued',
+  assignmentRule: 'role',
+  assigneeId: null,
+  assignmentRole: 'examiner',
+  claimedBy: null,
+}
+
+test('TaskInbox_component_renders', async () => {
+  const calls: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    calls.push(url)
+    if (url === '/bff/csrf')
+      return new Response(JSON.stringify({ token: 'test-token' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } })
+    if (url.includes('/claim')) return new Response('{}', { status: 200 })
+    return new Response(JSON.stringify([task]), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+  const opened: string[] = []
+  render(
+    <LocaleProvider initialLocale="en">
+      <TaskInbox applicationId={task.applicationId} onOpenTask={(id) => opened.push(id)} />
+    </LocaleProvider>,
+  )
+
+  expect(await screen.findByText('Review disclosure')).toBeTruthy()
+  expect(screen.getByRole('cell', { name: 'Queued' })).toBeTruthy()
+  expect(calls[0]).toContain('/api/tasks?take=50&skip=0')
+
+  screen.getByRole('link', { name: 'Review disclosure' }).click()
+  expect(opened).toEqual([task.id])
+
+  screen.getByRole('button', { name: 'Claim' }).click()
+  await waitFor(() => expect(calls.filter((url) => url.includes('/claim')).length).toBe(1))
+  expect(calls.filter((url) => url.startsWith('/api/tasks?')).length).toBeGreaterThan(1)
+})
