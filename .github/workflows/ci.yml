@@ -52,6 +52,7 @@ jobs:
       - run: node --test web/tests/formio-offline.mjs
       - run: node --test web/tests/language-switch.mjs
       - run: node --test web/tests/a11y.mjs
+      - run: node --test web/tests/csp.mjs
 
   compose-smoke:
     runs-on: ${{ fromJSON(vars[format('CI_RUNS_ON_{0}', github.actor)] || vars.CI_RUNS_ON || '"ubuntu-latest"') }}

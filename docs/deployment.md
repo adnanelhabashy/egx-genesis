@@ -25,7 +25,9 @@ Every backend health-checks `/healthz` on each host once a second: two failed ch
 out of rotation, two good checks bring it back, and a request whose connection never opened is
 retried on another host. A request already in flight to a host that dies can still fail: its
 outcome is uncertain, so it is not replayed (ADR-0040). Each answer carries `X-Egx-Served-By`
-with the host that served it.
+with the host that served it. The gateway and the load balancer must not strip
+`Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options`,
+`Referrer-Policy`, `Permissions-Policy` or `Cross-Origin-Opener-Policy`.
 
 ## Configuring a host
 
