@@ -17,6 +17,32 @@ public sealed class MigrationsTests
         Assert.Equal("audit.audit_records", await db.ScalarAsync<string>("SELECT to_regclass('audit.audit_records')::text"));
     }
 
+    [Fact]
+    public async Task Outbox_migration_is_idempotent()
+    {
+        await using var db = await ThrowawayDatabase.CreateAsync();
+        await MigrationRunner.ApplyAsync(db.DeployConnectionString);
+        var sql = await File.ReadAllTextAsync(Path.Combine("migrations", "018_outbox_and_notifications.sql"));
+
+        await using var conn = new Npgsql.NpgsqlConnection(db.DeployConnectionString);
+        await conn.OpenAsync();
+        await using (var role = new Npgsql.NpgsqlCommand("SET ROLE egx_migrator", conn))
+            await role.ExecuteNonQueryAsync();
+        // The runner applied it once; the file itself must stay safe to run again.
+        for (var pass = 0; pass < 2; pass++)
+        {
+            await using var again = new Npgsql.NpgsqlCommand(sql, conn);
+            await again.ExecuteNonQueryAsync();
+        }
+
+        Assert.Equal(1L, await db.ScalarAsync<long>(
+            "SELECT count(*) FROM platform.schema_migrations WHERE version = 18"));
+        Assert.Equal("audit.outbox_messages", await db.ScalarAsync<string>(
+            "SELECT to_regclass('audit.outbox_messages')::text"));
+        Assert.Equal("audit.notifications", await db.ScalarAsync<string>(
+            "SELECT to_regclass('audit.notifications')::text"));
+    }
+
     [Theory]
     [InlineData("CREATE ROLE mallory", "CREATE ROLE")]
     [InlineData("ALTER ROLE mallory LOGIN", "ALTER ROLE")]
