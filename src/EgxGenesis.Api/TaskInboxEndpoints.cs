@@ -152,6 +152,9 @@ public static class TaskInboxEndpoints
             if (!admin && !await access.CanAsync(request.ApplicationId, actorId, groups, "reassign", "HumanTask",
                     context.RequestAborted))
                 return Results.Forbid();
+            // The permission is checked first, then the reason: a refusal is still a 403.
+            if (string.IsNullOrWhiteSpace(request.Reason))
+                return Results.BadRequest(new { error = "invalid_reason" });
 
             var role = string.IsNullOrWhiteSpace(request.AssignmentRole) ? null : request.AssignmentRole;
             if ((request.AssigneeId is null) == (role is null))
@@ -186,7 +189,7 @@ public static class TaskInboxEndpoints
                     ["assigneeId"] = request.AssigneeId?.ToString(),
                     ["assignmentRole"] = role,
                     ["assignmentRule"] = rule,
-                    ["reason"] = request.Reason,
+                    ["reason"] = request.Reason.Trim(),
                 });
             return Results.Ok(new
             {
@@ -363,26 +366,27 @@ public static class TaskInboxEndpoints
             var rule = role is null ? "user" : "role";
             var tasks = await workflows.ListTasksAsync(request.ApplicationId, actor, Groups(context),
                 null, null, request.TaskIds, context.RequestAborted);
-            var reassigned = 0;
+            var reassigned = new List<Guid>();
             foreach (var task in tasks.Where(task => task.State != "Completed"))
             {
                 var result = await workflows.ReassignTask(request.ApplicationId, task.Id, actor,
                     request.AssigneeId, role, rule, task.Revision, context.RequestAborted);
                 if (result.Status == TaskActionStatus.Applied)
-                    reassigned++;
+                    reassigned.Add(task.Id);
             }
 
+            // Audit only the ids the action changed; a completed or unknown id is not a reassignment.
             await BffEndpoints.RecordAuditAsync(context, context.User, "human_task.reassigned",
                 new Dictionary<string, string?>
                 {
                     ["applicationId"] = request.ApplicationId.ToString(),
-                    ["humanTaskId"] = string.Join(',', request.TaskIds),
-                    ["count"] = reassigned.ToString(),
+                    ["humanTaskId"] = string.Join(',', reassigned),
+                    ["count"] = reassigned.Count.ToString(),
                     ["assigneeId"] = request.AssigneeId?.ToString(),
                     ["assignmentRole"] = role,
                     ["reason"] = request.Reason.Trim(),
                 });
-            return Results.Ok(new { reassigned });
+            return Results.Ok(new { reassigned = reassigned.Count });
         });
 
         return app;

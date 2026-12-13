@@ -138,6 +138,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
             applicationId = application.Id,
             revision = 3,
             assigneeId = actor,
+            reason = "Leaver cover",
         });
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
 
@@ -152,6 +153,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
             applicationId = application.Id,
             revision = 3,
             assigneeId = actor,
+            reason = "Leaver cover",
         });
         Assert.Equal(HttpStatusCode.OK, reassigned.StatusCode);
 
@@ -160,6 +162,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
             applicationId = application.Id,
             revision = 4,
             assigneeId = Guid.NewGuid(),
+            reason = "Leaver cover",
         });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
@@ -563,10 +566,12 @@ public sealed class TaskInboxRuntimeTests(BffLoginFixture fixture) : IClassFixtu
         Assert.Equal(3, releasedBody.GetProperty("revision").GetInt32());
         Assert.Equal("Queued", releasedBody.GetProperty("state").GetString());
 
+        // A completed or unknown id is not reassigned and must not reach the audit's id list.
+        var missing = Guid.NewGuid();
         using var reassigned = await PostAdminAsync(browser, "/api/admin/tasks/reassign", new
         {
             applicationId = application.Id,
-            taskIds = new[] { id },
+            taskIds = new[] { id, missing },
             assigneeId = actor,
             reason = "Leaver cover",
         });
@@ -580,8 +585,69 @@ public sealed class TaskInboxRuntimeTests(BffLoginFixture fixture) : IClassFixtu
                              AND details->>'humanTaskId' = $1 AND details->>'reason' = 'Leaver')
                AND EXISTS (SELECT 1 FROM audit.audit_records
                            WHERE event_type = 'human_task.reassigned'
-                             AND details->>'humanTaskId' LIKE '%' || $1 || '%'
+                             AND details->>'humanTaskId' = $1
+                             AND details->>'count' = '1'
                              AND details->>'reason' = 'Leaver cover')
+            """, id.ToString()));
+    }
+
+    [Fact]
+    public async Task Reassign_without_reason_is_400()
+    {
+        using var browser = fixture.CreateBrowser();
+        Assert.True((await KeycloakBrowser.TryLoginAsync(browser, new Uri(PlatformOrigin, "/bff/login"),
+            "ahmed.mahmoud", "ahmed-dev-only")).LoggedIn);
+        var actor = await ActorIdAsync("ahmed.mahmoud");
+        var application = await fixture.Factory.Services.GetRequiredService<IApplications>().FindBySlugAsync("procurement");
+        Assert.NotNull(application);
+        await fixture.Factory.Services.GetRequiredService<IAccess>()
+            .GrantMembershipAsync(application.Id, actor, false, false);
+        var role = $"reassign-reason-{Guid.NewGuid():N}";
+        await ExecuteAccessAsync(application.Id,
+            "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, $2)", role);
+        await ExecuteAccessAsync(application.Id,
+            """
+            INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+            VALUES ($1, $2, 'user', $3)
+            """, role, actor.ToString());
+        var id = await AddQueuedTaskAsync(application.Id, role);
+
+        // The permission check comes first: no permission and no reason is still a 403.
+        using var refused = await TaskInboxEndpointsTests.SendTaskAsync(browser, id, "reassign", new
+        {
+            applicationId = application.Id,
+            revision = 1,
+            assigneeId = actor,
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+
+        await ExecuteAccessAsync(application.Id,
+            """
+            INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+            VALUES ($1, $2, 'reassign', 'HumanTask', '') ON CONFLICT DO NOTHING
+            """, role);
+
+        foreach (var reason in new object[] { null!, "   " })
+        {
+            using var missing = await TaskInboxEndpointsTests.SendTaskAsync(browser, id, "reassign", new
+            {
+                applicationId = application.Id,
+                revision = 1,
+                assigneeId = actor,
+                reason,
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+            Assert.Equal("invalid_reason", JsonDocument.Parse(await missing.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("error").GetString());
+        }
+
+        // Nothing changed and nothing was audited.
+        Assert.Equal("Queued:1", await TaskInboxEndpointsTests.ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{id}'"));
+        Assert.False(await TaskInboxEndpointsTests.ScalarAsync<bool>(
+            """
+            SELECT EXISTS (SELECT 1 FROM audit.audit_records
+                           WHERE event_type = 'human_task.reassigned' AND details->>'humanTaskId' = $1)
             """, id.ToString()));
     }
 
