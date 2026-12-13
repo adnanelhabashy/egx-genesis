@@ -1,5 +1,10 @@
 using System.Net;
+<<<<<<< HEAD
 using System.Text.Json;
+||||||| parent of 07ba15d (feat: verify OIDC back-channel logout tokens and end sessions by sid or sub (#192))
+=======
+using System.Threading.RateLimiting;
+>>>>>>> 07ba15d (feat: verify OIDC back-channel logout tokens and end sessions by sid or sub (#192))
 using EgxGenesis.Api;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
@@ -99,6 +104,18 @@ builder.Services.AddSingleton(sp =>
 // The Api is the BFF (ADR-0025): OIDC to Keycloak (ADR-0014), cookie session backed by the
 // Access module's server-side store, so the browser holds only a host-only session cookie.
 builder.Services.AddBffAuthentication(builder.Configuration);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("bff-backchannel", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+            }));
+});
 // Deny by default (#190): an endpoint that forgets its policy answers 401, not 200.
 builder.Services.AddPlatformAuthorization();
 builder.Services.AddAuthorization(options => options.AddPolicy(AdminEndpoints.PlatformAdminPolicy, policy =>
@@ -145,6 +162,7 @@ app.Use(async (context, next) =>
             contentType: "application/problem+json");
     }
 });
+app.UseRateLimiter();
 app.UseMiddleware<CsrfMiddleware>();
 
 app.MapBffEndpoints();

@@ -106,6 +106,8 @@ public static class BffAuthentication
     {
         services.AddSingleton(TimeProvider.System);
         services.AddHttpClient();
+        services.AddMemoryCache();
+        services.AddSingleton<BackchannelLogoutValidator>();
         services.AddSingleton<IBffSessionStatus, KeycloakSessionStatus>();
         services.AddBffSessionStore(sp => sp.GetRequiredService<IConfiguration>()["Access:ConnectionString"]
             ?? throw new InvalidOperationException("Access:ConnectionString is required (BFF session store)."));

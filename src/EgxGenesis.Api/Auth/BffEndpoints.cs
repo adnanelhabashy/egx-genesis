@@ -89,8 +89,37 @@ public static class BffEndpoints
                 new AuthenticationProperties { RedirectUri = "/" },
                 [CookieAuthenticationDefaults.AuthenticationScheme, BffAuthentication.OidcScheme]);
         }).RequireAuthorization(sessionRequired);
+
+        // OIDC Back-Channel Logout 1.0: Keycloak posts a signed logout_token directly to the
+        // host. It carries no cookie, so it is exempt from CsrfMiddleware; the RS256 signature
+        // and short-lived jti replay cache are the authentication.
+        app.MapPost("/bff/backchannel-logout", async (HttpRequest request,
+            BackchannelLogoutValidator validator, IBffSessionStore sessions, CancellationToken cancellationToken) =>
+        {
+            if (!request.HasFormContentType)
+                return InvalidLogoutToken();
+            var form = await request.ReadFormAsync(cancellationToken);
+            var logoutToken = form["logout_token"].FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(logoutToken))
+                return InvalidLogoutToken();
+
+            var validated = await validator.ValidateAsync(logoutToken, cancellationToken);
+            if (validated is not { } token)
+                return InvalidLogoutToken();
+
+            if (!string.IsNullOrWhiteSpace(token.Sid))
+                await sessions.EndBySidAsync(token.Sid, cancellationToken);
+            else
+                await sessions.EndBySubjectAsync(token.Sub!, cancellationToken);
+
+            return Results.Ok(new { });
+        }).AllowAnonymous().RequireRateLimiting("bff-backchannel");
+
         return app;
     }
+
+    private static IResult InvalidLogoutToken() =>
+        Results.Json(new { error = "invalid_logout_token" }, statusCode: StatusCodes.Status400BadRequest);
 
     // ADR-0023: logins and logouts are the first audited events (issue #58). Fail-closed:
     // an audit outage fails the request rather than letting an unaudited session through.
