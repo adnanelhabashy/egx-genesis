@@ -186,7 +186,17 @@ internal sealed class DefinitionsModule(Func<string> connectionString) : IDefini
                 saved = await reader.ReadAsync(cancellationToken) ? ReadDraft(reader, definitionKey) : null;
             }
             if (saved is not null)
+            {
+                // A saved Draft no longer answers the Reviewer's note (#216): the Creator changed it.
+                await using var clearNote = new NpgsqlCommand(
+                    "DELETE FROM applications.review_notes WHERE application_id = $1 AND kind = $2 AND key = $3",
+                    conn);
+                clearNote.Parameters.AddWithValue(applicationId);
+                clearNote.Parameters.AddWithValue(kind.ToString());
+                clearNote.Parameters.AddWithValue(key);
+                await clearNote.ExecuteNonQueryAsync(cancellationToken);
                 return saved;
+            }
 
             // No row changed: either the key exists (a stale create or revision) or it is gone.
             await using var current = new NpgsqlCommand(

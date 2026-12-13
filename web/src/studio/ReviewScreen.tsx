@@ -211,7 +211,8 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
     })
     if (response.ok) {
       setStatus(t(lang, 'review.returned'))
-      setRowErrors(({ [id]: _, ...rest }) => rest)
+      setRowErrors((previous) => Object.fromEntries(
+        Object.entries(previous).filter(([key]) => key !== id)))
       reload()
       return
     }

@@ -25,6 +25,7 @@ public static class ReleaseEndpoints
 {
     public sealed record DraftRequest(string Content);
     public sealed record DefinitionPutRequest(string Content, int? ExpectedRevision);
+    public sealed record ReviewReturnRequest(string Kind, string Key, string Note);
     public sealed record RollbackRequest(int ReleaseNo);
     public sealed record RefreshRequest(Guid ApplicationId, int ReleaseNo);
 
@@ -242,6 +243,76 @@ public static class ReleaseEndpoints
             return Results.NoContent();
         });
 
+        // The Review screen (#216): a Creator submits its Draft; a Reviewer reads every
+        // Definition's Draft beside the active content, returns one with a note and publishes.
+        design.MapGet("/review", async (string slug, HttpContext context,
+            IApplications applications, IAccess access) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+            if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId,
+                    membership => membership.Creator || membership.Reviewer))
+                return Results.Forbid();
+
+            // Admin is a Reviewer everywhere (ADR-0015); Review wins when a member holds both.
+            var isReviewer = DesignTimeAuthorization.IsAdmin(context.User)
+                || (await access.GetMembershipAsync(application.Id, actorId, context.RequestAborted))?.Reviewer == true;
+            var review = await applications.GetReviewAsync(application.Id, context.RequestAborted);
+            return Results.Ok(new
+            {
+                role = isReviewer ? "reviewer" : "creator",
+                definitions = review.Definitions.Select(definition => new
+                {
+                    kind = definition.Kind.ToString(),
+                    key = definition.Key,
+                    draft = definition.Draft,
+                    active = definition.Active,
+                }),
+                returns = review.Returns.Select(entry => new
+                {
+                    kind = entry.Kind.ToString(),
+                    key = entry.Key,
+                    note = entry.Note,
+                    returnedBy = entry.ReturnedBy,
+                    returnedAt = entry.ReturnedAt,
+                }),
+                submittedBy = review.SubmittedBy,
+                submittedAt = review.SubmittedAt,
+            });
+        });
+
+        design.MapPost("/review/return", async (string slug, ReviewReturnRequest body, HttpContext context,
+            IApplications applications, IAccess access) =>
+        {
+            var (application, actorId, failure) = await AuthorizeAsync(context, slug, applications, access,
+                membership => membership.Reviewer);
+            if (failure is not null)
+                return failure;
+            if (string.IsNullOrWhiteSpace(body.Note))
+                return Results.BadRequest(new { error = "empty_note" });
+            if (!ValidDefinition(body.Kind, body.Key, out var kind))
+                return Results.BadRequest(new { error = "invalid_definition" });
+
+            await applications.ReturnAsync(application.Id, actorId, kind, body.Key, body.Note.Trim(),
+                context.RequestAborted);
+            return Results.NoContent();
+        });
+
+        design.MapPost("/review/submit", async (string slug, HttpContext context,
+            IApplications applications, IAccess access) =>
+        {
+            var (application, actorId, failure) = await AuthorizeAsync(context, slug, applications, access,
+                membership => membership.Creator);
+            if (failure is not null)
+                return failure;
+
+            await applications.SubmitAsync(application.Id, actorId, context.RequestAborted);
+            return Results.NoContent();
+        });
+
         design.MapPost("/publish", async (string slug, HttpContext context,
             IApplications applications, IRecords records, IAccess access, ActiveReleaseCache cache,
             ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases) =>
@@ -272,10 +343,21 @@ public static class ReleaseEndpoints
             {
                 return Results.BadRequest(new { error = exception.Error, errors = exception.Errors });
             }
-            catch (EgxGenesis.Forms.InvalidFormSchemaException exception)
+            catch (DefinitionValidationException exception)
             {
-                // ADR-0017: the unsupported Form stays a Draft; nothing was released.
-                return Results.BadRequest(new { error = "invalid_form", errors = exception.Errors });
+                // ADR-0017 / ADR-0026: the invalid Definition stays a Draft; nothing was released.
+                return Results.BadRequest(new
+                {
+                    error = exception.Kind switch
+                    {
+                        DefinitionKind.Form => "invalid_form",
+                        DefinitionKind.Workflow => "invalid_workflow",
+                        _ => "invalid_definition",
+                    },
+                    kind = exception.Kind.ToString(),
+                    key = exception.Key,
+                    errors = exception.Errors,
+                });
             }
             catch (InvalidPermissionException exception)
             {
@@ -285,10 +367,6 @@ public static class ReleaseEndpoints
             catch (InvalidDataModelChangeException exception)
             {
                 return Results.BadRequest(new { error = "invalid_data_model_change", errors = exception.Errors });
-            }
-            catch (InvalidDefinitionException exception)
-            {
-                return Results.BadRequest(new { error = "invalid_definition", errors = exception.Errors });
             }
             catch (DuplicateReleaseNumberException)
             {
