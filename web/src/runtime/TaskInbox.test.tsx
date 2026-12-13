@@ -48,3 +48,25 @@ test('TaskInbox_component_renders', async () => {
   await waitFor(() => expect(calls.filter((url) => url.includes('/claim')).length).toBe(1))
   expect(calls.filter((url) => url.startsWith('/api/tasks?')).length).toBeGreaterThan(1)
 })
+
+test('Links_open_record_page', async () => {
+  const recordId = '9a2f4b6c-1d3e-4f5a-8b7c-6d5e4f3a2b1c'
+  vi.stubGlobal('fetch', vi.fn(async () =>
+    new Response(JSON.stringify([{ ...task, entity: 'Disclosure', recordId }]),
+      { status: 200, headers: { 'Content-Type': 'application/json' } })))
+  const opened: [string, string][] = []
+  render(
+    <LocaleProvider initialLocale="en">
+      <TaskInbox
+        applicationId={task.applicationId}
+        onOpenTask={() => {}}
+        onOpenRecord={(entity, id) => opened.push([entity, id])}
+      />
+    </LocaleProvider>,
+  )
+
+  const link = await screen.findByRole('link', { name: 'Record' })
+  expect(link.getAttribute('href')).toBe(`/records/Disclosure/${recordId}`)
+  link.click()
+  expect(opened).toEqual([['Disclosure', recordId]])
+})
