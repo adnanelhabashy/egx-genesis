@@ -149,13 +149,20 @@ public sealed class AccessRolesAdminTests(BffLoginFixture fixture) : IClassFixtu
             (HttpMethod.Delete, $"/api/admin/applications/hr/roles/examiner/grants/user/{target}", null),
             (HttpMethod.Put, "/api/admin/applications/hr/memberships/groups/egx-examiners",
                 new { creator = true, reviewer = false }),
-            (HttpMethod.Delete, $"/api/admin/applications/hr/memberships/groups/egx-examiners", null),
+            (HttpMethod.Delete, "/api/admin/applications/hr/memberships/groups/egx-examiners", null),
+            // #215: the Admin area's reads and revocations stay Admin-only too.
+            (HttpMethod.Delete, $"/api/admin/applications/hr/memberships/{target}", null),
         })
         {
             using var denied = await SendAsync(browser, method, new Uri(PlatformOrigin, path), body);
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         }
 
+        using var applications = await browser.GetAsync(new Uri(PlatformOrigin, "/api/admin/applications"));
+        Assert.Equal(HttpStatusCode.Forbidden, applications.StatusCode);
+        using var directory = await browser.GetAsync(
+            new Uri(PlatformOrigin, "/api/admin/directory?q=ad&take=10"));
+        Assert.Equal(HttpStatusCode.Forbidden, directory.StatusCode);
         using var roles = await browser.GetAsync(new Uri(PlatformOrigin, "/api/admin/applications/hr/roles"));
         Assert.Equal(HttpStatusCode.Forbidden, roles.StatusCode);
         using var memberships = await browser.GetAsync(

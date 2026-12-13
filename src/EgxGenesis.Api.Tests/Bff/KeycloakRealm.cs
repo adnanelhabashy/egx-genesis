@@ -19,6 +19,10 @@ public sealed class KeycloakRealm
     public string RealmName { get; } = $"egx-bff-test-{Guid.NewGuid():N}";
     public const string ClientId = "bff";
     public const string DirectoryClientId = "egx-directory";
+    /// <summary>The dedicated redirect-URI client (#218): realm-management view-clients and
+    /// manage-clients only, declared in the dev realm the fixture imports.</summary>
+    public const string AdminClientId = "egx-keycloak-admin";
+    public const string AdminClientSecret = "egx-keycloak-admin-dev-only";
 
     /// <summary>The secret <see cref="EnsureDirectoryClientAsync"/> gave the disposable
     /// realm's directory client, for a <c>ConfigurationSecretStore</c> in tests.</summary>
@@ -153,6 +157,31 @@ public sealed class KeycloakRealm
 
         await SendAsync(http, HttpMethod.Put,
             $"{BaseUrl}/admin/realms/{RealmName}/clients/{clientId}", adminToken,
+            content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
+    }
+
+    /// <summary>The BFF client's redirect URIs, read through the Keycloak master admin (#218).</summary>
+    public async Task<IReadOnlyList<string>> RedirectUrisAsync(string clientId = ClientId)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var client = await FindClientAsync(http, adminToken, clientId);
+        return client["redirectUris"]?.AsArray().Select(uri => uri!.GetValue<string>()).ToArray() ?? [];
+    }
+
+    /// <summary>Removes the URIs a test added, so the shared BFF client does not grow every run.</summary>
+    public async Task RemoveRedirectUrisAsync(params string[] uris)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var client = await FindClientAsync(http, adminToken, ClientId);
+        var remaining = client["redirectUris"]?.AsArray()
+            .Select(uri => uri!.GetValue<string>())
+            .Where(uri => !uris.Contains(uri))
+            .Select(uri => JsonValue.Create(uri)).ToArray() ?? [];
+        client["redirectUris"] = new JsonArray(remaining);
+        await SendAsync(http, HttpMethod.Put,
+            $"{BaseUrl}/admin/realms/{RealmName}/clients/{client["id"]!.GetValue<string>()}", adminToken,
             content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
     }
 
