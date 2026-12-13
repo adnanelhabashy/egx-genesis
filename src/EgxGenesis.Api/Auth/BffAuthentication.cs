@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using EgxGenesis.Modules.Access;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace EgxGenesis.Api.Auth;
 
@@ -17,8 +19,9 @@ namespace EgxGenesis.Api.Auth;
 /// protected with Data Protection before it is stored, so the database never sees usable tokens
 /// and the browser never sees them at all (ADR-0025).
 /// </summary>
-internal sealed class BffTicketStore(IBffSessionStore sessions, IDataProtectionProvider dataProtection)
-    : ITicketStore
+internal sealed class BffTicketStore(
+    IBffSessionStore sessions, IDataProtectionProvider dataProtection, TimeProvider time,
+    IBffSessionStatus status, ILogger<BffTicketStore> logger) : ITicketStore
 {
     private readonly TicketDataFormat format =
         new(dataProtection.CreateProtector("EgxGenesis.Bff.AuthTickets"));
@@ -27,27 +30,61 @@ internal sealed class BffTicketStore(IBffSessionStore sessions, IDataProtectionP
     {
         // Unlinkable, unguessable key; the cookie only ever carries this.
         var key = AccessSessionRegistration.NewSessionKey();
-        await sessions.StoreAsync(key, Serialize(ticket), Expiry(ticket));
+        await sessions.StoreAsync(key, Serialize(ticket), Expiry(ticket),
+            ticket.Principal.FindFirst("sub")?.Value ?? "",
+            ticket.Principal.FindFirst("sid")?.Value);
         return key;
     }
 
     public Task RenewAsync(string key, AuthenticationTicket ticket) =>
-        sessions.RenewAsync(key, Serialize(ticket), Expiry(ticket));
+        throw new NotSupportedException("Sliding renewal is disabled for BFF sessions.");
 
     public async Task<AuthenticationTicket?> RetrieveAsync(string key)
     {
-        var session = await sessions.RetrieveAsync(key);
+        var now = time.GetUtcNow();
+        var session = await sessions.GetAsync(key, now);
         if (session is null)
             return null;
+
+        AuthenticationTicket? ticket;
         try
         {
-            return format.Unprotect(Encoding.UTF8.GetString(session));
+            ticket = format.Unprotect(Encoding.UTF8.GetString(session.Ticket));
         }
         catch (CryptographicException)
         {
             // Tampered with or protected under a discarded key: treat as no session.
+            await sessions.RemoveAsync(key);
             return null;
         }
+        if (ticket is null)
+            return null;
+
+        if (now - session.CheckedAt >= TimeSpan.FromMinutes(5))
+        {
+            var active = false;
+            try
+            {
+                active = await status.IsActiveAsync(session.Sub,
+                    ticket.Properties.GetTokenValue("access_token") ?? "");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
+            {
+                logger.LogWarning(ex, "BFF session status check failed for subject {Subject}; ending session.", session.Sub);
+            }
+            if (!active)
+            {
+                await sessions.RemoveAsync(key);
+                return null;
+            }
+            await sessions.MarkCheckedAsync(key, now);
+        }
+        else
+        {
+            await sessions.TouchAsync(key, now);
+        }
+
+        return ticket;
     }
 
     public Task RemoveAsync(string key) => sessions.RemoveAsync(key);
@@ -55,8 +92,8 @@ internal sealed class BffTicketStore(IBffSessionStore sessions, IDataProtectionP
     private byte[] Serialize(AuthenticationTicket ticket) =>
         Encoding.UTF8.GetBytes(format.Protect(ticket));
 
-    private static DateTimeOffset Expiry(AuthenticationTicket ticket) =>
-        ticket.Properties.ExpiresUtc ?? DateTimeOffset.UtcNow.AddHours(8);
+    private DateTimeOffset Expiry(AuthenticationTicket ticket) =>
+        ticket.Properties.ExpiresUtc ?? time.GetUtcNow().AddHours(8);
 }
 
 /// <summary>Cookie and OIDC wiring for the BFF (ADR-0025), all from the box — no Duende.BFF (ADR-0050).</summary>
@@ -67,6 +104,9 @@ public static class BffAuthentication
     public static IServiceCollection AddBffAuthentication(
         this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddSingleton(TimeProvider.System);
+        services.AddHttpClient();
+        services.AddSingleton<IBffSessionStatus, KeycloakSessionStatus>();
         services.AddBffSessionStore(sp => sp.GetRequiredService<IConfiguration>()["Access:ConnectionString"]
             ?? throw new InvalidOperationException("Access:ConnectionString is required (BFF session store)."));
         services.AddUserPreferencesStore(sp => sp.GetRequiredService<IConfiguration>()["Access:ConnectionString"]
