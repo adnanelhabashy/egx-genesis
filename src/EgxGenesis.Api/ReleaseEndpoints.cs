@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Audit;
 using EgxGenesis.Modules.Records;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
@@ -308,7 +309,7 @@ public static class ReleaseEndpoints
         });
 
         design.MapPost("/rollback", async (string slug, RollbackRequest body, HttpContext context,
-            IApplications applications, IAccess access, ActiveReleaseCache cache, ReleaseRefreshClient refresh) =>
+            IApplications applications, IAccess access, IAudit audit, ActiveReleaseCache cache, ReleaseRefreshClient refresh) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -318,17 +319,23 @@ public static class ReleaseEndpoints
             if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
                 return Results.Forbid();
 
-            var previous = await applications.GetActiveReleaseNoAsync(application.Id, context.RequestAborted);
-            if (!await applications.RollbackAsync(application.Id, body.ReleaseNo, context.RequestAborted))
+            // ADR-0053 / #181: the registry row lock, the switch and its audit row commit together.
+            await using var scope = await applications.BeginAsync(application.Id, context.RequestAborted);
+            var result = await applications.RollbackAsync(application.Id, body.ReleaseNo, scope, context.RequestAborted);
+            if (!result.Found)
                 return Results.NotFound(new { error = "unknown_release" });
 
-            await BffEndpoints.RecordAuditAsync(context, context.User, "release.rolled_back",
-                new Dictionary<string, string?>
+            await audit.RecordAsync(scope.Connection, scope.Transaction,
+                new AuditEvent("release.rolled_back", actorId.ToString(), new Dictionary<string, string?>
                 {
-                    ["application"] = application.Slug,
-                    ["release"] = body.ReleaseNo.ToString(),
-                    ["previous"] = previous?.ToString(),
-                });
+                    ["application"] = application.Id.ToString(),
+                    ["application_slug"] = application.Slug,
+                    ["release"] = body.ReleaseNo.ToString(CultureInfo.InvariantCulture),
+                    ["previous"] = result.Previous?.ToString(CultureInfo.InvariantCulture),
+                    ["username"] = context.User.FindFirst("preferred_username")?.Value ?? "unknown",
+                }), context.RequestAborted);
+            await scope.Transaction.CommitAsync(context.RequestAborted);
+
             return await RefreshHostsAsync(application.Id, body.ReleaseNo, applications, cache, refresh,
                 context.RequestAborted)
                 ?? Results.Ok(new { release = body.ReleaseNo });

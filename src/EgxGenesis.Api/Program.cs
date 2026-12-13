@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using EgxGenesis.Api;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
@@ -126,6 +127,24 @@ if (app.Environment.IsDevelopment() && Directory.Exists(webDist))
     });
 app.UseAuthentication();
 app.UseAuthorization();
+// ADR-0053 / #181: an audit.append failure rolls the action back; answer 500 RFC 9457 naming
+// the audit without leaking the exception message or SQL.
+app.Use(async (context, next) =>
+{
+    try
+    {
+        await next(context);
+    }
+    catch (AuditUnavailableException exception)
+    {
+        app.Logger.LogError(exception, "Audit append failed; the action was rolled back (ADR-0053).");
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        await context.Response.WriteAsJsonAsync(
+            new { title = "audit_unavailable", status = StatusCodes.Status500InternalServerError },
+            new JsonSerializerOptions(JsonSerializerDefaults.Web),
+            contentType: "application/problem+json");
+    }
+});
 app.UseMiddleware<CsrfMiddleware>();
 
 app.MapBffEndpoints();
