@@ -72,8 +72,11 @@ export async function withOfflineBrowsers(allowedOrigin, offline, count, run) {
         }
       });
       context.on("requestfailed", (request) => {
-        if (new URL(request.url()).origin === allowedOrigin) {
-          offline.sameOriginFailures.push({ url: request.url(), error: request.failure()?.errorText });
+        // A navigation aborts in-flight assets (e.g. a webfont): Playwright reports those
+        // as requestfailed, but they are not a failed request.
+        const error = request.failure()?.errorText;
+        if (new URL(request.url()).origin === allowedOrigin && error !== "net::ERR_ABORTED") {
+          offline.sameOriginFailures.push({ url: request.url(), error });
         }
       });
       const page = await context.newPage();
