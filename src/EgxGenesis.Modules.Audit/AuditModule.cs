@@ -31,10 +31,11 @@ public interface IAudit
         CancellationToken cancellationToken = default);
 }
 
-/// <summary>The only write path into <c>audit.outbox_messages</c> (ADR-0037, #82): writes in
-/// the caller's transaction through <c>audit.enqueue_outbox</c>, so the action and its
-/// notification commit or roll back together (ADR-0053). A repeated
-/// <paramref name="dedupKey"/> for one Application and kind inserts nothing.</summary>
+/// <summary>The only write path into <c>audit.outbox_messages</c> (ADR-0037, #82): inserts in
+/// the caller's transaction, so the action and its notification commit or roll back together
+/// (ADR-0053). The Application id comes from the ambient setting, never from a caller; the
+/// row-level policy refuses another Application. A repeated <paramref name="dedupKey"/> for
+/// one Application and kind inserts nothing.</summary>
 public interface IOutbox
 {
     Task Enqueue(string kind, object payload, string? dedupKey);
@@ -49,10 +50,15 @@ public sealed class Outbox : IOutbox
         var scope = ApplicationScope.Current ?? throw new InvalidOperationException(
             "IOutbox.Enqueue needs an active ApplicationScope transaction (ADR-0053).");
         await using var cmd = new NpgsqlCommand(
-            "SELECT audit.enqueue_outbox($1, $2::jsonb, $3)", scope.Connection, scope.Transaction);
+            """
+            INSERT INTO audit.outbox_messages (application_id, kind, dedup_key, payload)
+            VALUES ((SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid,
+                    $1, $2, $3::jsonb)
+            ON CONFLICT DO NOTHING
+            """, scope.Connection, scope.Transaction);
         cmd.Parameters.AddWithValue(kind);
-        cmd.Parameters.AddWithValue(JsonSerializer.Serialize(payload, payload.GetType()));
         cmd.Parameters.AddWithValue(dedupKey is null ? DBNull.Value : dedupKey);
+        cmd.Parameters.AddWithValue(JsonSerializer.Serialize(payload, payload.GetType()));
         await cmd.ExecuteNonQueryAsync();
     }
 }

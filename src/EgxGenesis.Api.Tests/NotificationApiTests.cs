@@ -69,7 +69,7 @@ public sealed class NotificationApiTests(AuditActionFixture db) : IClassFixture<
             var missing = await admin.PostAsync($"/api/notifications/{id}/read", content: null);
             Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
             Assert.Equal("notification_not_found",
-                (await missing.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+                (await missing.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
         }
         Assert.Null(await ReadAtAsync(reviewers));
 

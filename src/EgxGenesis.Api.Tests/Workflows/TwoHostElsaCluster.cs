@@ -78,7 +78,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
             grant select on access.application_memberships, access.application_roles, access.role_grants, access.group_memberships to {runtimeRole};
             -- #82: OpenTask writes its notification in the task transaction.
             grant usage on schema audit to {runtimeRole};
-            grant execute on function audit.enqueue_outbox(text, jsonb, text) to {runtimeRole};
+            grant select, insert on audit.outbox_messages to {runtimeRole};
             """);
         // #154: the migrate command grants the runtime role itself; the workers below run as
         // that role, so every cluster test proves the grants are complete.

@@ -41,6 +41,26 @@ public sealed class OutboxTests(SharedTablesFixture db) : IClassFixture<SharedTa
             "SELECT count(*) FROM audit.outbox_messages WHERE dedup_key = 'task:1'"));
     }
 
+    [Fact]
+    public async Task Caller_cannot_enqueue_for_another_application()
+    {
+        await db.ResetDataAsync();
+        await using var tx = await ApplicationScope.BeginAsync(
+            SharedTablesFixture.ConnectionStringFor("workflows"), "egx_workflows", App, User,
+            PartnerScope.Internal);
+        await using var crossApp = new NpgsqlCommand(
+            """
+            INSERT INTO audit.outbox_messages (application_id, kind, payload)
+            VALUES ($1, 'task.assigned', '{}'::jsonb)
+            """, tx.Connection, tx.Transaction);
+        crossApp.Parameters.AddWithValue(Guid.NewGuid());
+
+        var denied = await Assert.ThrowsAsync<PostgresException>(() => crossApp.ExecuteNonQueryAsync());
+        Assert.Equal("42501", denied.SqlState);
+        await tx.Transaction.RollbackAsync();
+        Assert.Equal(0L, await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM audit.outbox_messages"));
+    }
+
     [Theory]
     [InlineData("task.assigned")]
     [InlineData("task.queued")]

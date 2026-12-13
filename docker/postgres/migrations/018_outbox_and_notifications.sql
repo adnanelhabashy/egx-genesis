@@ -84,22 +84,10 @@ CREATE POLICY outbox_worker ON audit.notifications FOR INSERT
 GRANT SELECT, INSERT, UPDATE ON audit.outbox_messages TO egx_audit;
 GRANT SELECT, INSERT, UPDATE ON audit.notifications TO egx_audit;
 
--- The single write path into the outbox (ADR-0053): a module role's shared transaction
--- calls this SECURITY DEFINER function, which reads the ambient Application scope and never
--- makes the shared login egx_audit. A replayed action with the same dedup key is a no-op.
-CREATE OR REPLACE FUNCTION audit.enqueue_outbox(p_kind text, p_payload jsonb, p_dedup_key text)
-RETURNS void
-LANGUAGE sql
-SECURITY DEFINER
-SET search_path = pg_catalog
-AS $$
-    INSERT INTO audit.outbox_messages (application_id, kind, dedup_key, payload)
-    VALUES ((SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid,
-            p_kind, p_dedup_key, p_payload)
-    ON CONFLICT DO NOTHING
-$$;
-
-REVOKE ALL ON FUNCTION audit.enqueue_outbox(text, jsonb, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION audit.enqueue_outbox(text, jsonb, text)
+-- The single write path into the outbox (ADR-0053): each module role inserts inside the
+-- caller's transaction, and the isolation policy takes application_id from the ambient
+-- setting (IOutbox.Enqueue never sends one from a caller). No SECURITY DEFINER function is
+-- needed: the grant is scoped per schema and row-level security does the isolation.
+GRANT SELECT, INSERT ON audit.outbox_messages
     TO egx_applications, egx_access, egx_records, egx_workflows,
        egx_rules, egx_integrations, egx_endpoints;

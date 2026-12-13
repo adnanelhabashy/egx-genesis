@@ -34,7 +34,7 @@ public static class NotificationEndpoints
                 return Results.Forbid();
             return await notifications.MarkReadAsync(userId, id, context.RequestAborted)
                 ? Results.NoContent()
-                : Results.NotFound(new { code = "notification_not_found" });
+                : Results.NotFound(new { error = "notification_not_found" });
         }).RequireAuthorization(sessionRequired);
 
         return app;
