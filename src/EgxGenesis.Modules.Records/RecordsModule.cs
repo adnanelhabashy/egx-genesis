@@ -358,6 +358,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             var rules = FormRules.Apply(formContent, JsonNode.Parse(payload.GetRawText())!.AsObject());
             if (rules.Errors.Count > 0)
                 return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
+            FormioValidation.CanonicalizeDayValues(formContent, rules.Data);
             using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
             payload = filtered.RootElement.Clone();
         }
@@ -373,7 +374,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
         var merged = stored.DeepClone().AsObject();
         foreach (var property in payload.EnumerateObject())
-            merged[property.Name] = JsonNode.Parse(property.Value.GetRawText());
+            merged[property.Name] = CanonicalValue(
+                model.Fields.FirstOrDefault(field => field.Name == property.Name), property.Value);
 
         var errors = Validate(model.Fields, payload, merged);
         if (errors.Count > 0)

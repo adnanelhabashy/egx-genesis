@@ -253,6 +253,35 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     }
 
     [Fact]
+    public async Task Update_canonicalizes_datetime_and_decimal()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, """
+            {"fields": [
+              {"name": "at", "type": "datetime"},
+              {"name": "amount", "type": "decimal", "precision": 12, "scale": 2}
+            ]}
+            """);
+        await SeedDateClerkAsync(AppA, UserU);
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"at": "2026-03-01T10:00:00Z", "amount": "0.00"}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+
+        // #176's Human Task completion writes through UpdateAsync too: the stored value
+        // must be canonical even when the sent one is not.
+        var updated = await records.UpdateAsync(AppA, UserU, NoGroups, "Disclosure", created.Id!.Value,
+            revision: 1, """{"at": "2026-03-01T10:00:00+02:00", "amount": 5.5}""", dataModelVersion: 1);
+
+        Assert.Equal(RecordOutcome.Ok, updated.Outcome);
+        Assert.Equal("2026-03-01T08:00:00Z", updated.Record!.Data["at"]!.GetValue<string>());
+        Assert.Equal("5.5", updated.Record.Data["amount"]!.GetValue<string>());
+        var stored = await db.AdminQuerySingleAsync<string>(
+            $"SELECT data::text FROM records.business_records WHERE id = '{created.Id}'");
+        Assert.Contains("\"at\": \"2026-03-01T08:00:00Z\"", stored);
+        Assert.Contains("\"amount\": \"5.5\"", stored);
+    }
+
+    [Fact]
     public async Task Decimal_scale_defaults_to_zero()
     {
         await db.ResetDataAsync();
