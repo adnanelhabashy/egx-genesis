@@ -18,6 +18,7 @@ const task = {
   assigneeId: null,
   assignmentRole: 'examiner',
   claimedBy: null,
+  onBehalfOf: null,
 }
 
 test('TaskInbox_component_renders', async () => {
@@ -47,6 +48,24 @@ test('TaskInbox_component_renders', async () => {
   screen.getByRole('button', { name: 'Claim' }).click()
   await waitFor(() => expect(calls.filter((url) => url.includes('/claim')).length).toBe(1))
   expect(calls.filter((url) => url.startsWith('/api/tasks?')).length).toBeGreaterThan(1)
+})
+
+test('TaskInbox_names_the_delegator_on_behalf_of', async () => {
+  const delegated = {
+    ...task,
+    assignmentRule: 'delegation',
+    assigneeId: task.applicationId,
+    onBehalfOf: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+  }
+  vi.stubGlobal('fetch', vi.fn(async () =>
+    new Response(JSON.stringify([delegated]), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+  render(
+    <LocaleProvider initialLocale="en">
+      <TaskInbox applicationId={task.applicationId} onOpenTask={() => {}} />
+    </LocaleProvider>,
+  )
+
+  expect(await screen.findByText(/on behalf of aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/)).toBeTruthy()
 })
 
 test('Links_open_record_page', async () => {

@@ -172,6 +172,7 @@ app.MapRecordsEndpoints();
 app.MapHistoryEndpoints();
 app.MapFormEndpoints();
 app.MapTaskInboxEndpoints();
+app.MapDelegationEndpoints();
 app.MapRazorPages();
 app.MapCspReportEndpoints();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" })).AllowAnonymous(); // #190 allowlist: health probes carry no credentials

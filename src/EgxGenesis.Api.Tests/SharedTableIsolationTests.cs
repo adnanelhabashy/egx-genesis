@@ -63,6 +63,13 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
             VALUES ($1, 'examiner', 'read', 'Disclosure', 'examinerNotes')
             """],
+        ["access.delegations", "access",
+            """
+            INSERT INTO access.delegations
+                (id, application_id, delegator_id, delegate_id, role_name, from_date, to_date)
+            VALUES (gen_random_uuid(), $1, gen_random_uuid(), gen_random_uuid(), 'examiner',
+                    '2026-01-05', '2026-01-09')
+            """],
         ["applications.drafts", "applications",
             "INSERT INTO applications.drafts (application_id, content, updated_by) VALUES ($1, 'draft', gen_random_uuid())"],
         ["applications.releases", "applications", ReleaseSeed],
@@ -77,12 +84,14 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
     // applications.releases, applications.definition_versions, records.data_model_versions and
     // workflows.human_task_events are immutable by grant (SELECT, INSERT only — ADR-0006,
     // ADR-0009, #67, #209), so the write theories would hit a 42501 grant error instead of
-    // "0 rows changed". They run over the mutable tables; the *_AreImmutable tests (and
-    // DefinitionsTests.Versions_are_insert_only) prove the grant denial explicitly.
+    // "0 rows changed". access.delegations has no DELETE grant either: revocation is an
+    // UPDATE (revoked_at, #84). They run over the mutable tables; the *_AreImmutable tests
+    // (and DefinitionsTests.Versions_are_insert_only) prove the grant denial explicitly.
     public static IEnumerable<object[]> MutableTables =>
         Tables.Where(t => (string)t[0] is not
             ("applications.releases" or "applications.definition_versions"
-                or "records.data_model_versions" or "workflows.human_task_events"));
+                or "records.data_model_versions" or "workflows.human_task_events"
+                or "access.delegations"));
 
     [Theory]
     [MemberData(nameof(Tables))]

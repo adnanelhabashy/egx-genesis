@@ -11,6 +11,7 @@ import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import AdminApp from './admin/AdminApp'
 import { AdminOffboard } from './admin/OffboardScreen'
+import Delegation from './Delegation'
 import RecordPage from './RecordPage'
 import TaskInbox from './TaskInbox'
 import TaskScreen from './TaskScreen'
@@ -19,6 +20,7 @@ type Message = { key: StringKey; detail?: string }
 
 interface RuntimeContext {
   applicationId: string
+  userId: string
   slug: string
   name: string
   partnerMode: string
@@ -189,6 +191,13 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           }}
         />
       )
+    if (path === '/delegations')
+      return (
+        <Delegation
+          applicationId={context?.applicationId ?? ''}
+          currentUserId={context?.userId ?? ''}
+        />
+      )
     if (taskId)
       return (
         <TaskScreen
@@ -210,7 +219,8 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
       </header>
       <nav aria-label={t('runtime.home')}>
         <a href="/" onClick={navigate('/')}>{t('runtime.home')}</a>{' '}
-        <a href="/tasks" onClick={navigate('/tasks')}>{t('runtime.myTasks')}</a>
+        <a href="/tasks" onClick={navigate('/tasks')}>{t('runtime.myTasks')}</a>{' '}
+        <a href="/delegations" onClick={navigate('/delegations')}>{t('runtime.delegations')}</a>
         {isAdmin && <>{' '}<a href="/admin" onClick={navigate('/admin')}>{t('admin.title')}</a></>}
       </nav>
       {record
