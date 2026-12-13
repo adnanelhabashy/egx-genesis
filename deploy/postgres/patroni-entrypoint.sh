@@ -20,16 +20,19 @@ sed -e "s/^name: pg-1$/name: $node/" \
 chown postgres:postgres /tmp/patroni.yml
 chmod 0600 /tmp/patroni.yml
 
-# Peer traffic (replication, pg_basebackup, etcd) uses the database subnet, not the app subnet.
+# Peer traffic (replication, pg_basebackup, etcd) uses the database subnet, not the app subnet;
+# etcd listens only there and on loopback, so app-subnet hosts cannot write the DCS.
+self_ip=""
 for peer in pg-1 pg-2 pg-3; do
     ip=""
     for _ in $(seq 1 30); do
         ip=$(getent hosts "$peer.db" | awk '$1 ~ /^[0-9.]+$/ { print $1; exit }')
-        [[ -n "$ip" ]] && break
+        [ -n "$ip" ] && break
         sleep 1
     done
-    [[ -n "$ip" ]] || { echo "could not resolve $peer.db" >&2; exit 1; }
+    [ -n "$ip" ] || { echo "could not resolve $peer.db" >&2; exit 1; }
     echo "$ip $peer" >> /etc/hosts
+    if [ "$peer" = "$node" ]; then self_ip=$ip; fi
 done
 # pgBackRest archive-push verifies that the postmaster's cwd matches pg1-path.
 mkdir -p /var/lib/postgresql/19/docker
@@ -39,9 +42,9 @@ cd /var/lib/postgresql/19/docker
 
 exec su-exec postgres sh -c '
     etcd --name "$0" --data-dir /var/lib/etcd \
-        --listen-client-urls http://0.0.0.0:2379 --advertise-client-urls "http://$0:2379" \
-        --listen-peer-urls http://0.0.0.0:2380 --initial-advertise-peer-urls "http://$0:2380" \
+        --listen-client-urls "http://$1:2379,http://127.0.0.1:2379" --advertise-client-urls "http://$0:2379" \
+        --listen-peer-urls "http://$1:2380" --initial-advertise-peer-urls "http://$0:2380" \
         --initial-cluster "pg-1=http://pg-1:2380,pg-2=http://pg-2:2380,pg-3=http://pg-3:2380" \
         --initial-cluster-state new &
     exec patroni /tmp/patroni.yml
-' "$node"
+' "$node" "$self_ip"

@@ -6,17 +6,15 @@
 # never from the repository, ADR-0039) or --env-file. deploy/.env.example lists every key.
 name: egx-genesis
 
-# Npgsql multi-host failover with Target Session Attributes=read-write (issue #227): each host
-# probes pg-1..pg-3 and connects only to the current Patroni primary.
 x-module-databases: &module-databases
-  Access__ConnectionString: ${ACCESS_CONNECTION_STRING:-Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_access;Password=;Database=egx_genesis;Target Session Attributes=read-write}
-  Applications__ConnectionString: ${APPLICATIONS_CONNECTION_STRING:-Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_applications;Password=;Database=egx_genesis;Target Session Attributes=read-write}
-  Applications__AppConnectionString: ${APPLICATIONS_APP_CONNECTION_STRING:-Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_app;Password=;Database=egx_genesis;Target Session Attributes=read-write}
-  Audit__ConnectionString: ${AUDIT_CONNECTION_STRING:-Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_audit;Password=;Database=egx_genesis;Target Session Attributes=read-write}
+  Access__ConnectionString: ${ACCESS_CONNECTION_STRING:?ACCESS_CONNECTION_STRING is required}
+  Applications__ConnectionString: ${APPLICATIONS_CONNECTION_STRING:?APPLICATIONS_CONNECTION_STRING is required}
+  Applications__AppConnectionString: ${APPLICATIONS_APP_CONNECTION_STRING:?APPLICATIONS_APP_CONNECTION_STRING is required}
+  Audit__ConnectionString: ${AUDIT_CONNECTION_STRING:?AUDIT_CONNECTION_STRING is required}
   # The SELECT-only audit role the Task Inbox dedupes its cross-Application read with (#177).
-  Audit__ReaderConnectionString: ${AUDIT_READER_CONNECTION_STRING:-Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_audit_reader;Password=;Database=egx_genesis;Target Session Attributes=read-write}
-  Records__ConnectionString: ${RECORDS_CONNECTION_STRING:-Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_records;Password=;Database=egx_genesis;Target Session Attributes=read-write}
-  Workflows__ConnectionString: ${WORKFLOWS_CONNECTION_STRING:-Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_workflows;Password=;Database=egx_genesis;Target Session Attributes=read-write}
+  Audit__ReaderConnectionString: ${AUDIT_READER_CONNECTION_STRING:?AUDIT_READER_CONNECTION_STRING is required}
+  Records__ConnectionString: ${RECORDS_CONNECTION_STRING:?RECORDS_CONNECTION_STRING is required}
+  Workflows__ConnectionString: ${WORKFLOWS_CONNECTION_STRING:?WORKFLOWS_CONNECTION_STRING is required}
 
 x-bundle-assets: &bundle-assets
   type: bind
@@ -88,8 +86,8 @@ services:
     stop_grace_period: 30s
     environment:
       <<: *module-databases
-      Migrations__ConnectionString: ${MIGRATIONS_CONNECTION_STRING:-Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_deploy;Password=;Database=egx_genesis;Target Session Attributes=read-write}
-      Migrations__WorkflowsConnectionString: ${MIGRATIONS_WORKFLOWS_CONNECTION_STRING:-Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_workflows;Password=;Database=egx_genesis;Target Session Attributes=read-write}
+      Migrations__ConnectionString: ${MIGRATIONS_CONNECTION_STRING:?MIGRATIONS_CONNECTION_STRING is required}
+      Migrations__WorkflowsConnectionString: ${MIGRATIONS_WORKFLOWS_CONNECTION_STRING:-}
       Migrations__Directory: /app/migrations
       DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       Workflows__ListenUrl: http://0.0.0.0:8080

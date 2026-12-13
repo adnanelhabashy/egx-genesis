@@ -6,6 +6,8 @@ name: pg-1
 restapi:
   listen: 0.0.0.0:8008
   connect_address: pg-1:8008
+  # Unsafe endpoints (switchover, restart, reinitialize) only from the database subnet.
+  allowlist: ["10.0.1.0/24", "127.0.0.1"]
 etcd3:
   hosts: ["pg-1:2379", "pg-2:2379", "pg-3:2379"]
 bootstrap:
