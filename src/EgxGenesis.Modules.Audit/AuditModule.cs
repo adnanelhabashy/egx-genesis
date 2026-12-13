@@ -12,6 +12,10 @@ public sealed record AuditEvent(
     string Actor,
     IReadOnlyDictionary<string, string?> Details);
 
+/// <summary>An audit append failed inside the caller's transaction; the action rolls back (#181).</summary>
+public sealed class AuditUnavailableException(Exception innerException)
+    : Exception("The audit trail is unavailable.", innerException);
+
 // Audit & Outbox module. The outbox half (Enqueue) is refined on its own ticket.
 public interface IAudit
 {
@@ -57,16 +61,23 @@ internal sealed class AuditModule(Func<string> connectionString) : IAudit
         AuditEvent auditEvent,
         CancellationToken cancellationToken = default)
     {
-        // chain_insert holds the hash-chain advisory lock to COMMIT; bound the wait (#220).
-        await using var timeout = new NpgsqlCommand(
-            "SET LOCAL lock_timeout = '2s'", connection, transaction);
-        await timeout.ExecuteNonQueryAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(
-            "SELECT audit.append($1, $2, $3::jsonb)", connection, transaction);
-        cmd.Parameters.AddWithValue(auditEvent.EventType);
-        cmd.Parameters.AddWithValue(auditEvent.Actor);
-        cmd.Parameters.AddWithValue(JsonSerializer.Serialize(auditEvent.Details));
-        return (long)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+        try
+        {
+            // chain_insert holds the hash-chain advisory lock to COMMIT; bound the wait (#220).
+            await using var timeout = new NpgsqlCommand(
+                "SET LOCAL lock_timeout = '2s'", connection, transaction);
+            await timeout.ExecuteNonQueryAsync(cancellationToken);
+            await using var cmd = new NpgsqlCommand(
+                "SELECT audit.append($1, $2, $3::jsonb)", connection, transaction);
+            cmd.Parameters.AddWithValue(auditEvent.EventType);
+            cmd.Parameters.AddWithValue(auditEvent.Actor);
+            cmd.Parameters.AddWithValue(JsonSerializer.Serialize(auditEvent.Details));
+            return (long)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+        }
+        catch (NpgsqlException exception)
+        {
+            throw new AuditUnavailableException(exception);
+        }
     }
 
     public Task Enqueue(string message) => throw new NotImplementedException();

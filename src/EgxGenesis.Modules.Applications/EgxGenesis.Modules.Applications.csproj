@@ -27,6 +27,8 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Records\EgxGenesis.Modules.Records.csproj" />
     <!-- Publish materialises RolePermissions Definitions into Access (issue #174). -->
     <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
+    <!-- AuditUnavailableException: an audit.append failure rolls back the action (#181). -->
+    <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
   </ItemGroup>
 
 </Project>

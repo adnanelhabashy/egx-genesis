@@ -1,5 +1,7 @@
+using System.Net;
 using System.Text.Json;
 using EgxGenesis.Api.Tests;
+using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Audit;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -120,6 +122,41 @@ public sealed class TamperEvidentAuditTests(AuditFixture db) : IClassFixture<Aud
         await Audit().Record(new AuditEvent("publish", "user-2", Details(("application", "hr"))));
         await Audit().Record(new AuditEvent("logout", "user-1", Details(("application", "hr"))));
 
+        Assert.Empty(await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString));
+    }
+
+    // Issue #181: Publish, Rollback, Membership grant and Data Model publish now append their
+    // audit rows inside the action's own transaction; the hash chain must still verify.
+    [Fact]
+    public async Task Chain_verifies_after_actions()
+    {
+        await ResetAsync();
+        await using var host = AuditActionFixture.CreateFactory("egx_genesis");
+        var applications = host.Services.GetRequiredService<IApplications>();
+        var slug = "c" + Guid.NewGuid().ToString("N")[..12];
+        var app = (await applications.CreateAsync(slug, "Chain Check"))!;
+        using var admin = await AuditActionFixture.CreateClientAsync(host, "admin");
+        using var granted = await AuditActionFixture.SendActionAsync(
+            admin, "membership", slug, AuditActionFixture.ReviewerUserId);
+        Assert.Equal(HttpStatusCode.NoContent, granted.StatusCode);
+        using var reviewer = await AuditActionFixture.CreateClientAsync(host, "reviewer");
+
+        for (var i = 1; i <= 2; i++)
+        {
+            await applications.SaveDraftAsync(app.Id, AuditActionFixture.AdminUserId, DefinitionKind.Form, "main",
+                AuditActionFixture.FormSchema($"v{i}"), i - 1);
+            using var published = await AuditActionFixture.SendActionAsync(reviewer, "publish", slug, Guid.Empty);
+            Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+        }
+        using (var rolledBack = await AuditActionFixture.SendActionAsync(reviewer, "rollback", slug, Guid.Empty))
+            Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);
+        await applications.SaveDraftAsync(app.Id, AuditActionFixture.AdminUserId, DefinitionKind.DataModel,
+            "Disclosure", """{"fields":[{"name":"amount","type":"number"}]}""", 0);
+        using (var modelPublished = await AuditActionFixture.SendActionAsync(reviewer, "data-model", slug, Guid.Empty))
+            Assert.Equal(HttpStatusCode.OK, modelPublished.StatusCode);
+
+        Assert.Equal(5L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type IN ('release.published', 'release.rolled_back', 'membership.granted')"));
         Assert.Empty(await AuditChainVerifier.VerifyAsync(AuditFixture.ReaderConnectionString));
     }
 
