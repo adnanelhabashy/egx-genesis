@@ -1,3 +1,4 @@
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -202,6 +203,7 @@ public sealed class DistinctActorRuleTests(SharedTablesFixture db) : IClassFixtu
     private static readonly Guid RecordId = Guid.Parse("17617617-0000-0000-0000-0000000000b0");
 
     private IWorkflows Workflows() => new ServiceCollection()
+        .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
         .AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"))
         .BuildServiceProvider().GetRequiredService<IWorkflows>();
 
@@ -222,7 +224,7 @@ public sealed class DistinctActorRuleTests(SharedTablesFixture db) : IClassFixtu
         $"SELECT state FROM workflows.human_tasks WHERE id = '{id}'");
 
     private async Task AddMemberAsync(Guid userId) =>
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), App, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), App, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn,
                 "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, $2)",
                 App, userId));
@@ -239,7 +241,7 @@ public sealed class DistinctActorRuleTests(SharedTablesFixture db) : IClassFixtu
             """, App, role, granteeType, grantee.ToString());
 
     private Task ExecuteAccessAsync(string sql, params object[] args) =>
-        ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), App, null,
+        ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), App, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn, sql, args));
 
     private static async Task<int> ExecuteAsync(NpgsqlConnection conn, string sql, params object[] args)

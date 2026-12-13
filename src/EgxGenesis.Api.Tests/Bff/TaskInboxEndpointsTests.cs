@@ -28,7 +28,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         await fixture.Factory.Services.GetRequiredService<IAccess>()
             .GrantMembershipAsync(application.Id, actor, false, false);
         var id = Guid.NewGuid();
-        await ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), application.Id, null,
+        await ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), application.Id, null, PartnerScope.Internal,
             async conn =>
             {
                 await using var cmd = new NpgsqlCommand(
@@ -234,7 +234,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
         Guid[]? excludedActorIds = null, string? escalationRole = null)
     {
         var id = Guid.NewGuid();
-        await ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), applicationId, null,
+        await ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("workflows"), applicationId, null, PartnerScope.Internal,
             async conn =>
             {
                 await using var cmd = new NpgsqlCommand(
@@ -259,7 +259,7 @@ public sealed class TaskInboxEndpointsTests(BffLoginFixture fixture) : IClassFix
     }
 
     private static Task ExecuteAccessAsync(Guid applicationId, string sql, params object[] args) =>
-        ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("access"), applicationId, null,
+        ApplicationScope.RunAsync(ModuleSchemaFixture.ConnectionStringFor("access"), applicationId, null, PartnerScope.Internal,
             async conn =>
             {
                 await using var cmd = new NpgsqlCommand(sql, conn);

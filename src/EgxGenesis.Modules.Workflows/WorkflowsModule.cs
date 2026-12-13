@@ -145,7 +145,8 @@ public interface IWorkflows
 }
 
 internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? records = null,
-    IApplications? applications = null, IAccess? access = null, Func<string?>? appConnectionString = null)
+    IApplications? applications = null, IAccess? access = null, Func<string?>? appConnectionString = null,
+    IPartnerScope? partnerScope = null)
     : IWorkflows
 {
     private string? resolved;
@@ -191,7 +192,10 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
             throw new ArgumentException("A step with the Distinct-Actor Rule needs an escalation Application Role.",
                 nameof(escalationRole));
 
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        var owner = records is null
+            ? null
+            : await Records().GetPartnerOwnerAsync(applicationId, recordId, cancellationToken);
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             var excluded = distinctFrom.Length == 0
                 ? []
@@ -212,8 +216,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                         (id, application_id, assignee_id, assignment_role, assignment_rule, name,
                          workflow_instance_id, activity_id, activity_instance_id, state,
                          excluded_actor_ids, escalation_role, form_key, form_version, record_id,
-                         allowed_outcomes)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+                         allowed_outcomes, partner_owner_id)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
                     ON CONFLICT (application_id, workflow_instance_id, activity_id)
                         WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
                     DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id
@@ -248,6 +252,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
             cmd.Parameters.AddWithValue(formVersion);
             cmd.Parameters.AddWithValue(recordId);
             cmd.Parameters.AddWithValue(outcomes);
+            cmd.Parameters.AddWithValue(owner is { } partnerId ? partnerId : DBNull.Value);
             return (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
         });
     }
@@ -261,7 +266,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
             throw new ArgumentException(
                 "The escalation Application Role, name, Workflow Instance and Activity are required.");
 
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             // A task nobody can act on is never hidden: it sits in its Escalation Application
             // Role queue with no assignee, and its history says why. The row is replayed like
@@ -302,7 +307,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         IReadOnlyCollection<string> groups, int revision, CancellationToken cancellationToken = default)
     {
         groups ??= [];
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
         {
             await using (var claim = new NpgsqlCommand(
                 """
@@ -345,8 +351,10 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
     }
 
     public async Task<HumanTaskActionResult> ReleaseTask(Guid applicationId, Guid taskId, Guid actorId,
-        int revision, CancellationToken cancellationToken = default) =>
-        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        int revision, CancellationToken cancellationToken = default)
+    {
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, [], cancellationToken);
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
         {
             await using (var release = new NpgsqlCommand(
                 """
@@ -376,6 +384,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
             return await ReadFailureAsync(conn, applicationId, taskId, actorId, [], revision,
                 TaskActionKind.Release, cancellationToken);
         });
+    }
 
     public async Task<HumanTaskActionResult> ReassignTask(Guid applicationId, Guid taskId, Guid actorId,
         Guid? assigneeId, string? assignmentRole, string assignmentRule, int revision,
@@ -387,7 +396,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         if (string.IsNullOrWhiteSpace(assignmentRule))
             throw new ArgumentException("The Assignment rule is required.", nameof(assignmentRule));
 
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, [], cancellationToken);
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
         {
             Guid? fromAssignee = null;
             string? fromRoleName = null, fromRule;
@@ -485,9 +495,10 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
                 Errors: [new RecordError("$", "The step data is a JSON object.")]);
 
         // Authorize, check the revision and the outcome before any write, in the task's scope.
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
         StepRow? row = null;
         HumanTaskCompletion? failure = null;
-        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
         {
             row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false, cancellationToken);
             failure = row is null
@@ -501,7 +512,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         // No data: the task, its outbox row and its history commit in one statement.
         if (data is null)
         {
-            var committed = await ApplicationScope.RunAsync(ConnectionString(), applicationId, null,
+            var committed = await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
                 conn => CompleteRowAsync(conn, null, applicationId, taskId, actorId, revision, outcome,
                     cancellationToken));
             return committed is not null
@@ -533,7 +544,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         var record = current.Record;
         var appConnection = AppConnectionString();
         await using var tx = await ApplicationScope.BeginAsync(appConnection, "egx_workflows", applicationId,
-            actorId, cancellationToken, groups);
+            actorId, partner, cancellationToken, groups);
         var locked = await ReadStepAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId, groups,
             true, cancellationToken);
         var recheck = locked is null
@@ -573,8 +584,9 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
     {
         groups ??= [];
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
         StepRow? row = null;
-        await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, async conn =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
         {
             row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false, cancellationToken);
             return 0;
@@ -618,9 +630,10 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
             return new HumanTaskActionResult(TaskActionStatus.Invalid, revision,
                 Errors: [new RecordError("$", "The step data is a JSON object.")]);
 
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
         StepRow? row = null;
         HumanTaskActionResult? failure = null;
-        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
         {
             row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false, cancellationToken);
             failure = row is null
@@ -653,7 +666,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         var record = current.Record;
 
         await using var tx = await ApplicationScope.BeginAsync(AppConnectionString(), "egx_workflows",
-            applicationId, actorId, cancellationToken, groups);
+            applicationId, actorId, partner, cancellationToken, groups);
         var locked = await ReadStepAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId, groups,
             true, cancellationToken);
         var recheck = locked is null
@@ -706,7 +719,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         // The record belongs to a Workflow for everyone, not only its task holders: a direct
         // write is refused while the instance runs and after it ends (#176). actorId is part
         // of the call's context (Step Endpoints, #90) but does not narrow the check.
-        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
@@ -836,7 +849,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
 
     private Task RecordRefusalOutsideAsync(Guid applicationId, Guid taskId, Guid actorId,
         CancellationToken cancellationToken) =>
-        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             await RecordRefusalAsync(conn, applicationId, taskId, actorId, cancellationToken);
             return true;
@@ -850,6 +863,9 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
 
     private IAccess Access() => access ?? throw new InvalidOperationException(
         "The Access module is required to list a step's writable fields (ADR-0047).");
+
+    private IPartnerScope PartnerResolver() => partnerScope ?? throw new InvalidOperationException(
+        "The Access module is required to resolve the caller's Partner scope (ADR-0022).");
 
     private string AppConnectionString() => appConnectionString?.Invoke() ?? throw new InvalidOperationException(
         "Applications:AppConnectionString is required to commit a step's record and completion together (ADR-0053).");
@@ -906,7 +922,7 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         CancellationToken cancellationToken = default)
     {
         groups ??= [];
-        var membership = await ApplicationScope.RunAsync(ConnectionString(), null, actorId, async conn =>
+        var membership = await ApplicationScope.RunAsync(ConnectionString(), null, actorId, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
@@ -928,7 +944,8 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         var tasks = new List<HumanTaskInfo>();
         foreach (var applicationId in membership)
         {
-            tasks.AddRange(await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId,
+            var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
+            tasks.AddRange(await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
                 async conn =>
                 {
                     await using var cmd = new NpgsqlCommand(
@@ -1142,5 +1159,6 @@ public static partial class WorkflowsModuleRegistration
         Func<IServiceProvider, string?>? appConnectionString = null)
         => services.AddSingleton<IWorkflows>(sp => new WorkflowsModule(() => connectionString(sp),
             sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
-            appConnectionString is null ? null : () => appConnectionString(sp)));
+            appConnectionString is null ? null : () => appConnectionString(sp),
+            sp.GetService<IPartnerScope>()));
 }

@@ -1,3 +1,4 @@
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,7 +29,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         var completed = Guid.NewGuid();
         await AddTaskAsync(AppA, completed, Actor, "Already done");
         await ExecuteAsync(AppA, "UPDATE workflows.human_tasks SET state = 'Completed' WHERE id = $1", completed);
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), AppB, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), AppB, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn,
                 "DELETE FROM access.application_memberships WHERE application_id = $1 AND user_id = $2", AppB, Actor));
 
@@ -85,7 +86,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         Assert.Equal(TaskCompletionStatus.NotFound,
             (await Workflows().CompleteTask(AppB, id, Actor, [], 1, "Accept")).Status);
 
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), AppA, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), AppA, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn,
                 "DELETE FROM access.application_memberships WHERE application_id = $1 AND user_id = $2", AppA, Actor));
         Assert.Equal(TaskCompletionStatus.Denied,
@@ -335,9 +336,13 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         Assert.Equal("42501", delete.SqlState);
     }
 
-    private IWorkflows Workflows() => new ServiceCollection()
-        .AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"))
-        .BuildServiceProvider().GetRequiredService<IWorkflows>();
+    private IWorkflows Workflows()
+    {
+        var services = new ServiceCollection();
+        services.AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"));
+        services.AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"));
+        return services.BuildServiceProvider().GetRequiredService<IWorkflows>();
+    }
 
     // #176: every task names its Form Version, its record and its outcomes.
     private static readonly Guid RecordId = Guid.Parse("17617617-0000-0000-0000-0000000000a0");
@@ -352,7 +357,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
             distinctFromActivityIds, escalationRole);
 
     private async Task AddMemberAsync(Guid applicationId, Guid userId) =>
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn,
                 "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, $2)",
                 applicationId, userId));
@@ -377,11 +382,11 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
             """, id, applicationId, assigneeId, name, $"instance-{id:N}");
 
     private Task ExecuteAsync(Guid applicationId, string sql, params object[] args) =>
-        ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), applicationId, null,
+        ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), applicationId, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn, sql, args));
 
     private Task ExecuteAccessAsync(Guid applicationId, string sql, params object[] args) =>
-        ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null,
+        ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn, sql, args));
 
     private static async Task<int> ExecuteAsync(NpgsqlConnection conn, string sql, params object[] args)

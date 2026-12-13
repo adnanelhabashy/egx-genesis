@@ -54,12 +54,13 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     public RecordsModuleTests(SharedTablesFixture db)
     {
         this.db = db;
-        access = new ServiceCollection()
+        var accessProvider = new ServiceCollection()
             .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
-            .BuildServiceProvider()
-            .GetRequiredService<IAccess>();
+            .BuildServiceProvider();
+        access = accessProvider.GetRequiredService<IAccess>();
         var services = new ServiceCollection();
         services.AddSingleton(access);
+        services.AddSingleton(accessProvider.GetRequiredService<IPartnerScope>());
         services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
         records = services.BuildServiceProvider().GetRequiredService<IRecords>();
     }
@@ -69,7 +70,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
     private async Task SaveModelAsync(Guid app, string entity, int version, string definition)
     {
         await using var scope = await ApplicationScope.BeginAsync(
-            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", app, null);
+            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", app, null, PartnerScope.Internal);
         await records.SaveDataModelVersionAsync(app, UserU, entity, version, definition, scope);
         await scope.Transaction.CommitAsync();
     }

@@ -119,7 +119,7 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         await db.ResetDataAsync();
         // A write carrying another Application's application_id violates WITH CHECK.
         var ex = await Assert.ThrowsAsync<PostgresException>(() =>
-            ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), AppA, null,
+            ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), AppA, null, PartnerScope.Internal,
                 conn => ExecuteAsync(conn, seed, AppB)));
         // 42501 = row-level security policy violation
         Assert.True(ex.SqlState == "42501", $"{table}: expected 42501, got {ex.SqlState}");
@@ -133,18 +133,18 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         await SeedAsync(role, seed, AppA);
 
         var connStr = SharedTablesFixture.ConnectionStringFor(role);
-        var visible = await ApplicationScope.RunAsync(connStr, null, null,
+        var visible = await ApplicationScope.RunAsync(connStr, null, null, PartnerScope.Internal,
             conn => ScalarAsync<long>(conn, $"SELECT count(*) FROM {table}"));
-        var updated = await ApplicationScope.RunAsync(connStr, null, null,
+        var updated = await ApplicationScope.RunAsync(connStr, null, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn, $"UPDATE {table} SET application_id = application_id"));
-        var deleted = await ApplicationScope.RunAsync(connStr, null, null,
+        var deleted = await ApplicationScope.RunAsync(connStr, null, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn, $"DELETE FROM {table}"));
 
         Assert.Equal(0L, visible);
         Assert.Equal(0, updated);
         Assert.Equal(0, deleted);
         await Assert.ThrowsAsync<PostgresException>(() =>
-            ApplicationScope.RunAsync(connStr, null, null, conn => ExecuteAsync(conn, seed, AppA)));
+            ApplicationScope.RunAsync(connStr, null, null, PartnerScope.Internal, conn => ExecuteAsync(conn, seed, AppA)));
     }
 
     [Fact]
@@ -157,16 +157,16 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
 
         var connStr = SharedTablesFixture.ConnectionStringFor("applications");
         var update = await Assert.ThrowsAsync<PostgresException>(() =>
-            ApplicationScope.RunAsync(connStr, AppA, null,
+            ApplicationScope.RunAsync(connStr, AppA, null, PartnerScope.Internal,
                 conn => ExecuteAsync(conn, "UPDATE applications.releases SET manifest = '{\"tampered\": true}'::jsonb")));
         Assert.Equal("42501", update.SqlState);
         var delete = await Assert.ThrowsAsync<PostgresException>(() =>
-            ApplicationScope.RunAsync(connStr, AppA, null,
+            ApplicationScope.RunAsync(connStr, AppA, null, PartnerScope.Internal,
                 conn => ExecuteAsync(conn, "DELETE FROM applications.releases")));
         Assert.Equal("42501", delete.SqlState);
 
         // Without an Application scope even the read is denied (RLS fails closed).
-        var visible = await ApplicationScope.RunAsync(connStr, null, null,
+        var visible = await ApplicationScope.RunAsync(connStr, null, null, PartnerScope.Internal,
             conn => ScalarAsync<long>(conn, "SELECT count(*) FROM applications.releases"));
         Assert.Equal(0L, visible);
     }
@@ -182,16 +182,16 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
 
         var connStr = SharedTablesFixture.ConnectionStringFor("records");
         var update = await Assert.ThrowsAsync<PostgresException>(() =>
-            ApplicationScope.RunAsync(connStr, AppA, null,
+            ApplicationScope.RunAsync(connStr, AppA, null, PartnerScope.Internal,
                 conn => ExecuteAsync(conn, "UPDATE records.data_model_versions SET definition = '{\"tampered\": true}'::jsonb")));
         Assert.Equal("42501", update.SqlState);
         var delete = await Assert.ThrowsAsync<PostgresException>(() =>
-            ApplicationScope.RunAsync(connStr, AppA, null,
+            ApplicationScope.RunAsync(connStr, AppA, null, PartnerScope.Internal,
                 conn => ExecuteAsync(conn, "DELETE FROM records.data_model_versions")));
         Assert.Equal("42501", delete.SqlState);
 
         // Without an Application scope even the read is denied (RLS fails closed).
-        var visible = await ApplicationScope.RunAsync(connStr, null, null,
+        var visible = await ApplicationScope.RunAsync(connStr, null, null, PartnerScope.Internal,
             conn => ScalarAsync<long>(conn, "SELECT count(*) FROM records.data_model_versions"));
         Assert.Equal(0L, visible);
     }
@@ -235,6 +235,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         var covered = Tables.Select(t => (string)t[0]).ToHashSet();
         covered.Add("access.bff_sessions");
         covered.Add("access.user_preferences");
+        covered.Add("access.partners");
+        covered.Add("access.partner_users");
         Assert.Equal(covered.Order(), rows.Select(r => r.Table).Order());
     }
 
@@ -350,21 +352,21 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         Assert.Equal(1L, scoped);
 
         var unscoped = await ApplicationScope.RunAsync(
-            SharedTablesFixture.ConnectionStringFor("records"), null, null,
+            SharedTablesFixture.ConnectionStringFor("records"), null, null, PartnerScope.Internal,
             conn => ScalarAsync<long>(conn, "SELECT count(*) FROM records.business_records"));
         Assert.Equal(0L, unscoped);
     }
 
     private async Task SeedAsync(string role, string seed, Guid applicationId) =>
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), applicationId, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), applicationId, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn, seed, applicationId));
 
     private async Task<T> ScopedAsync<T>(string role, Guid applicationId, string sql) =>
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), applicationId, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), applicationId, null, PartnerScope.Internal,
             conn => ScalarAsync<T>(conn, sql));
 
     private async Task<int> ScopedExecuteAsync(string role, Guid applicationId, string sql) =>
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), applicationId, null,
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), applicationId, null, PartnerScope.Internal,
             conn => ExecuteAsync(conn, sql));
 
     private static async Task<int> ExecuteAsync(NpgsqlConnection conn, string sql, params object[] args)

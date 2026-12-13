@@ -42,7 +42,7 @@ internal sealed class AuditModule(Func<string> connectionString) : IAudit
     public async Task Record(AuditEvent auditEvent)
     {
         resolved ??= connectionString();
-        await ApplicationScope.RunAsync(resolved, null, null, async conn =>
+        await ApplicationScope.RunAsync(resolved, null, null, PartnerScope.Internal, async conn =>
         {
             await using var cmd = new NpgsqlCommand(
                 "INSERT INTO audit.audit_records (event_type, actor, details) VALUES ($1, $2, $3::jsonb)",

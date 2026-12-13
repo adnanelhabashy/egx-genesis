@@ -55,6 +55,11 @@ public interface IRecords
     /// Publish compares a Draft to this row, not to the active Release pin.</summary>
     Task<string?> GetLatestDefinitionAsync(Guid applicationId, string entity,
         CancellationToken cancellationToken = default);
+
+    /// <summary>The Partner Owner of a Business Record (null for an internal record), so
+    /// Workflows can snapshot it onto the Human Task without touching business tables (#77).</summary>
+    Task<Guid?> GetPartnerOwnerAsync(Guid applicationId, Guid recordId,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed record DataModelField(
@@ -75,6 +80,8 @@ public enum RecordOutcome
     NotFound,
     /// <summary>The record changed since the caller read it.</summary>
     StaleRevision,
+    /// <summary>The caller sent the reserved partner_owner_id column in the payload.</summary>
+    PartnerOwnerNotSettable,
 }
 
 public sealed record RecordError(string Field, string Message);
@@ -97,7 +104,7 @@ public sealed record RecordQueryResult(RecordOutcome Outcome, IReadOnlyList<Busi
 // Runs as egx_records under the target Application's scope (001_shared_tables.sql). Access
 // evaluates permissions (ADR-0047); the connection string is read lazily so composing the
 // host never requires database configuration.
-internal sealed class RecordsModule(Func<string> connectionString, IAccess access) : IRecords
+internal sealed class RecordsModule(Func<string> connectionString, IAccess access, IPartnerScope partnerScope) : IRecords
 {
     private string? resolved;
 
@@ -152,8 +159,11 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         // Deny by default (ADR-0047), before any validation detail could leak.
         if (!await access.CanAsync(applicationId, actorId, groups, "create", entity, cancellationToken))
             return new RecordWriteResult(RecordOutcome.Denied);
+        if (RecordPartnerScope.HasCallerPartnerOwner(payload))
+            return new RecordWriteResult(RecordOutcome.PartnerOwnerNotSettable);
 
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
+            async (conn, partner) =>
         {
             var fields = await VersionFieldsAsync(conn, applicationId, entity, dataModelVersion,
                 cancellationToken);
@@ -204,8 +214,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             var id = Guid.NewGuid();
             await using var cmd = new NpgsqlCommand(
                 """
-                INSERT INTO records.business_records (id, application_id, entity, data_model_version, data)
-                VALUES ($1, $2, $3, $4, $5::jsonb)
+                INSERT INTO records.business_records (id, application_id, entity, data_model_version, data, partner_owner_id)
+                VALUES ($1, $2, $3, $4, $5::jsonb, $6)
                 """,
                 conn);
             cmd.Parameters.AddWithValue(id);
@@ -213,6 +223,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             cmd.Parameters.AddWithValue(entity);
             cmd.Parameters.AddWithValue(dataModelVersion);
             cmd.Parameters.AddWithValue(canonical.ToJsonString());
+            cmd.Parameters.AddWithValue(partner.PartnerId is { } owner ? owner : DBNull.Value);
             await cmd.ExecuteNonQueryAsync(cancellationToken);
             return new RecordWriteResult(RecordOutcome.Ok, id, dataModelVersion);
         });
@@ -225,7 +236,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
             return new RecordQueryResult(RecordOutcome.Denied);
 
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
+            async (conn, _) =>
         {
             var fields = await VersionFieldsAsync(conn, applicationId, entity, dataModelVersion,
                 cancellationToken);
@@ -271,7 +283,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
             return new RecordReadResult(RecordOutcome.Denied);
 
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
+            async (conn, _) =>
         {
             await using var cmd = new NpgsqlCommand(
                 """
@@ -314,14 +327,17 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         if (payload.ValueKind != JsonValueKind.Object)
             return Invalid(new RecordError("$", "A Business Record is a JSON object."));
 
+        if (RecordPartnerScope.HasCallerPartnerOwner(payload))
+            return new RecordWriteResult(RecordOutcome.PartnerOwnerNotSettable);
+
         if (tx is not null)
         {
             tx.SetRole("egx_records");
             return await UpdateInTransactionAsync(tx.Connection, tx.Transaction, applicationId, actorId,
                 groups, entity, id, revision, payload, dataModelVersion, formContent, cancellationToken);
         }
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
-            await UpdateInTransactionAsync(conn, null, applicationId, actorId,
+        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
+            (conn, _) => UpdateInTransactionAsync(conn, null, applicationId, actorId,
                 groups, entity, id, revision, payload, dataModelVersion, formContent, cancellationToken));
     }
 
@@ -455,7 +471,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
     public async Task<IReadOnlyList<DataModelField>?> GetFieldDefinitionsAsync(
         Guid applicationId, string entity, CancellationToken cancellationToken = default)
-        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, async conn =>
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             var model = await LatestVersionAsync(conn, applicationId, entity, cancellationToken);
             IReadOnlyList<DataModelField>? definitions = model?.Fields.Select(field => new DataModelField(
@@ -467,8 +483,21 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
     public Task<string?> GetLatestDefinitionAsync(Guid applicationId, string entity,
         CancellationToken cancellationToken = default)
-        => ApplicationScope.RunAsync(ConnectionString(), applicationId, null, conn =>
+        => ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, conn =>
             LatestDefinitionJsonAsync(conn, applicationId, entity, cancellationToken));
+
+    public Task<Guid?> GetPartnerOwnerAsync(Guid applicationId, Guid recordId,
+        CancellationToken cancellationToken = default)
+        => ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal,
+            async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(
+                    "SELECT partner_owner_id FROM records.business_records WHERE application_id = $1 AND id = $2",
+                    conn);
+                cmd.Parameters.AddWithValue(applicationId);
+                cmd.Parameters.AddWithValue(recordId);
+                return await cmd.ExecuteScalarAsync(cancellationToken) as Guid?;
+            });
 
     // The exact Data Model Version the active Release pins (#211): never the newest row.
     private static async Task<IReadOnlyList<DataModelField>?> VersionFieldsAsync(
@@ -738,10 +767,29 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     }
 }
 
+// The single Partner-scope seam for Business Records (ADR-0022, issue #77): resolves the
+// actor on the server, opens the scope the RESTRICTIVE policy requires, and rejects any
+// caller-supplied partner_owner_id.
+internal static class RecordPartnerScope
+{
+    public static bool HasCallerPartnerOwner(JsonElement payload) =>
+        payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("partner_owner_id", out _);
+
+    public static async Task<T> RunAsync<T>(IPartnerScope partnerScope, string connectionString,
+        Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+        Func<NpgsqlConnection, PartnerScope, Task<T>> work, CancellationToken cancellationToken = default)
+    {
+        var partner = await partnerScope.ResolveAsync(applicationId, actorId, groups, cancellationToken);
+        return await ApplicationScope.RunAsync(connectionString, applicationId, actorId, partner,
+            conn => work(conn, partner), groups);
+    }
+}
+
 public static class RecordsModuleRegistration
 {
     public static IServiceCollection AddRecordsModule(
         this IServiceCollection services, Func<IServiceProvider, string> connectionString)
         => services.AddSingleton<IRecords>(sp =>
-            new RecordsModule(() => connectionString(sp), sp.GetRequiredService<IAccess>()));
+            new RecordsModule(() => connectionString(sp), sp.GetRequiredService<IAccess>(),
+                sp.GetRequiredService<IPartnerScope>()));
 }

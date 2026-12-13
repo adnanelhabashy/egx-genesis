@@ -180,7 +180,8 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
         NpgsqlConnection database, NpgsqlTransaction transaction, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "SELECT set_config('app.resume_worker', 'on', true)", database, transaction);
+            "SELECT set_config('app.resume_worker', 'on', true), set_config('app.partner_mode', 'internal', true)",
+            database, transaction);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

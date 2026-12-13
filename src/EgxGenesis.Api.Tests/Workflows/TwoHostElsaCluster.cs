@@ -425,6 +425,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         Guid? actorId = null)
     {
         using var services = new ServiceCollection()
+            .AddAccessModule(_ => connection)
             .AddWorkflowsModule(_ => runtimeConnection).BuildServiceProvider();
         return await services.GetRequiredService<IWorkflows>().CompleteTask(
             TwoHostElsaWorker.HumanTaskApplicationId, taskId, actorId ?? TwoHostElsaWorker.HumanTaskAssigneeId,
@@ -434,6 +435,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     public async Task<IReadOnlyList<HumanTaskInfo>> InboxAsync(Guid actorId)
     {
         using var services = new ServiceCollection()
+            .AddAccessModule(_ => connection)
             .AddWorkflowsModule(_ => runtimeConnection).BuildServiceProvider();
         return await services.GetRequiredService<IWorkflows>().Inbox(actorId, []);
     }
