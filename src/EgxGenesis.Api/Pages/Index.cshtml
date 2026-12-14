@@ -1,8 +1,28 @@
 @page "/"
 @using System.Globalization
 @using EgxGenesis.Modules.Access
+@using EgxGenesis.Modules.Applications
+@inject IApplications Applications
 @{
     Response.Headers.CacheControl = "no-store";
+    // #105: an Application host's root opens the Menu's default landing page; the platform
+    // domain keeps the profile page below. Runs after authentication, so guests keep the 401.
+    var menu = ApplicationHost.ApplicationOf(HttpContext) is { } application
+        ? await Applications.GetActiveDefinitionAsync(application.Id, DefinitionKind.Menu, "menu",
+            HttpContext.RequestAborted)
+        : null;
+    if (menu is not null)
+    {
+        var landingPage = MenuDefinition.Parse(menu.Content).DefaultLandingPage;
+        if (string.IsNullOrWhiteSpace(landingPage))
+        {
+            Response.StatusCode = StatusCodes.Status404NotFound;
+            await Response.WriteAsJsonAsync(new { error = "landing_page_not_set" });
+            return;
+        }
+        Response.Redirect($"/runtime{landingPage}");
+        return;
+    }
     var person = DirectoryProfile.From(User);
     var language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
     var arabic = language == "ar";

@@ -96,6 +96,58 @@ public sealed class ThemeNavigationTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(HttpStatusCode.NotFound, hiddenPage.StatusCode);
     }
 
+    [Fact]
+    public async Task Landing_page()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, "sara.adel", "sara-dev-only");
+        var slug = "t" + Guid.NewGuid().ToString("N")[..12];
+        using var created = await SendAsync(admin, HttpMethod.Post, new Uri(PlatformOrigin, "/api/admin/applications"),
+            new { slug, name = "Landing Target" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var application = (await applications.FindBySlugAsync(slug))!;
+        var origin = new Uri($"https://{slug}.{BffLoginFixture.PlatformDomain}");
+        await fixture.Realm.AllowOriginAsync(origin);
+
+        using var browser = fixture.CreateBrowser();
+        await LoginAsync(browser, origin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        await fixture.Factory.Services.GetRequiredService<IAccess>()
+            .GrantMembershipAsync(application.Id, await SubOfAsync(KeycloakRealm.Username), creator: false, reviewer: false);
+
+        // A Release without a defaultLandingPage answers 404 landing_page_not_set.
+        await applications.SaveDraftAsync(application.Id, Guid.NewGuid(), DefinitionKind.Menu, "menu",
+            """{"items":[]}""", 0);
+        using var firstPublish = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/design/applications/{slug}/publish"));
+        Assert.True(firstPublish.StatusCode == HttpStatusCode.OK, await firstPublish.Content.ReadAsStringAsync());
+
+        using var unset = await browser.GetAsync(origin);
+        Assert.Equal(HttpStatusCode.NotFound, unset.StatusCode);
+        Assert.Contains("landing_page_not_set", await unset.Content.ReadAsStringAsync());
+
+        await applications.SaveDraftAsync(application.Id, Guid.NewGuid(), DefinitionKind.Menu, "menu",
+            """{"defaultLandingPage":"/entry-points/submit-request","items":[]}""", 1);
+        using var published = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/design/applications/{slug}/publish"));
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+
+        using var redirected = await browser.GetAsync(origin);
+        Assert.Equal(HttpStatusCode.Found, redirected.StatusCode);
+        Assert.Equal("/runtime/entry-points/submit-request", redirected.Headers.Location?.ToString());
+
+        using var platformBrowser = fixture.CreateBrowser();
+        await LoginAsync(platformBrowser, PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        using var profile = await platformBrowser.GetAsync(new Uri(PlatformOrigin, "/"));
+        Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+        Assert.Contains("profile", await profile.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+
+        using var guest = fixture.CreateBrowser();
+        using var unauthenticated = await guest.GetAsync(origin);
+        Assert.Equal(HttpStatusCode.Found, unauthenticated.StatusCode);
+        Assert.Contains("/realms/", unauthenticated.Headers.Location?.ToString());
+    }
+
     private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)
     {
         var attempt = await KeycloakBrowser.TryLoginAsync(browser, new Uri(origin, "/bff/login"), username, password);
