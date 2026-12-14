@@ -439,6 +439,12 @@ test("the Studio bundle offers the supported palette, locked down, offline", asy
       contentType: "application/json",
       body: JSON.stringify({ token: "test-token" }),
     }));
+    // #358: the Studio reads the platform domain and Elsa Studio's port from the BFF user call.
+    await page.route("**/bff/user", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ platformDomain: "egx.test", elsaStudioPort: 5237 }),
+    }));
     await page.goto(`${origin}/studio.html?application=demo`);
     await page.getByRole("link", { name: "Form · main" }).click();
     await page.locator(".component-settings-button-edit").first().waitFor({ state: "attached" });
