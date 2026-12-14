@@ -10,12 +10,13 @@ using Npgsql;
 
 namespace EgxGenesis.Worker;
 
-/// <summary>The relay half of the outbox (ADR-0037, #82): claims pending messages across
-/// Applications on the audit connection, sends one plain-text email each through
-/// <see cref="IRelaySender"/>, then records the in-app row and marks the message Sent in one
-/// transaction. A failure returns the message to Pending with a growing delay and, at
-/// <c>Outbox:MaxAttempts</c>, marks it Failed. Claiming and acknowledging are separate
-/// short transactions, so no transaction is held across the external send.</summary>
+/// <summary>The outbox worker (ADR-0037, #82): claims pending messages across Applications on
+/// the audit connection, records the in-app row and marks the message Sent in one transaction,
+/// and sends one plain-text email each only when a relay is configured and the recipient has a
+/// directory address. In-app delivery never depends on the relay. A real email failure returns
+/// the message to Pending with a growing delay and, at <c>Outbox:MaxAttempts</c>, marks it
+/// Failed. Claiming and acknowledging are separate short transactions, so no transaction is
+/// held across the external send.</summary>
 internal sealed class OutboxWorker(
     IServiceScopeFactory scopes, IConfiguration configuration, ILogger<OutboxWorker> logger)
     : BackgroundService
@@ -23,10 +24,8 @@ internal sealed class OutboxWorker(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (string.IsNullOrWhiteSpace(configuration["Outbox:RelayHost"]))
-        {
-            logger.LogInformation("Outbox worker disabled: set Outbox:RelayHost (ADR-0037).");
-            return;
-        }
+            logger.LogInformation(
+                "Outbox email delivery is off: Outbox:RelayHost is not set; in-app notifications still deliver (ADR-0037).");
 
         var interval = TimeSpan.FromSeconds(configuration.GetValue("Outbox:PollIntervalSeconds", 1));
         using var timer = new PeriodicTimer(interval);
@@ -58,6 +57,7 @@ internal sealed class OutboxWorker(
         var sender = scope.ServiceProvider.GetRequiredService<IRelaySender>();
         var directory = scope.ServiceProvider.GetRequiredService<IDirectory>();
         var preferences = scope.ServiceProvider.GetService<IUserPreferencesStore>();
+        var relayConfigured = !string.IsNullOrWhiteSpace(configuration["Outbox:RelayHost"]);
         foreach (var message in batch)
         {
             try
@@ -68,19 +68,29 @@ internal sealed class OutboxWorker(
                     await FailAsync(message.Id, "the payload names no user", cancellationToken);
                     continue;
                 }
-                var to = await directory.FindEmailByIdAsync(userId, cancellationToken);
-                if (string.IsNullOrWhiteSpace(to))
+
+                // Email is a second channel: no relay, or no directory address, leaves the
+                // in-app row as the whole delivery rather than failing the message (ADR-0037).
+                if (relayConfigured)
                 {
-                    await FailAsync(message.Id, "the user has no directory email", cancellationToken);
-                    continue;
+                    var to = await directory.FindEmailByIdAsync(userId, cancellationToken);
+                    if (string.IsNullOrWhiteSpace(to))
+                    {
+                        logger.LogInformation(
+                            "Outbox message {MessageId} ({Kind}) delivered in-app only: no directory email.",
+                            message.Id, message.Kind);
+                    }
+                    else
+                    {
+                        var language = await LanguageAsync(preferences, userId, values, cancellationToken);
+                        var text = NotificationTemplates.Render(message.Kind, language, values);
+                        var link = Link(values);
+                        // Plain text, no HTML and no attachments: a short message and a link that
+                        // requires a login (ADR-0037).
+                        await sender.SendAsync(new RelayEmail(to, text, $"{text}\n\n{link}"), cancellationToken);
+                    }
                 }
 
-                var language = await LanguageAsync(preferences, userId, values, cancellationToken);
-                var text = NotificationTemplates.Render(message.Kind, language, values);
-                var link = Link(values);
-                // Plain text, no HTML and no attachments: a short message and a link that
-                // requires a login (ADR-0037).
-                await sender.SendAsync(new RelayEmail(to, text, $"{text}\n\n{link}"), cancellationToken);
                 await DeliverAsync(message, values, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
