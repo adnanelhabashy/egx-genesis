@@ -59,7 +59,9 @@ builder.Services
     .AddIntegrationsModule()
     .AddEndpointsModule()
     .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
-        ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
+        ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."))
+    .AddAuditSearchModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ReaderConnectionString"]
+        ?? throw new InvalidOperationException("Audit:ReaderConnectionString is required (audit search, ADR-0023)."));
 // #218: a dedicated least-privileged Keycloak client manages the BFF client's redirect URIs.
 builder.Services.AddKeycloakRedirects(builder.Configuration);
 
@@ -144,7 +146,7 @@ app.UseRequestLocalization("en", "ar");
 // answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
 // its normal headers.
 var runtimeShellRoute = new Regex(
-    @"^/(tasks(/[^/]+)?|admin(/offboard)?|delegations|records/[^/]+/[^/]+)$",
+    @"^/(tasks(/[^/]+)?|admin(/offboard|/audit)?|delegations|records/[^/]+/[^/]+)$",
     RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
