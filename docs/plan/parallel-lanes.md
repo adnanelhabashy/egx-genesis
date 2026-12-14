@@ -15,8 +15,8 @@ Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It 
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 6 free: #222, #224, #111, #191, #188. Next migration is 024 |
-| B (Hossam) | #83 (Phase 3) | #186, #203, #206. Follow-ups to triage: #319, #320, #321, #337, #338, #339, #340 |
+| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 6 free: #222, #224, #111, #191, #188. Follow-up to triage: #337. Next migration is 024 |
+| B (Hossam) | #83 (Phase 3) | #186, #203, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
