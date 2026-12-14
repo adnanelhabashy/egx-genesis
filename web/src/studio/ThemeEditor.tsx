@@ -22,7 +22,7 @@ const radii = ['0rem', '0.25rem', '0.5rem', '0.75rem', '1rem', '1.5rem']
 const templates: LayoutTemplate[] = ['sidebar', 'topbar', 'portal']
 
 export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEditorProps) {
-  const { t } = useLocale()
+  const { t, dir } = useLocale()
   const [theme, setTheme] = useState(initial)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -80,7 +80,7 @@ export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEdito
           onChange={(event) => setToken(key, event.target.value)}
           className="size-9 shrink-0 rounded-md border border-input"
         />
-        <Input id={`theme-${key}`} value={theme[key]} dir="ltr"
+        <Input id={`theme-${key}`} value={theme[key]}
           onChange={(event) => setToken(key, event.target.value)} />
       </div>
     </div>
@@ -92,12 +92,12 @@ export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEdito
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1">
             <label htmlFor="theme-name-ar" className="text-sm font-medium">{t('theme.nameArabic')}</label>
-            <Input id="theme-name-ar" dir="rtl" value={theme.nameArabic}
+            <Input id="theme-name-ar" dir={dir} value={theme.nameArabic}
               onChange={(event) => setToken('nameArabic', event.target.value)} />
           </div>
           <div className="space-y-1">
             <label htmlFor="theme-name-en" className="text-sm font-medium">{t('theme.nameEnglish')}</label>
-            <Input id="theme-name-en" dir="ltr" value={theme.nameEnglish}
+            <Input id="theme-name-en" dir={dir} value={theme.nameEnglish}
               onChange={(event) => setToken('nameEnglish', event.target.value)} />
           </div>
           {colorField('primary')}
@@ -146,7 +146,7 @@ export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEdito
             <label htmlFor="theme-logo" className="text-sm font-medium">{t('theme.logo')}</label>
             <div className="flex items-center gap-3">
               <img src={`data:${theme.logo.contentType};base64,${theme.logo.base64}`} alt="" className="size-10 rounded-md border border-border object-contain" />
-              <Input id="theme-logo" type="file" accept="image/png,image/jpeg" dir="ltr"
+              <Input id="theme-logo" type="file" accept="image/png,image/jpeg"
                 onChange={(event) => uploadLogo(event.target.files?.[0])} />
             </div>
           </div>
@@ -178,7 +178,7 @@ function ContrastRow({ label, ratio, minimum }: { label: string; ratio: number |
   return (
     <div className="flex items-center justify-between gap-3 text-sm">
       <span>{label}</span>
-      <span className={ok ? 'text-primary' : 'text-destructive'} dir="ltr">
+      <span className={ok ? 'text-primary' : 'text-destructive'}>
         {ratio === null ? '—' : `${ratio.toFixed(2)}:1`} · {t(ok ? 'theme.contrastPass' : 'theme.contrastFail')}
       </span>
     </div>
