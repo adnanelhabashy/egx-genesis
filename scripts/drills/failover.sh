@@ -139,7 +139,10 @@ client_secret=$(sed -n '/"clientId": "bff"/,/"secret":/s/.*"secret": "\([^"]*\)"
     docker/keycloak/egx-genesis-realm.json)
 admin_secret=$(sed -n '/"clientId": "egx-keycloak-admin"/,/"secret":/s/.*"secret": "\([^"]*\)".*/\1/p' \
     docker/keycloak/egx-genesis-realm.json)
-[[ -n $client_secret && -n $admin_secret ]] || fail "could not read the client secrets from the dev realm"
+manage_users_secret=$(sed -n '/"clientId": "egx-manage-users"/,/"secret":/s/.*"secret": "\([^"]*\)".*/\1/p' \
+    docker/keycloak/egx-genesis-realm.json)
+[[ -n $client_secret && -n $admin_secret && -n $manage_users_secret ]] \
+    || fail "could not read the client secrets from the dev realm"
 
 log "bootstrapping roles, migrations and the seeded Applications on the Patroni primary"
 psql_leader() {
@@ -211,6 +214,8 @@ AUTH_CLIENT_ID=bff
 AUTH_CLIENT_SECRET=$client_secret
 AUTH_ADMIN_CLIENT_ID=egx-keycloak-admin
 AUTH_ADMIN_CLIENT_SECRET=$admin_secret
+AUTH_MANAGE_USERS_CLIENT_ID=egx-manage-users
+AUTH_MANAGE_USERS_CLIENT_SECRET=$manage_users_secret
 AUTH_KEYRING_DIR=$work/keyring
 AUTH_KEYRING_CERTIFICATE_PASSWORD=throwaway
 PLATFORM_INTERNAL_TOKEN=throwaway-internal-token

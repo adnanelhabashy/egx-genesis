@@ -8,6 +8,7 @@ using EgxGenesis.Modules.Rules;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Pages;
 using EgxGenesis.Persistence;
+using PersistenceSecretStore = EgxGenesis.Persistence.ISecretStore;
 
 namespace EgxGenesis.Worker;
 
@@ -62,7 +63,7 @@ public static class WorkerHost
             .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
                 ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
         // #166: resolve "the requester's manager" during a Human Task. Secrets by reference.
-        builder.Services.AddSingleton<ISecretStore, ConfigurationSecretStore>();
+        builder.Services.AddSingleton<PersistenceSecretStore, ConfigurationSecretStore>();
         builder.Services.AddDirectory(builder.Configuration);
         // #82: a relay email follows the recipient's stored UI language; the payload's
         // language is the fallback when the user has none.
@@ -74,10 +75,16 @@ public static class WorkerHost
             builder.Configuration["Outbox:FromAddress"] ?? "",
             builder.Configuration["Outbox:RelayUsername"],
             builder.Configuration["Outbox:RelayPasswordSecret"],
-            sp.GetRequiredService<ISecretStore>()));
+            sp.GetRequiredService<PersistenceSecretStore>()));
         builder.Services.AddHostedService<Worker>();
         builder.Services.AddHostedService<AuditJobs>();
         builder.Services.AddHostedService<OutboxWorker>();
+        // #242: the 90-day access review runs every hour (ADR-0041). It needs the Partner
+        // store and the Partner-user Keycloak client; a focused test worker skips it.
+        if (!string.IsNullOrWhiteSpace(builder.Configuration["Access:ConnectionString"])
+            && !string.IsNullOrWhiteSpace(builder.Configuration["Auth:Authority"])
+            && !string.IsNullOrWhiteSpace(builder.Configuration["Auth:ManageUsersClientId"]))
+            builder.Services.AddHostedService<AccessReviewJob>();
         if (!string.IsNullOrWhiteSpace(builder.Configuration["Access:ConnectionString"]))
         {
             builder.Services.AddBffSessionStore(_ => builder.Configuration["Access:ConnectionString"]!);
@@ -100,6 +107,10 @@ public static class WorkerHost
             // the Application's Elsa tenant scope explicitly instead.
             builder.Services.AddHostedService<WorkflowReleaseSync>();
             builder.Services.AddHostedService<HumanTaskResumeWorker>();
+            // #83: due reminders and escalations on the shared clock (#192).
+            builder.Services.AddSingleton<IReminderWorker>(sp =>
+                new ReminderWorker(() => connection, sp.GetRequiredService<IOutbox>()));
+            builder.Services.AddHostedService<HumanTaskTimerWorker>();
             builder.Services.AddHostedService<EntryPointStartWorker>();
             builder.Services.AddHostedService<EntryPointStartReconcileWorker>();
             builder.Services.AddHostedService<EntryPointScheduleRegistrar>();

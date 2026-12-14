@@ -1,3 +1,4 @@
+using EgxGenesis.Modules.Audit;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -21,6 +22,11 @@ public interface IAccess
     /// </summary>
     Task<bool> CanAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
         string action, string resource, CancellationToken cancellationToken = default);
+
+    /// <summary>True when the actor holds action <c>invoke</c> on an Endpoint key (#86). Unlike
+    /// <see cref="CanAsync"/>, the key is matched verbatim so dotted keys never split as Entity.Field.</summary>
+    Task<bool> CanEndpointAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+        string endpointKey, CancellationToken cancellationToken = default);
 
     string ScopeFilter(Guid actorId, string entity);
 
@@ -172,6 +178,37 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
             return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
         });
     }
+
+    public async Task<bool> CanEndpointAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string endpointKey, CancellationToken cancellationToken = default) =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM access.role_grants g
+                    JOIN access.role_permissions p
+                      ON p.application_id = g.application_id AND p.role_name = g.role_name
+                    WHERE p.action = 'invoke' AND p.entity = $1 AND p.field = ''
+                      AND ((g.grantee_type = 'user' AND g.grantee = $2)
+                        OR (g.grantee_type = 'group' AND g.grantee = ANY($3))))
+                -- GLOSSARY: Membership is a prerequisite for any role in an Application.
+                AND (EXISTS (
+                        SELECT 1 FROM access.application_memberships m
+                        WHERE m.application_id = $4 AND m.user_id = $5)
+                     OR EXISTS (
+                        SELECT 1 FROM access.group_memberships gm
+                        WHERE gm.application_id = $4 AND gm.group_name = ANY($3)))
+                """,
+                conn);
+            cmd.Parameters.AddWithValue(endpointKey);
+            cmd.Parameters.AddWithValue(actorId.ToString());
+            cmd.Parameters.AddWithValue(groups.ToArray());
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(actorId);
+            return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+        });
 
     // "Entity" or "Entity.Field"; anything else is denied, never an error.
     private static bool TryParseResource(string resource, out string entity, out string field)
@@ -471,5 +508,9 @@ public static class AccessModuleRegistration
         this IServiceCollection services, Func<IServiceProvider, string> connectionString)
         => services.AddSingleton<IAccess>(sp => new AccessModule(() => connectionString(sp)))
             .AddSingleton<IPartnerScope>(sp => new PartnerScopeResolver(() => connectionString(sp)))
-            .AddSingleton<IDelegations>(sp => new DelegationModule(() => connectionString(sp)));
+            .AddSingleton<IDelegations>(sp => new DelegationModule(() => connectionString(sp)))
+            .AddKeycloakUsers()
+            .AddSingleton<IPartnerAdministration>(sp => new PartnerAdministration(
+                () => connectionString(sp), sp.GetRequiredService<IKeycloakUsers>(),
+                sp.GetRequiredService<IAudit>(), sp.GetRequiredService<IOutbox>()));
 }

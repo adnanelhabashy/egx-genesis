@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { LocaleProvider } from '../i18n/LocaleProvider'
-import TaskInbox from './TaskInbox'
+import TaskInbox, { isOverdue } from './TaskInbox'
 
 afterEach(() => {
   cleanup()
@@ -19,6 +19,7 @@ const task = {
   assignmentRole: 'examiner',
   claimedBy: null,
   onBehalfOf: null,
+  dueAt: null,
 }
 
 test('TaskInbox_component_renders', async () => {
@@ -48,6 +49,30 @@ test('TaskInbox_component_renders', async () => {
   screen.getByRole('button', { name: 'Claim' }).click()
   await waitFor(() => expect(calls.filter((url) => url.includes('/claim')).length).toBe(1))
   expect(calls.filter((url) => url.startsWith('/api/tasks?')).length).toBeGreaterThan(1)
+})
+
+test('Badge_renders', async () => {
+  const overdue = { ...task, id: 'overdue', name: 'Overdue review', dueAt: '2026-01-15T09:00:00Z' }
+  const upcoming = { ...task, id: 'upcoming', name: 'Upcoming review', dueAt: '2026-01-15T11:00:00Z' }
+  const undated = { ...task, id: 'undated', name: 'Undated review' }
+  vi.stubGlobal('fetch', vi.fn(async () =>
+    new Response(JSON.stringify([overdue, upcoming, undated]),
+      { status: 200, headers: { 'Content-Type': 'application/json' } })))
+  render(
+    <LocaleProvider initialLocale="en">
+      <TaskInbox applicationId={task.applicationId} onOpenTask={() => {}}
+        now={new Date('2026-01-15T10:00:00Z')} />
+    </LocaleProvider>,
+  )
+
+  expect(await screen.findByText('Overdue review')).toBeTruthy()
+  // Only the past, open task wears the badge; the due time itself is shown when configured.
+  expect(screen.getAllByText('Overdue')).toHaveLength(1)
+  expect(screen.getByText(new Date(overdue.dueAt).toLocaleString('en'))).toBeTruthy()
+  expect(isOverdue(overdue, new Date('2026-01-15T10:00:00Z'))).toBe(true)
+  expect(isOverdue(upcoming, new Date('2026-01-15T10:00:00Z'))).toBe(false)
+  expect(isOverdue(undated, new Date('2026-01-15T10:00:00Z'))).toBe(false)
+  expect(isOverdue({ ...overdue, state: 'Completed' }, new Date('2026-01-15T10:00:00Z'))).toBe(false)
 })
 
 test('TaskInbox_names_the_delegator_on_behalf_of', async () => {

@@ -20,6 +20,13 @@ export interface HumanTaskInfo {
   onBehalfOf: string | null
   recordId?: string | null
   entity?: string | null
+  /** #83: the Due Time as UTC ISO-8601, or null when the step configures none. */
+  dueAt: string | null
+}
+
+/** #83: an open task whose Due Time has passed. Completed and cancelled tasks never badge. */
+export function isOverdue(task: { dueAt: string | null; state: string }, now: Date): boolean {
+  return task.dueAt !== null && task.state !== 'Completed' && new Date(task.dueAt) < now
 }
 
 export interface TaskInboxProps {
@@ -28,10 +35,12 @@ export interface TaskInboxProps {
   onOpenTask: (id: string) => void
   /** #239: the Record page is Application-scoped, so the link exists only on its host. */
   onOpenRecord?: (entity: string, id: string) => void
+  /** #83: the clock the overdue badge reads; tests pass a fixed instant. */
+  now?: Date
 }
 
-export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord }: TaskInboxProps) {
-  const { t } = useLocale()
+export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord, now = new Date() }: TaskInboxProps) {
+  const { locale, t } = useLocale()
   const [tasks, setTasks] = useState<HumanTaskInfo[] | null>(null)
   const [state, setState] = useState('')
   const [message, setMessage] = useState<StringKey | null>(null)
@@ -110,6 +119,7 @@ export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord }: T
               <th scope="col">{t('runtime.taskTitle')}</th>
               <th scope="col">{t('runtime.filterState')}</th>
               <th scope="col">{t('record.title')}</th>
+              <th scope="col">{t('runtime.dueAt')}</th>
               <th scope="col">{t('runtime.claim')}</th>
             </tr>
           </thead>
@@ -140,6 +150,14 @@ export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord }: T
                           onOpenRecord(recordEntity, recordId)
                         }}
                       >{t('record.title')}</a>
+                    )}
+                  </td>
+                  <td>
+                    {task.dueAt && (
+                      <time dateTime={task.dueAt}>{new Date(task.dueAt).toLocaleString(locale)}</time>
+                    )}
+                    {isOverdue(task, now) && (
+                      <> <span className="badge text-bg-danger">{t('runtime.overdue')}</span></>
                     )}
                   </td>
                   <td>

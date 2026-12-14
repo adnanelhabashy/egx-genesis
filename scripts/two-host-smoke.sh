@@ -179,6 +179,7 @@ APPLICATIONS_APP_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_app;Pass
 AUDIT_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_audit;Password=egx-audit-dev-only;Database=egx_genesis
 AUDIT_READER_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_audit_reader;Password=egx-audit-reader-dev-only;Database=egx_genesis
 RECORDS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_records;Password=egx-records-dev-only;Database=egx_genesis
+INTEGRATIONS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_integrations;Password=egx-integrations-dev-only;Database=egx_genesis
 MIGRATIONS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_deploy;Password=egx-deploy-dev-only;Database=egx_genesis
 MIGRATIONS_WORKFLOWS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx;Password=throwaway;Database=egx_genesis
 WORKFLOWS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_workflows;Password=egx-workflows-dev-only;Database=egx_genesis
@@ -187,6 +188,8 @@ AUTH_CLIENT_ID=bff
 AUTH_CLIENT_SECRET=throwaway-proof-only
 AUTH_ADMIN_CLIENT_ID=egx-keycloak-admin
 AUTH_ADMIN_CLIENT_SECRET=throwaway-proof-only
+AUTH_MANAGE_USERS_CLIENT_ID=egx-manage-users
+AUTH_MANAGE_USERS_CLIENT_SECRET=throwaway-proof-only
 AUTH_KEYRING_DIR=${keyring_dir:-$work/keyring}
 AUTH_KEYRING_CERTIFICATE_PASSWORD=throwaway
 PLATFORM_INTERNAL_TOKEN=throwaway-proof-only

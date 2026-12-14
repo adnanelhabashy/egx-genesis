@@ -74,6 +74,8 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         await ExecuteAsync($"""
             grant usage on schema workflows, access to {runtimeRole};
             grant select, insert, update, delete on workflows.human_tasks, workflows.resume_outbox to {runtimeRole};
+            -- #83: the timer worker claims and silences Human Task timers.
+            grant select, insert, update, delete on workflows.human_task_timers to {runtimeRole};
             grant select, insert on workflows.human_task_events to {runtimeRole};
             grant select, insert, update on workflows.workflow_starts, workflows.workflow_instances to {runtimeRole};
             grant usage, select on all sequences in schema workflows to {runtimeRole};
@@ -254,7 +256,8 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     public async Task ResetDataAsync()
     {
         await ExecuteAsync("""
-            truncate workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks,
+            truncate workflows.human_task_timers, workflows.human_task_events, workflows.resume_outbox,
+                     workflows.human_tasks,
                      workflows.workflow_starts, workflows.workflow_instances,
                      workflows.record_write_outcomes,
                      access.application_memberships, access.role_grants, access.role_permissions,
@@ -580,6 +583,23 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     public Task RequeueResumeAsync(Guid taskId) => ExecuteAsync(
         "update workflows.resume_outbox set state = 'Pending', failed_attempts = 0 where human_task_id = @task",
         ("task", taskId));
+
+    /// <summary>#83: a Pending task with one reminder due at <paramref name="fireAt"/>.</summary>
+    public Task SeedTimedTaskAsync(Guid taskId, DateTimeOffset fireAt) => ExecuteAsync("""
+        insert into workflows.human_tasks
+            (id, application_id, assignee_id, name, workflow_instance_id, activity_id,
+             allowed_outcomes, state)
+        values (@task, @app, @assignee, 'Timed review', @instance, 'activity-timer',
+                '{Accept}', 'Pending');
+        insert into workflows.human_task_timers (id, application_id, human_task_id, kind, fire_at)
+        values (@timer, @app, @task, 'reminder', @fire);
+        """, ("task", taskId), ("app", TwoHostElsaWorker.HumanTaskApplicationId),
+        ("assignee", TwoHostElsaWorker.HumanTaskAssigneeId), ("instance", $"timer-{taskId:N}"),
+        ("timer", Guid.NewGuid()), ("fire", fireAt));
+
+    public async Task<long> SentRemindersAsync(Guid taskId) => (await QueryAsync(
+        "select count(*) from audit.outbox_messages where kind = 'task.reminder' and payload->>'humanTaskId' = @task",
+        row => row.GetInt64(0), ("task", taskId.ToString()))).Single();
 
     public Task SeedOrphanResumeAsync(Guid taskId) => ExecuteAsync(
         """

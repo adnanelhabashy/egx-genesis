@@ -520,6 +520,11 @@
           "Microsoft.IdentityModel.Logging": "8.0.1"
         }
       },
+      "Microsoft.OpenApi": {
+        "type": "Transitive",
+        "resolved": "2.13.1",
+        "contentHash": "qPyM4L+CQvM7ljcJN15e3lTx3439fBZoGs03OlpfxiUUxxhPJX+7h8BCJQO1z6ANQbxBAirMA4JkHq7j/naA/A=="
+      },
       "Namotion.Reflection": {
         "type": "Transitive",
         "resolved": "3.4.3",
@@ -761,6 +766,7 @@
       "egxgenesis.modules.access": {
         "type": "Project",
         "dependencies": {
+          "EgxGenesis.Modules.Audit": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"
         }
@@ -785,10 +791,22 @@
         }
       },
       "egxgenesis.modules.endpoints": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "EgxGenesis.Forms": "[1.0.0, )",
+          "EgxGenesis.Modules.Access": "[1.0.0, )",
+          "EgxGenesis.Modules.Applications": "[1.0.0, )",
+          "EgxGenesis.Modules.Records": "[1.0.0, )",
+          "EgxGenesis.Modules.Workflows": "[1.0.0, )",
+          "Microsoft.OpenApi": "[2.13.1, )"
+        }
       },
       "egxgenesis.modules.integrations": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "EgxGenesis.Persistence": "[1.0.0, )",
+          "Npgsql": "[10.0.3, )"
+        }
       },
       "egxgenesis.modules.records": {
         "type": "Project",

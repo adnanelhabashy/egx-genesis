@@ -211,7 +211,8 @@ public sealed class DistinctActorRuleTests(SharedTablesFixture db) : IClassFixtu
         string instance, string execution, IReadOnlyCollection<string>? distinctFrom = null,
         string? escalationRole = null) =>
         Workflows().OpenTask(App, assigneeId, role, rule, activity, instance, activity, execution,
-            "review", 1, RecordId, HumanTaskOutcomes.All, distinctFrom, escalationRole);
+            "review", 1, RecordId, HumanTaskOutcomes.All,
+            distinctFromActivityIds: distinctFrom, escalationRole: escalationRole);
 
     private Task<HumanTaskActionResult> ClaimAsync(Guid id, Guid actor, int revision) =>
         Workflows().ClaimTask(App, id, actor, [], revision);

@@ -14,6 +14,7 @@ x-module-databases: &module-databases
   # The SELECT-only audit role the Task Inbox dedupes its cross-Application read with (#177).
   Audit__ReaderConnectionString: ${AUDIT_READER_CONNECTION_STRING:?AUDIT_READER_CONNECTION_STRING is required}
   Records__ConnectionString: ${RECORDS_CONNECTION_STRING:?RECORDS_CONNECTION_STRING is required}
+  Integrations__ConnectionString: ${INTEGRATIONS_CONNECTION_STRING:?INTEGRATIONS_CONNECTION_STRING is required}
   Workflows__ConnectionString: ${WORKFLOWS_CONNECTION_STRING:?WORKFLOWS_CONNECTION_STRING is required}
 
 x-bundle-assets: &bundle-assets
@@ -42,6 +43,10 @@ services:
       # #218: a dedicated client with only realm-management view-clients and manage-clients.
       Auth__AdminClientId: ${AUTH_ADMIN_CLIENT_ID:?AUTH_ADMIN_CLIENT_ID is required}
       Auth__AdminClientSecret: ${AUTH_ADMIN_CLIENT_SECRET:?AUTH_ADMIN_CLIENT_SECRET is required}
+      # #242: a separate client with only realm-management view-users and manage-users for
+      # inviting, disabling and ending Partner users' sessions.
+      Auth__ManageUsersClientId: ${AUTH_MANAGE_USERS_CLIENT_ID:?AUTH_MANAGE_USERS_CLIENT_ID is required}
+      Auth__ManageUsersClientSecret: ${AUTH_MANAGE_USERS_CLIENT_SECRET:?AUTH_MANAGE_USERS_CLIENT_SECRET is required}
       # A Data Protection key ring shared by every host: without it a session started on one
       # host cannot be read on the other (docs/deployment.md).
       Auth__KeyRingDirectory: /var/lib/egx/keyring
@@ -55,6 +60,10 @@ services:
       # the host-to-host refresh calls (ADR-0032).
       Platform__Hosts: ${PLATFORM_HOSTS:-}
       Platform__InternalToken: ${PLATFORM_INTERNAL_TOKEN:?PLATFORM_INTERNAL_TOKEN is required}
+      # Data Source secrets (#246). Dev-mode custody only until #230 supplies a real endpoint
+      # and a least-privilege token; an empty token fails resolution closed.
+      Integrations__OpenBao__Url: ${OPENBAO_URL:-http://openbao:8200}
+      Integrations__OpenBao__Token: ${OPENBAO_TOKEN:-}
     volumes:
       - type: bind
         source: ${AUTH_KEYRING_DIR:?AUTH_KEYRING_DIR must point to the shared key ring}
@@ -92,6 +101,11 @@ services:
       DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       Workflows__ListenUrl: http://0.0.0.0:8080
       Platform__InternalToken: ${PLATFORM_INTERNAL_TOKEN:?PLATFORM_INTERNAL_TOKEN is required}
+      # #242: the access review job invites and suspends Partner users; it never registers
+      # redirect URIs, so the worker gets no redirect-URI client (#218).
+      Auth__Authority: ${AUTH_AUTHORITY:?AUTH_AUTHORITY is required}
+      Auth__ManageUsersClientId: ${AUTH_MANAGE_USERS_CLIENT_ID:?AUTH_MANAGE_USERS_CLIENT_ID is required}
+      Auth__ManageUsersClientSecret: ${AUTH_MANAGE_USERS_CLIENT_SECRET:?AUTH_MANAGE_USERS_CLIENT_SECRET is required}
       # Notifications outbox (#82, ADR-0037). Unset RelayHost disables the relay worker; the
       # password stays a secret reference resolved at send time, never a value in the host file.
       Outbox__RelayHost: ${OUTBOX_RELAY_HOST:-}
@@ -112,6 +126,21 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  # Dev-mode OpenBao for a test host (#246); production custody is #230. Never start this
+  # profile in production: it keeps every secret in memory and unseals itself.
+  openbao:
+    profiles: ["openbao"]
+    image: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    command: server -dev
+    environment:
+      BAO_DEV_ROOT_TOKEN_ID: ${OPENBAO_TOKEN:-openbao-dev-only}
+      BAO_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8200/v1/sys/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   # The Runtime bundle: the screens Business Users and Partners see on an Application's subdomain.
   runtime:

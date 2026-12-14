@@ -19,6 +19,7 @@
   <ItemGroup>
     <!-- Built-in OIDC handler for the BFF (ADR-0025, ADR-0050; replaces Duende.BFF). -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.3" />
+    <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="10.3.1" />
   </ItemGroup>
 
 </Project>

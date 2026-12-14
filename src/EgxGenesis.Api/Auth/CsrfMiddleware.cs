@@ -43,8 +43,27 @@ public sealed class CsrfMiddleware(RequestDelegate next)
         !(HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)
           || HttpMethods.IsOptions(request.Method) || HttpMethods.IsTrace(request.Method))
         && request.Path != "/api/csp-report"
+        && !IsVersionedDispatcher(request.Path)
         && (request.Path.StartsWithSegments("/api") || request.Path.StartsWithSegments("/bff/logout")
             || request.Path.StartsWithSegments("/bff/preferences"));
+
+    // #86: /api/runtime/{appSlug}/v{digits}/... is bearer-only and never reads the session
+    // cookie. Cookie runtime routes such as /api/runtime/entry-points/... stay protected.
+    private static bool IsVersionedDispatcher(PathString path)
+    {
+        const string prefix = "/api/runtime/";
+        var value = path.Value ?? "";
+        if (!value.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
+        var rest = value[prefix.Length..];
+        var slash = rest.IndexOf('/');
+        if (slash <= 0)
+            return false;
+        var version = rest[(slash + 1)..];
+        var end = version.IndexOf('/');
+        var segment = end < 0 ? version : version[..end];
+        return segment.Length > 1 && segment[0] == 'v' && segment[1..].All(char.IsAsciiDigit);
+    }
 
     private static bool OriginMatches(HttpRequest request)
     {

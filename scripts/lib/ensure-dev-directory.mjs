@@ -1,5 +1,5 @@
-// Converges the throwaway dev realm's egx-directory and egx-keycloak-admin service accounts
-// (ADR-0016, #166, #218) and
+// Converges the throwaway dev realm's egx-directory, egx-keycloak-admin and egx-manage-users
+// service accounts (ADR-0016, #166, #218, #242) and
 // Amira's manager on an already-imported realm, where Keycloak skips the startup import.
 // Prints the manager's Keycloak user id so try-it.sh can grant his Application Membership.
 //
@@ -98,6 +98,11 @@ await ensureServiceClient("egx-directory", clientSecret, ["view-users"]);
 const keycloakAdmin = realmFile.clients.find((client) => client.clientId === "egx-keycloak-admin");
 await ensureServiceClient(keycloakAdmin.clientId, keycloakAdmin.secret,
   realmFile.users.find((user) => user.serviceAccountClientId === keycloakAdmin.clientId)
+    .clientRoles["realm-management"]);
+// #242: Partner users and their sessions get their own client, never the redirect client.
+const manageUsers = realmFile.clients.find((client) => client.clientId === "egx-manage-users");
+await ensureServiceClient(manageUsers.clientId, manageUsers.secret,
+  realmFile.users.find((user) => user.serviceAccountClientId === manageUsers.clientId)
     .clientRoles["realm-management"]);
 
 const managerSpec = {

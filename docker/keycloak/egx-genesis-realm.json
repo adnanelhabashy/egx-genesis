@@ -166,6 +166,19 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
       "defaultClientScopes": ["kc-admin-api"]
+    },
+    {
+      "clientId": "egx-manage-users",
+      "name": "EGX Genesis Partner users (#242)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "egx-manage-users-dev-only",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": ["kc-admin-api"]
     }
   ],
   "users": [
@@ -231,6 +244,12 @@
       "enabled": true,
       "serviceAccountClientId": "egx-keycloak-admin",
       "clientRoles": { "realm-management": ["view-clients", "manage-clients"] }
+    },
+    {
+      "username": "service-account-egx-manage-users",
+      "enabled": true,
+      "serviceAccountClientId": "egx-manage-users",
+      "clientRoles": { "realm-management": ["view-users", "manage-users"] }
     }
   ]
 }

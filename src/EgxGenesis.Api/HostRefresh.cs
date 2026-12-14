@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.Http.Json;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Endpoints;
 
 namespace EgxGenesis.Api;
 
@@ -49,7 +50,7 @@ public sealed class ActiveReleaseCache
 /// serving host down.
 /// </summary>
 public sealed class ActiveReleaseSync(
-    IApplications applications, ActiveReleaseCache cache,
+    IApplications applications, ActiveReleaseCache cache, ActiveRouteCache routes,
     IConfiguration configuration, ILogger<ActiveReleaseSync> logger) : BackgroundService
 {
     public override async Task StartAsync(CancellationToken cancellationToken)
@@ -73,6 +74,7 @@ public sealed class ActiveReleaseSync(
             foreach (var (applicationId, release) in await applications.GetActiveReleasesAsync(cancellationToken))
             {
                 cache.Set(applicationId, release);
+                await routes.RefreshAsync(applicationId, release, cancellationToken);
                 // #217: a host that catches up here clears its own "failed" without a Publish.
                 cache.RecordHostStatus(applicationId, HostAuthority.Name(configuration), release.ReleaseNo, true,
                     DateTimeOffset.UtcNow);

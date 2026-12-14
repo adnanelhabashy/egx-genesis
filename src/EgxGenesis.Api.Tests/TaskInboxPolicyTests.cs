@@ -141,11 +141,14 @@ public sealed class TaskInboxPolicyTests(SharedTablesFixture db) : IClassFixture
             """,
             reader => (Name: reader.GetString(0), Cmd: reader.GetString(1)));
 
-        Assert.Equal(["isolation", "partner_scope", "resume_worker", "task_inbox"], policies.Select(p => p.Name));
+        Assert.Equal(["isolation", "partner_scope", "resume_worker", "task_inbox", "timer_worker"],
+            policies.Select(p => p.Name));
         Assert.Equal("*", policies.Single(p => p.Name == "isolation").Cmd);
         Assert.Equal("*", policies.Single(p => p.Name == "partner_scope").Cmd);
         Assert.Equal("r", policies.Single(p => p.Name == "resume_worker").Cmd);
         Assert.Equal("r", policies.Single(p => p.Name == "task_inbox").Cmd);
+        // #83: the overdue/escalation timer worker reads and escalates without a scope.
+        Assert.Equal("*", policies.Single(p => p.Name == "timer_worker").Cmd);
     }
 
     private async Task<IReadOnlyList<Guid>> InboxAsync(Guid userId,
