@@ -1,6 +1,7 @@
 using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Records;
+using EgxGenesis.Pages;
 
 namespace EgxGenesis.Modules.Applications;
 
@@ -32,8 +33,18 @@ public static class DefinitionValidator
 {
     public static async Task<IReadOnlyList<DefinitionError>> ValidateAsync(Guid applicationId,
         IReadOnlyList<DraftDefinition> drafts, IRecords records, IApplications applications,
-        CancellationToken cancellationToken = default)
+        ComponentRegistry? pageComponents = null, CancellationToken cancellationToken = default)
     {
+        // A Page is checked before the Elsa call and before any row: an unknown Component, a
+        // forbidden prop or a role the Release does not define activates nothing (#203).
+        if (drafts.Any(draft => draft.Kind == DefinitionKind.Page))
+        {
+            var pageErrors = ValidatePages(drafts,
+                await applications.GetRoleKeysAsync(applicationId, cancellationToken), pageComponents);
+            if (pageErrors.Count > 0)
+                throw new InvalidPageSchemaException(pageErrors);
+        }
+
         var errors = new List<DefinitionError>();
         var changes = new List<DataModelChangeError>();
         // A Release's RolePermissions may name only Entities and fields that Release carries;
@@ -145,6 +156,17 @@ public static class DefinitionValidator
         // One pass, before Elsa and before any row: a non-additive model activates nothing.
         if (changes.Count > 0)
             throw new InvalidDataModelChangeException(changes);
+        return errors;
+    }
+
+    /// <summary>Every invalid Page Draft's errors, ordered by key (#203).</summary>
+    internal static IReadOnlyList<string> ValidatePages(IReadOnlyList<DraftDefinition> drafts,
+        IReadOnlyCollection<string> knownRoles, ComponentRegistry? registry)
+    {
+        var errors = new List<string>();
+        foreach (var draft in drafts.Where(draft => draft.Kind == DefinitionKind.Page)
+                     .OrderBy(draft => draft.Key, StringComparer.Ordinal))
+            errors.AddRange(PageSchema.ValidatePublish(draft.Content, knownRoles, registry));
         return errors;
     }
 
