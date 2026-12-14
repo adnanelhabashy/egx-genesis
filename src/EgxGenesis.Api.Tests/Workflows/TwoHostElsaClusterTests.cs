@@ -125,6 +125,29 @@ public sealed class TwoHostElsaClusterTests(TwoHostElsaClusterFixture fixture)
             "the resumed Workflow Instance to finish");
         Assert.Equal(TwoHostElsaWorker.WaitActivity, Assert.Single(await cluster.ActivitiesAsync(instance)).Activity);
     }
+
+    // #83: both hosts run the timer worker, so a due reminder must be claimed by exactly one.
+    [Fact]
+    [Trait("Suite", "All")]
+    public async Task Fires_once_two_hosts()
+    {
+        var cluster = fixture.Cluster;
+        var taskId = Guid.NewGuid();
+        var fireAt = new DateTimeOffset(2026, 1, 15, 9, 0, 0, TimeSpan.Zero);
+        await cluster.SeedTimedTaskAsync(taskId, fireAt);
+        var now = fireAt.AddMinutes(1).ToString("O");
+
+        var replies = await Task.WhenAll(
+            cluster.HostA.RunAsync("tick-timers", now),
+            cluster.HostB.RunAsync("tick-timers", now));
+
+        Assert.Equal(1, replies.Sum(reply => int.Parse(reply!)));
+        Assert.Equal(1L, await cluster.SentRemindersAsync(taskId));
+        // A later tick at the same instant sends nothing.
+        Assert.Equal(0, int.Parse((await cluster.HostA.RunAsync("tick-timers", now))!));
+        Assert.Equal(0, int.Parse((await cluster.HostB.RunAsync("tick-timers", now))!));
+        Assert.Equal(1L, await cluster.SentRemindersAsync(taskId));
+    }
 }
 
 [Collection("Postgres")]

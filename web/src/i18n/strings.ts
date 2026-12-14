@@ -172,6 +172,8 @@ export const strings = {
   'runtime.state.Completed': { ar: 'مكتملة', en: 'Completed' },
   'runtime.allStates': { ar: 'كل الحالات', en: 'All states' },
   'runtime.filterState': { ar: 'تصفية بالحالة', en: 'Filter by state' },
+  'runtime.dueAt': { ar: 'الاستحقاق', en: 'Due' },
+  'runtime.overdue': { ar: 'متأخرة', en: 'Overdue' },
   'runtime.saveProgress': { ar: 'حفظ التقدّم', en: 'Save progress' },
   'runtime.saved': { ar: 'تم حفظ التقدّم.', en: 'Progress saved.' },
   'runtime.saveFailed': { ar: 'تعذّر الحفظ.', en: 'Could not save.' },
