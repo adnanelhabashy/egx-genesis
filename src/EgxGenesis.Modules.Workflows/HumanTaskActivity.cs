@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Xml;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using Elsa.Extensions;
@@ -328,8 +330,7 @@ public sealed class HumanTaskActivity : Activity
         string.IsNullOrWhiteSpace(value)
             ? []
             : value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(part => int.TryParse(part, System.Globalization.NumberStyles.AllowLeadingSign,
-                    System.Globalization.CultureInfo.InvariantCulture, out var minutes)
+                .Select(part => int.TryParse(part, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var minutes)
                     ? minutes
                     : throw new InvalidOperationException($"\"{part}\" is not a whole number of minutes."))
                 .Distinct()
@@ -339,8 +340,8 @@ public sealed class HumanTaskActivity : Activity
     {
         if (string.IsNullOrWhiteSpace(value))
             return null;
-        if (!int.TryParse(value.Trim(), System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out var minutes) || minutes <= 0)
+        if (!int.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes)
+            || minutes <= 0)
             throw new InvalidOperationException(
                 "Escalate after is a positive whole number of minutes.");
         return minutes;
@@ -350,7 +351,7 @@ public sealed class HumanTaskActivity : Activity
     {
         try
         {
-            return System.Xml.XmlConvert.ToTimeSpan(value);
+            return XmlConvert.ToTimeSpan(value);
         }
         catch (FormatException)
         {
@@ -362,8 +363,8 @@ public sealed class HumanTaskActivity : Activity
     {
         DateTimeOffset instant => instant,
         DateTime date => new DateTimeOffset(date),
-        string text when DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
-            System.Globalization.DateTimeStyles.None, out var parsed) => parsed,
+        string text when DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None,
+            out var parsed) => parsed,
         _ => null,
     };
 

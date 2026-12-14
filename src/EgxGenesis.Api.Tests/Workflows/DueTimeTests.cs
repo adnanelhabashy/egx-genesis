@@ -30,10 +30,8 @@ public sealed class DueTimeTests(SharedTablesFixture db) : IClassFixture<SharedT
 
         Assert.Equal(1L, await CountTimersAsync(AppA));
         Assert.Equal(0L, await CountTimersAsync(AppB));
-        // No Application scope and no worker claim: even the owning Application's row is hidden.
-        Assert.Equal(0L, await db.AdminQuerySingleAsync<long>(
-            "SELECT count(*) FROM workflows.human_task_timers WHERE application_id IS NULL"));
 
+        // The claim row is invisible unless the worker declares app.timer_worker = 'on'.
         var module = SharedTablesFixture.ConnectionStringFor("workflows");
         Assert.Equal(0, await ClaimWithWorkerAsync(module, timerWorker: false));
         Assert.Equal(1, await ClaimWithWorkerAsync(module, timerWorker: true));

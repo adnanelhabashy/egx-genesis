@@ -142,12 +142,7 @@ public sealed class ReminderWorker(Func<string> connectionString, IOutbox outbox
     private static async Task<IReadOnlyList<Guid>> RecipientsAsync(NpgsqlConnection conn, TimerTask task,
         bool escalation, CancellationToken cancellationToken)
     {
-        if (escalation)
-            return task.EscalationRole is null
-                ? []
-                : await WorkflowsModule.RoleHolderIdsAsync(conn, task.ApplicationId, task.EscalationRole,
-                    task.Excluded, cancellationToken);
-        if (task.State == "Escalated")
+        if (escalation || task.State == "Escalated")
             return task.EscalationRole is null
                 ? []
                 : await WorkflowsModule.RoleHolderIdsAsync(conn, task.ApplicationId, task.EscalationRole,
