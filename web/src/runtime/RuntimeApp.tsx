@@ -9,7 +9,7 @@ import { isFormSchema, type FormSchema } from '../forms/schema'
 import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
-import AdminApp from './admin/AdminApp'
+import AdminApp, { AdminReleases } from './admin/AdminApp'
 import AuditScreen from './admin/AuditScreen'
 import { AdminOffboard } from './admin/OffboardScreen'
 import Delegation from './Delegation'
@@ -39,6 +39,7 @@ function readContent(body: unknown): string | undefined {
 
 const TASK_PATH = /^\/tasks\/([^/]+)$/
 const RECORD_PATH = /^\/records\/([^/]+)\/([^/]+)$/
+const RELEASES_PATH = /^\/admin\/applications\/([^/]+)\/releases$/
 
 function readNotifications(body: unknown): NotificationItem[] | undefined {
   if (typeof body !== 'object' || body === null || !('items' in body)) return undefined
@@ -298,6 +299,8 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
     if (path === '/admin') return <AdminApp />
     if (path === '/admin/offboard') return <AdminOffboard />
     if (path === '/admin/audit') return <AuditScreen />
+    const releases = RELEASES_PATH.exec(path)
+    if (releases) return <AdminReleases slug={decodeURIComponent(releases[1])} />
     if (path === '/tasks')
       return (
         <TaskInbox

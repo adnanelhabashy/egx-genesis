@@ -300,6 +300,25 @@ export const strings = {
   'record.history.actor': { ar: 'المستخدم', en: 'Actor' },
   'record.history.outcome': { ar: 'النتيجة', en: 'Outcome' },
   'record.history.at': { ar: 'الوقت', en: 'When' },
+  // Releases screen and host status (#217).
+  'releases.title': { ar: 'الإصدارات', en: 'Releases' },
+  'releases.empty': { ar: 'لا توجد إصدارات بعد', en: 'No Releases yet' },
+  'releases.loadFailed': { ar: 'تعذّر تحميل الإصدارات.', en: 'Could not load the Releases.' },
+  'releases.noPermission': { ar: 'ليست لديك صلاحية', en: 'You do not have permission' },
+  'releases.number': { ar: 'الإصدار', en: 'Release' },
+  'releases.publisher': { ar: 'الناشر', en: 'Publisher' },
+  'releases.publishedAt': { ar: 'وقت النشر', en: 'Published at' },
+  'releases.pinnedKinds': { ar: 'الأنواع المثبّتة', en: 'Pinned kinds' },
+  'releases.rollback': { ar: 'رجوع', en: 'Rollback' },
+  'releases.rollbackTo': { ar: 'الرجوع إلى الإصدار {release}', en: 'Roll back to Release {release}' },
+  'releases.confirm': { ar: 'تأكيد الرجوع', en: 'Roll back' },
+  'releases.rollbackFailed': { ar: 'تعذّر الرجوع.', en: 'Could not roll back.' },
+  'releases.hosts': { ar: 'المضيفون', en: 'Hosts' },
+  'releases.host': { ar: 'المضيف', en: 'Host' },
+  'releases.activeRelease': { ar: 'الإصدار النشط', en: 'Active Release' },
+  'releases.lastResult': { ar: 'آخر نتيجة', en: 'Last result' },
+  'releases.hostAdminOnly': { ar: 'حالة المضيفين متاحة للإدارة فقط', en: 'Host status is Admin-only' },
+  'releases.hostLoadFailed': { ar: 'تعذّر تحميل حالة المضيفين.', en: 'Could not load the host status.' },
 } satisfies Record<string, Record<Locale, string>>
 
 export type StringKey = keyof typeof strings

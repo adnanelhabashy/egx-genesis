@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
+import ReleasesScreen from './ReleasesScreen'
 import { adminWrite } from './adminApi'
 import { UserGroupPicker, type DirectoryItem } from './UserGroupPicker'
 import { useDirectorySearch } from './useDirectorySearch'
@@ -275,6 +276,33 @@ function ApplicationAdminScreen({ slug, onBack }: { slug: string; onBack: () => 
       )}
     </section>
   )
+}
+
+/**
+ * /admin/applications/{slug}/releases (#217): the Releases screen. A Reviewer or an Admin may
+ * roll back; the host table inside it is Admin-only, and the server refuses both otherwise —
+ * so the shell only says who may press the button.
+ */
+export function AdminReleases({ slug }: { slug: string }) {
+  const [canRollback, setCanRollback] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch('/api/design/applications', { credentials: 'same-origin' })
+        if (!response.ok) return
+        const body = await response.json() as { applications: { slug: string; roles: string[] }[] }
+        const roles = body.applications.find(application => application.slug === slug)?.roles ?? []
+        if (active) setCanRollback(roles.includes('reviewer') || roles.includes('admin'))
+      } catch {
+        // The screen answers for itself: the server refuses a Rollback it does not allow.
+      }
+    })()
+    return () => { active = false }
+  }, [slug])
+
+  return <ReleasesScreen applicationSlug={slug} canRollback={canRollback} />
 }
 
 export default function AdminApp(_props: AdminAppProps) {
