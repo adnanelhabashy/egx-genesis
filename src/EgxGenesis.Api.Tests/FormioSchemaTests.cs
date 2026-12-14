@@ -118,6 +118,31 @@ public class FormioSchemaTests
         Assert.Empty(FormioSchema.UnsupportedFeatures(form));
     }
 
+    [Fact]
+    public void Builder_saved_settings_are_read_by_publish_checks()
+    {
+        var fields = new Dictionary<string, FormModelField>
+        {
+            // The Form must keep the field at most 10 characters and it is required.
+            ["title"] = new("title", "string", true, null, null, null, 10, null),
+        };
+
+        // The builder writes an empty string for an unset number and may save a set number as text.
+        Assert.Empty(FormioSchema.LooserThanModel("""
+            {"entity":"Disclosure","components":[
+              {"type":"textfield","key":"title","validate":{"required":"true","minLength":"","maxLength":"3"}}
+            ]}
+            """, fields));
+
+        // An empty string is still not set: against a model minimum the Form is looser.
+        fields["title"] = new FormModelField("title", "string", true, null, null, 3, null, null);
+        Assert.Contains(FormioSchema.LooserThanModel("""
+            {"entity":"Disclosure","components":[
+              {"type":"textfield","key":"title","validate":{"required":"true","minLength":""}}
+            ]}
+            """, fields), error => error.Contains("minLength absent"));
+    }
+
     [Theory]
     [InlineData("not json")]
     [InlineData("[]")]

@@ -135,8 +135,7 @@ public static class FormioSchema
                     && component["key"] is JsonValue keyValue
                     && keyValue.TryGetValue<string>(out var key)
                     && key.Trim().Length > 0)
-                    flags[key] = component["dayFirst"] is JsonValue flag
-                        && flag.TryGetValue<bool>(out var dayFirst) && dayFirst;
+                    flags[key] = FormioSetting.Flag(component["dayFirst"]);
                 foreach (var (_, value) in component)
                     CollectDayFirst(value, flags);
                 break;
@@ -217,7 +216,7 @@ public static class FormioSchema
             "day" => "date",
             "datetime" => "datetime",
             "localisedText" => "localisedText",
-            "number" => Flag(settings, "integer") ? "integer" : "number",
+            "number" => FormioSetting.Flag(settings, "integer") ? "integer" : "number",
             "checkbox" => "boolean",
             _ => null,
         };
@@ -248,12 +247,12 @@ public static class FormioSchema
         if (componentType == "localisedText")
             return;
 
-        if (field.Required && !Flag(settings, "required"))
+        if (field.Required && !FormioSetting.Flag(settings, "required"))
             errors.Add(LooserError(key, "required", "false", entity, field.Key, "true"));
-        CheckBound(errors, key, "minLength", field.MinLength, Number<int>(settings, "minLength"), entity, field.Key, below: true);
-        CheckBound(errors, key, "maxLength", field.MaxLength, Number<int>(settings, "maxLength"), entity, field.Key, below: false);
-        CheckBound(errors, key, "min", field.Min, Number<decimal>(settings, "min"), entity, field.Key, below: true);
-        CheckBound(errors, key, "max", field.Max, Number<decimal>(settings, "max"), entity, field.Key, below: false);
+        CheckBound(errors, key, "minLength", field.MinLength, FormioSetting.Integer(settings, "minLength"), entity, field.Key, below: true);
+        CheckBound(errors, key, "maxLength", field.MaxLength, FormioSetting.Integer(settings, "maxLength"), entity, field.Key, below: false);
+        CheckBound(errors, key, "min", field.Min, FormioSetting.Number(settings, "min"), entity, field.Key, below: true);
+        CheckBound(errors, key, "max", field.Max, FormioSetting.Number(settings, "max"), entity, field.Key, below: false);
     }
 
     private static void CheckBound<T>(List<string> errors, string key, string rule, T? limit, T? actual,
@@ -266,12 +265,6 @@ public static class FormioSchema
         else if (below ? value.CompareTo(bound) < 0 : value.CompareTo(bound) > 0)
             errors.Add(LooserError(key, rule, value.ToString(null, CultureInfo.InvariantCulture), entity, fieldKey, expected));
     }
-
-    private static bool Flag(JsonObject? settings, string name) =>
-        settings?[name] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
-
-    private static T? Number<T>(JsonObject? settings, string name) where T : struct =>
-        settings?[name] is JsonValue value && value.TryGetValue<T>(out var number) ? number : null;
 
     private static string LooserError(string key, string rule, string? actual,
         string entity, string fieldKey, string expected) => actual is null
