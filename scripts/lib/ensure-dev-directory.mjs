@@ -94,7 +94,7 @@ async function ensureServiceClient(clientId, secret, roleNames) {
 const realmFile = JSON.parse(readFileSync(
   new URL("../../docker/keycloak/egx-genesis-realm.json", import.meta.url), "utf8"))
 await ensureServiceClient("egx-directory", clientSecret, ["view-users"]);
-// #218: the Admin area registers each Application's redirect URI through this client.
+// #218/#242: redirect URIs, then Partner users and their sessions, through this client.
 const keycloakAdmin = realmFile.clients.find((client) => client.clientId === "egx-keycloak-admin");
 await ensureServiceClient(keycloakAdmin.clientId, keycloakAdmin.secret,
   realmFile.users.find((user) => user.serviceAccountClientId === keycloakAdmin.clientId)

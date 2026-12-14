@@ -202,7 +202,9 @@ test("service clients get only their realm-management roles and provisioning is 
     assert.equal(keycloakAdmin.secret, "egx-keycloak-admin-dev-only");
     assert.equal(keycloakAdmin.serviceAccountsEnabled, true);
     assert.deepEqual(state.serviceAccountRoles["sa-egx-directory"], ["view-users"]);
-    assert.deepEqual(state.serviceAccountRoles["sa-egx-keycloak-admin"], ["view-clients", "manage-clients"]);
+    // #218/#242: redirect URIs, then Partner users and their sessions.
+    assert.deepEqual(state.serviceAccountRoles["sa-egx-keycloak-admin"],
+      ["view-clients", "manage-clients", "view-users", "manage-users"]);
     assert.deepEqual(state.realmRoles["sa-egx-directory"], []);
     assert.ok(state.defaultScopes["egx-directory"].includes("kc-admin-api"));
     assert.ok(state.defaultScopes["egx-keycloak-admin"].includes("kc-admin-api"));
