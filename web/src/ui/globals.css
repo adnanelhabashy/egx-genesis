@@ -1,0 +1,84 @@
+@import '@fontsource/noto-sans-arabic/arabic-400.css';
+@import '@fontsource/noto-sans-arabic/arabic-500.css';
+@import '@fontsource/noto-sans-arabic/arabic-600.css';
+@import '@fontsource/noto-sans-arabic/arabic-700.css';
+@import '@fontsource/noto-sans-arabic/latin-400.css';
+@import '@fontsource/noto-sans-arabic/latin-500.css';
+@import '@fontsource/noto-sans-arabic/latin-600.css';
+@import '@fontsource/noto-sans-arabic/latin-700.css';
+
+@layer theme, formio, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import './preflight.css';
+@import './tokens.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: 'Noto Sans Arabic', ui-sans-serif, system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@layer base {
+  :where(html):where(:not(.form-area, .form-area *)) {
+    font-family: var(--font-sans);
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+
+  :where(body):where(:not(.form-area, .form-area *)) {
+    background-color: var(--background);
+    color: var(--foreground);
+    min-height: 100vh;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot='dialog-overlay'][data-state='open'] {
+    animation: egx-fade-in 150ms ease-out;
+  }
+  [data-slot='dialog-content'][data-state='open'] {
+    animation: egx-pop-in 150ms ease-out;
+  }
+  [data-slot='dropdown-menu-content'][data-state='open'],
+  [data-slot='select-content'][data-state='open'] {
+    animation: egx-fade-in 120ms ease-out;
+  }
+}
+
+@keyframes egx-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes egx-pop-in {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}

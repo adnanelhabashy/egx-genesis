@@ -14,12 +14,19 @@
     "@fontsource/noto-sans-arabic": "5.3.1",
     "@formio/js": "5.7.3",
     "@puckeditor/core": "0.24.2",
+    "@tailwindcss/vite": "4.3.5",
     "@tanstack/react-table": "9.3.1",
     "bootstrap": "5.3.3",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
     "decimal.js": "10.6.0",
     "echarts": "6.1.0",
+    "lucide-react": "1.91.0",
+    "radix-ui": "1.8.4",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "3.7.3",
+    "tailwindcss": "4.3.5"
   },
   "devDependencies": {
     "@testing-library/react": "^16.3.3",
