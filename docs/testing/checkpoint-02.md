@@ -1,66 +1,83 @@
 # Checkpoint 2: after #177 and #178
 
-> **Draft, not yet run.** Written from the issues before the screens exist. When #177 and #178 merge, we walk every step in a browser, correct the button names and messages, and remove this note. Until then a step can name a screen slightly differently.
+About 30 minutes. First do "Start the system" in the [README](README.md) with `scripts/try-it.sh --reset`. This checkpoint also covers #166, #70, #172, #174, #176, #82 (in-app notifications) and #84. The Phase 2 issues with nothing to see (#221, #220, #209, #210, #181) are covered by the automated tests.
 
-About 25 minutes. First do "Start the system" in the [README](README.md). This checkpoint also covers #166, #70, #172, #174 and #176. The Phase 2 issues with nothing to see (#221, #220, #209, #210, #181) are covered by the automated tests.
+`try-it.sh` prepares the walkthrough as Drafts in the HR Application: a Disclosure Data Model, a start Form and a review Form, a Workflow (Manager review by the requester's manager, then Records review by anyone with the `reviewer` role), the `disclosure` Entry Point, and the `requester` and `reviewer` roles. Amira holds `requester`; Ahmed and Sara hold `reviewer`.
 
-**Users:** Amira (Creator, starts the Disclosure), Sara (Admin), and a second Business User for the claim race. The README table lists the users #174 adds.
+**Users:** Amira (Creator, starts the Disclosure), Ahmed (Amira's manager, reviewer), Sara (Platform Admin, reviewer). Keep two of them signed in at once with a normal and a private window.
 
-## A. Roles and the Admin (#174)
+**Addresses:** the Runtime is https://hr.dev.localhost:5235/runtime.html (the bare `/` is the login profile page and has no links). Studio pages open directly, for example https://hr.dev.localhost:5235/studio/hr/form/disclosure.
+
+**Sign out** is the button at the top of the Runtime. Keycloak then asks "Do you want to log out?": press **Logout**, or the next Sign in silently logs the same user back in.
+
+## C0. Publish the walkthrough
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| A1 | As Sara, open the HR Application's records before granting yourself anything | Access denied: an Admin sees no Business Record without a role | ☐ |
-| A2 | In the Admin screen, grant yourself the Examiner role in HR | The grant is saved | ☐ |
-| A3 | Open the records again | They open now; the audit shows the grant as self-granted | ☐ |
-| A4 | Revoke the role and reload | Access denied again on the next request | ☐ |
-| A5 | As Amira (not an Admin), try the grant screen | 403, refused | ☐ |
+| C0 | As Sara, open https://hr.dev.localhost:5235/studio/hr/form/disclosure and press **Publish** | "Release 1 published." | ☐ |
+
+## A. Roles and the Admin (#174)
+
+The seed gives Sara the `reviewer` role, so this section starts by taking it away.
+
+| # | Do this | You should see | Pass? |
+|---|---|---|---|
+| A1 | As Sara, start a Disclosure as Amira first (C2), then open its record from Ahmed's task (**Record** link) or https://hr.dev.localhost:5235/records/Disclosure/{record id} | The record with its fields and step history | ☐ |
+| A2 | Open **Administration**, then **Open** on HR. Search "sara" under Grantee, pick Sara Adel, and press **Revoke role** next to `reviewer` | The role is gone (there is no confirmation message yet) | ☐ |
+| A3 | Reload the record | "Record not found or not available." on the next request | ☐ |
+| A4 | Back in Administration, pick Sara again and press **Grant role** next to `reviewer`, then reload the record | The record opens again. The audit has `role.revoked` and `role.granted`, both with `selfGranted: True` | ☐ |
+| A5 | As Amira (not an Admin), open https://hr.dev.localhost:5235/admin | No **Administration** link in the menu; the page says "You do not have the Admin role." | ☐ |
 
 ## B. Server-side Form validation (#70)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| B1 | As Amira in Form Studio, set a text field's max length to 3 (the Data Model allows 10). Save Draft; Sara publishes | "Release N published." | ☐ |
-| B2 | In the Runtime, submit a 4-character value | Rejected; the error names the field and the max length; nothing is stored | ☐ |
-| B3 | In Form Studio, remove **required** from a field the Data Model requires, Save Draft, and Sara presses Publish | Publish fails; the error names the field and the rule | ☐ |
+| B1 | As Amira, open https://hr.dev.localhost:5235/studio/hr/form/disclosure. Hover **Title**, press its edit (gear) button, open **Validation**, set **Maximum Length** to 3, press **Save**, then **Save Draft**. As Sara, open the same page and press **Publish** | "Draft saved.", then "Release 2 published." | ☐ |
+| B2 | As Amira in the Runtime, start a Disclosure with the Title "Gift" | "The Workflow was not started; correct these fields:" and "Title must have no more than 3 characters."; nothing is stored | ☐ |
+| B3 | Edit **Title** again, clear **Required** on the Validation tab, **Save**, **Save Draft**; Sara presses **Publish** | `Publish failed (component "title": required false is looser than Entity "Disclosure" field "title" required true)` | ☐ |
+
+Do B after C to E, or reset with `scripts/try-it.sh --reset` afterwards: B leaves the Title limited to 3 characters.
 
 ## C. Start a Disclosure (#178)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| C0 | As Sara, open https://hr.dev.localhost:5235/studio.html?application=hr and press **Publish** | "Release N published."; the seeded Disclosure Data Model, Forms, Workflow, Entry Point and roles become the active Release | ☐ |
-| C1 | As Amira, open https://hr.dev.localhost:5235/ and go to the **Start** section by link (no typing addresses) | The Disclosure Entry Point | ☐ |
-| C2 | Fill the Form and double-click **Submit** | One record and one Workflow Instance; both clicks show the same result | ☐ |
-| C3 | Submit with an invalid value | Field error; no record is created | ☐ |
-| C4 | As a user without the start permission, try to start | 403 | ☐ |
+| C1 | As Amira, open https://hr.dev.localhost:5235/runtime.html | The **Start** section lists `disclosure` | ☐ |
+| C2 | Press **disclosure**, fill Title, Incident date and Amount, and double-click **Start** | "The Workflow started. (record id)". One record and one Workflow Instance, not two | ☐ |
+| C3 | Start again with a Title longer than 120 characters | "Title must have no more than 120 characters."; nothing is created | ☐ |
+| C4 | As Sara (no `requester` role), open the Runtime home | No `disclosure` to start (the server refuses a start from her with 403) | ☐ |
 
-## D. Task Inbox (#177, #166)
+## D. Task Inbox and notifications (#177, #166, #82)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| D1 | As the user the first step is assigned to, open **My tasks** from the home page | The new task, only HR tasks | ☐ |
-| D2 | If the step uses "requester's manager": log in as Amira's manager (Ahmed Mahmoud) | The task is assigned to him, not to a queue | ☐ |
-| D3 | For a queued task, two users press **Claim** at the same time | One wins; the other sees a clear "already claimed" message | ☐ |
-| D4 | A user with no Membership in HR opens the inbox | The HR task is not there | ☐ |
-| D5 | Switch the language to Arabic | The inbox is right to left and in Arabic | ☐ |
-| D6 | Work the inbox with the keyboard only (Tab, Enter) | Every action can be reached | ☐ |
-| D7 | As Sara, open another user's tasks and reassign one with a reason | Reassigned; a user without the reassign permission is refused | ☐ |
+| D1 | As Ahmed, open the Runtime and press **Notifications** | "You have a new task · HR."; its link opens the task and the count drops by one | ☐ |
+| D2 | Open **My tasks** | "Manager review", Pending, assigned to him as Amira's manager (not a queue), and only HR tasks | ☐ |
+| D3 | After E4, "Records review" is queued for Ahmed and Sara. Both open **My tasks** and press **Claim** at the same moment | One gets the task; the other sees "Someone else claimed this task; refreshing…" | ☐ |
+| D4 | As Amira, open https://procurement.dev.localhost:5235/runtime.html, sign in (no second password), then **My tasks** | "You have no tasks." No HR task | ☐ |
+| D5 | Switch **Language** to العربية | The inbox is right to left and in Arabic | ☐ |
+| D6 | Work the inbox and a task with the keyboard only (Tab, Enter) | Every link, filter and button can be reached; Enter opens the task | ☐ |
+| D7 | Reassigning another user's task as an Admin | Not walkable: there is no screen for an Admin to see another user's tasks yet. The automated tests cover the API (an Admin reassigns with an audited reason; others get 403) | n/a |
 
 ## E. The step's Form and its record (#176, #172)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| E1 | Open the task | The step's own Form on the Disclosure record; only the outcome buttons this step allows | ☐ |
-| E2 | Change a field, press **Save** (not Complete), reload | The value is kept; the task is still open | ☐ |
-| E3 | Open the same task in two tabs; save in one, then save in the other | The second save is refused (409) and shows the newer revision | ☐ |
-| E4 | Complete with an outcome | "Completed, processing", which clears when done; the next step's task appears for its user | ☐ |
-| E5 | Complete with invalid data | Rejected; the task stays open | ☐ |
+| E1 | As Ahmed, open "Manager review" | The review Form on the Disclosure record: Title, Incident date and Amount read-only, Review note editable; buttons **Save progress**, **Accept**, **Return** only | ☐ |
+| E2 | Type a Review note, press **Save progress**, reload | "Progress saved."; after the reload the note is kept and the task is still Pending | ☐ |
+| E3 | Open the same task in a second tab. Save a note in the first tab, then save a different note in the second | The second tab shows "The task changed; reloading…" and the first tab's note | ☐ |
+| E4 | Press **Accept** | "Completed, processing…", which clears within seconds; "Records review" appears queued for the reviewers | ☐ |
+| E5 | Complete with invalid data | Not walkable with this walkthrough: the review step's only editable field has no rule to break. The automated tests cover it | n/a |
 
 ## Known limits: do not report these
 
-- No Studio shell, Admin area, Review screen or Releases screen yet (checkpoint 3).
-- No record page with history yet (#239, checkpoint 4).
-- Partners, Attachments and Notifications come in Phase 3.
+- No screen for an Admin to see or reassign another user's tasks (D7).
+- No confirmation message after granting or revoking a role.
+- User ids, not names, in the Admin Memberships list, the record history and the reassign box.
+- Entry Points are listed by key (`disclosure`), not by a title.
+- The Runtime home says "You are not a member of this Application." for a member who may not view the checkpoint-1 Form `main`.
+- The Form builder's component list is in Arabic while the page is in English.
+- Partners and Attachments come in Phase 3 (checkpoint 5).
 
 ## If a step fails
 
