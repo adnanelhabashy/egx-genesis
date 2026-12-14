@@ -154,6 +154,21 @@ app.Use(async (context, next) =>
     await next(context);
 });
 
+// The Studio routes on location.pathname too (#216 review screen), so a direct read or
+// reload of one of its client routes must return its shell. Only the routes StudioShell's
+// readRoute handles are rewritten: /studio[/{slug}[/{kind}[/{key...}]]] and /review.
+// GET only, and not a catch-all: the API surface and unknown paths keep their normal answers.
+var studioShellRoute = new Regex(
+    @"^/(studio(\.html)?|studio/[^/]+(/[^/]+)?(/.*)?|review(\.html)?)$",
+    RegexOptions.CultureInvariant);
+app.Use(async (context, next) =>
+{
+    if (HttpMethods.IsGet(context.Request.Method)
+        && studioShellRoute.IsMatch(context.Request.Path.Value ?? ""))
+        context.Request.Path = "/studio.html";
+    await next(context);
+});
+
 // Dev only: serve the built Studio and Runtime bundles (web/dist) on the BFF's own origin, so
 // their cookie and CSRF calls work. Deployments serve the bundles from the edge (ADR-0025).
 var webDist = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "..", "web", "dist"));

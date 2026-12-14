@@ -1,0 +1,54 @@
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { LocaleProvider } from '../i18n/LocaleProvider'
+import StartScreen from './StartScreen'
+import { StartRefusedError } from './startError'
+
+vi.mock('../forms/FormRenderer', () => ({
+  default: ({ onReady }: { onReady?: (handle: { data: () => Record<string, unknown> }) => void }) => {
+    onReady?.({ data: () => ({ incidentDate: '12/14/2026' }) })
+    return <div data-testid="form-renderer" />
+  },
+}))
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+const schema = {
+  display: 'form',
+  entity: 'Disclosure',
+  components: [{ type: 'day', key: 'incidentDate', label: 'Incident date' }],
+}
+
+const entryPoint = {
+  key: 'disclosure',
+  formKey: 'disclosure',
+  workflowKey: 'disclosure',
+  recordEntity: 'Disclosure',
+}
+
+// Checkpoint C3: a server invalid_data answer names its field; the Start screen shows the
+// message against the Form's label instead of only "Could not start the Workflow."
+test('Start_shows_the_server_field_error_and_the_converted_value', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(
+    JSON.stringify({ content: JSON.stringify(schema) }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  )))
+  const onStart = vi.fn().mockRejectedValue(new StartRefusedError(400, [
+    { field: 'incidentDate', message: 'Must be a date in YYYY-MM-DD format.' },
+  ]))
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <StartScreen entryPoints={[entryPoint]} onStart={onStart} />
+    </LocaleProvider>,
+  )
+
+  screen.getByRole('button', { name: 'disclosure' }).click()
+  ;(await screen.findByRole('button', { name: 'Start' })).click()
+
+  expect(await screen.findByText(/Incident date: Must be a date in YYYY-MM-DD format\./)).toBeTruthy()
+  expect(onStart).toHaveBeenCalledWith('disclosure', { incidentDate: '2026-12-14' })
+})

@@ -70,8 +70,8 @@ export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord }: T
         body: JSON.stringify({ applicationId: task.applicationId, revision: task.revision }),
       })
       if (response.status === 409) {
-        setMessage('runtime.claimConflict')
         await load()
+        setMessage('runtime.claimConflict')
       } else if (response.status === 403) {
         setMessage('runtime.notAllowed')
       } else if (!response.ok) {

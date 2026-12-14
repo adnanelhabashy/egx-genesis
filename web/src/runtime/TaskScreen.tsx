@@ -1,13 +1,14 @@
 // #177: one Human Task step in the Runtime (#176): the pinned Form Version on its Business
 // Record, the fields the caller may write, the step's outcomes, save progress, release and
 // reassign, and the "Completed, processing" poll until the Worker delivered the resume.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import FormRenderer, { type FormRendererHandle } from '../forms/FormRenderer'
 import type { FormSchema } from '../forms/schema'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { taskFormSchema, taskSubmission } from './taskForm'
+import { dataModelValues } from '../forms/formValues'
 import { taskStateKey } from './taskState'
 
 interface TaskStepInfo {
@@ -57,6 +58,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
   const [message, setMessage] = useState<StringKey | null>('common.loading')
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [reloads, setReloads] = useState(0)
   const [target, setTarget] = useState<'user' | 'role'>('user')
   const [targetValue, setTargetValue] = useState('')
   const [reason, setReason] = useState('')
@@ -65,6 +67,15 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
     ?? new URLSearchParams(location.search).get('applicationId')
     ?? ''
   const url = `/api/tasks/${encodeURIComponent(taskId)}?applicationId=${encodeURIComponent(hostApplicationId)}`
+
+  // FormRenderer recreates the Form when the schema object changes. Keep it stable across a
+  // normal Save (which only advances the revision) so the instance keeps the user's input.
+  const formSchema = step?.formSchema
+  const writableFields = step?.writableFields
+  const stepSchema = useMemo(
+    () => formSchema && writableFields ? taskFormSchema(formSchema, writableFields) : null,
+    [formSchema, writableFields],
+  )
 
   useEffect(() => {
     let active = true
@@ -120,7 +131,22 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
     )
   if (step === null) return null
 
-  const values = () => taskSubmission(form.current?.data() ?? step.record.data ?? {}, step.writableFields)
+  const values = () => dataModelValues(step.formSchema,
+    taskSubmission(form.current?.data() ?? step.record.data ?? {}, step.writableFields), 'null')
+
+  // Checkpoint E3: a stale revision is refused with 409. Say so where the screen shows
+  // notices, then replace the Form with the server's newer record (unsaved input is lost).
+  const changed = async () => {
+    setNotice(t('runtime.taskChanged'))
+    try {
+      const response = await fetch(url, { credentials: 'same-origin' })
+      if (!response.ok) return
+      setStep((await response.json()) as TaskStep)
+      setReloads((count) => count + 1)
+    } catch {
+      // The notice stays; the next action tries again.
+    }
+  }
 
   const post = async (action: string, body: Record<string, unknown>) => {
     setBusy(true)
@@ -143,7 +169,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
     try {
       const { response, payload } = await post('save', { data: values() })
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
-      if (response.status === 409) { setMessage('runtime.taskChanged'); return }
+      if (response.status === 409) { await changed(); return }
       if (!response.ok) {
         setNotice(problemMessages(payload).join(' ') || t('runtime.saveFailed'))
         return
@@ -161,7 +187,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
     try {
       const { response, payload } = await post('complete', { outcome, data: values() })
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
-      if (response.status === 409) { setMessage('runtime.taskChanged'); return }
+      if (response.status === 409) { await changed(); return }
       if (!response.ok) {
         setNotice(problemMessages(payload).join(' ') || t('runtime.completeFailed'))
         return
@@ -182,7 +208,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
     try {
       const { response } = await post('release', {})
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
-      if (response.status === 409) { setMessage('runtime.taskChanged'); return }
+      if (response.status === 409) { await changed(); return }
       if (!response.ok) { setNotice(t('runtime.notAllowed')); return }
       onReleased?.()
     } catch {
@@ -197,7 +223,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
         reason: reason.trim(),
       })
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
-      if (response.status === 409) { setMessage('runtime.taskChanged'); return }
+      if (response.status === 409) { await changed(); return }
       if (!response.ok) { setNotice(t('runtime.reassignFailed')); return }
       setNotice(t('runtime.reassignDone'))
     } catch {
@@ -214,11 +240,15 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
       {step.task.state === 'Completed' && step.processing && (
         <p role="status" aria-live="polite">{t('runtime.completedProcessing')}</p>
       )}
-      <FormRenderer
-        schema={taskFormSchema(step.formSchema, step.writableFields)}
-        initialData={step.record.data}
-        onReady={(handle) => { form.current = handle }}
-      />
+      {/* Only a 409 reload changes the key; a normal Save keeps this Form instance. */}
+      {stepSchema && (
+        <FormRenderer
+          key={reloads}
+          schema={stepSchema}
+          initialData={step.record.data}
+          onReady={(handle) => { form.current = handle }}
+        />
+      )}
       {notice && <p role="status" aria-live="polite">{notice}</p>}
       <div>
         <button type="button" disabled={busy || completed} onClick={() => void save()}>
