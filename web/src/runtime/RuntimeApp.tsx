@@ -10,6 +10,7 @@ import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import AdminApp from './admin/AdminApp'
+import AuditScreen from './admin/AuditScreen'
 import { AdminOffboard } from './admin/OffboardScreen'
 import Delegation from './Delegation'
 import { NotificationsBell, type NotificationItem } from './Notifications'
@@ -296,6 +297,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
     }
     if (path === '/admin') return <AdminApp />
     if (path === '/admin/offboard') return <AdminOffboard />
+    if (path === '/admin/audit') return <AuditScreen />
     if (path === '/tasks')
       return (
         <TaskInbox

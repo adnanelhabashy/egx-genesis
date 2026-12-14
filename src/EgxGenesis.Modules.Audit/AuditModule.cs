@@ -113,6 +113,127 @@ internal sealed class AuditModule(Func<string> connectionString) : IAudit
 
 }
 
+/// <summary>One search of the audit trail (#240). Every filter is an exact match on
+/// <c>audit.audit_records</c>; <paramref name="BeforeSeq"/> is the keyset cursor.</summary>
+public sealed record AuditQuery(string? Application, string? Actor, string? Event,
+    DateTimeOffset? From, DateTimeOffset? To, int Take, long? BeforeSeq, bool IncludeTotal = false);
+
+public sealed record AuditRow(long Seq, DateTimeOffset OccurredAt, string EventType, string Actor,
+    IReadOnlyDictionary<string, JsonElement> Details);
+
+public sealed record AuditPage(IReadOnlyList<AuditRow> Items, long? NextBeforeSeq,
+    int? Total, bool TotalCapped);
+
+/// <summary>The Admin's read side of the audit trail (#240): search and chain verification,
+/// both as the SELECT-only egx_audit_reader role.</summary>
+public interface IAuditSearch
+{
+    Task<AuditPage> SearchAsync(AuditQuery query, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<AuditChainBreak>> VerifyAsync(CancellationToken cancellationToken = default);
+}
+
+// Reads audit.audit_records through ApplicationScope exactly like AuditChainVerifier, so only
+// the reader role is ever used. The connection string is read lazily, like AuditModule's.
+internal sealed class AuditSearchModule(Func<string> readerConnectionString) : IAuditSearch
+{
+    private const int MaxTake = 100;
+    private const int TotalCap = 1000;
+    private string? resolved;
+
+    public async Task<AuditPage> SearchAsync(AuditQuery query, CancellationToken cancellationToken = default)
+    {
+        resolved ??= readerConnectionString();
+        var take = Math.Clamp(query.Take, 1, MaxTake);
+        // Each filter is backed by an index (021_audit_search_indexes.sql).
+        var filters = new List<string>();
+        var values = new List<(string Name, object Value)>();
+        if (!string.IsNullOrWhiteSpace(query.Application))
+        {
+            filters.Add("details->>'application' = @application");
+            values.Add(("application", query.Application));
+        }
+        if (!string.IsNullOrWhiteSpace(query.Actor))
+        {
+            filters.Add("actor = @actor");
+            values.Add(("actor", query.Actor));
+        }
+        if (!string.IsNullOrWhiteSpace(query.Event))
+        {
+            filters.Add("event_type = @event");
+            values.Add(("event", query.Event));
+        }
+        if (query.From is { } from)
+        {
+            filters.Add("occurred_at >= @from");
+            values.Add(("from", from.UtcDateTime));
+        }
+        if (query.To is { } to)
+        {
+            filters.Add("occurred_at <= @to");
+            values.Add(("to", to.UtcDateTime));
+        }
+        var filterClause = filters.Count == 0 ? "" : "WHERE " + string.Join(" AND ", filters);
+
+        return await ApplicationScope.RunAsync(resolved, null, null, PartnerScope.Internal, async conn =>
+        {
+            // Keyset paging: one row more than asked tells the caller whether a next page exists.
+            var cursor = query.BeforeSeq is { } beforeSeq
+                ? (filters.Count == 0 ? "WHERE " : " AND ") + "seq < @beforeSeq" : "";
+            await using var page = new NpgsqlCommand(
+                $"""
+                 SELECT seq, occurred_at, event_type, actor, details
+                 FROM audit.audit_records {filterClause}{cursor}
+                 ORDER BY seq DESC LIMIT @limit
+                 """, conn);
+            foreach (var (name, value) in values) page.Parameters.AddWithValue(name, value);
+            if (query.BeforeSeq is { } seq) page.Parameters.AddWithValue("beforeSeq", seq);
+            page.Parameters.AddWithValue("limit", take + 1);
+
+            var rows = new List<AuditRow>();
+            await using (var reader = await page.ExecuteReaderAsync(cancellationToken))
+                while (await reader.ReadAsync(cancellationToken))
+                    rows.Add(new AuditRow(reader.GetInt64(0), reader.GetFieldValue<DateTimeOffset>(1),
+                        reader.GetString(2), reader.GetString(3),
+                        JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(reader.GetString(4))!));
+            var nextBeforeSeq = rows.Count > take ? rows[take - 1].Seq : (long?)null;
+            if (rows.Count > take) rows.RemoveRange(take, rows.Count - take);
+
+            int? total = null;
+            var capped = false;
+            if (query.IncludeTotal)
+            {
+                // The filters only, never the cursor: total counts every matching row, capped.
+                await using var count = new NpgsqlCommand(
+                    $"""
+                     SELECT count(*) FROM (SELECT 1 FROM audit.audit_records {filterClause}
+                     LIMIT {TotalCap + 1}) AS matching
+                     """, conn);
+                foreach (var (name, value) in values) count.Parameters.AddWithValue(name, value);
+                var matching = (long)(await count.ExecuteScalarAsync(cancellationToken))!;
+                total = (int)Math.Min(matching, TotalCap);
+                capped = matching > TotalCap;
+            }
+            return new AuditPage(rows, nextBeforeSeq, total, capped);
+        });
+    }
+
+    public Task<IReadOnlyList<AuditChainBreak>> VerifyAsync(CancellationToken cancellationToken = default)
+    {
+        resolved ??= readerConnectionString();
+        return AuditChainVerifier.VerifyAsync(resolved, cancellationToken);
+    }
+}
+
+public static class AuditSearchRegistration
+{
+    public static IServiceCollection AddAuditSearchModule(
+        this IServiceCollection services, Func<IServiceProvider, string> readerConnectionString)
+    {
+        services.AddSingleton<IAuditSearch>(sp => new AuditSearchModule(() => readerConnectionString(sp)));
+        return services;
+    }
+}
+
 public static class AuditModuleRegistration
 {
     public static IServiceCollection AddAuditModule(

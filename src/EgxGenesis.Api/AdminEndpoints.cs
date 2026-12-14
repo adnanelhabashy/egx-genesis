@@ -1,3 +1,4 @@
+using System.Globalization;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
@@ -305,7 +306,55 @@ public static class AdminEndpoints
             return Results.NoContent();
         });
 
+        // #240: the Admin audit search. Only the reader role reads; the search itself is audited.
+        admin.MapGet("/audit", async (
+            string? application, string? actor, string? @event, string? from, string? to,
+            int? take, long? before_seq, bool? total, HttpContext context, IAuditSearch search) =>
+        {
+            if (take is < 1 or > 100)
+                return Results.BadRequest(new { error = "take_too_large", max = 100 });
+            if (!TryUtc(from, out var fromAt) || !TryUtc(to, out var toAt))
+                return Results.BadRequest(new { error = "invalid_time" });
+
+            var query = new AuditQuery(Trimmed(application), Trimmed(actor), Trimmed(@event),
+                fromAt, toAt, take ?? 50, before_seq, total ?? false);
+            var page = await search.SearchAsync(query, context.RequestAborted);
+            // The filters and the row count only: never the records the search returned.
+            await BffEndpoints.RecordAuditAsync(context, context.User, "audit.searched",
+                new Dictionary<string, string?>
+                {
+                    ["application"] = query.Application,
+                    ["actor"] = query.Actor,
+                    ["event"] = query.Event,
+                    ["from"] = fromAt?.ToString("O"),
+                    ["to"] = toAt?.ToString("O"),
+                    ["take"] = query.Take.ToString(),
+                    ["before_seq"] = before_seq?.ToString(),
+                    ["result_count"] = page.Items.Count.ToString(),
+                });
+            return Results.Ok(page);
+        });
+
+        // A broken chain is a verification result, not a server error: 200 with the breaks.
+        admin.MapGet("/audit/verify", async (HttpContext context, IAuditSearch search) =>
+            Results.Ok(new { breaks = await search.VerifyAsync(context.RequestAborted) }));
+
         return app;
+    }
+
+    // An empty filter is no filter; a time without an offset is UTC, like the stored trail.
+    private static string? Trimmed(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static bool TryUtc(string? value, out DateTimeOffset? at)
+    {
+        at = null;
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        if (!DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
+            return false;
+        at = parsed;
+        return true;
     }
 
     private static IResult KeycloakUnavailable() =>
