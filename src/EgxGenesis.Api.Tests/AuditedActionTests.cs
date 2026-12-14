@@ -87,7 +87,8 @@ public sealed class AuditActionFixture : IAsyncLifetime
         HttpClient client, string action, string slug, Guid userId, int releaseNo = 1) => action switch
         {
             "publish" or "data-model" => client.PostAsync($"/api/design/applications/{slug}/publish", content: null),
-            "rollback" => client.PostAsJsonAsync($"/api/design/applications/{slug}/rollback", new { releaseNo }),
+            "rollback" => client.PostAsJsonAsync($"/api/design/applications/{slug}/rollback",
+                new { releaseNo, reason = "audited rollback" }),
             "membership" => client.PutAsJsonAsync($"/api/admin/applications/{slug}/memberships/{userId}",
                 new { creator = true, reviewer = true }),
             _ => throw new ArgumentOutOfRangeException(nameof(action)),

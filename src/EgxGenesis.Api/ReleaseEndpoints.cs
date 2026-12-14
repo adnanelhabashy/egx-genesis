@@ -26,7 +26,7 @@ public static class ReleaseEndpoints
     public sealed record DraftRequest(string Content);
     public sealed record DefinitionPutRequest(string Content, int? ExpectedRevision);
     public sealed record ReviewReturnRequest(string Kind, string Key, string Note);
-    public sealed record RollbackRequest(int ReleaseNo);
+    public sealed record RollbackRequest(int ReleaseNo, string Reason);
     public sealed record RefreshRequest(Guid ApplicationId, int ReleaseNo);
 
     public static IEndpointRouteBuilder MapReleaseEndpoints(this IEndpointRouteBuilder app)
@@ -315,7 +315,7 @@ public static class ReleaseEndpoints
 
         design.MapPost("/publish", async (string slug, HttpContext context,
             IApplications applications, IRecords records, IAccess access, ActiveReleaseCache cache,
-            ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases) =>
+            ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases, IConfiguration configuration) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -387,12 +387,13 @@ public static class ReleaseEndpoints
                 return Results.Conflict(new { error = "no_draft", message = "Save a Draft before Publishing." });
 
             return await RefreshHostsAsync(application.Id, releaseNo.Value, applications, cache, refresh,
-                context.RequestAborted)
+                configuration, context.RequestAborted)
                 ?? Results.Ok(new { release = releaseNo.Value });
         });
 
         design.MapPost("/rollback", async (string slug, RollbackRequest body, HttpContext context,
-            IApplications applications, IAccess access, IAudit audit, ActiveReleaseCache cache, ReleaseRefreshClient refresh) =>
+            IApplications applications, IAccess access, IAudit audit, ActiveReleaseCache cache,
+            ReleaseRefreshClient refresh, IConfiguration configuration) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -401,6 +402,10 @@ public static class ReleaseEndpoints
                 return Results.NotFound(new { error = "unknown_application" });
             if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
                 return Results.Forbid();
+            // #217: a Rollback without a reason changes nothing; the audit row carries it.
+            var reason = body.Reason?.Trim();
+            if (string.IsNullOrWhiteSpace(reason))
+                return Results.BadRequest(new { error = "reason_required", message = "A Rollback needs a reason." });
 
             // ADR-0053 / #181: the registry row lock, the switch and its audit row commit together.
             await using var scope = await applications.BeginAsync(application.Id, context.RequestAborted);
@@ -415,13 +420,25 @@ public static class ReleaseEndpoints
                     ["application_slug"] = application.Slug,
                     ["release"] = body.ReleaseNo.ToString(CultureInfo.InvariantCulture),
                     ["previous"] = result.Previous?.ToString(CultureInfo.InvariantCulture),
+                    ["reason"] = reason,
                     ["username"] = context.User.FindFirst("preferred_username")?.Value ?? "unknown",
                 }), context.RequestAborted);
             await scope.Transaction.CommitAsync(context.RequestAborted);
 
             return await RefreshHostsAsync(application.Id, body.ReleaseNo, applications, cache, refresh,
-                context.RequestAborted)
+                configuration, context.RequestAborted)
                 ?? Results.Ok(new { release = body.ReleaseNo });
+        });
+
+        // The Releases screen (#217): every Release with its publisher, time and Manifest v2.
+        design.MapGet("/releases", async (string slug, HttpContext context,
+            IApplications applications, IAccess access) =>
+        {
+            var (application, _, failure) = await AuthorizeAsync(context, slug, applications, access,
+                membership => membership.Reviewer);
+            if (failure is not null)
+                return failure;
+            return Results.Ok(new { releases = await applications.ListReleasesAsync(application.Id, context.RequestAborted) });
         });
 
         // ADR-0045 / ADR-0032: hosts refresh each other through this internal Endpoint,
@@ -432,16 +449,21 @@ public static class ReleaseEndpoints
             RefreshRequest body, HttpContext context, ActiveReleaseCache cache, IConfiguration configuration,
             ReleaseRefreshClient refresh, IApplications applications) =>
         {
-            var expected = configuration["Platform:InternalToken"];
-            // Fail closed on an empty configured token: a missing header reads as "" too.
-            if (string.IsNullOrEmpty(expected) || !CryptographicOperations.FixedTimeEquals(
-                    Encoding.UTF8.GetBytes(context.Request.Headers["X-Internal-Token"].ToString()),
-                    Encoding.UTF8.GetBytes(expected)))
+            if (!InternalTokenMatches(context, configuration))
                 return Results.Unauthorized();
             var failure = await ConfirmLocalAsync(body.ApplicationId, body.ReleaseNo, applications, cache, refresh,
-                context.RequestAborted);
+                configuration, context.RequestAborted);
             return failure is null ? Results.NoContent() : Results.StatusCode(StatusCodes.Status502BadGateway);
         }).AllowAnonymous(); // #190 allowlist: the X-Internal-Token check above is the guard (ADR-0045).
+
+        // #217: a peer asks this host what it has confirmed, so the Admin's host table shows a
+        // host that missed a refresh before the safety net catches it up.
+        app.MapGet("/internal/releases/status", (Guid application, HttpContext context,
+            ActiveReleaseCache cache, IConfiguration configuration) =>
+            !InternalTokenMatches(context, configuration)
+                ? Results.Unauthorized()
+                : Results.Ok(new { hosts = cache.GetHostStatuses(application) }))
+            .AllowAnonymous(); // #190 allowlist: the X-Internal-Token check above is the guard (ADR-0045).
 
         return app;
     }
@@ -449,9 +471,11 @@ public static class ReleaseEndpoints
     // This host confirms itself; every configured peer must confirm too, or the operation
     // reports 502 naming the hosts that did not (the Release is active regardless — ADR-0045).
     private static async Task<IResult?> RefreshHostsAsync(Guid applicationId, int releaseNo,
-        IApplications applications, ActiveReleaseCache cache, ReleaseRefreshClient refresh, CancellationToken cancellationToken)
+        IApplications applications, ActiveReleaseCache cache, ReleaseRefreshClient refresh,
+        IConfiguration configuration, CancellationToken cancellationToken)
     {
-        var local = ConfirmLocalAsync(applicationId, releaseNo, applications, cache, refresh, cancellationToken);
+        var local = ConfirmLocalAsync(applicationId, releaseNo, applications, cache, refresh, configuration,
+            cancellationToken);
         var peers = refresh.RefreshAllAsync(applicationId, releaseNo, cancellationToken);
         await Task.WhenAll(local, peers);
         var failures = (await peers).ToList();
@@ -466,14 +490,28 @@ public static class ReleaseEndpoints
 
     private static async Task<string?> ConfirmLocalAsync(Guid applicationId, int releaseNo,
         IApplications applications, ActiveReleaseCache cache, ReleaseRefreshClient refresh,
-        CancellationToken cancellationToken)
+        IConfiguration configuration, CancellationToken cancellationToken)
     {
         // #152: the database, not the request, says which Release is active, and the cache
         // keeps the highest activation sequence, so overlapping Publish/Rollback refreshes
         // converge on the newest activation in any arrival order.
         if (await applications.GetActiveReleaseAsync(applicationId, cancellationToken) is { } active)
             cache.Set(applicationId, active);
-        return await refresh.RefreshWorkerAsync(applicationId, releaseNo, cancellationToken);
+        var failure = await refresh.RefreshWorkerAsync(applicationId, releaseNo, cancellationToken);
+        // #217: this host's own result, recorded under its authority — whether the refresh was
+        // this host's own Publish/Rollback or a peer's push.
+        cache.RecordHostStatus(applicationId, HostAuthority.Name(configuration), cache.Get(applicationId),
+            failure is null, DateTimeOffset.UtcNow);
+        return failure;
+    }
+
+    // Fail closed on an empty configured token: a missing header reads as "" too.
+    private static bool InternalTokenMatches(HttpContext context, IConfiguration configuration)
+    {
+        var expected = configuration["Platform:InternalToken"];
+        return !string.IsNullOrEmpty(expected) && CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(context.Request.Headers["X-Internal-Token"].ToString()),
+            Encoding.UTF8.GetBytes(expected));
     }
 
     private static readonly Regex DefinitionKeyPattern =

@@ -34,6 +34,10 @@ public sealed record ActiveRelease(int ReleaseNo, long Sequence);
 public sealed class DuplicateReleaseNumberException(Guid applicationId, Exception innerException)
     : Exception($"Release number already exists for Application {applicationId}.", innerException);
 
+/// <summary>One Release as the Releases screen lists it (#217): number, publisher, UTC
+/// publish time and the Manifest v2 that pins its Definition and Workflow Versions.</summary>
+public sealed record ReleaseInfo(int ReleaseNo, Guid PublishedBy, DateTimeOffset PublishedAt, JsonElement Manifest);
+
 /// <summary>Outcome of a Rollback inside the caller's transaction: the Release that was active
 /// immediately before the switch, so its audit row records the true predecessor (#181).</summary>
 public sealed record RollbackResult(bool Found, int? Previous);
@@ -134,6 +138,10 @@ public interface IApplications
     /// inside the caller's transaction; the caller appends the audit row and commits.</summary>
     Task<RollbackResult> RollbackAsync(Guid applicationId, int releaseNo,
         ApplicationTransaction transaction, CancellationToken cancellationToken = default);
+
+    /// <summary>Every Release, newest first (#217).</summary>
+    Task<IReadOnlyList<ReleaseInfo>> ListReleasesAsync(Guid applicationId,
+        CancellationToken cancellationToken = default);
 
     /// <summary>The active Release number, or null before the first Publish.</summary>
     Task<int?> GetActiveReleaseNoAsync(Guid applicationId, CancellationToken cancellationToken = default);
@@ -912,6 +920,27 @@ internal sealed class ApplicationsModule(
         }
         return definitions;
     }
+
+    public async Task<IReadOnlyList<ReleaseInfo>> ListReleasesAsync(Guid applicationId,
+        CancellationToken cancellationToken = default)
+        => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT release_no, published_by, published_at, manifest::text
+                FROM applications.releases WHERE application_id = $1 ORDER BY release_no DESC
+                """, conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            var releases = new List<ReleaseInfo>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                using var manifest = JsonDocument.Parse(reader.GetString(3));
+                releases.Add(new ReleaseInfo(reader.GetInt32(0), reader.GetGuid(1),
+                    reader.GetFieldValue<DateTimeOffset>(2), manifest.RootElement.Clone()));
+            }
+            return (IReadOnlyList<ReleaseInfo>)releases;
+        });
 
     public async Task<int?> GetActiveReleaseNoAsync(Guid applicationId,
         CancellationToken cancellationToken = default)

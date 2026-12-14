@@ -7,6 +7,7 @@ import type { StringKey } from '../../i18n/strings'
 import { adminWrite } from './adminApi'
 import { UserGroupPicker, type DirectoryItem } from './UserGroupPicker'
 import { useDirectorySearch } from './useDirectorySearch'
+import ReleasesScreen from './ReleasesScreen'
 
 type AdminApplication = { id: string; slug: string; name: string }
 type Membership = { userId: string; creator: boolean; reviewer: boolean }
@@ -197,6 +198,7 @@ function ApplicationAdminScreen({ slug, onBack }: { slug: string; onBack: () => 
       <button type="button" onClick={onBack}>{t('admin.back')}</button>
       <h2 id="admin-application-title">{slug}</h2>
       {error && <p role="alert">{t(error)}</p>}
+      <p><a href={`/admin/applications/${encodeURIComponent(slug)}/releases`}>{t('admin.releases')}</a></p>
 
       <h3>{t('admin.grantee')}</h3>
       <UserGroupPicker items={directory.items} loading={directory.loading}
@@ -275,6 +277,33 @@ function ApplicationAdminScreen({ slug, onBack }: { slug: string; onBack: () => 
       )}
     </section>
   )
+}
+
+/**
+ * /admin/applications/{slug}/releases (#217): the Releases screen. A Reviewer or an Admin may
+ * roll back; the host table inside it is Admin-only, and the server refuses both otherwise —
+ * so the shell only says who may press the button.
+ */
+export function AdminReleases({ slug }: { slug: string }) {
+  const [canRollback, setCanRollback] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch('/api/design/applications', { credentials: 'same-origin' })
+        if (!response.ok) return
+        const body = await response.json() as { applications: { slug: string; roles: string[] }[] }
+        const roles = body.applications.find(application => application.slug === slug)?.roles ?? []
+        if (active) setCanRollback(roles.includes('reviewer') || roles.includes('admin'))
+      } catch {
+        // The screen answers for itself: the server refuses a Rollback it does not allow.
+      }
+    })()
+    return () => { active = false }
+  }, [slug])
+
+  return <ReleasesScreen applicationSlug={slug} canRollback={canRollback} />
 }
 
 export default function AdminApp(_props: AdminAppProps) {

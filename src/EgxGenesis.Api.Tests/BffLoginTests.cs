@@ -78,6 +78,7 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         foreach (var path in new[]
                  {
                      "/tasks", "/tasks/5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f", "/admin", "/admin/offboard",
+                     "/admin/applications/hr/releases",
                      "/delegations", "/records/Disclosure/9a2f4b6c-1d3e-4f5a-8b7c-6d5e4f3a2b1c",
                  })
         {
