@@ -151,7 +151,7 @@ export default function AppShell({
           className={cn(
             layout === 'sidebar'
               ? 'shrink-0 border-b border-border bg-sidebar p-4 md:block md:min-h-[calc(100vh-3.5rem)] md:w-64 md:border-b-0 md:border-e'
-              : 'border-b border-border bg-sidebar px-4 py-2',
+              : 'border-b border-border bg-sidebar px-4 py-2 md:block',
             menuOpen ? 'block' : 'hidden',
           )}
         >
