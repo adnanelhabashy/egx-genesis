@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import FormRenderer, { type FormRendererHandle } from '../forms/FormRenderer'
 import { formFields, isFormSchema, type FormSchema } from '../forms/schema'
+import type { ThemeTokens } from '../forms/themeTokens'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { submissionValues } from '../forms/formValues'
@@ -16,6 +17,7 @@ import { StartRefusedError, type StartFieldError } from './startError'
 export type EntryPoint = { key: string; formKey: string; workflowKey: string; recordEntity: string }
 export type StartScreenProps = {
   entryPoints: EntryPoint[]
+  theme?: ThemeTokens
   onStart: (key: string, data: Record<string, unknown>, startId: string)
     => Promise<{ startId: string; recordId: string }>
 }
@@ -27,7 +29,7 @@ function readContent(body: unknown): string | undefined {
     && typeof body.content === 'string' ? body.content : undefined
 }
 
-export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
+export function StartScreen({ entryPoints, theme, onStart }: StartScreenProps) {
   const { t } = useLocale()
   const [chosen, setChosen] = useState<EntryPoint | null>(null)
   const [form, setForm] = useState<FormSchema | null>(null)
@@ -130,7 +132,7 @@ export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
           {form === null && <Skeleton className="h-40 w-full" />}
           {form && (
             <>
-              <FormRenderer schema={form} startId={startId ?? undefined}
+              <FormRenderer schema={form} theme={theme} startId={startId ?? undefined}
                 entity={chosen.recordEntity}
                 onReady={(handle) => { values.current = handle }} />
               <Button type="button" disabled={busy} onClick={() => void submit()}>

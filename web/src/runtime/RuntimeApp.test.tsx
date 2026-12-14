@@ -4,7 +4,13 @@ import { LocaleProvider } from '../i18n/LocaleProvider'
 import { t, type Locale, type StringKey } from '../i18n/strings'
 import RuntimeApp from './RuntimeApp'
 
-vi.mock('../forms/FormRenderer', () => ({ default: () => <div data-testid="form-renderer" /> }))
+let lastFormTheme: unknown
+vi.mock('../forms/FormRenderer', () => ({
+  default: ({ theme }: { theme?: unknown }) => {
+    lastFormTheme = theme
+    return <div data-testid="form-renderer" />
+  },
+}))
 
 afterEach(() => {
   cleanup()
@@ -35,6 +41,28 @@ test('Runtime_error_states_are_bilingual', async () => {
   for (const locale of ['ar', 'en'] as Locale[]) {
     expect(t(locale, 'runtime.noTasks')).toBeTruthy()
   }
+})
+
+test('Runtime_navigation_theme_reaches_form_and_shell', async () => {
+  window.history.replaceState(null, '', '/runtime.html')
+  const published = {
+    nameArabic: 'الإفصاح', nameEnglish: 'Disclosure',
+    logo: { contentType: 'image/png', base64: 'AAAA' },
+    primary: '#1d4ed8', secondary: '#7c3aed', background: '#0f172a', text: '#f8fafc',
+    font: 'Noto Sans Arabic', cornerRadius: '1rem', density: 'compact', mode: 'dark', layoutTemplate: 'topbar',
+  }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url.endsWith('/api/runtime/navigation'))
+      return new Response(JSON.stringify({ theme: published, menu: [], landingPage: null }))
+    if (url.endsWith('/api/runtime/forms/main'))
+      return new Response(JSON.stringify({ content: JSON.stringify({ components: [] }) }))
+    return new Response('{}')
+  }))
+  const { container } = render(<LocaleProvider initialLocale="en"><RuntimeApp /></LocaleProvider>)
+
+  await waitFor(() => expect(lastFormTheme).toEqual(published))
+  expect(container.querySelector('[data-shell="topbar"]')?.classList.contains('dark')).toBe(true)
 })
 
 test('Sign_out_posts_a_form_to_the_bff', async () => {
