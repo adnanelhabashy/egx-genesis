@@ -185,6 +185,7 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Records:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("records"),
                     ["Workflows:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("workflows"),
                     ["Audit:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("audit"),
+                    ["Integrations:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("integrations"),
                     ["Audit:ReaderConnectionString"] = AuditFixture.ReaderConnectionString,
                     // #79: the scan worker runs in-process for tests; its store and scanner
                     // are the doubles above, so no SeaweedFS or ClamAV is involved.

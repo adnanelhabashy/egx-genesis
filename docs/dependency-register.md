@@ -131,6 +131,7 @@ and CC0-1.0. Some upstream declarations need clarification from package text:
 | pgcrypto | bundled with the PostgreSQL image (contrib) | PostgreSQL | ships in the postgres image | `digest()` for the audit hash chain (ADR-0023, issue #58) |
 | Keycloak | 26.8 @ `sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43` | Apache-2.0 | quay.io → Harbor | Identity provider (ADR-0014); tag is rolling, hence digest pin |
 | ClamAV | 1.5.5 @ `sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56` | GPL-2.0 (separate daemon, not linked) | Docker Hub → Harbor; signatures from internal mirror (ADR-0010) | Attachment scanning (ADR-0028, gate P10); official image is amd64-only, Rosetta on dev Macs |
+| OpenBao | 2.7.3 @ `sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9` | MPL-2.0 | quay.io → Harbor | Secret store behind Data Source references (#246); dev-mode profile only, production custody #230 |
 | Docker Engine + Compose plugin | 29.x / v5 | Apache-2.0 | docker.com | Local containers (ADR-0044); Docker Desktop stays banned (ADR-0050) |
 | HAProxy | 3.2-alpine @ `sha256:7c37838c41c055e5105217cd118c26274a698c00d4a68c0b26271277f25c6b61` | GPL-2.0 | Docker Hub → Harbor | Internal load balancer with active health checks and drain (ADR-0052) |
 | NGINX | 1.29-alpine @ `sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de` | BSD-2-Clause | Docker Hub → Harbor | Serves the static Runtime and Studio bundles |

@@ -357,7 +357,7 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         Workflows().OpenTask(applicationId, assigneeId, assignmentRole, assignmentRule, name,
             workflowInstanceId, activityId, activityInstanceId, "review", 1, RecordId,
             [HumanTaskOutcomes.Accept, HumanTaskOutcomes.Return, HumanTaskOutcomes.Reject],
-            distinctFromActivityIds, escalationRole);
+            distinctFromActivityIds: distinctFromActivityIds, escalationRole: escalationRole);
 
     private async Task AddMemberAsync(Guid applicationId, Guid userId) =>
         await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("access"), applicationId, null, PartnerScope.Internal,

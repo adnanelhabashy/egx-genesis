@@ -13,6 +13,7 @@ using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Rules;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Persistence;
+using PersistenceSecretStore = EgxGenesis.Persistence.ISecretStore;
 using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -56,7 +57,16 @@ builder.Services
         ?? throw new InvalidOperationException("Workflows:ConnectionString is required (Human Tasks, ADR-0013)."),
         sp => sp.GetRequiredService<IConfiguration>()["Applications:AppConnectionString"])
     .AddRulesModule()
-    .AddIntegrationsModule()
+    .AddIntegrationsModule(
+        sp => sp.GetRequiredService<IConfiguration>()["Integrations:ConnectionString"]
+            ?? throw new InvalidOperationException("Integrations:ConnectionString is required (Data Sources, #246)."),
+        sp => new OpenBaoSecretStore(
+            new Uri(sp.GetRequiredService<IConfiguration>()["Integrations:OpenBao:Url"]
+                ?? "http://127.0.0.1:8200"),
+            sp.GetRequiredService<IConfiguration>()["Integrations:OpenBao:Token"] ?? "",
+            TimeProvider.System,
+            int.TryParse(sp.GetRequiredService<IConfiguration>()["Integrations:SecretCacheSeconds"],
+                out var cacheSeconds) ? cacheSeconds : 30))
     .AddEndpointsModule()
     .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
         ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."))
@@ -67,7 +77,7 @@ builder.Services.AddKeycloakRedirects(builder.Configuration);
 
 // Secrets arrive by reference (#166, shared with #78) and the directory service account
 // resolves a manager DN to a Keycloak user during a Human Task that needs one.
-builder.Services.AddSingleton<ISecretStore, ConfigurationSecretStore>();
+builder.Services.AddSingleton<PersistenceSecretStore, ConfigurationSecretStore>();
 // #79: the private, Application-scoped object store (SeaweedFS S3, ADR-0046). The settings
 // are documented in docs/deployment.md; tests replace this with an in-memory store.
 builder.Services.AddSingleton<IAttachmentStore>(sp =>
@@ -121,6 +131,8 @@ builder.Services.AddSingleton(sp =>
 // The Api is the BFF (ADR-0025): OIDC to Keycloak (ADR-0014), cookie session backed by the
 // Access module's server-side store, so the browser holds only a host-only session cookie.
 builder.Services.AddBffAuthentication(builder.Configuration);
+// #86: bearer-only dispatcher; cookie sessions are never forwarded to it.
+builder.Services.AddRuntimeBearer();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -173,7 +185,7 @@ app.UseRequestLocalization("en", "ar");
 // answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
 // its normal headers.
 var runtimeShellRoute = new Regex(
-    @"^/(tasks(/[^/]+)?|admin(/offboard|/audit|/applications/[^/]+/releases)?|delegations|records/[^/]+/[^/]+)$",
+    @"^/(tasks(/[^/]+)?|admin(/offboard|/audit|/applications/[^/]+/(releases|data-sources))?|delegations|records/[^/]+/[^/]+)$",
     RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
@@ -236,6 +248,7 @@ if (!app.Environment.IsDevelopment() && !string.IsNullOrWhiteSpace(productionDis
             Path.GetFullPath(productionDist)),
     });
 app.UseAuthentication();
+app.UseRuntimeProblems();
 app.UseAuthorization();
 // ADR-0053 / #181: an audit.append failure rolls the action back; answer 500 RFC 9457 naming
 // the audit without leaking the exception message or SQL.
@@ -260,6 +273,7 @@ app.UseMiddleware<CsrfMiddleware>();
 
 app.MapBffEndpoints();
 app.MapAdminEndpoints();
+app.MapDataSourcesEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
 app.MapAttachmentEndpoints();
@@ -267,6 +281,8 @@ app.MapHistoryEndpoints();
 app.MapFormEndpoints();
 app.MapTaskInboxEndpoints();
 app.MapEntryPointEndpoints();
+app.MapRuntimeEndpoints();
+app.UseRuntimeSwaggerAssets();
 app.MapNotificationEndpoints();
 app.MapDelegationEndpoints();
 app.MapRazorPages();

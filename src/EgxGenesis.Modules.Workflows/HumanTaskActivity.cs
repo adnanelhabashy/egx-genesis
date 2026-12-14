@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Xml;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using Elsa.Extensions;
@@ -81,6 +83,30 @@ public sealed class HumanTaskActivity : Activity
         UIHint = InputUIHints.DropDown, UIHandler = typeof(RoleOptionsProvider))]
     public Input<string> EscalationRole { get; set; } = default!;
 
+    /// <summary>An ISO-8601 duration added to now (e.g. <c>P2D</c> or <c>PT4H</c>) for the
+    /// Due Time (#83). Empty leaves the task with no due time.</summary>
+    [Input(DisplayName = "Due after",
+        Description = "An ISO-8601 duration added to now, e.g. P2D or PT4H. Optional.")]
+    public Input<string> DueAfter { get; set; } = default!;
+
+    /// <summary>The name of a Workflow variable holding an ISO-8601 instant (#83). Wins over
+    /// <see cref="DueAfter"/> when set.</summary>
+    [Input(DisplayName = "Due from",
+        Description = "A Workflow variable holding an ISO-8601 instant. Wins over Due after.")]
+    public Input<string> DueFrom { get; set; } = default!;
+
+    /// <summary>Signed minutes before or after the Due Time, comma-separated (#83); a negative
+    /// value reminds before it is due.</summary>
+    [Input(DisplayName = "Reminder offsets",
+        Description = "Comma-separated signed minutes from the Due Time; negative is before.")]
+    public Input<string> ReminderOffsets { get; set; } = default!;
+
+    /// <summary>Positive minutes after the Due Time at which the task escalates to its
+    /// Escalation Application Role (#83). Empty never escalates.</summary>
+    [Input(DisplayName = "Escalate after",
+        Description = "Positive minutes after the Due Time; empty never escalates.")]
+    public Input<string> EscalationAfter { get; set; } = default!;
+
     protected override async ValueTask ExecuteAsync(ActivityExecutionContext context)
     {
         // The Application is a Workflow input on the first execution, but Elsa does not carry
@@ -118,6 +144,31 @@ public sealed class HumanTaskActivity : Activity
         if (distinctFrom.Length > 0 && escalationRole is null)
             throw new InvalidOperationException(
                 "A Human Task with the Distinct-Actor Rule needs an EscalationRole.");
+
+        // #83: optional Due Time, reminders and escalation. Due from wins over Due after, and
+        // a setting without a Due Time fails closed instead of silently never firing.
+        var dueAfter = DueAfter is null ? null : context.Get(DueAfter);
+        var dueFrom = DueFrom is null ? null : context.Get(DueFrom);
+        var reminderOffsets = ParseMinutes(ReminderOffsets is null ? null : context.Get(ReminderOffsets));
+        var escalationAfter = ParsePositiveMinutes(
+            EscalationAfter is null ? null : context.Get(EscalationAfter));
+        DateTimeOffset? dueAt = null;
+        if (!string.IsNullOrWhiteSpace(dueFrom))
+        {
+            dueAt = ParseInstant(context.GetVariable<object>(dueFrom.Trim()))
+                ?? throw new InvalidOperationException(
+                    $"The Due from variable \"{dueFrom.Trim()}\" holds no ISO-8601 instant.");
+        }
+        else if (!string.IsNullOrWhiteSpace(dueAfter))
+        {
+            dueAt = DateTimeOffset.UtcNow + ParseDuration(dueAfter.Trim());
+        }
+        if (dueAt is null && (reminderOffsets.Length > 0 || escalationAfter is not null))
+            throw new InvalidOperationException(
+                "A Human Task with reminders or an escalation needs a Due after or Due from.");
+        if (escalationAfter is not null && escalationRole is null)
+            throw new InvalidOperationException(
+                "A Human Task with an escalation needs an EscalationRole.");
 
         // #176: the step's Form Version is the one the instance's Release pins, never the
         // active Release or a newer Version (ADR-0006).
@@ -181,7 +232,8 @@ public sealed class HumanTaskActivity : Activity
             taskId = await workflows.OpenTask(applicationId, resolvedAssignee, role, rule, name,
                 context.WorkflowExecutionContext.Id, context.Activity.Id, context.Id,
                 formKey.Trim(), form.Version, recordId, allowedOutcomes,
-                distinctFrom, escalationRole, context.CancellationToken);
+                dueAt, reminderOffsets, escalationAfter, distinctFrom, escalationRole,
+                context.CancellationToken);
         }
         // The Admin's instance list shows the step the instance waits on (#74).
         await workflows.MarkInstanceAsync(applicationId, context.WorkflowExecutionContext.Id,
@@ -272,6 +324,49 @@ public sealed class HumanTaskActivity : Activity
             : value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
+
+    // #83: the same single-text-input shape for signed minutes and for the delay.
+    private static int[] ParseMinutes(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? []
+            : value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(part => int.TryParse(part, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var minutes)
+                    ? minutes
+                    : throw new InvalidOperationException($"\"{part}\" is not a whole number of minutes."))
+                .Distinct()
+                .ToArray();
+
+    private static int? ParsePositiveMinutes(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        if (!int.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes)
+            || minutes <= 0)
+            throw new InvalidOperationException(
+                "Escalate after is a positive whole number of minutes.");
+        return minutes;
+    }
+
+    private static TimeSpan ParseDuration(string value)
+    {
+        try
+        {
+            return XmlConvert.ToTimeSpan(value);
+        }
+        catch (FormatException)
+        {
+            throw new InvalidOperationException($"Due after \"{value}\" is not an ISO-8601 duration.");
+        }
+    }
+
+    private static DateTimeOffset? ParseInstant(object? value) => value switch
+    {
+        DateTimeOffset instant => instant,
+        DateTime date => new DateTimeOffset(date),
+        string text when DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None,
+            out var parsed) => parsed,
+        _ => null,
+    };
 
     // The worker resumes the bookmark with the outcome the person chose, plus who and when.
     // A missing or unknown outcome faults the Activity (#176): it never completes as Accept,

@@ -201,6 +201,7 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
       <h2 id="admin-application-title">{slug}</h2>
       {error && <p role="alert">{t(error)}</p>}
       <p><a href={`/admin/applications/${encodeURIComponent(slug)}/releases`}>{t('admin.releases')}</a></p>
+      <p><a href={`/admin/applications/${encodeURIComponent(applicationId)}/data-sources`}>{t('admin.dataSources')}</a></p>
 
       <h3>{t('admin.grantee')}</h3>
       <UserGroupPicker items={directory.items} loading={directory.loading}

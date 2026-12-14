@@ -63,6 +63,7 @@ internal static class TwoHostElsaWorker
             [
                 $"--Workflows:ConnectionString={connection}",
                 $"--Workflows:ResumePollInterval={Environment.GetEnvironmentVariable("EGX_TEST_RESUME_INTERVAL") ?? "00:00:00.1"}",
+                "--Workflows:TimerPollInterval=00:10:00",
                 "--Logging:LogLevel:Default=Warning",
             ],
             services =>
@@ -273,6 +274,12 @@ internal static class TwoHostElsaWorker
             case "reconcile":
                 await services.GetRequiredService<IWorkflowResumeProcessor>().ReconcileAsync();
                 return null;
+
+            // #83: fire due Human Task timers at a fixed instant on both hosts.
+            case "tick-timers":
+                return (await services.GetRequiredService<IReminderWorker>().TickAsync(
+                    DateTimeOffset.Parse(command[1], System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.RoundtripKind))).ToString();
 
             // #178: fire an Entry Point's cron at a fixed minute, and drive the start claim.
             case "fire-schedule":
@@ -763,12 +770,15 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
     public async Task<Guid> OpenTask(Guid applicationId, Guid? assigneeId, string? assignmentRole,
         string assignmentRule, string name, string workflowInstanceId, string activityId,
         string activityInstanceId, string formKey, int formVersion, Guid recordId,
-        IReadOnlyCollection<string> allowedOutcomes, IReadOnlyCollection<string>? distinctFromActivityIds = null,
-        string? escalationRole = null, CancellationToken cancellationToken = default)
+        IReadOnlyCollection<string> allowedOutcomes, DateTimeOffset? dueAt = null,
+        IReadOnlyList<int>? reminderOffsetsMinutes = null, int? escalationAfterMinutes = null,
+        IReadOnlyCollection<string>? distinctFromActivityIds = null, string? escalationRole = null,
+        CancellationToken cancellationToken = default)
     {
         var id = await inner.OpenTask(applicationId, assigneeId, assignmentRole, assignmentRule, name,
             workflowInstanceId, activityId, activityInstanceId, formKey, formVersion, recordId,
-            allowedOutcomes, distinctFromActivityIds, escalationRole, cancellationToken);
+            allowedOutcomes, dueAt, reminderOffsetsMinutes, escalationAfterMinutes,
+            distinctFromActivityIds, escalationRole, cancellationToken);
         if (Armed)
             Environment.FailFast("P67: crash between the Human Task row and the Elsa bookmark.");
         return id;

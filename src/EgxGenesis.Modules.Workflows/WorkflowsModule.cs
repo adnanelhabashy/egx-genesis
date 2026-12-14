@@ -19,7 +19,8 @@ namespace EgxGenesis.Modules.Workflows;
 // A step also owns its Form Version, its Business Record and the outcomes it allows (#176).
 public sealed record HumanTaskInfo(Guid Id, Guid ApplicationId, string Name, int Revision, string State,
     string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy,
-    Guid? RecordId = null, string? Entity = null, Guid? OnBehalfOf = null);
+    Guid? RecordId = null, string? Entity = null, Guid? OnBehalfOf = null,
+    DateTimeOffset? DueAt = null);
 
 /// <summary>A Human Task step's task row (#176): its Form Version, its Business Record and
 /// the outcomes it allows.</summary>
@@ -98,8 +99,9 @@ public interface IWorkflows
     Task<Guid> OpenTask(Guid applicationId, Guid? assigneeId, string? assignmentRole, string assignmentRule,
         string name, string workflowInstanceId, string activityId, string activityInstanceId,
         string formKey, int formVersion, Guid recordId, IReadOnlyCollection<string> allowedOutcomes,
-        IReadOnlyCollection<string>? distinctFromActivityIds = null, string? escalationRole = null,
-        CancellationToken cancellationToken = default);
+        DateTimeOffset? dueAt = null, IReadOnlyList<int>? reminderOffsetsMinutes = null,
+        int? escalationAfterMinutes = null, IReadOnlyCollection<string>? distinctFromActivityIds = null,
+        string? escalationRole = null, CancellationToken cancellationToken = default);
 
     /// <summary>Stores a Human Task whose Assignment could not be resolved — no manager, an
     /// unknown DN, a manager without Membership, a failed directory call, a missing Requester
@@ -219,7 +221,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     public async Task<Guid> OpenTask(Guid applicationId, Guid? assigneeId, string? assignmentRole,
         string assignmentRule, string name, string workflowInstanceId, string activityId,
         string activityInstanceId, string formKey, int formVersion, Guid recordId,
-        IReadOnlyCollection<string> allowedOutcomes, IReadOnlyCollection<string>? distinctFromActivityIds = null,
+        IReadOnlyCollection<string> allowedOutcomes, DateTimeOffset? dueAt = null,
+        IReadOnlyList<int>? reminderOffsetsMinutes = null, int? escalationAfterMinutes = null,
+        IReadOnlyCollection<string>? distinctFromActivityIds = null,
         string? escalationRole = null, CancellationToken cancellationToken = default)
     {
         assignmentRole = string.IsNullOrWhiteSpace(assignmentRole) ? null : assignmentRole;
@@ -253,6 +257,16 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         // ADR-0049: the rule must escalate, never strand the task in silence.
         if (distinctFrom.Length > 0 && escalationRole is null)
             throw new ArgumentException("A step with the Distinct-Actor Rule needs an escalation Application Role.",
+                nameof(escalationRole));
+        // #83: all three timer settings are off unless configured, and never half-configured.
+        var reminderOffsets = (reminderOffsetsMinutes ?? []).Distinct().ToArray();
+        if ((reminderOffsets.Length > 0 || escalationAfterMinutes is not null) && dueAt is null)
+            throw new ArgumentException("Reminders and escalation need a Due Time.", nameof(dueAt));
+        if (escalationAfterMinutes is <= 0)
+            throw new ArgumentException("An escalation delay is positive minutes after the Due Time.",
+                nameof(escalationAfterMinutes));
+        if (escalationAfterMinutes is not null && escalationRole is null)
+            throw new ArgumentException("An escalation needs an Escalation Application Role.",
                 nameof(escalationRole));
 
         var owner = records is null
@@ -291,8 +305,10 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                         (id, application_id, assignee_id, assignment_role, assignment_rule, name,
                          workflow_instance_id, activity_id, activity_instance_id, state,
                          excluded_actor_ids, escalation_role, form_key, form_version, record_id,
-                         allowed_outcomes, partner_owner_id, on_behalf_of)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+                         allowed_outcomes, partner_owner_id, on_behalf_of, due_at,
+                         reminder_offsets_minutes, escalation_after_minutes)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+                            $19, $20, $21)
                     ON CONFLICT (application_id, workflow_instance_id, activity_id)
                         WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
                     DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id
@@ -336,7 +352,21 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             cmd.Parameters.AddWithValue(outcomes);
             cmd.Parameters.AddWithValue(owner is { } partnerId ? partnerId : DBNull.Value);
             cmd.Parameters.AddWithValue(onBehalfOf is { } delegator ? delegator : DBNull.Value);
+            cmd.Parameters.AddWithValue(dueAt is { } due ? due : DBNull.Value);
+            cmd.Parameters.AddWithValue(reminderOffsets.Length == 0 ? DBNull.Value : reminderOffsets);
+            cmd.Parameters.AddWithValue(escalationAfterMinutes is { } escalationDelay
+                ? escalationDelay
+                : DBNull.Value);
             var taskId = (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+            // #83: one timer per configured reminder and one for the escalation, in the same
+            // transaction as the task. A replayed Activity inserts the same rows and no more.
+            if (reminderOffsets.Length > 0)
+                foreach (var offset in reminderOffsets)
+                    await InsertTimerAsync(conn, applicationId, taskId, "reminder",
+                        dueAt!.Value.AddMinutes(offset), cancellationToken);
+            if (escalationAfterMinutes is { } escalation)
+                await InsertTimerAsync(conn, applicationId, taskId, "escalation",
+                    dueAt!.Value.AddMinutes(escalation), cancellationToken);
             if (outbox is not null)
             {
                 var link = $"/tasks/{taskId}";
@@ -965,6 +995,13 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 SELECT application_id, id, 'completed_on_behalf', $2, on_behalf_of
                 FROM completed WHERE on_behalf_of IS NOT NULL
                 RETURNING 1
+            ), silenced AS (
+                -- #83: a completed task never fires its remaining reminders or escalation.
+                UPDATE workflows.human_task_timers timer SET sent_at = now()
+                FROM completed
+                WHERE timer.application_id = $1 AND timer.human_task_id = completed.id
+                  AND timer.sent_at IS NULL
+                RETURNING 1
             )
             -- ADR-0048: "done by X on behalf of Y" in the same transaction as the act.
             SELECT outcome,
@@ -1089,7 +1126,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                         """
                         SELECT id, application_id, name, revision, state, assignment_rule,
                                assignee_id, assignment_role, claimed_by, form_key, form_version, record_id,
-                               on_behalf_of
+                               on_behalf_of, due_at
                         FROM workflows.human_tasks task
                         WHERE ((task.assignment_role IS NULL AND task.assignee_id = $1
                                AND task.state = 'Pending'
@@ -1142,7 +1179,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                             reader.IsDBNull(7) ? null : reader.GetString(7),
                             reader.IsDBNull(8) ? null : reader.GetGuid(8),
                             reader.IsDBNull(11) ? null : reader.GetGuid(11), entity,
-                            OnBehalfOf: reader.IsDBNull(12) ? null : reader.GetGuid(12)));
+                            OnBehalfOf: reader.IsDBNull(12) ? null : reader.GetGuid(12),
+                            DueAt: reader.IsDBNull(13) ? null : reader.GetFieldValue<DateTimeOffset>(13)));
                     }
                     return rows;
                 }));
@@ -1162,7 +1200,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             await using var cmd = new NpgsqlCommand(
                 """
                 SELECT id, application_id, name, revision, state, assignment_rule,
-                       assignee_id, assignment_role, claimed_by, on_behalf_of
+                       assignee_id, assignment_role, claimed_by, on_behalf_of, due_at
                 FROM workflows.human_tasks
                 WHERE ($1::uuid IS NULL OR assignee_id = $1 OR claimed_by = $1)
                   AND ($2::text IS NULL OR state = $2)
@@ -1181,7 +1219,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                     reader.IsDBNull(6) ? null : reader.GetGuid(6),
                     reader.IsDBNull(7) ? null : reader.GetString(7),
                     reader.IsDBNull(8) ? null : reader.GetGuid(8),
-                    OnBehalfOf: reader.IsDBNull(9) ? null : reader.GetGuid(9)));
+                    OnBehalfOf: reader.IsDBNull(9) ? null : reader.GetGuid(9),
+                    DueAt: reader.IsDBNull(10) ? null : reader.GetFieldValue<DateTimeOffset>(10)));
             return (IReadOnlyList<HumanTaskInfo>)rows;
         });
         return tasks;
@@ -1357,10 +1396,27 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         return (Guid[])(await cmd.ExecuteScalarAsync(cancellationToken))!;
     }
 
+    private static async Task InsertTimerAsync(NpgsqlConnection conn, Guid applicationId, Guid taskId,
+        string kind, DateTimeOffset fireAt, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            INSERT INTO workflows.human_task_timers (id, application_id, human_task_id, kind, fire_at)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (human_task_id, kind, fire_at) DO NOTHING
+            """, conn);
+        cmd.Parameters.AddWithValue(Guid.NewGuid());
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(taskId);
+        cmd.Parameters.AddWithValue(kind);
+        cmd.Parameters.AddWithValue(fireAt);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     // #82: the queue's direct user grantees, the holders the platform can name without a
     // directory group-members call. A group grant's holders are checked at claim time and
     // are not notified by name; #166's directory API exposes no group members.
-    private static async Task<IReadOnlyList<Guid>> RoleHolderIdsAsync(NpgsqlConnection conn, Guid applicationId,
+    internal static async Task<IReadOnlyList<Guid>> RoleHolderIdsAsync(NpgsqlConnection conn, Guid applicationId,
         string role, Guid[] excludedActors, CancellationToken cancellationToken)
     {
         await using var cmd = new NpgsqlCommand(
