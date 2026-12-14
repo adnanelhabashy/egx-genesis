@@ -96,6 +96,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             INSERT INTO workflows.human_task_timers (id, application_id, human_task_id, kind, fire_at)
             SELECT gen_random_uuid(), $1, id, 'reminder', now() FROM task
             """],
+        ["integrations.data_sources", "integrations",
+            "INSERT INTO integrations.data_sources (application_id, key, name, kind, mode, is_production, secret_reference, allowed_hosts, settings, created_by) VALUES ($1, 'erp', 'ERP', 'postgres', 'read_only', false, 'bao://secret/data/applications/' || $1::text || '/erp', '{}', '{}'::jsonb, gen_random_uuid())"],
     ];
 
     // applications.releases, applications.definition_versions, records.data_model_versions and

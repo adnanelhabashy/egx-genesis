@@ -41,6 +41,8 @@ deployment's secret provider and never committed (ADR-0039).
 | `AUDIT_READER_CONNECTION_STRING` | the SELECT-only `egx_audit_reader` login: the Admin audit search and chain verification (#240), the Task Inbox's cross-Application read and the worker's audit job. The writer role never reads |
 | `APPLICATIONS_APP_CONNECTION_STRING` | the `egx_app` login for the one Publish transaction across modules (ADR-0053) |
 | `WORKFLOWS_CONNECTION_STRING` | the Workflows runtime role on the shared PostgreSQL database, using the same database on every host |
+| `INTEGRATIONS_CONNECTION_STRING` | the integrations module role: Data Sources and their Secret References (#246). Never a superuser |
+| `OPENBAO_URL`, `OPENBAO_TOKEN` | the OpenBao endpoint Data Sources resolve from, and its token. Empty fails resolution closed. Dev-mode only until #230 supplies custody |
 | `MIGRATIONS_CONNECTION_STRING` | the `egx_deploy` login used only by `scripts/deploy.sh`'s one-shot `worker migrate` run (`SET ROLE egx_migrator`) |
 | `MIGRATIONS_WORKFLOWS_CONNECTION_STRING` | optional migration-capable connection for the Elsa and Quartz schemas; defaults to `WORKFLOWS_CONNECTION_STRING` |
 | `OUTBOX_RELAY_HOST`, `OUTBOX_RELAY_PORT` | EGX's mail relay, the only outbound email path (ADR-0037). Port defaults to 587. Empty host disables the relay worker; nothing is sent |
@@ -89,6 +91,23 @@ platform host's internal idle limit so Keycloak does not end an active internal 
 `/bff/logout` deletes every session sharing the Keycloak `sid`. The worker's
 `BffSessionCleanupService` deletes expired session rows once a minute through
 `access.prune_expired_bff_sessions(now)`.
+
+### Data Source secrets (OpenBao)
+
+A Data Source (#246) stores only a reference, `bao://secret/data/applications/{applicationId}/{key}`;
+the credential itself lives in OpenBao. `deploy/compose.yml` and the root `compose.yml` include an
+`openbao` service under the `openbao` profile, pinned as
+`quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9`.
+It runs `server -dev`: every secret is in memory and the store unseals itself with the throwaway
+token `openbao-dev-only`, so it is for development and test only. Production custody — persistent
+storage, unseal, backups and the least-privilege `application-<applicationId>` policy — is
+[#230](https://github.com/adnanelhabashy/egx-genesis/issues/230).
+
+The API resolves through `Integrations:OpenBao:Url` / `Integrations:OpenBao:Token` and caches a
+successful resolution for `Integrations:SecretCacheSeconds` (default 30). An outage inside that
+window serves the cached value; after it the Test run answers 503 `secret_store_unavailable`.
+There is no configuration fallback: a missing or unreachable store never becomes an empty
+credential. `scripts/test.sh --all` starts the profile for the `Suite=All` OpenBao proof.
 
 ### Preparing the database: bootstrap and migrations
 

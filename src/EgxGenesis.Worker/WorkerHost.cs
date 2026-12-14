@@ -7,6 +7,7 @@ using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Rules;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Persistence;
+using PersistenceSecretStore = EgxGenesis.Persistence.ISecretStore;
 
 namespace EgxGenesis.Worker;
 
@@ -60,7 +61,7 @@ public static class WorkerHost
             .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
                 ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
         // #166: resolve "the requester's manager" during a Human Task. Secrets by reference.
-        builder.Services.AddSingleton<ISecretStore, ConfigurationSecretStore>();
+        builder.Services.AddSingleton<PersistenceSecretStore, ConfigurationSecretStore>();
         builder.Services.AddDirectory(builder.Configuration);
         // #82: a relay email follows the recipient's stored UI language; the payload's
         // language is the fallback when the user has none.
@@ -72,7 +73,7 @@ public static class WorkerHost
             builder.Configuration["Outbox:FromAddress"] ?? "",
             builder.Configuration["Outbox:RelayUsername"],
             builder.Configuration["Outbox:RelayPasswordSecret"],
-            sp.GetRequiredService<ISecretStore>()));
+            sp.GetRequiredService<PersistenceSecretStore>()));
         builder.Services.AddHostedService<Worker>();
         builder.Services.AddHostedService<AuditJobs>();
         builder.Services.AddHostedService<OutboxWorker>();

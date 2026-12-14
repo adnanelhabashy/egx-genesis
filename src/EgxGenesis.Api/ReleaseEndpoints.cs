@@ -8,6 +8,7 @@ using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Audit;
+using EgxGenesis.Modules.Endpoints;
 using EgxGenesis.Modules.Records;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
@@ -319,7 +320,8 @@ public static class ReleaseEndpoints
 
         design.MapPost("/publish", async (string slug, HttpContext context,
             IApplications applications, IRecords records, IAccess access, ActiveReleaseCache cache,
-            ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases, IConfiguration configuration) =>
+            ActiveRouteCache routes, ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases,
+            IConfiguration configuration) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -341,7 +343,12 @@ public static class ReleaseEndpoints
                 var workflows = await workflowReleases.PublishAsync(application.Id, context.RequestAborted);
                 var username = context.User.FindFirst("preferred_username")?.Value ?? "unknown";
                 releaseNo = await applications.PublishAsync(application.Id, actorId, username, drafts, workflows,
-                    context.RequestAborted);
+                    context.RequestAborted,
+                    (nextReleaseNo, endpoints) => OpenApiDocument.Build(application.Id, nextReleaseNo,
+                        application.Slug, application.ApiMajor,
+                        endpoints.Select(endpoint => new RouteEntry(application.Id, endpoint.Key,
+                            endpoint.Method, endpoint.PathTemplate, endpoint.Mode, endpoint.Target, endpoint.Async))
+                            .ToArray()));
             }
             catch (WorkflowReleaseClient.InvalidWorkflowException exception)
             {
@@ -390,14 +397,14 @@ public static class ReleaseEndpoints
             if (releaseNo is null)
                 return Results.Conflict(new { error = "no_draft", message = "Save a Draft before Publishing." });
 
-            return await RefreshHostsAsync(application.Id, releaseNo.Value, applications, cache, refresh,
+            return await RefreshHostsAsync(application.Id, releaseNo.Value, applications, cache, routes, refresh,
                 configuration, context.RequestAborted)
                 ?? Results.Ok(new { release = releaseNo.Value });
         });
 
         design.MapPost("/rollback", async (string slug, RollbackRequest body, HttpContext context,
             IApplications applications, IAccess access, IAudit audit, ActiveReleaseCache cache,
-            ReleaseRefreshClient refresh, IConfiguration configuration) =>
+            ActiveRouteCache routes, ReleaseRefreshClient refresh, IConfiguration configuration) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -429,7 +436,7 @@ public static class ReleaseEndpoints
                 }), context.RequestAborted);
             await scope.Transaction.CommitAsync(context.RequestAborted);
 
-            return await RefreshHostsAsync(application.Id, body.ReleaseNo, applications, cache, refresh,
+            return await RefreshHostsAsync(application.Id, body.ReleaseNo, applications, cache, routes, refresh,
                 configuration, context.RequestAborted)
                 ?? Results.Ok(new { release = body.ReleaseNo });
         });
@@ -450,13 +457,13 @@ public static class ReleaseEndpoints
         // sits outside the Application host middleware — peers call it by private address,
         // not by an Application subdomain.
         app.MapPost("/internal/releases/refresh", async (
-            RefreshRequest body, HttpContext context, ActiveReleaseCache cache, IConfiguration configuration,
-            ReleaseRefreshClient refresh, IApplications applications) =>
+            RefreshRequest body, HttpContext context, ActiveReleaseCache cache, ActiveRouteCache routes,
+            IConfiguration configuration, ReleaseRefreshClient refresh, IApplications applications) =>
         {
             if (!InternalTokenMatches(context, configuration))
                 return Results.Unauthorized();
-            var failure = await ConfirmLocalAsync(body.ApplicationId, body.ReleaseNo, applications, cache, refresh,
-                configuration, context.RequestAborted);
+            var failure = await ConfirmLocalAsync(body.ApplicationId, body.ReleaseNo, applications, cache, routes,
+                refresh, configuration, context.RequestAborted);
             return failure is null ? Results.NoContent() : Results.StatusCode(StatusCodes.Status502BadGateway);
         }).AllowAnonymous(); // #190 allowlist: the X-Internal-Token check above is the guard (ADR-0045).
 
@@ -475,10 +482,10 @@ public static class ReleaseEndpoints
     // This host confirms itself; every configured peer must confirm too, or the operation
     // reports 502 naming the hosts that did not (the Release is active regardless — ADR-0045).
     private static async Task<IResult?> RefreshHostsAsync(Guid applicationId, int releaseNo,
-        IApplications applications, ActiveReleaseCache cache, ReleaseRefreshClient refresh,
-        IConfiguration configuration, CancellationToken cancellationToken)
+        IApplications applications, ActiveReleaseCache cache, ActiveRouteCache routes,
+        ReleaseRefreshClient refresh, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        var local = ConfirmLocalAsync(applicationId, releaseNo, applications, cache, refresh, configuration,
+        var local = ConfirmLocalAsync(applicationId, releaseNo, applications, cache, routes, refresh, configuration,
             cancellationToken);
         var peers = refresh.RefreshAllAsync(applicationId, releaseNo, cancellationToken);
         await Task.WhenAll(local, peers);
@@ -493,14 +500,17 @@ public static class ReleaseEndpoints
     }
 
     private static async Task<string?> ConfirmLocalAsync(Guid applicationId, int releaseNo,
-        IApplications applications, ActiveReleaseCache cache, ReleaseRefreshClient refresh,
-        IConfiguration configuration, CancellationToken cancellationToken)
+        IApplications applications, ActiveReleaseCache cache, ActiveRouteCache routes,
+        ReleaseRefreshClient refresh, IConfiguration configuration, CancellationToken cancellationToken)
     {
         // #152: the database, not the request, says which Release is active, and the cache
         // keeps the highest activation sequence, so overlapping Publish/Rollback refreshes
         // converge on the newest activation in any arrival order.
         if (await applications.GetActiveReleaseAsync(applicationId, cancellationToken) is { } active)
+        {
             cache.Set(applicationId, active);
+            await routes.RefreshAsync(applicationId, active, cancellationToken);
+        }
         var failure = await refresh.RefreshWorkerAsync(applicationId, releaseNo, cancellationToken);
         // #217: this host's own result, recorded under its authority — whether the refresh was
         // this host's own Publish/Rollback or a peer's push.
