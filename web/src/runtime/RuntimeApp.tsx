@@ -6,9 +6,11 @@ import { useEffect, useState } from 'react'
 import { csrfToken } from '../csrf'
 import FormRenderer from '../forms/FormRenderer'
 import { isFormSchema, type FormSchema } from '../forms/schema'
-import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import AppShell from '../ui/AppShell'
+import { Alert, AlertDescription } from '../ui/components/alert'
+import { Button } from '../ui/components/button'
 import AdminApp, { AdminPartnerUsers, AdminPartners, AdminReleases } from './admin/AdminApp'
 import { DataSourcesScreen } from './admin/DataSourcesScreen'
 import AuditScreen from './admin/AuditScreen'
@@ -211,7 +213,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
   const [isAdmin, setIsAdmin] = useState(false)
   // #358: the Admin area lives on the platform domain only; the BFF names that origin.
   const [platformUrl, setPlatformUrl] = useState<string | null>(null)
-
+  const [userName, setUserName] = useState<string | undefined>(undefined)
 
   useEffect(() => {
     let active = true
@@ -244,9 +246,15 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           : []
         const origin = typeof body === 'object' && body !== null && 'platformUrl' in body
           && typeof body.platformUrl === 'string' ? body.platformUrl : null
+        const displayName = typeof body === 'object' && body !== null
+          ? ('name' in body && typeof body.name === 'string' && body.name.trim() !== '' ? body.name
+            : 'username' in body && typeof body.username === 'string' && body.username.trim() !== '' ? body.username
+              : undefined)
+          : undefined
         if (active) {
           setIsAdmin(groups.includes('egx-admins'))
           setPlatformUrl(origin)
+          setUserName(displayName)
         }
       } catch {
         // A guest stays outside the Admin area.
@@ -267,41 +275,21 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
     setPath(location.pathname)
   }
 
-  const signOut = async () => {
-    // A top-level form navigation, not fetch: the browser must follow the BFF's redirect to
-    // Keycloak's end-session endpoint in the address bar, which ends the SSO session. A form
-    // cannot set X-CSRF-Token, so the same antiforgery token goes in the standard form field.
-    try {
-      const token = await csrfToken()
-      const form = document.createElement('form')
-      form.method = 'post'
-      form.action = '/bff/logout'
-      const field = document.createElement('input')
-      field.type = 'hidden'
-      field.name = '__RequestVerificationToken'
-      field.value = token
-      form.appendChild(field)
-      document.body.appendChild(form)
-      form.submit()
-    } catch {
-      // The session is already gone or the token read failed: stay put rather than navigating
-      // into a silent re-login; the user can retry Sign out.
-    }
-  }
-
   const taskId = TASK_PATH.exec(path)?.[1]
   const record = RECORD_PATH.exec(path)
   const screen = () => {
     if (path === '/' || path === '/runtime.html') {
       if (contextMessage) return (
-        <section aria-live="polite">
-          <p role="alert">{t(contextMessage)}</p>
+        <section aria-live="polite" className="space-y-4">
+          <Alert variant="destructive">
+            <AlertDescription>{t(contextMessage)}</AlertDescription>
+          </Alert>
           {contextMessage === 'runtime.signIn' && (
-            <p>
+            <Button asChild>
               <a href={`/bff/login?returnUrl=${encodeURIComponent(location.pathname)}`}>
                 {t('common.signIn')}
               </a>
-            </p>
+            </Button>
           )}
         </section>
       )
@@ -355,29 +343,53 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
   }
 
   return (
-    <div className="egx-page">
-      <header>
-        <h1>{context?.name ?? 'EGX Genesis'}</h1>
-        <NotificationsBell
-          items={notifications}
-          unreadCount={notifications.filter((item) => !item.readAt).length}
-          onOpen={openNotification}
-          onMarkRead={(id) => void markNotificationRead(id)}
-        />
-        {notificationsMessage && <p role="status">{t(notificationsMessage)}</p>}
-        <LanguageSwitch />
-        <button type="button" onClick={() => void signOut()}>{t('runtime.signOut')}</button>
-      </header>
-      <nav aria-label={t('runtime.home')}>
-        <a href="/" onClick={navigate('/')}>{t('runtime.home')}</a>{' '}
-        <a href="/tasks" onClick={navigate('/tasks')}>{t('runtime.myTasks')}</a>{' '}
-        <a href="/delegations" onClick={navigate('/delegations')}>{t('runtime.delegations')}</a>
-        {/* #358: a top-level navigation to the platform domain, not a client route on this host. */}
-        {isAdmin && <>{' '}<a href={`${platformUrl ?? ''}/admin`}>{t('admin.title')}</a></>}
-      </nav>
-      <footer>
-        <a href="/privacy" onClick={navigate('/privacy')}>{t('runtime.privacy')}</a>
-      </footer>
+    <AppShell
+      title={context?.name ?? 'EGX Genesis'}
+      navLabel={t('runtime.home')}
+      navItems={[
+        {
+          href: '/',
+          label: t('runtime.home'),
+          current: path === '/' || path === '/runtime.html',
+          onNavigate: navigate('/'),
+        },
+        {
+          href: '/tasks',
+          label: t('runtime.myTasks'),
+          current: path === '/tasks' || path.startsWith('/tasks/'),
+          onNavigate: navigate('/tasks'),
+        },
+        {
+          href: '/delegations',
+          label: t('runtime.delegations'),
+          current: path === '/delegations',
+          onNavigate: navigate('/delegations'),
+        },
+        // #358: a top-level navigation to the platform domain, not a client route on this host.
+        ...(isAdmin ? [{ href: `${platformUrl ?? ''}/admin`, label: t('admin.title') }] : []),
+      ]}
+      actions={(
+        <>
+          <NotificationsBell
+            items={notifications}
+            unreadCount={notifications.filter((item) => !item.readAt).length}
+            onOpen={openNotification}
+            onMarkRead={(id) => void markNotificationRead(id)}
+          />
+          {notificationsMessage && <p role="status" className="text-sm text-muted-foreground">{t(notificationsMessage)}</p>}
+        </>
+      )}
+      userName={userName}
+      footer={(
+        <a
+          href="/privacy"
+          onClick={navigate('/privacy')}
+          className="inline-flex min-h-8 items-center rounded-sm text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {t('runtime.privacy')}
+        </a>
+      )}
+    >
       {record
         ? (
           <RecordPage
@@ -386,7 +398,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
             lang={locale}
           />
         )
-        : <main>{screen()}</main>}
-    </div>
+        : screen()}
+    </AppShell>
   )
 }

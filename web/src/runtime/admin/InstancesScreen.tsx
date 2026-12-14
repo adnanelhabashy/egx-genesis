@@ -5,6 +5,21 @@ import { useCallback, useEffect, useState } from 'react'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
 import { csrfToken } from '../../csrf'
+import { Alert, AlertDescription } from '../../ui/components/alert'
+import { Badge } from '../../ui/components/badge'
+import { Button } from '../../ui/components/button'
+import { Card, CardContent, CardHeader, CardTitle } from '../../ui/components/card'
+import { Input } from '../../ui/components/input'
+import { Skeleton } from '../../ui/components/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../ui/components/table'
+import { Textarea } from '../../ui/components/textarea'
 
 export type InstanceRow = {
   instanceId: string; releaseNo: number; currentStep: string | null; state: string;
@@ -76,64 +91,89 @@ export function InstancesScreen({ applicationId, fetcher = fetch }: InstancesScr
   }
 
   return (
-    <section aria-labelledby="admin-instances-title">
-      <h3 id="admin-instances-title">{t('admin.instances')}</h3>
-      {error && <p role="alert">{t(error)}</p>}
-      <div>
-        <label>{t('admin.release')} <input inputMode="numeric" value={release}
-          onChange={event => setRelease(event.target.value)} /></label>{' '}
-        <label>{t('admin.step')} <input value={step}
-          onChange={event => setStep(event.target.value)} /></label>{' '}
-        <label>{t('admin.state')} <select value={state} onChange={event => setState(event.target.value)}>
-          <option value="">{t('admin.anyState')}</option>
-          <option value="Running">Running</option>
-          <option value="Finished">Finished</option>
-          <option value="Cancelled">Cancelled</option>
-          <option value="Faulted">Faulted</option>
-        </select></label>
-      </div>
-      {rows === null && !error && <p role="status">{t('common.loading')}</p>}
-      {rows?.length === 0 && <p>{t('admin.noInstances')}</p>}
-      {rows && rows.length > 0 && (
-        <table>
-          <thead>
-            <tr>
-              <th>{t('admin.select')}</th>
-              <th>{t('admin.release')}</th><th>{t('admin.step')}</th><th>{t('admin.state')}</th>
-              <th>{t('admin.record')}</th><th>{t('admin.outcome')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map(row => (
-              <tr key={row.instanceId}>
-                <td><input type="checkbox" aria-label={row.instanceId}
-                  checked={selected.includes(row.instanceId)}
-                  onChange={event => setSelected(current => event.target.checked
-                    ? [...current, row.instanceId]
-                    : current.filter(id => id !== row.instanceId))} /></td>
-                <td>{row.releaseNo}</td>
-                <td>{row.currentStep ?? '—'}</td>
-                <td>{row.state}</td>
-                <td>{row.recordId}</td>
-                <td>{outcomes[row.instanceId] ? t(`admin.outcome.${outcomes[row.instanceId]}` as StringKey) : '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {selected.length > 0 && (
-        <div role="group" aria-labelledby="admin-instances-actions">
-          <h4 id="admin-instances-actions">{t('admin.bulkActions')}</h4>
-          <label>{t('admin.reason')} <textarea value={reason}
-            onChange={event => setReason(event.target.value)} required /></label>
-          <button type="button" disabled={!reason.trim()} onClick={() => void act('cancel')}>
-            {t('admin.cancelInstances')}
-          </button>{' '}
-          <button type="button" disabled={!reason.trim()} onClick={() => void act('restart')}>
-            {t('admin.restartInstances')}
-          </button>
+    <Card>
+      <CardHeader className="flex flex-row flex-wrap items-end justify-between gap-4">
+        <CardTitle><h3 id="admin-instances-title" className="text-base font-semibold">{t('admin.instances')}</h3></CardTitle>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="space-y-1 text-xs font-medium">
+            <span className="block">{t('admin.release')}</span>
+            <Input className="h-8 w-24" inputMode="numeric" value={release}
+              onChange={event => setRelease(event.target.value)} />
+          </label>
+          <label className="space-y-1 text-xs font-medium">
+            <span className="block">{t('admin.step')}</span>
+            <Input className="h-8 w-32" value={step} onChange={event => setStep(event.target.value)} />
+          </label>
+          <label className="space-y-1 text-xs font-medium">
+            <span className="block">{t('admin.state')}</span>
+            <select
+              value={state}
+              onChange={event => setState(event.target.value)}
+              className="h-8 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            >
+              <option value="">{t('admin.anyState')}</option>
+              <option value="Running">Running</option>
+              <option value="Finished">Finished</option>
+              <option value="Cancelled">Cancelled</option>
+              <option value="Faulted">Faulted</option>
+            </select>
+          </label>
         </div>
-      )}
-    </section>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
+        {rows === null && !error && (
+          <div className="space-y-3">
+            <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
+            <Skeleton aria-hidden="true" className="h-10 w-full" />
+          </div>
+        )}
+        {rows?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('admin.noInstances')}</p>}
+        {rows && rows.length > 0 && (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('admin.select')}</TableHead>
+                <TableHead>{t('admin.release')}</TableHead><TableHead>{t('admin.step')}</TableHead><TableHead>{t('admin.state')}</TableHead>
+                <TableHead>{t('admin.record')}</TableHead><TableHead>{t('admin.outcome')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map(row => (
+                <TableRow key={row.instanceId}>
+                  <TableCell><input type="checkbox" className="size-4 accent-primary" aria-label={row.instanceId}
+                    checked={selected.includes(row.instanceId)}
+                    onChange={event => setSelected(current => event.target.checked
+                      ? [...current, row.instanceId]
+                      : current.filter(id => id !== row.instanceId))} /></TableCell>
+                  <TableCell className="font-medium">{row.releaseNo}</TableCell>
+                  <TableCell>{row.currentStep ?? '—'}</TableCell>
+                  <TableCell><Badge variant="secondary">{row.state}</Badge></TableCell>
+                  <TableCell>{row.recordId}</TableCell>
+                  <TableCell>{outcomes[row.instanceId] ? t(`admin.outcome.${outcomes[row.instanceId]}` as StringKey) : '—'}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+        {selected.length > 0 && (
+          <div role="group" aria-labelledby="admin-instances-actions" className="space-y-3 rounded-md border border-border bg-muted/50 p-4">
+            <h4 id="admin-instances-actions" className="text-sm font-semibold">{t('admin.bulkActions')}</h4>
+            <label className="block space-y-1.5 text-sm font-medium">
+              <span>{t('admin.reason')}</span>
+              <Textarea value={reason} onChange={event => setReason(event.target.value)} required />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="destructive" disabled={!reason.trim()} onClick={() => void act('cancel')}>
+                {t('admin.cancelInstances')}
+              </Button>
+              <Button type="button" disabled={!reason.trim()} onClick={() => void act('restart')}>
+                {t('admin.restartInstances')}
+              </Button>
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   )
 }

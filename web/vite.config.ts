@@ -1,4 +1,5 @@
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vitest/config'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,7 +12,7 @@ const bundleBase = process.env.EGX_BUNDLE_BASE ?? '/'
 const bundleEntry = process.env.EGX_BUNDLE_ENTRY
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   base: bundleBase,
   // dragula (via @formio/js) reads the Node-style `global` at module load; browsers have
   // `globalThis`. Without this the shared chunk throws before React mounts.

@@ -8,6 +8,9 @@ import { formFields, isFormSchema, type FormSchema } from '../forms/schema'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { submissionValues } from '../forms/formValues'
+import { Alert, AlertDescription, AlertTitle } from '../ui/components/alert'
+import { Button } from '../ui/components/button'
+import { Skeleton } from '../ui/components/skeleton'
 import { StartRefusedError, type StartFieldError } from './startError'
 
 export type EntryPoint = { key: string; formKey: string; workflowKey: string; recordEntity: string }
@@ -78,50 +81,61 @@ export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
   const labels = new Map(formFields(form?.components).map((field) => [field.key, field.label]))
 
   return (
-    <div>
-      {entryPoints.length === 0 && <p>{t('runtime.noEntryPoints')}</p>}
-      <ul>
+    <div className="space-y-4">
+      {entryPoints.length === 0 && <p className="text-sm text-muted-foreground">{t('runtime.noEntryPoints')}</p>}
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {entryPoints.map((entryPoint) => (
           <li key={entryPoint.key}>
-            <button type="button" onClick={() => {
-              setChosen(entryPoint)
-              setStartId(crypto.randomUUID())
-              setMessage(null)
-              setFieldErrors([])
-            }}>
+            <Button
+              type="button"
+              variant={chosen?.key === entryPoint.key ? 'default' : 'outline'}
+              className="h-auto min-h-12 w-full justify-start whitespace-normal py-3 text-start"
+              aria-pressed={chosen?.key === entryPoint.key}
+              onClick={() => {
+                setChosen(entryPoint)
+                setStartId(crypto.randomUUID())
+                setMessage(null)
+                setFieldErrors([])
+              }}
+            >
               {entryPoint.key}
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
       {message && (
-        <p role="status" aria-live="polite">
-          {t(message.key)}{message.detail ? ` (${message.detail})` : ''}
-        </p>
+        <Alert variant={message.key === 'runtime.startFailed' ? 'destructive' : 'default'}>
+          <AlertDescription role="status" aria-live="polite">
+            {t(message.key)}{message.detail ? ` (${message.detail})` : ''}
+          </AlertDescription>
+        </Alert>
       )}
       {fieldErrors.length > 0 && (
-        <div role="alert">
-          <p>{t('runtime.startInvalid')}</p>
-          <ul>
-            {fieldErrors.map((error) => (
-              <li key={`${error.field}:${error.message}`}>
-                {labels.get(error.field) ?? error.field}: {error.message}
-              </li>
-            ))}
-          </ul>
-        </div>
+        <Alert variant="destructive">
+          <AlertTitle>{t('runtime.startInvalid')}</AlertTitle>
+          <AlertDescription>
+            <ul className="list-disc space-y-1 ps-5">
+              {fieldErrors.map((error) => (
+                <li key={`${error.field}:${error.message}`}>
+                  {labels.get(error.field) ?? error.field}: {error.message}
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
       )}
       {chosen && (
-        <section aria-labelledby="start-form-title">
-          <h3 id="start-form-title">{chosen.key}</h3>
+        <section aria-labelledby="start-form-title" className="space-y-4">
+          <h3 id="start-form-title" className="text-lg font-semibold">{chosen.key}</h3>
+          {form === null && <Skeleton className="h-40 w-full" />}
           {form && (
             <>
               <FormRenderer schema={form} startId={startId ?? undefined}
                 entity={chosen.recordEntity}
                 onReady={(handle) => { values.current = handle }} />
-              <button type="button" disabled={busy} onClick={() => void submit()}>
+              <Button type="button" disabled={busy} onClick={() => void submit()}>
                 {t('runtime.start')}
-              </button>
+              </Button>
             </>
           )}
         </section>

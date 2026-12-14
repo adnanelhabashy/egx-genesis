@@ -4,6 +4,18 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
+import { Alert, AlertDescription } from '../../ui/components/alert'
+import { Button } from '../../ui/components/button'
+import { Card, CardContent, CardHeader, CardTitle } from '../../ui/components/card'
+import { Input } from '../../ui/components/input'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../ui/components/table'
 import { adminWrite } from './adminApi'
 import { InstancesScreen } from './InstancesScreen'
 import { UserGroupPicker, type DirectoryItem } from './UserGroupPicker'
@@ -43,8 +55,8 @@ export function AdminGate({ children }: { children: ReactNode }) {
     return () => { active = false }
   }, [])
 
-  if (isAdmin === null) return <p role="status">{t('common.loading')}</p>
-  if (!isAdmin) return <p role="alert">{t('admin.noPermission')}</p>
+  if (isAdmin === null) return <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
+  if (!isAdmin) return <Alert variant="destructive"><AlertDescription>{t('admin.noPermission')}</AlertDescription></Alert>
   return <>{children}</>
 }
 
@@ -86,34 +98,55 @@ function ApplicationsTable({ onOpen }: { onOpen: (application: AdminApplication)
   }
 
   return (
-    <section aria-labelledby="admin-applications-title">
-      <h2 id="admin-applications-title">{t('studio.applications')}</h2>
-      <p><a href="/admin/offboard">{t('admin.offboard')}</a></p>
-      <p><a href="/admin/audit">{t('admin.audit')}</a></p>
-      <p><a href="/admin/partners">{t('partners.title')}</a></p>
-      {error && <p role="alert">{t(error)}</p>}
-      <form onSubmit={event => void create(event)}>
-        <label>{t('admin.slug')} <input value={slug} onChange={event => setSlug(event.target.value)} required /></label>{' '}
-        <label>{t('admin.name')} <input value={name} onChange={event => setName(event.target.value)} required /></label>{' '}
-        <button type="submit">{t('admin.create')}</button>
-      </form>
-      {applications === null && !error && <p role="status">{t('common.loading')}</p>}
-      {applications?.length === 0 && <p>{t('admin.noApplications')}</p>}
+    <section aria-labelledby="admin-applications-title" className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h2 id="admin-applications-title" className="text-xl font-semibold tracking-tight">{t('studio.applications')}</h2>
+        <nav aria-label={t('admin.title')} className="flex flex-wrap gap-4 text-sm font-medium text-primary">
+          <a className="inline-flex min-h-9 items-center underline-offset-4 hover:underline" href="/admin/offboard">{t('admin.offboard')}</a>
+          <a className="inline-flex min-h-9 items-center underline-offset-4 hover:underline" href="/admin/audit">{t('admin.audit')}</a>
+          <a className="inline-flex min-h-9 items-center underline-offset-4 hover:underline" href="/admin/partners">{t('partners.title')}</a>
+        </nav>
+      </div>
+      {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
+      <Card>
+        <CardContent className="pt-6">
+          <form onSubmit={event => void create(event)} className="grid items-end gap-4 sm:grid-cols-[1fr_1fr_auto]">
+            <label className="space-y-1.5 text-sm font-medium">
+              <span className="block">{t('admin.slug')}</span>
+              <Input value={slug} onChange={event => setSlug(event.target.value)} required />
+            </label>
+            <label className="space-y-1.5 text-sm font-medium">
+              <span className="block">{t('admin.name')}</span>
+              <Input value={name} onChange={event => setName(event.target.value)} required />
+            </label>
+            <Button type="submit">{t('admin.create')}</Button>
+          </form>
+        </CardContent>
+      </Card>
+      {applications === null && !error && <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>}
+      {applications?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('admin.noApplications')}</p>}
       {applications && applications.length > 0 && (
-        <table>
-          <thead>
-            <tr><th>{t('admin.name')}</th><th>{t('admin.slug')}</th><th /></tr>
-          </thead>
-          <tbody>
-            {applications.map(application => (
-              <tr key={application.id}>
-                <td>{application.name}</td>
-                <td>{application.slug}</td>
-                <td><button type="button" onClick={() => onOpen(application)}>{t('admin.chooseApplication')}</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Card>
+          <CardHeader>
+            <CardTitle className="sr-only">{t('studio.applications')}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow><TableHead>{t('admin.name')}</TableHead><TableHead>{t('admin.slug')}</TableHead><TableHead /></TableRow>
+              </TableHeader>
+              <TableBody>
+                {applications.map(application => (
+                  <TableRow key={application.id}>
+                    <TableCell className="font-medium">{application.name}</TableCell>
+                    <TableCell>{application.slug}</TableCell>
+                    <TableCell><Button size="sm" variant="outline" type="button" onClick={() => onOpen(application)}>{t('admin.chooseApplication')}</Button></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       )}
     </section>
   )
@@ -199,90 +232,121 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
   }
 
   return (
-    <section aria-labelledby="admin-application-title">
-      <button type="button" onClick={onBack}>{t('admin.back')}</button>
-      <h2 id="admin-application-title">{slug}</h2>
-      {error && <p role="alert">{t(error)}</p>}
-      <p><a href={`/admin/applications/${encodeURIComponent(slug)}/releases`}>{t('admin.releases')}</a></p>
-      <p><a href={`/admin/applications/${encodeURIComponent(applicationId)}/data-sources`}>{t('admin.dataSources')}</a></p>
-
-      <h3>{t('admin.grantee')}</h3>
-      <UserGroupPicker items={directory.items} loading={directory.loading}
-        error={directory.error ? t(directory.error) : null}
-        onQueryChange={query => void directory.search(query)}
-        onPick={item => setPicked(item)} />
-      {picked && <p>{t('admin.picked').replace('{name}', picked.displayName)}</p>}
-
-      <h3>{t('admin.memberships')}</h3>
-      <div>
-        <label><input type="checkbox" checked={creator} onChange={event => setCreator(event.target.checked)} /> {t('admin.creator')}</label>{' '}
-        <label><input type="checkbox" checked={reviewer} onChange={event => setReviewer(event.target.checked)} /> {t('admin.reviewer')}</label>{' '}
-        <button type="button" disabled={!picked} onClick={() => void grantMembership()}>{t('admin.grant')}</button>
+    <section aria-labelledby="admin-application-title" className="space-y-6">
+      <div className="flex flex-wrap items-center gap-4">
+        <Button type="button" variant="outline" size="sm" onClick={onBack}>{t('admin.back')}</Button>
+        <h2 id="admin-application-title" className="text-xl font-semibold tracking-tight">{slug}</h2>
       </div>
-      {memberships === null && !error && <p role="status">{t('common.loading')}</p>}
+      {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
+      <div className="flex flex-wrap gap-4 text-sm font-medium text-primary">
+        <a className="inline-flex min-h-9 items-center underline-offset-4 hover:underline" href={`/admin/applications/${encodeURIComponent(slug)}/releases`}>{t('admin.releases')}</a>
+        <a className="inline-flex min-h-9 items-center underline-offset-4 hover:underline" href={`/admin/applications/${encodeURIComponent(applicationId)}/data-sources`}>{t('admin.dataSources')}</a>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle><h3 className="text-base font-semibold">{t('admin.grantee')}</h3></CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <UserGroupPicker items={directory.items} loading={directory.loading}
+            error={directory.error ? t(directory.error) : null}
+            onQueryChange={query => void directory.search(query)}
+            onPick={item => setPicked(item)} />
+          {picked && <p className="rounded-md bg-accent px-3 py-2 text-sm text-accent-foreground">{t('admin.picked').replace('{name}', picked.displayName)}</p>}
+
+          <div className="flex flex-wrap items-center gap-4 border-t border-border pt-4">
+            <label className="inline-flex min-h-9 items-center gap-2 text-sm font-medium">
+              <input type="checkbox" className="size-4 accent-primary" checked={creator} onChange={event => setCreator(event.target.checked)} /> {t('admin.creator')}
+            </label>
+            <label className="inline-flex min-h-9 items-center gap-2 text-sm font-medium">
+              <input type="checkbox" className="size-4 accent-primary" checked={reviewer} onChange={event => setReviewer(event.target.checked)} /> {t('admin.reviewer')}
+            </label>
+            <Button type="button" disabled={!picked} onClick={() => void grantMembership()}>{t('admin.grant')}</Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <h3 className="text-base font-semibold">{t('admin.memberships')}</h3>
+      {memberships === null && !error && <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>}
       {memberships && memberships.memberships.length === 0 && memberships.groups.length === 0
-        && <p>{t('admin.membershipsEmpty')}</p>}
+        && <p className="py-4 text-center text-sm text-muted-foreground">{t('admin.membershipsEmpty')}</p>}
       {memberships && memberships.memberships.length > 0 && (
-        <table>
-          <thead><tr><th>{t('admin.membershipUsers')}</th><th>{t('admin.creator')}</th><th>{t('admin.reviewer')}</th><th /></tr></thead>
-          <tbody>
-            {memberships.memberships.map(membership => (
-              <tr key={membership.userId}>
-                <td>{membership.userId}</td>
-                <td>{membership.creator ? '✓' : '—'}</td>
-                <td>{membership.reviewer ? '✓' : '—'}</td>
-                <td>
-                  <button type="button" onClick={() => void revokeMembership(
-                    `/api/admin/applications/${encodeURIComponent(slug)}/memberships/${encodeURIComponent(membership.userId)}`)}>
-                    {t('admin.revoke')}
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Card>
+          <CardContent className="pt-6">
+            <Table>
+              <TableHeader><TableRow><TableHead>{t('admin.membershipUsers')}</TableHead><TableHead>{t('admin.creator')}</TableHead><TableHead>{t('admin.reviewer')}</TableHead><TableHead /></TableRow></TableHeader>
+              <TableBody>
+                {memberships.memberships.map(membership => (
+                  <TableRow key={membership.userId}>
+                    <TableCell className="font-medium">{membership.userId}</TableCell>
+                    <TableCell>{membership.creator ? '✓' : '—'}</TableCell>
+                    <TableCell>{membership.reviewer ? '✓' : '—'}</TableCell>
+                    <TableCell>
+                      <Button size="sm" variant="outline" type="button" onClick={() => void revokeMembership(
+                        `/api/admin/applications/${encodeURIComponent(slug)}/memberships/${encodeURIComponent(membership.userId)}`)}>
+                        {t('admin.revoke')}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       )}
       {memberships && memberships.groups.length > 0 && (
-        <table>
-          <thead><tr><th>{t('admin.membershipGroups')}</th><th>{t('admin.creator')}</th><th>{t('admin.reviewer')}</th><th /></tr></thead>
-          <tbody>
-            {memberships.groups.map(membership => (
-              <tr key={membership.group}>
-                <td>{membership.group}</td>
-                <td>{membership.creator ? '✓' : '—'}</td>
-                <td>{membership.reviewer ? '✓' : '—'}</td>
-                <td>
-                  <button type="button" onClick={() => void revokeMembership(
-                    `/api/admin/applications/${encodeURIComponent(slug)}/memberships/groups/${encodeURIComponent(membership.group)}`)}>
-                    {t('admin.revoke')}
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Card>
+          <CardContent className="pt-6">
+            <Table>
+              <TableHeader><TableRow><TableHead>{t('admin.membershipGroups')}</TableHead><TableHead>{t('admin.creator')}</TableHead><TableHead>{t('admin.reviewer')}</TableHead><TableHead /></TableRow></TableHeader>
+              <TableBody>
+                {memberships.groups.map(membership => (
+                  <TableRow key={membership.group}>
+                    <TableCell className="font-medium">{membership.group}</TableCell>
+                    <TableCell>{membership.creator ? '✓' : '—'}</TableCell>
+                    <TableCell>{membership.reviewer ? '✓' : '—'}</TableCell>
+                    <TableCell>
+                      <Button size="sm" variant="outline" type="button" onClick={() => void revokeMembership(
+                        `/api/admin/applications/${encodeURIComponent(slug)}/memberships/groups/${encodeURIComponent(membership.group)}`)}>
+                        {t('admin.revoke')}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       )}
 
       <InstancesScreen applicationId={applicationId} />
 
-      <h3>{t('admin.roles')}</h3>
-      {roles === null && !error && <p role="status">{t('common.loading')}</p>}
-      {roles?.length === 0 && <p>{t('admin.noRoles')}</p>}
-      {roles && roles.length > 0 && (
-        <ul>
-          {roles.map(role => (
-            <li key={role.name}>
-              {role.name}{' '}
-              <button type="button" disabled={!picked} onClick={() => void changeRole(role.name, true)}>
-                {t('admin.grantRole')}
-              </button>{' '}
-              <button type="button" disabled={!picked} onClick={() => void changeRole(role.name, false)}>
-                {t('admin.revokeRole')}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <Card>
+        <CardHeader>
+          <CardTitle><h3 className="text-base font-semibold">{t('admin.roles')}</h3></CardTitle>
+        </CardHeader>
+        <CardContent>
+          {roles === null && !error && <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>}
+          {roles?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('admin.noRoles')}</p>}
+          {roles && roles.length > 0 && (
+            <ul className="space-y-2">
+              {roles.map(role => (
+                <li key={role.name} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
+                  <span className="text-sm font-medium">{role.name}</span>
+                  <div className="flex gap-2">
+                    <Button size="sm" type="button" disabled={!picked} onClick={() => void changeRole(role.name, true)}>
+                      {t('admin.grantRole')}
+                    </Button>
+                    <Button size="sm" variant="outline" type="button" disabled={!picked} onClick={() => void changeRole(role.name, false)}>
+                      {t('admin.revokeRole')}
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
     </section>
   )
 }
@@ -336,7 +400,7 @@ export function AdminPartners() {
     return () => { active = false }
   }, [])
 
-  if (isAdmin === null) return <p role="status">{t('common.loading')}</p>
+  if (isAdmin === null) return <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
   return <PartnersScreen canAdminister={isAdmin} />
 }
 
@@ -359,12 +423,12 @@ export function AdminPartnerUsers({ partnerId }: { partnerId: string }) {
     return () => { active = false }
   }, [])
 
-  if (signedIn === null) return <p role="status">{t('common.loading')}</p>
+  if (signedIn === null) return <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
   return (
-    <>
-      <p><a href="/admin/partners">{t('partnerUsers.back')}</a></p>
+    <div className="space-y-4">
+      <p><a className="inline-flex min-h-9 items-center text-sm font-medium text-primary underline-offset-4 hover:underline" href="/admin/partners">{t('partnerUsers.back')}</a></p>
       <PartnerUsersScreen partnerId={partnerId} canAdminister={signedIn} />
-    </>
+    </div>
   )
 }
 

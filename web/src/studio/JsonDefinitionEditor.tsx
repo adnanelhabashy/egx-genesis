@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import { Alert, AlertDescription } from '../ui/components/alert'
+import { Button } from '../ui/components/button'
+import { Card, CardContent } from '../ui/components/card'
+import { Textarea } from '../ui/components/textarea'
 
 export interface JsonDefinitionEditorProps {
   application: string
@@ -148,29 +152,46 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
   }
 
   return (
-    <section>
-      <p>
-        <textarea aria-label={`${kind} ${definitionKey} JSON`} rows={16} style={{ inlineSize: '100%' }}
-          value={content} disabled={!loaded || !canEdit}
-          onChange={(event) => setContent(event.target.value)} />
-      </p>
-      {canEdit && (
-        <>
-          <button type="button" onClick={() => void save()} disabled={!loaded || saving}>
-            {t('studio.saveDraft')}
-          </button>
-          <button type="button" onClick={() => void discard()} disabled={!loaded || saving || !hasActive}>
-            {t('studio.discard')}
-          </button>
-        </>
-      )}
-      <p role="status" aria-live="polite">{notice}</p>
-      {loadError && <p role="alert">{t(loadError.key)}{loadError.detail ? ` (${loadError.detail})` : ''}</p>}
-      {errors.length > 0 && (
-        <ul role="alert">
-          {errors.map((error) => <li key={error}>{error}</li>)}
-        </ul>
-      )}
-    </section>
+    <Card>
+      <CardContent className="space-y-4 pt-6">
+        <Textarea
+          aria-label={`${kind} ${definitionKey} JSON`}
+          rows={16}
+          className="w-full font-mono text-sm"
+          value={content}
+          disabled={!loaded || !canEdit}
+          onChange={(event) => setContent(event.target.value)}
+        />
+        {canEdit && (
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" onClick={() => void save()} disabled={!loaded || saving}>
+              {t('studio.saveDraft')}
+            </Button>
+            <Button variant="outline" type="button" onClick={() => void discard()} disabled={!loaded || saving || !hasActive}>
+              {t('studio.discard')}
+            </Button>
+          </div>
+        )}
+        {notice && (
+          <Alert>
+            <AlertDescription role="status" aria-live="polite">{notice}</AlertDescription>
+          </Alert>
+        )}
+        {loadError && (
+          <Alert variant="destructive">
+            <AlertDescription>{t(loadError.key)}{loadError.detail ? ` (${loadError.detail})` : ''}</AlertDescription>
+          </Alert>
+        )}
+        {errors.length > 0 && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              <ul className="list-disc space-y-1 ps-5">
+                {errors.map((error) => <li key={error}>{error}</li>)}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        )}
+      </CardContent>
+    </Card>
   )
 }

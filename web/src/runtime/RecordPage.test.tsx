@@ -54,7 +54,7 @@ test('Record_page_renders', async () => {
   expect(rows.map((row) => within(row).getAllByRole('cell')[0].textContent))
     .toEqual(['Preparer', 'Examiner'])
   expect(within(rows[1]).getByText('Return')).toBeTruthy()
-  expect(screen.getByRole('main').getAttribute('dir')).toBe('rtl')
+  expect(screen.getByRole('region', { name: 'السجل' }).getAttribute('dir')).toBe('rtl')
   expect(calls).toContain(`/api/records/${entity}/${recordId}`)
   expect(calls).toContain(`/api/records/${entity}/${recordId}/history`)
 })

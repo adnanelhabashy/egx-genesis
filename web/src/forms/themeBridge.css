@@ -5,6 +5,16 @@
  * so --bs-primary alone does not recolour buttons; these rules bridge that.
  */
 
+/* Shell design tokens (#360) feed the same variables so forms match the shadcn/ui chrome. */
+.form-area {
+  --bs-body-bg: var(--background, #ffffff);
+  --bs-body-color: var(--foreground, #0f172a);
+  --bs-border-color: var(--border, #cbd5e1);
+  --bs-link-color: var(--primary, var(--egx-primary));
+  --bs-link-hover-color: var(--primary, var(--egx-primary));
+  --bs-input-border-color: var(--input, var(--bs-border-color));
+}
+
 .form-area .btn-primary {
   --bs-btn-bg: var(--egx-primary);
   --bs-btn-border-color: var(--egx-primary);

@@ -1,7 +1,20 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
-import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import AppShell from '../ui/AppShell'
+import { Alert, AlertDescription } from '../ui/components/alert'
+import { Badge } from '../ui/components/badge'
+import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
+import { Skeleton } from '../ui/components/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../ui/components/table'
+import { cn } from '../ui/lib/utils'
 import DataModelDesigner from './DataModelDesigner'
 import JsonDefinitionEditor from './JsonDefinitionEditor'
 import { PageDefinitionEditor } from './PageEditor'
@@ -76,14 +89,15 @@ export function definitionHref(slug: string, kind: string, key: string, elsa?: E
   return `/studio/${encodeURIComponent(slug)}/${segment}/${encodeURIComponent(key)}`
 }
 
-function ShellLink({ href, current, onNavigate, children }: {
+function ShellLink({ href, current, onNavigate, children, className }: {
   href: string
   current?: boolean
   onNavigate: (href: string) => void
   children: ReactNode
+  className?: string
 }) {
   return (
-    <a href={href} aria-current={current ? 'page' : undefined}
+    <a href={href} aria-current={current ? 'page' : undefined} className={className}
       onClick={(event: MouseEvent<HTMLAnchorElement>) => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
           return
@@ -94,6 +108,11 @@ function ShellLink({ href, current, onNavigate, children }: {
     </a>
   )
 }
+
+const navItemClass = cn(
+  'flex min-h-10 items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+  'outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+)
 
 export default function StudioShell({ initialSlug }: StudioShellProps) {
   const { t, locale } = useLocale()
@@ -172,40 +191,56 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
   const definitions = slug && loadedList?.slug === slug ? loadedList.items : null
 
   return (
-    <div className="egx-studio-shell">
-      <header>
-        <h1>{t('studio.shellTitle')}</h1>
-        <LanguageSwitch />
-      </header>
-      <nav aria-label={t('studio.applications')}>
-        <h2>{t('studio.applications')}</h2>
-        {applications.length === 0
-          ? <p>{t('studio.noApplications')}</p>
-          : <ul>{applications.map((application) => (
-              <li key={application.id}>
-                <ShellLink href={`/studio/${encodeURIComponent(application.slug)}`}
-                  current={application.slug === route.slug} onNavigate={navigate}>
-                  {application.name}
-                </ShellLink>
-              </li>
-            ))}</ul>}
-        {slug && (
-          <p>
-            <ShellLink href={`/review?application=${encodeURIComponent(slug)}`} onNavigate={navigate}>
-              {t('review.title')}
-            </ShellLink>
-          </p>
+    <AppShell
+      title={t('studio.shellTitle')}
+      navLabel={t('studio.applications')}
+      navHeader={(
+        <h2 className="mb-2 px-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {t('studio.applications')}
+        </h2>
+      )}
+      navItems={applications.map((application) => {
+        const href = `/studio/${encodeURIComponent(application.slug)}`
+        return {
+          href,
+          label: application.name,
+          current: application.slug === route.slug,
+          onNavigate: (event) => {
+            if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+              return
+            event.preventDefault()
+            navigate(href)
+          },
+        }
+      })}
+      navEmpty={<p className="px-3 text-sm text-muted-foreground">{t('studio.noApplications')}</p>}
+      navFooter={slug ? (
+        <div className="mt-4 border-t border-border pt-3">
+          <ShellLink
+            href={`/review?application=${encodeURIComponent(slug)}`}
+            onNavigate={navigate}
+            className={cn(navItemClass, 'text-sidebar-foreground hover:bg-accent/60 hover:text-accent-foreground')}
+          >
+            {t('review.title')}
+          </ShellLink>
+        </div>
+      ) : undefined}
+    >
+      <div className="space-y-6">
+        {notice && (
+          <Alert variant="destructive">
+            <AlertDescription>{t(notice.key)}{notice.detail ? ` (${notice.detail})` : ''}</AlertDescription>
+          </Alert>
         )}
-      </nav>
-      <main>
-        {notice && <p role="alert">{t(notice.key)}{notice.detail ? ` (${notice.detail})` : ''}</p>}
         {!slug ? (
-          <p>{t('studio.pickApplication')}</p>
+          <Card>
+            <CardContent className="p-6 text-sm text-muted-foreground">{t('studio.pickApplication')}</CardContent>
+          </Card>
         ) : route.screen === 'review' ? (
           <ReviewScreen application={slug} lang={locale} />
         ) : route.kind && route.key !== undefined ? (
-          <>
-            <h2>{route.kind} · {route.key}</h2>
+          <section aria-labelledby="editor-title" className="space-y-4">
+            <h2 id="editor-title" className="text-xl font-semibold tracking-tight">{route.kind} · {route.key}</h2>
             {route.kind === 'Form' ? (
               <StudioApp key={`${slug}/${route.key}`} application={slug} definitionKey={route.key} />
             ) : route.kind === 'DataModel' ? (
@@ -219,46 +254,70 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
                 application={slug} kind={route.kind} definitionKey={route.key}
                 onSaved={() => setListVersion((version) => version + 1)} />
             )}
-          </>
+          </section>
         ) : (
-          <>
-            <h2>{t('studio.definitions')}</h2>
-            {definitions === null ? (
-              <p>{t('common.loading')}</p>
-            ) : definitions.length === 0 ? (
-              <p>{t('studio.noDefinitions')}</p>
-            ) : (
-              <table>
-                <thead>
-                  <tr><th>{t('studio.kind')}</th><th>{t('studio.key')}</th><th>{t('studio.draft')}</th><th>{t('studio.active')}</th><th>{t('studio.status')}</th></tr>
-                </thead>
-                <tbody>
-                  {definitions.map((definition) => (
-                    <tr key={`${definition.kind}/${definition.key}`}>
-                      <td>{definition.kind}</td>
-                      <td>
-                        {definition.kind === 'Workflow' ? (
-                          <a href={definitionHref(slug, definition.kind, definition.key, elsa)}>{definition.key}</a>
-                        ) : (
-                          <ShellLink href={definitionHref(slug, definition.kind, definition.key)} onNavigate={navigate}>
-                            {definition.kind} · {definition.key}
-                          </ShellLink>
-                        )}
-                      </td>
-                      <td>{t('studio.draftRevision').replace('{revision}', String(definition.draftRevision))}</td>
-                      <td>{definition.activeVersion === null
-                        ? t('studio.noActiveVersion')
-                        : t('studio.activeVersion').replace('{version}', String(definition.activeVersion))}</td>
-                      <td>{t(definition.activeVersion === null ? 'studio.notPublished'
-                        : definition.differsFromActive ? 'studio.differsFromActive' : 'studio.matchesActive')}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </>
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                <h2 className="text-xl font-semibold tracking-tight">{t('studio.definitions')}</h2>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {definitions === null ? (
+                <div role="status" aria-label={t('common.loading')} className="space-y-3">
+                  <Skeleton className="h-10 w-full" />
+                  <Skeleton className="h-10 w-full" />
+                  <Skeleton className="h-10 w-2/3" />
+                </div>
+              ) : definitions.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">{t('studio.noDefinitions')}</p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('studio.kind')}</TableHead>
+                      <TableHead>{t('studio.key')}</TableHead>
+                      <TableHead>{t('studio.draft')}</TableHead>
+                      <TableHead>{t('studio.active')}</TableHead>
+                      <TableHead>{t('studio.status')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {definitions.map((definition) => (
+                      <TableRow key={`${definition.kind}/${definition.key}`}>
+                        <TableCell>{definition.kind}</TableCell>
+                        <TableCell>
+                          {definition.kind === 'Workflow' ? (
+                            <a className="font-medium text-primary underline-offset-4 hover:underline"
+                              href={definitionHref(slug, definition.kind, definition.key, elsa)}>{definition.key}</a>
+                          ) : (
+                            <ShellLink
+                              className="font-medium text-primary underline-offset-4 hover:underline"
+                              href={definitionHref(slug, definition.kind, definition.key)} onNavigate={navigate}
+                            >
+                              {definition.kind} · {definition.key}
+                            </ShellLink>
+                          )}
+                        </TableCell>
+                        <TableCell>{t('studio.draftRevision').replace('{revision}', String(definition.draftRevision))}</TableCell>
+                        <TableCell>{definition.activeVersion === null
+                          ? t('studio.noActiveVersion')
+                          : t('studio.activeVersion').replace('{version}', String(definition.activeVersion))}</TableCell>
+                        <TableCell>
+                          <Badge variant={definition.activeVersion !== null && definition.differsFromActive ? 'destructive' : 'secondary'}>
+                            {t(definition.activeVersion === null ? 'studio.notPublished'
+                              : definition.differsFromActive ? 'studio.differsFromActive' : 'studio.matchesActive')}
+                          </Badge>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
         )}
-      </main>
-    </div>
+      </div>
+    </AppShell>
   )
 }

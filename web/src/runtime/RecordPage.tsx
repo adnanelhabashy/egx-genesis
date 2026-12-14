@@ -5,6 +5,17 @@ import { useEffect, useState } from 'react'
 import { formatDate } from '../i18n/format'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import { Alert, AlertDescription } from '../ui/components/alert'
+import { Card, CardContent } from '../ui/components/card'
+import { Skeleton } from '../ui/components/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../ui/components/table'
 
 export type RecordPageProps = {
   entity: string
@@ -80,43 +91,66 @@ export default function RecordPage({ entity, id, lang }: RecordPageProps) {
   }, [entity, id])
 
   return (
-    <main className="egx-page" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
-      <h1>{t('record.title')}</h1>
-      {message && <p role="status" aria-live="polite">{t(message)}</p>}
+    <section aria-labelledby="record-title" dir={lang === 'ar' ? 'rtl' : 'ltr'} className="space-y-6">
+      <h2 id="record-title" className="text-xl font-semibold tracking-tight">{t('record.title')}</h2>
+      {message && (
+        <div role="status" aria-live="polite" className="space-y-4">
+          <p className="text-sm text-muted-foreground">{t(message)}</p>
+          {message === 'record.loading' && (
+            <>
+              <Skeleton className="h-32 w-full" />
+              <Skeleton className="h-40 w-full" />
+            </>
+          )}
+          {message === 'record.notAvailable' && (
+            <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>
+          )}
+        </div>
+      )}
       {record && entries && (
         <>
-          <dl>
-            {Object.entries(record.data).map(([field, value]) => (
-              <div key={field}>
-                <dt>{field}</dt>
-                <dd dir="auto">{display(value, lang)}</dd>
-              </div>
-            ))}
-          </dl>
-          {entries.length === 0 ? <p>{t('record.emptyHistory')}</p> : (
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">{t('record.history.step')}</th>
-                  <th scope="col">{t('record.history.actor')}</th>
-                  <th scope="col">{t('record.history.outcome')}</th>
-                  <th scope="col">{t('record.history.at')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {entries.map((entry, index) => (
-                  <tr key={`${entry.at}-${index}`}>
-                    <td>{entry.step}</td>
-                    <td dir="auto">{entry.actor ?? '—'}</td>
-                    <td>{entry.outcome ?? '—'}</td>
-                    <td><time dateTime={entry.at}>{formatDate(lang, entry.at)}</time></td>
-                  </tr>
+          <Card>
+            <CardContent className="pt-0">
+              <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
+                {Object.entries(record.data).map(([field, value]) => (
+                  <div key={field} className="space-y-1 border-b border-border pb-3 last:border-b-0 sm:[&:nth-last-child(2)]:border-b-0">
+                    <dt className="text-sm font-medium text-muted-foreground">{field}</dt>
+                    <dd dir="auto" className="text-base font-medium text-foreground">{display(value, lang)}</dd>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          )}
+              </dl>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="pt-6">
+              {entries.length === 0 ? (
+                <p className="py-4 text-center text-sm text-muted-foreground">{t('record.emptyHistory')}</p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('record.history.step')}</TableHead>
+                      <TableHead>{t('record.history.actor')}</TableHead>
+                      <TableHead>{t('record.history.outcome')}</TableHead>
+                      <TableHead>{t('record.history.at')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {entries.map((entry, index) => (
+                      <TableRow key={`${entry.at}-${index}`}>
+                        <TableCell className="font-medium">{entry.step}</TableCell>
+                        <TableCell dir="auto">{entry.actor ?? '—'}</TableCell>
+                        <TableCell>{entry.outcome ?? '—'}</TableCell>
+                        <TableCell><time dateTime={entry.at}>{formatDate(lang, entry.at)}</time></TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
         </>
       )}
-    </main>
+    </section>
   )
 }

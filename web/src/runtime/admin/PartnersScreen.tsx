@@ -3,6 +3,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
+import { Alert, AlertDescription } from '../../ui/components/alert'
+import { Button } from '../../ui/components/button'
+import { Card, CardContent, CardHeader, CardTitle } from '../../ui/components/card'
+import { Input } from '../../ui/components/input'
+import { Skeleton } from '../../ui/components/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../ui/components/table'
 import { adminWrite } from './adminApi'
 
 type Partner = {
@@ -44,7 +57,7 @@ export default function PartnersScreen({ canAdminister }: PartnersScreenProps) {
   useEffect(() => { if (canAdminister) void load() }, [canAdminister, load])
 
   if (!canAdminister || forbidden) {
-    return <p role="alert">{t('partners.noPermission')}</p>
+    return <Alert variant="destructive"><AlertDescription>{t('partners.noPermission')}</AlertDescription></Alert>
   }
 
   const create = async (event: { preventDefault: () => void }) => {
@@ -68,42 +81,68 @@ export default function PartnersScreen({ canAdminister }: PartnersScreenProps) {
   }
 
   return (
-    <section aria-labelledby="partners-title">
-      <h2 id="partners-title">{t('partners.title')}</h2>
+    <section aria-labelledby="partners-title" className="space-y-6">
+      <h2 id="partners-title" className="text-xl font-semibold tracking-tight">{t('partners.title')}</h2>
       {error && (
-        <p role="alert">
-          {t(error.key)}{error.status !== undefined ? ` (${error.status}).` : ''}
-        </p>
+        <Alert variant="destructive">
+          <AlertDescription>
+            {t(error.key)}{error.status !== undefined ? ` (${error.status}).` : ''}
+          </AlertDescription>
+        </Alert>
       )}
 
-      <form onSubmit={event => void create(event)}>
-        <label>{t('admin.name')}{' '}
-          <input value={name} onChange={event => setName(event.target.value)} required />
-        </label>{' '}
-        <label>{t('partners.administratorEmail')}{' '}
-          <input type="email" value={email} onChange={event => setEmail(event.target.value)} required />
-        </label>{' '}
-        <button type="submit" disabled={!name.trim() || !EMAIL_PATTERN.test(email.trim())}>
-          {t('partners.create')}
-        </button>
-      </form>
+      <Card>
+        <CardContent className="pt-6">
+          <form onSubmit={event => void create(event)} className="grid items-end gap-4 sm:grid-cols-[1fr_1fr_auto]">
+            <label className="space-y-1.5 text-sm font-medium">
+              <span className="block">{t('admin.name')}</span>
+              <Input value={name} onChange={event => setName(event.target.value)} required />
+            </label>
+            <label className="space-y-1.5 text-sm font-medium">
+              <span className="block">{t('partners.administratorEmail')}</span>
+              <Input type="email" value={email} onChange={event => setEmail(event.target.value)} required />
+            </label>
+            <Button type="submit" disabled={!name.trim() || !EMAIL_PATTERN.test(email.trim())}>
+              {t('partners.create')}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
 
-      {partners === null && !error && <p role="status">{t('common.loading')}</p>}
-      {partners?.length === 0 && <p>{t('partners.empty')}</p>}
+      {partners === null && !error && (
+        <div className="space-y-3">
+          <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
+          <Skeleton aria-hidden="true" className="h-10 w-full" />
+          <Skeleton aria-hidden="true" className="h-10 w-full" />
+        </div>
+      )}
+      {partners?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('partners.empty')}</p>}
       {partners && partners.length > 0 && (
-        <table>
-          <thead>
-            <tr><th>{t('admin.name')}</th><th>{t('partners.administrator')}</th></tr>
-          </thead>
-          <tbody>
-            {partners.map(partner => (
-              <tr key={partner.id}>
-                <td><a href={`/admin/partners/${encodeURIComponent(partner.id)}`}>{partner.name}</a></td>
-                <td>{partner.administratorEmail}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Card>
+          <CardHeader>
+            <CardTitle className="sr-only">{t('partners.title')}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow><TableHead>{t('admin.name')}</TableHead><TableHead>{t('partners.administrator')}</TableHead></TableRow>
+              </TableHeader>
+              <TableBody>
+                {partners.map(partner => (
+                  <TableRow key={partner.id}>
+                    <TableCell>
+                      <a
+                        className="font-medium text-primary underline-offset-4 hover:underline"
+                        href={`/admin/partners/${encodeURIComponent(partner.id)}`}
+                      >{partner.name}</a>
+                    </TableCell>
+                    <TableCell>{partner.administratorEmail}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       )}
     </section>
   )

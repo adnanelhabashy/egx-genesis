@@ -7,6 +7,12 @@ import type { FormSchema } from '../forms/schema'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import { Alert, AlertDescription } from '../ui/components/alert'
+import { Badge } from '../ui/components/badge'
+import { Button } from '../ui/components/button'
+import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
+import { Input } from '../ui/components/input'
+import { Skeleton } from '../ui/components/skeleton'
 import { taskFormSchema, taskSubmission } from './taskForm'
 import { submissionValues } from '../forms/formValues'
 import { taskStateKey } from './taskState'
@@ -120,12 +126,18 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
 
   if (message && step === null)
     return (
-      <section aria-live="polite">
-        <p role="status">{t(message)}</p>
+      <section aria-live="polite" className="space-y-4">
+        <p role="status" className="text-sm text-muted-foreground">{t(message)}</p>
+        {message === 'common.loading' && <Skeleton className="h-48 w-full" />}
+        {message !== 'common.loading' && message !== 'runtime.signIn' && (
+          <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>
+        )}
         {message === 'runtime.signIn' && (
-          <p><a href={`/bff/login?returnUrl=${encodeURIComponent(location.pathname + location.search)}`}>
-            {t('common.signIn')}
-          </a></p>
+          <Button asChild>
+            <a href={`/bff/login?returnUrl=${encodeURIComponent(location.pathname + location.search)}`}>
+              {t('common.signIn')}
+            </a>
+          </Button>
         )}
       </section>
     )
@@ -233,63 +245,92 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
 
   const completed = step.task.state === 'Completed'
   return (
-    <section aria-labelledby="task-title">
-      <h2 id="task-title">{step.task.name}</h2>
-      <p>{t('runtime.taskTitle')}: {taskStateKey(step.task.state)
-        ? t(taskStateKey(step.task.state)!) : step.task.state}</p>
-      {step.task.state === 'Completed' && step.processing && (
-        <p role="status" aria-live="polite">{t('runtime.completedProcessing')}</p>
-      )}
-      {/* Only a 409 reload changes the key; a normal Save keeps this Form instance. */}
-      {stepSchema && (
-        <FormRenderer
-          key={reloads}
-          schema={stepSchema}
-          initialData={step.record.data}
-          recordId={step.task.recordId}
-          onReady={(handle) => { form.current = handle }}
-        />
-      )}
-      {notice && <p role="status" aria-live="polite">{notice}</p>}
-      <div>
-        <button type="button" disabled={busy || completed} onClick={() => void save()}>
-          {t('runtime.saveProgress')}
-        </button>
-        {step.allowedOutcomes.map((outcome) => (
-          <button key={outcome} type="button" disabled={busy || completed}
-            onClick={() => void complete(outcome)}>
-            {outcome}
-          </button>
-        ))}
-        {step.task.state === 'Claimed' && (
-          <button type="button" disabled={busy} onClick={() => void release()}>
-            {t('runtime.release')}
-          </button>
-        )}
-      </div>
-      <fieldset>
-        <legend>{t('runtime.reassign')}</legend>
-        <label>
-          <input type="radio" name="reassign-target" checked={target === 'user'}
-            onChange={() => setTarget('user')} /> {t('runtime.reassignUser')}
-        </label>
-        <label>
-          <input type="radio" name="reassign-target" checked={target === 'role'}
-            onChange={() => setTarget('role')} /> {t('runtime.reassignRole')}
-        </label>
-        <label>
-          {target === 'user' ? t('runtime.reassignUser') : t('runtime.reassignRole')}{' '}
-          <input type="text" value={targetValue} onChange={(event) => setTargetValue(event.target.value)} />
-        </label>
-        <label>
-          {t('runtime.reason')}{' '}
-          <input type="text" value={reason} onChange={(event) => setReason(event.target.value)} />
-        </label>
-        <button type="button" disabled={busy || targetValue.trim() === '' || reason.trim() === ''}
-          onClick={() => void reassign()}>
-          {t('runtime.reassign')}
-        </button>
-      </fieldset>
+    <section aria-labelledby="task-title" className="space-y-6">
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+          <CardTitle>
+            <h2 id="task-title" className="text-xl font-semibold tracking-tight">{step.task.name}</h2>
+          </CardTitle>
+          <Badge variant="secondary">
+            {t('runtime.taskTitle')}: {taskStateKey(step.task.state)
+              ? t(taskStateKey(step.task.state)!) : step.task.state}
+          </Badge>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {step.task.state === 'Completed' && step.processing && (
+            <Alert>
+              <AlertDescription role="status" aria-live="polite">{t('runtime.completedProcessing')}</AlertDescription>
+            </Alert>
+          )}
+          {/* Only a 409 reload changes the key; a normal Save keeps this Form instance. */}
+          {stepSchema && (
+            <FormRenderer
+              key={reloads}
+              schema={stepSchema}
+              initialData={step.record.data}
+              recordId={step.task.recordId}
+              onReady={(handle) => { form.current = handle }}
+            />
+          )}
+          {notice && (
+            <Alert>
+              <AlertDescription role="status" aria-live="polite">{notice}</AlertDescription>
+            </Alert>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" disabled={busy || completed} onClick={() => void save()}>
+              {t('runtime.saveProgress')}
+            </Button>
+            {step.allowedOutcomes.map((outcome, index) => (
+              <Button key={outcome} type="button" variant={index === 0 ? 'default' : 'secondary'}
+                disabled={busy || completed}
+                onClick={() => void complete(outcome)}>
+                {outcome}
+              </Button>
+            ))}
+            {step.task.state === 'Claimed' && (
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => void release()}>
+                {t('runtime.release')}
+              </Button>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <h3 className="text-base font-semibold">{t('runtime.reassign')}</h3>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <fieldset className="grid gap-4 sm:grid-cols-2">
+            <legend className="sr-only">{t('runtime.reassign')}</legend>
+            <label className="inline-flex min-h-9 items-center gap-2 text-sm font-medium">
+              <input type="radio" name="reassign-target" checked={target === 'user'}
+                onChange={() => setTarget('user')} className="size-4 accent-primary" /> {t('runtime.reassignUser')}
+            </label>
+            <label className="inline-flex min-h-9 items-center gap-2 text-sm font-medium">
+              <input type="radio" name="reassign-target" checked={target === 'role'}
+                onChange={() => setTarget('role')} className="size-4 accent-primary" /> {t('runtime.reassignRole')}
+            </label>
+            <label className="space-y-1.5 text-sm font-medium">
+              <span className="block">{target === 'user' ? t('runtime.reassignUser') : t('runtime.reassignRole')}</span>
+              <Input type="text" value={targetValue} onChange={(event) => setTargetValue(event.target.value)} />
+            </label>
+            <label className="space-y-1.5 text-sm font-medium">
+              <span className="block">{t('runtime.reason')}</span>
+              <Input type="text" value={reason} onChange={(event) => setReason(event.target.value)} />
+            </label>
+            <div className="sm:col-span-2">
+              <Button type="button" disabled={busy || targetValue.trim() === '' || reason.trim() === ''}
+                onClick={() => void reassign()}>
+                {t('runtime.reassign')}
+              </Button>
+            </div>
+          </fieldset>
+        </CardContent>
+      </Card>
     </section>
   )
 }

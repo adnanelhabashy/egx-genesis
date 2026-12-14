@@ -471,7 +471,7 @@ test("the Studio bundle offers the supported palette, locked down, offline", asy
 
     // The visual Rule editor writes the typed JSON at the schema root (AC1).
     await page.getByRole("button", { name: "Add Rule" }).click();
-    await page.locator(".egx-rule").waitFor();
+    await page.getByRole("region", { name: /Rule/ }).first().waitFor();
     await page.getByRole("button", { name: "Save Draft" }).click();
     await savedBody;
 

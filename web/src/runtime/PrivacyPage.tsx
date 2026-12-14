@@ -1,6 +1,7 @@
 // ADR-0027 / #76: the privacy notice the External login links, in both languages. Retention is
 // the period EGX's records-retention policy sets (ADR-0023 leaves it to stakeholder sign-off).
 import type { Locale } from '../i18n/strings'
+import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
 
 const text: Record<Locale, { title: string; intro: string; items: string[] }> = {
   ar: {
@@ -28,12 +29,18 @@ const text: Record<Locale, { title: string; intro: string; items: string[] }> = 
 export function PrivacyPage({ lang }: { lang: Locale }) {
   const content = text[lang]
   return (
-    <section aria-labelledby="privacy-title">
-      <h2 id="privacy-title">{content.title}</h2>
-      <p>{content.intro}</p>
-      <ul>
-        {content.items.map((item) => <li key={item}>{item}</li>)}
-      </ul>
-    </section>
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2 id="privacy-title" className="text-xl font-semibold tracking-tight">{content.title}</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-sm text-muted-foreground">{content.intro}</p>
+        <ul className="list-disc space-y-2 ps-6 text-sm leading-relaxed">
+          {content.items.map((item) => <li key={item}>{item}</li>)}
+        </ul>
+      </CardContent>
+    </Card>
   )
 }

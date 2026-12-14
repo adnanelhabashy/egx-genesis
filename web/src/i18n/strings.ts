@@ -3,6 +3,9 @@ export type Locale = 'ar' | 'en'
 export const strings = {
   'common.loading': { ar: 'جارٍ التحميل…', en: 'Loading…' },
   'common.language': { ar: 'اللغة', en: 'Language' },
+  'common.skipToContent': { ar: 'تخطي إلى المحتوى الرئيسي', en: 'Skip to main content' },
+  'common.menu': { ar: 'القائمة', en: 'Menu' },
+  'common.userMenu': { ar: 'قائمة المستخدم', en: 'User menu' },
   'common.signIn': { ar: 'سجّل الدخول', en: 'Sign in' },
   'runtime.signIn': { ar: 'سجّل الدخول لاستخدام هذا التطبيق.', en: 'Sign in to use this Application.' },
   'notifications.title': { ar: 'الإشعارات', en: 'Notifications' },

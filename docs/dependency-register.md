@@ -96,6 +96,13 @@ AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback
 | @tanstack/react-table | 9.3.1 | MIT | npmjs | P9 grid headless core (ADR-0043); v9 `useTable` API |
 | echarts | 6.1.0 | Apache-2.0 | npmjs | P9 charts (ADR-0043); ships an Arabic locale, bundled offline |
 | @puckeditor/core (Puck) | 0.24.2 | MIT | npmjs | P9 page editor (ADR-0043), the audited rename of @measured/puck; `no-external.css` build avoids its Inter-font CDN import |
+| tailwindcss / @tailwindcss/vite | 4.3.5 / 4.3.5 | MIT | npmjs | P5 design system utility CSS, compiled statically by Vite (#360, ADR-0043) |
+| shadcn/ui (CLI; source copied into `web/src/ui/components/`) | 4.24.1 | MIT | npmjs → repo source | P5 accessible components on Radix UI, vendored as source (#360, ADR-0043) |
+| radix-ui | 1.8.4 | MIT | npmjs | P5 headless accessible primitives behind shadcn/ui (Dialog, Select, Tabs, DropdownMenu, Checkbox) (#360) |
+| lucide-react | 1.91.0 | ISC | npmjs | P5 bundled SVG icons for shadcn/ui, no CDN (#360) |
+| class-variance-authority | 0.7.1 | Apache-2.0 | npmjs | P5 shadcn/ui variant definitions (`cva`) (#360) |
+| clsx | 2.1.1 | MIT | npmjs | P5 conditional class joining for `cn()` (#360) |
+| tailwind-merge | 3.7.3 | MIT | npmjs | P5 Tailwind class conflict merging for `cn()` (#360) |
 | decimal.js | 10.6.0 | MIT | npmjs | Exact decimal arithmetic in the TS Rule evaluator (ADR-0007) |
 | Vite | 8.4.x | MIT | npmjs | Web build |
 | TypeScript | 7.0.x | Apache-2.0 | npmjs | Web type checking |
@@ -149,7 +156,7 @@ and CC0-1.0. Some upstream declarations need clarification from package text:
 | @tanstack/react-table | 9.3.1 | MIT | npmjs | Headless grid |
 | @tanstack/react-virtual | 3.14.32 | MIT | npmjs | Grid virtualisation |
 | echarts | 6.1.0 | Apache-2.0 | npmjs | Charts, Arabic locale + ARIA |
-| shadcn/ui (+ radix-ui 1.8.2) | pinned at add | MIT | code copied into repo | Design system, RTL (ADR-0021) |
+| shadcn/ui (+ radix-ui 1.8.4) | CLI 4.24.1; source in `web/src/ui/components/` | MIT | npmjs → code copied into repo | Design system, RTL (ADR-0021); added in #360 |
 | @formio/js | 5.7.3 | MIT | npmjs | Form renderer only; premium components excluded (ADR-0050) |
 | ClosedXML | 0.105.1 | MIT | nuget.org | Server-side Excel export |
 

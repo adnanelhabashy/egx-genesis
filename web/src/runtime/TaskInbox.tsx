@@ -5,6 +5,19 @@ import { useCallback, useEffect, useState } from 'react'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import { Alert, AlertDescription } from '../ui/components/alert'
+import { Badge } from '../ui/components/badge'
+import { Button } from '../ui/components/button'
+import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
+import { Skeleton } from '../ui/components/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../ui/components/table'
 import { TASK_STATES, taskStateKey } from './taskState'
 
 export interface HumanTaskInfo {
@@ -96,83 +109,112 @@ export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord, now
   }
 
   if (message && tasks === null)
-    return <p role="alert">{t(message)}</p>
+    return <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>
 
   return (
-    <section aria-labelledby="task-inbox-title">
-      <h2 id="task-inbox-title">{t('runtime.tasksTitle')}</h2>
-      <label>
-        {t('runtime.filterState')}{' '}
-        <select value={state} onChange={(event) => setState(event.target.value)}>
-          <option value="">{t('runtime.allStates')}</option>
-          {TASK_STATES.map((value) => (
-            <option key={value} value={value}>{t(`runtime.state.${value}` as StringKey)}</option>
-          ))}
-        </select>
-      </label>
-      {message && <p role="status" aria-live="polite">{t(message)}</p>}
-      {tasks !== null && tasks.length === 0 && <p>{t('runtime.noTasks')}</p>}
-      {tasks !== null && tasks.length > 0 && (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">{t('runtime.taskTitle')}</th>
-              <th scope="col">{t('runtime.filterState')}</th>
-              <th scope="col">{t('record.title')}</th>
-              <th scope="col">{t('runtime.dueAt')}</th>
-              <th scope="col">{t('runtime.claim')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tasks.map((task) => {
-              const label = taskStateKey(task.state)
-              const href = `/tasks/${encodeURIComponent(task.id)}${applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : ''}`
-              const recordEntity = task.entity
-              const recordId = task.recordId
-              return (
-                <tr key={task.id}>
-                  <td>
-                    <a href={href} onClick={(event) => {
-                      event.preventDefault()
-                      onOpenTask(task.id)
-                    }}>{task.name}</a>
-                    {task.onBehalfOf && (
-                      <span> · {t('runtime.onBehalfOf')} {task.onBehalfOf}</span>
-                    )}
-                  </td>
-                  <td>{label ? t(label) : task.state}</td>
-                  <td>
-                    {applicationId && onOpenRecord && recordEntity && recordId && (
+    <Card>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4">
+        <CardTitle>
+          <h2 id="task-inbox-title" className="text-xl font-semibold tracking-tight">{t('runtime.tasksTitle')}</h2>
+        </CardTitle>
+        <label className="inline-flex items-center gap-2 text-sm font-medium">
+          <span>{t('runtime.filterState')}</span>
+          <select
+            value={state}
+            onChange={(event) => setState(event.target.value)}
+            className="h-9 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            <option value="">{t('runtime.allStates')}</option>
+            {TASK_STATES.map((value) => (
+              <option key={value} value={value}>{t(`runtime.state.${value}` as StringKey)}</option>
+            ))}
+          </select>
+        </label>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {message && (
+          <Alert variant="destructive">
+            <AlertDescription role="status" aria-live="polite">{t(message)}</AlertDescription>
+          </Alert>
+        )}
+        {tasks === null && (
+          <div role="status" aria-label={t('common.loading')} className="space-y-3">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        )}
+        {tasks !== null && tasks.length === 0 && (
+          <p className="py-6 text-center text-sm text-muted-foreground">{t('runtime.noTasks')}</p>
+        )}
+        {tasks !== null && tasks.length > 0 && (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('runtime.taskTitle')}</TableHead>
+                <TableHead>{t('runtime.filterState')}</TableHead>
+                <TableHead>{t('record.title')}</TableHead>
+                <TableHead>{t('runtime.dueAt')}</TableHead>
+                <TableHead>{t('runtime.claim')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {tasks.map((task) => {
+                const label = taskStateKey(task.state)
+                const href = `/tasks/${encodeURIComponent(task.id)}${applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : ''}`
+                const recordEntity = task.entity
+                const recordId = task.recordId
+                return (
+                  <TableRow key={task.id}>
+                    <TableCell>
                       <a
-                        href={`/records/${encodeURIComponent(recordEntity)}/${encodeURIComponent(recordId)}`}
+                        className="font-medium text-primary underline-offset-4 hover:underline"
+                        href={href}
                         onClick={(event) => {
                           event.preventDefault()
-                          onOpenRecord(recordEntity, recordId)
+                          onOpenTask(task.id)
                         }}
-                      >{t('record.title')}</a>
-                    )}
-                  </td>
-                  <td>
-                    {task.dueAt && (
-                      <time dateTime={task.dueAt}>{new Date(task.dueAt).toLocaleString(locale)}</time>
-                    )}
-                    {isOverdue(task, now) && (
-                      <> <span className="badge text-bg-danger">{t('runtime.overdue')}</span></>
-                    )}
-                  </td>
-                  <td>
-                    {task.state === 'Queued' && (
-                      <button type="button" disabled={claiming === task.id} onClick={() => void claim(task)}>
-                        {t('runtime.claim')}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      )}
-    </section>
+                      >{task.name}</a>
+                      {task.onBehalfOf && (
+                        <span className="text-muted-foreground"> · {t('runtime.onBehalfOf')} {task.onBehalfOf}</span>
+                      )}
+                    </TableCell>
+                    <TableCell><Badge variant="secondary">{label ? t(label) : task.state}</Badge></TableCell>
+                    <TableCell>
+                      {applicationId && onOpenRecord && recordEntity && recordId && (
+                        <a
+                          className="font-medium text-primary underline-offset-4 hover:underline"
+                          href={`/records/${encodeURIComponent(recordEntity)}/${encodeURIComponent(recordId)}`}
+                          onClick={(event) => {
+                            event.preventDefault()
+                            onOpenRecord(recordEntity, recordId)
+                          }}
+                        >{t('record.title')}</a>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {task.dueAt && (
+                          <time dateTime={task.dueAt}>{new Date(task.dueAt).toLocaleString(locale)}</time>
+                        )}
+                        {isOverdue(task, now) && (
+                          <Badge variant="destructive">{t('runtime.overdue')}</Badge>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {task.state === 'Queued' && (
+                        <Button size="sm" disabled={claiming === task.id} onClick={() => void claim(task)}>
+                          {t('runtime.claim')}
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
   )
 }

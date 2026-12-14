@@ -6,9 +6,14 @@ import { defaultTheme, themeVariables, type ThemeTokens } from '../forms/themeTo
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { builtInComponents, isPageDefinition, type ComponentDefinition, type PageDefinition } from '../runtime/pageSchema'
+import { Alert, AlertDescription } from '../ui/components/alert'
+import { Button } from '../ui/components/button'
+import { Skeleton } from '../ui/components/skeleton'
 import { forbiddenProps, fromPuck, toPuck } from './pageAdapter'
 import { checkPage } from './pageA11y'
 import './pageEditor.css'
+
+const editorControlClass = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50'
 
 const usePagePuck = createUsePuck()
 
@@ -108,7 +113,7 @@ function Palette({ components }: { components: ComponentDefinition[] }) {
   const { t } = useLocale()
   return (
     <aside data-testid="page-drawer" data-side="start" className="egx-page-drawer" aria-label={t('page.components')}>
-      <h3>{t('page.components')}</h3>
+      <h3 className="mb-2 text-sm font-semibold">{t('page.components')}</h3>
       <Drawer>
         {components.map((definition) => (
           <Drawer.Item key={definition.component} name={definition.component} label={definition.label} />
@@ -149,16 +154,16 @@ function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
 
   return (
     <aside data-testid="page-properties" className="egx-page-properties" aria-label={t('page.properties')}>
-      <h3>{t('page.properties')}</h3>
+      <h3 className="text-sm font-semibold">{t('page.properties')}</h3>
       {!selectedItem || !definition ? (
-        <p>{t('page.noSelection')}</p>
+        <p className="text-sm text-muted-foreground">{t('page.noSelection')}</p>
       ) : (
         <>
           <div className="egx-page-component-actions">
-            <button type="button" aria-label={`${t('page.moveUp')}: ${definition.label}`}
-              disabled={index <= 0} onClick={() => move(-1)}>{t('page.moveUp')}</button>
-            <button type="button" aria-label={`${t('page.moveDown')}: ${definition.label}`}
-              disabled={index < 0 || index >= zoneLength - 1} onClick={() => move(1)}>{t('page.moveDown')}</button>
+            <Button size="sm" variant="outline" type="button" aria-label={`${t('page.moveUp')}: ${definition.label}`}
+              disabled={index <= 0} onClick={() => move(-1)}>{t('page.moveUp')}</Button>
+            <Button size="sm" variant="outline" type="button" aria-label={`${t('page.moveDown')}: ${definition.label}`}
+              disabled={index < 0 || index >= zoneLength - 1} onClick={() => move(1)}>{t('page.moveDown')}</Button>
           </div>
           {Object.entries(definition.props.properties)
           .filter(([name]) => !forbiddenProps.has(name))
@@ -166,9 +171,9 @@ function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
             const value = selectedItem.props[name]
             if (schema.enum) {
               return (
-                <label key={name}>
+                <label key={name} className="flex flex-col gap-1 text-sm font-medium">
                   {propLabelKeys[name] ? t(propLabelKeys[name]) : name}
-                  <select name={name} aria-label={propLabelKeys[name] ? t(propLabelKeys[name]) : name} value={String(value ?? '')}
+                  <select className={editorControlClass} name={name} aria-label={propLabelKeys[name] ? t(propLabelKeys[name]) : name} value={String(value ?? '')}
                     onChange={(event) => update(name, schema.type === 'number' ? Number(event.target.value) : event.target.value)}>
                     {schema.enum.map((option) => <option key={String(option)} value={String(option)}>{String(option)}</option>)}
                   </select>
@@ -177,24 +182,24 @@ function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
             }
             if (schema.type === 'number') {
               return (
-                <label key={name}>
+                <label key={name} className="flex flex-col gap-1 text-sm font-medium">
                   {propLabelKeys[name] ? t(propLabelKeys[name]) : name}
-                  <input type="number" name={name} aria-label={propLabelKeys[name] ? t(propLabelKeys[name]) : name} value={typeof value === 'number' ? value : ''}
+                  <input className={editorControlClass} type="number" name={name} aria-label={propLabelKeys[name] ? t(propLabelKeys[name]) : name} value={typeof value === 'number' ? value : ''}
                     onChange={(event) => update(name, event.target.value === '' ? undefined : Number(event.target.value))} />
                 </label>
               )
             }
             if (schema.type === 'string' || schema.type === 'url') {
               return (
-                <label key={name}>
+                <label key={name} className="flex flex-col gap-1 text-sm font-medium">
                   {propLabelKeys[name] ? t(propLabelKeys[name]) : name}
-                  <input type="text" name={name} aria-label={propLabelKeys[name] ? t(propLabelKeys[name]) : name} value={typeof value === 'string' ? value : ''}
+                  <input className={editorControlClass} type="text" name={name} aria-label={propLabelKeys[name] ? t(propLabelKeys[name]) : name} value={typeof value === 'string' ? value : ''}
                     onChange={(event) => update(name, event.target.value)} />
                 </label>
               )
             }
             if (schema.type === 'array') {
-              return <p key={name}>{propLabelKeys[name] ? t(propLabelKeys[name]) : name}: {t('page.arrayItems').replace('{count}', String(Array.isArray(value) ? value.length : 0))}</p>
+              return <p key={name} className="text-sm text-muted-foreground">{propLabelKeys[name] ? t(propLabelKeys[name]) : name}: {t('page.arrayItems').replace('{count}', String(Array.isArray(value) ? value.length : 0))}</p>
             }
             return null
           })}
@@ -215,7 +220,7 @@ export function PageEditor({ page, revision, components, theme, onSave, onDiscar
   const emptyLabel = t('page.emptyText')
   const config = useMemo(() => ({
     root: {
-      render: ({ children }: { children?: ReactNode }) => <main className="egx-page-root">{children}</main>,
+      render: ({ children }: { children?: ReactNode }) => <div className="egx-page-root">{children}</div>,
     },
     components: Object.fromEntries(components.map((definition) => [
       definition.component,
@@ -265,22 +270,31 @@ export function PageEditor({ page, revision, components, theme, onSave, onDiscar
       <div className="egx-page-toolbar">
         <div className="egx-page-breakpoints" role="group" aria-label={t('page.breakpoints')}>
           {breakpoints.map((breakpoint) => (
-            <button key={breakpoint.key} type="button" data-testid={breakpoint.testId}
+            <Button key={breakpoint.key} size="sm" variant={width === breakpoint.width ? 'default' : 'outline'}
+              type="button" data-testid={breakpoint.testId}
               aria-pressed={width === breakpoint.width} onClick={() => setWidth(breakpoint.width)}>
               {t(breakpoint.labelKey)}
-            </button>
+            </Button>
           ))}
         </div>
         <div className="egx-page-actions">
-          <button type="button" onClick={() => void save()} disabled={issues.length > 0 || saving}>{t('studio.saveDraft')}</button>
-          <button type="button" onClick={discard} disabled={saving}>{t('studio.discard')}</button>
+          <Button size="sm" type="button" onClick={() => void save()} disabled={issues.length > 0 || saving}>{t('studio.saveDraft')}</Button>
+          <Button size="sm" variant="outline" type="button" onClick={discard} disabled={saving}>{t('studio.discard')}</Button>
         </div>
       </div>
-      <p role="status" aria-live="polite">{notice}</p>
+      {notice && (
+        <Alert>
+          <AlertDescription role="status" aria-live="polite">{notice}</AlertDescription>
+        </Alert>
+      )}
       {issues.length > 0 && (
-        <ul data-testid="a11y-issues" role="alert">
-          {issues.map((issue) => <li key={`${issue.code}:${issue.message}`}>{issue.message}</li>)}
-        </ul>
+        <Alert variant="destructive" data-testid="a11y-issues">
+          <AlertDescription>
+            <ul className="list-disc space-y-1 ps-5">
+              {issues.map((issue) => <li key={`${issue.code}:${issue.message}`}>{issue.message}</li>)}
+            </ul>
+          </AlertDescription>
+        </Alert>
       )}
       <Puck config={config} data={data} onChange={(next) => { latest.current = next; setData(next) }}
         iframe={{ enabled: false }} height="auto">
@@ -384,9 +398,9 @@ export function PageDefinitionEditor({ application, definitionKey, theme = defau
     }
   }
 
-  if (loadError) return <p role="alert">{t(loadError.key)}{loadError.detail ? ` (${loadError.detail})` : ''}</p>
-  if (!loaded) return <p>{t('common.loading')}</p>
-  if (!canEdit) return <p role="alert">{t('forms.saveForbidden')}</p>
+  if (loadError) return <Alert variant="destructive"><AlertDescription>{t(loadError.key)}{loadError.detail ? ` (${loadError.detail})` : ''}</AlertDescription></Alert>
+  if (!loaded) return <div role="status" aria-label={t('common.loading')} className="space-y-3"><p className="text-sm text-muted-foreground">{t('common.loading')}</p><Skeleton aria-hidden="true" className="h-64 w-full" /></div>
+  if (!canEdit) return <Alert variant="destructive"><AlertDescription>{t('forms.saveForbidden')}</AlertDescription></Alert>
   return (
     <PageEditor key={loaded.generation} page={loaded.page} revision={loaded.revision}
       components={builtInComponents} theme={theme} onSave={save} onDiscard={discard} />

@@ -1,0 +1,4 @@
+/* Bootstrap's reboot is layered below Tailwind's preflight and utilities so its element
+ * selectors cannot restyle the platform shell outside .form-area (ADR-0021, #360). */
+@import './vendor/bootstrap.rtl.scoped.css' layer(formio);
+@import './vendor/formio.form.scoped.css' layer(formio);
