@@ -49,6 +49,7 @@ async function stubPlatform(page) {
     name: "HR",
     partnerMode: "internal",
   }));
+  await page.route("**/api/runtime/pages", (route) => fulfill(route, { items: [] }));
   await page.route("**/api/runtime/forms/main", (route) => fulfill(route, {
     kind: "Form",
     key: "main",
