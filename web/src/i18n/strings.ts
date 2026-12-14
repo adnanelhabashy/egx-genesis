@@ -153,6 +153,7 @@ export const strings = {
   'runtime.start': { ar: 'ابدأ', en: 'Start' },
   'runtime.noEntryPoints': { ar: 'لا توجد نقاط بدء متاحة لك.', en: 'No Entry Point is available to you.' },
   'runtime.startFailed': { ar: 'تعذّر بدء سير العمل.', en: 'Could not start the Workflow.' },
+  'runtime.startInvalid': { ar: 'لم يبدأ سير العمل؛ صحّح هذه الحقول:', en: 'The Workflow was not started; correct these fields:' },
   'runtime.started': { ar: 'تم بدء سير العمل.', en: 'The Workflow started.' },
   'runtime.signOut': { ar: 'تسجيل الخروج', en: 'Sign out' },
   'runtime.tasksTitle': { ar: 'مهامي', en: 'My tasks' },

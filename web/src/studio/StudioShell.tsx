@@ -158,6 +158,13 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
                 </ShellLink>
               </li>
             ))}</ul>}
+        {slug && (
+          <p>
+            <ShellLink href={`/review?application=${encodeURIComponent(slug)}`} onNavigate={navigate}>
+              {t('review.title')}
+            </ShellLink>
+          </p>
+        )}
       </nav>
       <main>
         {notice && <p role="alert">{t(notice.key)}{notice.detail ? ` (${notice.detail})` : ''}</p>}

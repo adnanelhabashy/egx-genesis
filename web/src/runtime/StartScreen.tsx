@@ -4,9 +4,11 @@
 // startId, so a double-click is one start.
 import { useEffect, useRef, useState } from 'react'
 import FormRenderer, { type FormRendererHandle } from '../forms/FormRenderer'
-import { isFormSchema, type FormSchema } from '../forms/schema'
+import { formFields, isFormSchema, type FormSchema } from '../forms/schema'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import { dataModelValues } from '../forms/formValues'
+import { StartRefusedError, type StartFieldError } from './startError'
 
 export type EntryPoint = { key: string; formKey: string; workflowKey: string; recordEntity: string }
 export type StartScreenProps = {
@@ -26,6 +28,7 @@ export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
   const [chosen, setChosen] = useState<EntryPoint | null>(null)
   const [form, setForm] = useState<FormSchema | null>(null)
   const [message, setMessage] = useState<Message | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<StartFieldError[]>([])
   const [busy, setBusy] = useState(false)
   const values = useRef<FormRendererHandle | null>(null)
 
@@ -49,20 +52,24 @@ export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
   }, [chosen])
 
   const submit = async () => {
-    if (!chosen) return
+    if (!chosen || !form) return
     setBusy(true)
     setMessage(null)
+    setFieldErrors([])
     try {
-      const outcome = await onStart(chosen.key, values.current?.data() ?? {})
+      const outcome = await onStart(chosen.key, dataModelValues(form, values.current?.data() ?? {}))
       setMessage({ key: 'runtime.started', detail: outcome.recordId })
       setChosen(null)
       setForm(null)
-    } catch {
-      setMessage({ key: 'runtime.startFailed' })
+    } catch (error) {
+      if (error instanceof StartRefusedError && error.errors.length > 0) setFieldErrors(error.errors)
+      else setMessage({ key: 'runtime.startFailed' })
     } finally {
       setBusy(false)
     }
   }
+
+  const labels = new Map(formFields(form?.components).map((field) => [field.key, field.label]))
 
   return (
     <div>
@@ -70,7 +77,11 @@ export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
       <ul>
         {entryPoints.map((entryPoint) => (
           <li key={entryPoint.key}>
-            <button type="button" onClick={() => { setChosen(entryPoint); setMessage(null) }}>
+            <button type="button" onClick={() => {
+              setChosen(entryPoint)
+              setMessage(null)
+              setFieldErrors([])
+            }}>
               {entryPoint.key}
             </button>
           </li>
@@ -80,6 +91,18 @@ export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
         <p role="status" aria-live="polite">
           {t(message.key)}{message.detail ? ` (${message.detail})` : ''}
         </p>
+      )}
+      {fieldErrors.length > 0 && (
+        <div role="alert">
+          <p>{t('runtime.startInvalid')}</p>
+          <ul>
+            {fieldErrors.map((error) => (
+              <li key={`${error.field}:${error.message}`}>
+                {labels.get(error.field) ?? error.field}: {error.message}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {chosen && (
         <section aria-labelledby="start-form-title">

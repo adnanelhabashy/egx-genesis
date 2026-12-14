@@ -95,6 +95,39 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         }
     }
 
+    [Fact]
+    public async Task Studio_shell_client_routes_serve_studio_html()
+    {
+        // #216 follow-up: the Studio routes on location.pathname, so a direct read or reload of
+        // a client route must return its shell, exactly like the Runtime's (#177).
+        using var browser = fixture.Factory.CreateClient();
+
+        using var shell = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/studio.html"));
+        Assert.True(shell.IsSuccessStatusCode,
+            "studio.html was not served; build the web bundle (npm run build --prefix web).");
+        Assert.Equal("text/html", shell.Content.Headers.ContentType?.MediaType);
+        var expected = await shell.Content.ReadAsStringAsync();
+
+        foreach (var path in new[]
+                 {
+                     "/studio", "/studio/hr", "/studio/hr/Form", "/studio/hr/Form/disclosure",
+                     "/studio/hr/Workflow/disclosure", "/review", "/review.html",
+                 })
+        {
+            using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, path));
+            Assert.True(response.IsSuccessStatusCode, $"{path} answered {(int)response.StatusCode}.");
+            Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+            Assert.Equal(expected, await response.Content.ReadAsStringAsync());
+        }
+
+        // Not a catch-all: paths outside the shell's own routes keep their normal answer.
+        foreach (var path in new[] { "/api/unknown", "/studio/", "/studioExtra", "/review/other" })
+        {
+            using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, path));
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+    }
+
     internal static void AssertSessionCookieAttributes(string setCookie)
     {
         var attributes = setCookie[setCookie.IndexOf(';')..].ToLowerInvariant();

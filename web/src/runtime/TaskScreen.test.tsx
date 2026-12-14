@@ -1,9 +1,13 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { LocaleProvider } from '../i18n/LocaleProvider'
 import TaskScreen from './TaskScreen'
 
-vi.mock('../forms/FormRenderer', () => ({ default: () => <div data-testid="form-renderer" /> }))
+vi.mock('../forms/FormRenderer', () => ({
+  default: ({ initialData }: { initialData?: Record<string, unknown> }) => (
+    <div data-testid="form-renderer" data-initial={JSON.stringify(initialData ?? {})} />
+  ),
+}))
 
 afterEach(() => {
   cleanup()
@@ -54,4 +58,43 @@ test('Processing_state_clears', async () => {
   const calls = polls
   await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
   expect(polls).toBe(calls)
+})
+
+// Checkpoint E3: a save from a second tab is refused with 409; the screen says so and
+// reloads the newer revision, whose server data replaces the stale Form values.
+test('Save_conflict_shows_the_notice_and_reloads_the_newer_revision', async () => {
+  let gets = 0
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/bff/csrf')
+      return new Response(JSON.stringify({ token: 'test-token' }), { status: 200 })
+    if (init?.method === 'POST')
+      return new Response(JSON.stringify({ error: 'stale_revision' }), { status: 409 })
+    gets += 1
+    const revision = gets === 1 ? 2 : 3
+    return new Response(JSON.stringify({
+      ...step(false),
+      task: { ...step(false).task, state: 'Pending', revision },
+      record: {
+        id: '9a2f4b6c-1d3e-4f5a-8b7c-6d5e4f3a2b1c',
+        entity: 'Disclosure',
+        revision,
+        data: { decisionNote: gets === 1 ? 'old' : 'new' },
+      },
+      writableFields: ['decisionNote'],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <TaskScreen taskId={step(false).task.id} applicationId={step(false).task.applicationId} />
+    </LocaleProvider>,
+  )
+
+  await waitFor(() => expect(screen.getByTestId('form-renderer').getAttribute('data-initial'))
+    .toContain('old'))
+  screen.getByRole('button', { name: 'Save progress' }).click()
+
+  expect(await screen.findByText('The task changed; reloading…')).toBeTruthy()
+  await waitFor(() => expect(gets).toBe(2))
+  expect(screen.getByTestId('form-renderer').getAttribute('data-initial')).toContain('new')
 })

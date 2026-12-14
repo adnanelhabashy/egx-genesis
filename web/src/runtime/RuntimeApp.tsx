@@ -15,6 +15,7 @@ import Delegation from './Delegation'
 import { NotificationsBell, type NotificationItem } from './Notifications'
 import RecordPage from './RecordPage'
 import StartScreen, { type EntryPoint } from './StartScreen'
+import { startRefused } from './startError'
 import TaskInbox from './TaskInbox'
 import TaskScreen from './TaskScreen'
 
@@ -113,9 +114,10 @@ function StartSection({ formKey }: { formKey: string }) {
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
       body: JSON.stringify({ startId, data }),
     })
-    if (!response.ok) throw new Error(`${response.status}`)
-    const body = await response.json() as { startId: string; recordId: string }
-    return { startId: body.startId, recordId: body.recordId }
+    const body: unknown = await response.json().catch(() => undefined)
+    if (!response.ok) throw startRefused(response.status, body)
+    const started = body as { startId: string; recordId: string }
+    return { startId: started.startId, recordId: started.recordId }
   }
 
   return (

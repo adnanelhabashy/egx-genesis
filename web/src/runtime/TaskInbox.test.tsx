@@ -89,3 +89,30 @@ test('Links_open_record_page', async () => {
   link.click()
   expect(opened).toEqual([['Disclosure', recordId]])
 })
+
+// Checkpoint D3: two users claim the same queued task; the loser's reload must not wipe
+// the "already claimed" notice.
+test('Claim_conflict_stays_visible_after_the_reload', async () => {
+  let listed = 0
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/bff/csrf')
+      return new Response(JSON.stringify({ token: 'test-token' }), { status: 200 })
+    if (url.includes('/claim'))
+      return new Response(JSON.stringify({ error: 'stale_revision' }), { status: 409 })
+    listed += 1
+    return new Response(JSON.stringify(listed === 1 ? [task] : []),
+      { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <TaskInbox applicationId={task.applicationId} onOpenTask={() => {}} />
+    </LocaleProvider>,
+  )
+
+  ;(await screen.findByRole('button', { name: 'Claim' })).click()
+
+  expect(await screen.findByText('Someone else claimed this task; refreshing…')).toBeTruthy()
+  expect(await screen.findByText('You have no tasks.')).toBeTruthy()
+  expect(listed).toBe(2)
+})

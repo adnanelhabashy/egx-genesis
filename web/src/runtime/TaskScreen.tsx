@@ -8,6 +8,7 @@ import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { taskFormSchema, taskSubmission } from './taskForm'
+import { dataModelValues } from '../forms/formValues'
 import { taskStateKey } from './taskState'
 
 interface TaskStepInfo {
@@ -120,7 +121,21 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
     )
   if (step === null) return null
 
-  const values = () => taskSubmission(form.current?.data() ?? step.record.data ?? {}, step.writableFields)
+  const values = () => dataModelValues(step.formSchema,
+    taskSubmission(form.current?.data() ?? step.record.data ?? {}, step.writableFields))
+
+  // Checkpoint E3: a stale revision is refused with 409. Say so where the screen shows
+  // notices, then replace the Form with the server's newer record (unsaved input is lost).
+  const changed = async () => {
+    setNotice(t('runtime.taskChanged'))
+    try {
+      const response = await fetch(url, { credentials: 'same-origin' })
+      if (!response.ok) return
+      setStep((await response.json()) as TaskStep)
+    } catch {
+      // The notice stays; the next action tries again.
+    }
+  }
 
   const post = async (action: string, body: Record<string, unknown>) => {
     setBusy(true)
@@ -143,7 +158,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
     try {
       const { response, payload } = await post('save', { data: values() })
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
-      if (response.status === 409) { setMessage('runtime.taskChanged'); return }
+      if (response.status === 409) { await changed(); return }
       if (!response.ok) {
         setNotice(problemMessages(payload).join(' ') || t('runtime.saveFailed'))
         return
@@ -161,7 +176,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
     try {
       const { response, payload } = await post('complete', { outcome, data: values() })
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
-      if (response.status === 409) { setMessage('runtime.taskChanged'); return }
+      if (response.status === 409) { await changed(); return }
       if (!response.ok) {
         setNotice(problemMessages(payload).join(' ') || t('runtime.completeFailed'))
         return
@@ -182,7 +197,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
     try {
       const { response } = await post('release', {})
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
-      if (response.status === 409) { setMessage('runtime.taskChanged'); return }
+      if (response.status === 409) { await changed(); return }
       if (!response.ok) { setNotice(t('runtime.notAllowed')); return }
       onReleased?.()
     } catch {
@@ -197,7 +212,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
         reason: reason.trim(),
       })
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
-      if (response.status === 409) { setMessage('runtime.taskChanged'); return }
+      if (response.status === 409) { await changed(); return }
       if (!response.ok) { setNotice(t('runtime.reassignFailed')); return }
       setNotice(t('runtime.reassignDone'))
     } catch {
@@ -214,7 +229,9 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
       {step.task.state === 'Completed' && step.processing && (
         <p role="status" aria-live="polite">{t('runtime.completedProcessing')}</p>
       )}
+      {/* The key remounts after a 409 reload, so the Form takes the newer initialData. */}
       <FormRenderer
+        key={step.task.revision}
         schema={taskFormSchema(step.formSchema, step.writableFields)}
         initialData={step.record.data}
         onReady={(handle) => { form.current = handle }}

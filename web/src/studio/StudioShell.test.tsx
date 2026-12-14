@@ -171,3 +171,18 @@ test('Discard_disabled_without_active_version', async () => {
   await screen.findByLabelText('Rule intake JSON')
   await waitFor(() => expect((screen.getByRole('button', { name: 'Discard' }) as HTMLButtonElement).disabled).toBe(true))
 })
+
+test('Review_link_points_at_the_selected_application', async () => {
+  history.replaceState(null, '', '/studio/claims')
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/api/design/applications') return Promise.resolve(json({ applications: [
+      { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'] } ] }))
+    if (url === '/api/design/applications/claims/definitions')
+      return Promise.resolve(json({ definitions: [] }))
+    return Promise.reject(new Error(`unexpected ${url}`))
+  }))
+  render(<StudioShell />)
+  const link = await screen.findByRole('link', { name: 'Review' })
+  expect(link.getAttribute('href')).toBe('/review?application=claims')
+})

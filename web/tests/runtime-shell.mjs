@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { expect } from "playwright/test";
-import { offlineReport, withDistServer, withOfflineBrowsers } from "./offline-browser.mjs";
+import { offlineReport, withDistServer, withOfflineBrowser, withOfflineBrowsers } from "./offline-browser.mjs";
 
 const applicationId = "11111111-1111-1111-1111-111111111111";
 const taskId = "5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f";
@@ -182,6 +182,62 @@ test("Runtime_shell_navigates_and_completes_task", { timeout: 90_000 }, async ()
       assert.equal(bRequests.claim, 0);
     });
 
+    assert.deepEqual(offline.externalRequests, [], "external network was attempted");
+    assert.deepEqual(offline.pageErrors, [], "a page error was thrown");
+    const failures = offline.sameOriginFailures.filter((failure) => !failure.url.endsWith("/favicon.ico"));
+    assert.deepEqual(failures, [], "a same-origin request failed");
+  });
+});
+
+// Checkpoint C: the Start screen opens the Entry Point's Form.io Form. Its `day` component
+// submits MM/DD/YYYY and 00/00/0000 when empty; the Entry Point start must carry the Data
+// Model's YYYY-MM-DD (or no value), never Form.io's display text.
+test("Runtime_start_sends_a_Data_Model_date", { timeout: 90_000 }, async () => {
+  const entryPoint = {
+    key: "disclosure", formKey: "disclosure", workflowKey: "disclosure", recordEntity: "Disclosure",
+  };
+  const dateForm = {
+    display: "form",
+    entity: "Disclosure",
+    components: [{ type: "day", key: "incidentDate", label: "Incident date" }],
+  };
+  await withDistServer(async (origin) => {
+    const offline = offlineReport();
+    await withOfflineBrowser(origin, offline, async (page) => {
+      const starts = [];
+      page.route("**/bff/preferences", (route) => route.fulfill(json({ language: "en" })));
+      page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
+      page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
+      page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/context", (route) => route.fulfill(json({
+        applicationId, slug: "hr", name: "HR", partnerMode: "internal",
+      })));
+      page.route("**/api/runtime/entry-points", (route) =>
+        route.fulfill(json({ items: [entryPoint] })));
+      page.route("**/api/runtime/forms/disclosure", (route) => route.fulfill(json({
+        kind: "Form", key: "disclosure", version: 1, content: JSON.stringify(dateForm),
+      })));
+      page.route("**/api/runtime/entry-points/disclosure/start", (route) => {
+        const body = JSON.parse(route.request().postData() ?? "{}");
+        starts.push(body);
+        return route.fulfill(json({ startId: body.startId, recordId }, 202));
+      });
+
+      await page.goto(`${origin}/`);
+      await page.getByRole("button", { name: "disclosure" }).click();
+      await page.locator("#incidentDate-month").selectOption({ label: "December" });
+      await page.locator("#incidentDate-day").fill("14");
+      await page.locator("#incidentDate-year").fill("2026");
+      await page.getByRole("button", { name: "Start" }).click();
+      await expect.poll(() => starts.length).toBe(1);
+      assert.equal(starts[0].data.incidentDate, "2026-12-14");
+
+      // Empty is Form.io's 00/00/0000 sentinel: the start carries no value and succeeds.
+      await page.getByRole("button", { name: "disclosure" }).click();
+      await page.getByRole("button", { name: "Start" }).click();
+      await expect.poll(() => starts.length).toBe(2);
+      assert.equal(starts[1].data.incidentDate ?? null, null);
+    });
     assert.deepEqual(offline.externalRequests, [], "external network was attempted");
     assert.deepEqual(offline.pageErrors, [], "a page error was thrown");
     const failures = offline.sameOriginFailures.filter((failure) => !failure.url.endsWith("/favicon.ico"));
