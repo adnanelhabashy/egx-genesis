@@ -1,6 +1,7 @@
-// Phase 0 gate P9 proof (issue #50): TanStack Table, ECharts and Puck
-// usable in Arabic RTL, with every asset bundled and every non-localhost
-// request aborted before it reaches the network.
+// Phase 0 gate P9 proof (issue #50): TanStack Table and ECharts usable
+// in Arabic RTL, with every asset bundled and every non-localhost
+// request aborted before it reaches the network. The Puck proof moved to
+// the #204 Page editor (web/tests/page-editor-rtl.mjs).
 //
 // Usage: node web/tests/ui-rtl-offline.mjs            (assumes `vite build` ran)
 //        echo '{"port":4181}' | node web/tests/ui-rtl-offline.mjs
@@ -16,7 +17,6 @@ const summary = {
   offline: offlineReport(),
   grid: {},
   chart: {},
-  puck: {},
 };
 
 try {
@@ -72,54 +72,6 @@ try {
       description: await chart.getAttribute("aria-label"),
       canvasPixels: await chart.locator("canvas").first().evaluate((canvas) => canvas.width * canvas.height),
       tooltipText: await tooltip.textContent(),
-    };
-
-    // --- Puck (AC 1) -------------------------------------------------------
-    // Puck renders the canvas inside a srcdoc iframe (#preview-frame); the
-    // drawer and edit panel stay in the main document.
-    const drawerItem = page.locator("[data-testid='drawer-item:KpiCard']");
-    await drawerItem.waitFor({ state: "visible" });
-    const frame = page.frameLocator("#preview-frame");
-    const card = frame.locator("[data-testid='p9-kpi-card']").first();
-    // dnd-kit needs a real pointer sequence: press, move in steps over the
-    // iframe canvas (the dropzone only gains height while a drag hovers it),
-    // then release.
-    // page.mouse works in viewport coordinates; the editor sits below the
-    // fold, so bring it fully into view before reading boxes.
-    await page.locator("[data-testid='p9-puck']").scrollIntoViewIfNeeded();
-    const itemBox = await drawerItem.boundingBox();
-    const dropZone = frame.getByTestId("p9-puck-canvas").locator("[data-puck-dropzone]").first();
-    const dropBox = await dropZone.boundingBox();
-    if (!itemBox || !dropBox) throw new Error("The Puck drawer or canvas drop zone is not visible");
-    await page.mouse.move(itemBox.x + itemBox.width / 2, itemBox.y + itemBox.height / 2);
-    await page.mouse.down();
-    const target = { x: dropBox.x + dropBox.width / 2, y: dropBox.y + dropBox.height / 2 };
-    for (let step = 1; step <= 12; step++) {
-      await page.mouse.move(
-        itemBox.x + itemBox.width / 2 + ((target.x - itemBox.x - itemBox.width / 2) * step) / 12,
-        itemBox.y + itemBox.height / 2 + ((target.y - itemBox.y - itemBox.height / 2) * step) / 12,
-      );
-      await delay(60);
-    }
-    await delay(400);
-    await page.mouse.up();
-    await card.waitFor({ state: "visible" });
-    const cardText = await card.innerText();
-    await card.click();
-    const titleInput = page.getByRole("textbox", { name: "العنوان", exact: true });
-    await titleInput.waitFor({ state: "visible" });
-    const editedTitle = "إجمالي الأرباح";
-    await titleInput.fill(editedTitle);
-    await titleInput.press("Tab");
-    await card.getByText(editedTitle, { exact: true }).waitFor({ state: "visible" });
-    const canvas = frame.getByTestId("p9-puck-canvas");
-    summary.puck = {
-      drawerDirection: await drawerItem.evaluate((el) => getComputedStyle(el).direction),
-      canvasDirection: await canvas.evaluate((el) => getComputedStyle(el).direction),
-      canvasLanguage: await canvas.getAttribute("lang"),
-      cardText,
-      editedTitle: await card.getByText(editedTitle, { exact: true }).textContent(),
-      contentCount: await page.evaluate(() => window.__uiRtlSpike.puckData?.content?.length ?? -1),
     };
   });
 } catch (error) {

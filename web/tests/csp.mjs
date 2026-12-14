@@ -104,7 +104,6 @@ test("Bundles_render_offline_under_csp", async () => {
     await page.goto(`${origin}/ui-rtl.html`);
     await page.locator("[data-testid='p9-grid-row']").first().waitFor();
     await page.locator("[data-testid='p9-chart'] canvas").first().waitFor();
-    await page.locator("[data-testid='drawer-item:KpiCard']").waitFor();
 
     const violations = await page.evaluate(() => window.__cspViolations);
     assert.deepEqual(violations, [], JSON.stringify(violations));

@@ -2,7 +2,8 @@ namespace EgxGenesis.Api.Tests.Spikes.UiRtl;
 
 /// <summary>
 /// Phase 0 gate P9 acceptance criteria (issue #50), the UI-library half:
-/// TanStack Table, ECharts and Puck usable in Arabic RTL and fully offline.
+/// TanStack Table and ECharts usable in Arabic RTL and fully offline.
+/// The Puck proof moved to the #204 Page editor (web/tests/page-editor-rtl.mjs).
 /// </summary>
 [Collection("web-offline-spikes")]
 public sealed class UiRtlOfflineTests(UiRtlOfflineSpike spike) : IClassFixture<UiRtlOfflineSpike>
@@ -46,16 +47,5 @@ public sealed class UiRtlOfflineTests(UiRtlOfflineSpike spike) : IClassFixture<U
         Assert.True(spike.Flag("chart", "firstCategoryIsRightmost"));
         Assert.True(spike.Number("chart", "canvasPixels") > 0);
         Assert.Contains("حجم التداول", spike.Text("chart", "tooltipText"));
-    }
-
-    [Fact]
-    public void Puck_editor_works_in_rtl()
-    {
-        Assert.Equal("rtl", spike.Text("puck", "drawerDirection"));
-        Assert.Equal("rtl", spike.Text("puck", "canvasDirection"));
-        Assert.Equal("ar", spike.Text("puck", "canvasLanguage"));
-        Assert.Contains("صافي الأرباح", spike.Text("puck", "cardText"));
-        Assert.Equal(1, spike.Number("puck", "contentCount"));
-        Assert.Equal("إجمالي الأرباح", spike.Text("puck", "editedTitle"));
     }
 }

@@ -24,8 +24,24 @@ export interface PageDefinition {
 export interface ComponentDefinition {
   component: string
   version: number
-  props: Record<string, string>
+  label: string
+  props: {
+    type: 'object'
+    properties: Record<string, { type: string; enum?: unknown[] }>
+  }
 }
+
+/** Mirrors EgxGenesis.Pages/ComponentRegistry.cs BuiltIn; keep in step with that table. */
+export const builtInComponents: ComponentDefinition[] = [
+  { component: 'text', version: 1, label: 'Text', props: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'url' }, headingLevel: { type: 'number', enum: [1, 2, 3, 4, 5, 6] } } } },
+  { component: 'action', version: 1, label: 'Action', props: { type: 'object', properties: { label: { type: 'string' }, url: { type: 'url' } } } },
+  { component: 'grid', version: 1, label: 'Grid', props: { type: 'object', properties: { entity: { type: 'string' }, columns: { type: 'array' }, filters: { type: 'array' }, label: { type: 'string' } } } },
+  { component: 'form', version: 1, label: 'Form', props: { type: 'object', properties: { form: { type: 'string' } } } },
+  { component: 'kpi', version: 1, label: 'KPI', props: { type: 'object', properties: { entity: { type: 'string' }, aggregate: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] }, valueField: { type: 'string' }, filters: { type: 'array' }, label: { type: 'string' } } } },
+  { component: 'chart', version: 1, label: 'Chart', props: { type: 'object', properties: { entity: { type: 'string' }, groupBy: { type: 'string' }, valueField: { type: 'string' }, aggregate: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] }, chartType: { type: 'string', enum: ['bar', 'line', 'pie'] }, filters: { type: 'array' }, label: { type: 'string' } } } },
+  { component: 'taskInbox', version: 1, label: 'Task Inbox', props: { type: 'object', properties: {} } },
+  { component: 'reportViewer', version: 1, label: 'Report Viewer', props: { type: 'object', properties: { report: { type: 'string' } } } },
+]
 
 export function isPageDefinition(value: unknown): value is PageDefinition {
   if (!isRecord(value) || !isNode(value.root) || !isRecord(value.components) || !isStrings(value.roles)) {

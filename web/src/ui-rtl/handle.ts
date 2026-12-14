@@ -1,5 +1,3 @@
-import type { Data } from '@puckeditor/core'
-
 /** Facts the Playwright harness reads about the ECharts instance. */
 export type ChartFacts = {
   firstCategory: string
@@ -10,7 +8,6 @@ export type ChartFacts = {
 /** Window bridge for the offline harness (same pattern as the P4 spike). */
 export type UiRtlSpikeHandle = {
   readChart: (() => ChartFacts) | null
-  puckData: Data | null
 }
 
 declare global {
@@ -20,7 +17,7 @@ declare global {
 }
 
 /** The handle the page assigns facts to and the harness reads. */
-export const spikeHandle: UiRtlSpikeHandle = { readChart: null, puckData: null }
+export const spikeHandle: UiRtlSpikeHandle = { readChart: null }
 
 if (typeof window !== 'undefined') {
   window.__uiRtlSpike = spikeHandle

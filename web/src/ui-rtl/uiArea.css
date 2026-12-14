@@ -1,11 +1,6 @@
-.ui-area,
-.p9-canvas {
-  font-family: 'Noto Sans Arabic', sans-serif;
-}
-
 .ui-area {
+  font-family: 'Noto Sans Arabic', sans-serif;
   direction: rtl;
-  --puck-font-family: 'Noto Sans Arabic', sans-serif;
   margin: 1rem;
 }
 
@@ -46,24 +41,4 @@
   width: 100%;
   max-width: 46rem;
   height: 320px;
-}
-
-.p9-puck {
-  height: 480px;
-  border: 1px solid #d4d4d8;
-}
-
-.p9-kpi {
-  border: 1px solid #0f766e;
-  border-radius: 0.5rem;
-  padding: 0.75rem 1rem;
-  background: #f0fdfa;
-}
-
-.p9-kpi .p9-kpi-title {
-  font-weight: 600;
-}
-
-.p9-kpi .p9-kpi-value {
-  font-size: 1.4rem;
 }
