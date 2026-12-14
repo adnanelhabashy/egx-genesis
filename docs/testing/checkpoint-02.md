@@ -6,7 +6,7 @@ About 30 minutes. First do "Start the system" in the [README](README.md) with `s
 
 **Users:** Amira (Creator, starts the Disclosure), Ahmed (Amira's manager, reviewer), Sara (Platform Admin, reviewer). Keep two of them signed in at once with a normal and a private window.
 
-**Addresses:** the Runtime is https://hr.dev.localhost:5235/runtime.html (the bare `/` is the login profile page and has no links). Studio pages open directly, for example https://hr.dev.localhost:5235/studio/hr/form/disclosure.
+**Addresses:** the Runtime is https://hr.dev.localhost:5235/runtime.html (the bare `/` is the login profile page and has no links). Studio pages open directly, for example https://hr.dev.localhost:5235/studio/hr/form/disclosure. Publish is on the Review screen (#216), not in the Form editor.
 
 **Sign out** is the button at the top of the Runtime. Keycloak then asks "Do you want to log out?": press **Logout**, or the next Sign in silently logs the same user back in.
 
@@ -14,7 +14,7 @@ About 30 minutes. First do "Start the system" in the [README](README.md) with `s
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| C0 | As Sara, open https://hr.dev.localhost:5235/studio/hr/form/disclosure and press **Publish** | "Release 1 published." | ☐ |
+| C0 | As Sara, open https://hr.dev.localhost:5235/review?application=hr and press **Publish** | "Release 1 published." | ☐ |
 
 ## A. Roles and the Admin (#174)
 
@@ -32,9 +32,9 @@ The seed gives Sara the `reviewer` role, so this section starts by taking it awa
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| B1 | As Amira, open https://hr.dev.localhost:5235/studio/hr/form/disclosure. Hover **Title**, press its edit (gear) button, open **Validation**, set **Maximum Length** to 3, press **Save**, then **Save Draft**. As Sara, open the same page and press **Publish** | "Draft saved.", then "Release 2 published." | ☐ |
+| B1 | As Amira, open https://hr.dev.localhost:5235/studio/hr/form/disclosure. Hover **Title**, press its edit (gear) button, open **Validation**, set **Maximum Length** to 3, press **Save**, then **Save Draft**. As Sara, open https://hr.dev.localhost:5235/review?application=hr and press **Publish** | "Draft saved.", then "Release 2 published." | ☐ |
 | B2 | As Amira in the Runtime, start a Disclosure with the Title "Gift" | "The Workflow was not started; correct these fields:" and "Title must have no more than 3 characters."; nothing is stored | ☐ |
-| B3 | Edit **Title** again, clear **Required** on the Validation tab, **Save**, **Save Draft**; Sara presses **Publish** | `Publish failed (component "title": required false is looser than Entity "Disclosure" field "title" required true)` | ☐ |
+| B3 | Edit **Title** again, clear **Required** on the Validation tab, **Save**, **Save Draft**; Sara presses **Publish** on the Review screen | The error `component "title": required false is looser than Entity "Disclosure" field "title" required true` under **Form · disclosure** | ☐ |
 
 Do B after C to E, or reset with `scripts/try-it.sh --reset` afterwards: B leaves the Title limited to 3 characters.
 
