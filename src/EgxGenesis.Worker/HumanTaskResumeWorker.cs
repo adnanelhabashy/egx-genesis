@@ -17,6 +17,9 @@ internal sealed class HumanTaskResumeWorker(
                 await using var scope = scopes.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<IWorkflowResumeProcessor>()
                     .ReconcileAsync(stoppingToken);
+                // #74: the Admin's cancel requests run on the same poll.
+                await scope.ServiceProvider.GetRequiredService<IWorkflowCancelProcessor>()
+                    .ReconcileAsync(stoppingToken);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

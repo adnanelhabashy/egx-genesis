@@ -19,6 +19,8 @@ namespace EgxGenesis.Api;
 /// </summary>
 public static class RecordsEndpoints
 {
+    public sealed record WithdrawRequest(string? Reason);
+
     public static IEndpointRouteBuilder MapRecordsEndpoints(this IEndpointRouteBuilder app)
     {
         var sessionRequired = new AuthorizationPolicyBuilder(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -151,6 +153,28 @@ public static class RecordsEndpoints
                     _ => Results.ValidationProblem(result.Errors!
                         .GroupBy(error => error.Field)
                         .ToDictionary(group => group.Key, group => group.Select(e => e.Message).ToArray())),
+                };
+            })
+            .RequireAuthorization(sessionRequired);
+
+        // #74, ADR-0054: the requester withdraws their own run; audited. #80 adds the
+        // withdraw_after_submission branch once Submission Points exist.
+        app.MapPost("/api/runtime/records/{entity}/{id:guid}/withdraw",
+            async (string entity, Guid id, WithdrawRequest? body, HttpContext context,
+                IApplications applications, IWorkflows workflows) =>
+            {
+                if (await RuntimeApplicationAsync(context, applications) is not { } application)
+                    return Results.NotFound(new { error = "not_an_application_host" });
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
+                    return Results.Forbid();
+                var outcome = await workflows.WithdrawAsync(application.Id, actorId, entity, id,
+                    body?.Reason?.Trim() ?? "", context.RequestAborted);
+                return outcome switch
+                {
+                    // Unknown record and another caller's run are indistinguishable.
+                    InstanceActionOutcome.Withdrawn => Results.Json(new { state = "withdrawn" },
+                        statusCode: StatusCodes.Status202Accepted),
+                    _ => Results.NotFound(new { error = "record_not_found" }),
                 };
             })
             .RequireAuthorization(sessionRequired);

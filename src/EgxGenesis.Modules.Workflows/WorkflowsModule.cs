@@ -58,6 +58,18 @@ public enum TaskActionStatus { Applied, NotFound, Denied, StaleRevision, Invalid
 public sealed record HumanTaskActionResult(TaskActionStatus Status, int Revision, string? Field = null,
     IReadOnlyList<RecordError>? Errors = null, string? State = null);
 
+/// <summary>A running Workflow Instance as the Admin lists it by Release and step (#74):
+/// its pinned Release, the step it waits on and how it finished.</summary>
+public sealed record WorkflowInstanceRow(
+    string InstanceId, int ReleaseNo, string? CurrentStep, string State,
+    Guid RecordId, DateTimeOffset StartedAt, DateTimeOffset? FinishedAt,
+    DateTimeOffset? CancelledAt, Guid? CancelledBy);
+
+/// <summary>What a bulk Admin action did to one instance (#74).</summary>
+public enum InstanceActionOutcome { Cancelled, Started, Withdrawn, NotFound, AlreadyFinished }
+
+public sealed record InstanceActionResult(string InstanceId, InstanceActionOutcome Outcome, Guid? StartId = null);
+
 /// <summary>The conventional outcomes (#67). A step configures its own set (#176); these
 /// names remain the defaults a Creator usually wires.</summary>
 public static class HumanTaskOutcomes
@@ -161,11 +173,42 @@ public interface IWorkflows
     /// records the actor, the reason is audited by the caller.</summary>
     Task<HumanTaskActionResult> ForceReleaseTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, CancellationToken cancellationToken = default);
+
+    /// <summary>The Admin's instance list (#74), filtered by Release, step and state and paged
+    /// by <paramref name="take"/><paramref name="skip"/>.</summary>
+    Task<IReadOnlyList<WorkflowInstanceRow>> ListInstancesAsync(Guid applicationId, int? release,
+        string? step, string? state, int take, int skip, CancellationToken cancellationToken = default);
+
+    /// <summary>Records the step the instance waits on (#74), and on finish or cancel its
+    /// end state. Cancelling also closes every open Human Task of the instance with one
+    /// history event each (ADR-0054).</summary>
+    Task MarkInstanceAsync(Guid applicationId, string instanceId, string? currentStep = null,
+        string? state = null, Guid? cancelledBy = null, DateTimeOffset? finishedAt = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Writes one Pending cancel request per running instance (#74); the worker
+    /// claims it and performs the Elsa cancel. A finished instance reports
+    /// <c>AlreadyFinished</c>, an unknown or other-Application id <c>NotFound</c>, and the
+    /// batch continues.</summary>
+    Task<IReadOnlyList<InstanceActionResult>> CancelInstancesAsync(Guid applicationId, Guid actorId,
+        IReadOnlyList<string> instanceIds, string reason, CancellationToken cancellationToken = default);
+
+    /// <summary>Starts one new run per source instance on the active Release (#74). The
+    /// ledger makes a retried request return the same start ids and start nothing twice.</summary>
+    Task<IReadOnlyList<InstanceActionResult>> RestartInstancesAsync(Guid applicationId, Guid actorId,
+        IReadOnlyList<string> instanceIds, string reason, string idempotencyKey,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Withdraws a record's run on the requester's own request (#74, ADR-0054); a
+    /// caller who did not start it is refused, and the withdrawal is audited.</summary>
+    Task<InstanceActionOutcome> WithdrawAsync(Guid applicationId, Guid actorId, string entity,
+        Guid recordId, string reason, CancellationToken cancellationToken = default);
 }
 
-internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? records = null,
+internal sealed partial class WorkflowsModule(Func<string> connectionString, IRecords? records = null,
     IApplications? applications = null, IAccess? access = null, Func<string?>? appConnectionString = null,
-    IPartnerScope? partnerScope = null, TimeProvider? timeProvider = null, IOutbox? outbox = null)
+    IPartnerScope? partnerScope = null, TimeProvider? timeProvider = null, IOutbox? outbox = null,
+    IAudit? audit = null)
     : IWorkflows
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -1412,7 +1455,8 @@ public static partial class WorkflowsModuleRegistration
         services.AddSingleton<IWorkflows>(sp => new WorkflowsModule(() => connectionString(sp),
             sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
             appConnectionString is null ? null : () => appConnectionString(sp),
-            sp.GetService<IPartnerScope>(), sp.GetService<TimeProvider>(), sp.GetService<IOutbox>()));
+            sp.GetService<IPartnerScope>(), sp.GetService<TimeProvider>(), sp.GetService<IOutbox>(),
+            sp.GetService<IAudit>()));
         // #239: the Record page's history. The Partner scope resolves the caller per request.
         services.AddSingleton<IWorkflowHistory>(sp =>
             new WorkflowHistory(() => connectionString(sp), sp.GetRequiredService<IPartnerScope>()));
@@ -1424,6 +1468,9 @@ public static partial class WorkflowsModuleRegistration
         services.AddSingleton<IEntryPointStarts>(sp => sp.GetRequiredService<EntryPointStarts>());
         services.AddSingleton<IWorkflowStartProcessor>(sp => sp.GetRequiredService<EntryPointStarts>());
         services.AddSingleton<IEntryPointSchedule>(sp => sp.GetRequiredService<EntryPointStarts>());
+        // #74: the worker claims the Admin's cancel requests and cancels in Elsa's tenant.
+        services.AddSingleton<IWorkflowCancelProcessor>(sp =>
+            new WorkflowCancelProcessor(connectionString(sp), sp));
         return services;
     }
 }

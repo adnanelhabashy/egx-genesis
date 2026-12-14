@@ -183,6 +183,9 @@ public sealed class HumanTaskActivity : Activity
                 formKey.Trim(), form.Version, recordId, allowedOutcomes,
                 distinctFrom, escalationRole, context.CancellationToken);
         }
+        // The Admin's instance list shows the step the instance waits on (#74).
+        await workflows.MarkInstanceAsync(applicationId, context.WorkflowExecutionContext.Id,
+            currentStep: name, cancellationToken: context.CancellationToken);
         context.CreateBookmark(new CreateBookmarkArgs
         {
             BookmarkName = taskId.ToString(),

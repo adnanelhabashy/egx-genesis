@@ -3,6 +3,7 @@ using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Audit;
+using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Persistence;
 
 namespace EgxGenesis.Api;
@@ -26,6 +27,9 @@ public static class AdminEndpoints
     public sealed record CreateApplicationRequest(string Slug, string Name);
     public sealed record RenameApplicationRequest(string Slug);
     public sealed record GrantMembershipRequest(bool Creator, bool Reviewer);
+    public sealed record InstanceIdsRequest(IReadOnlyList<string>? InstanceIds, string? Reason);
+    public sealed record RestartInstancesRequest(IReadOnlyList<string>? InstanceIds, string? Reason,
+        string? IdempotencyKey);
 
     /// <summary>One picker result (#215): a directory user or group. A group's identity is its
     /// name because grants and the session's <c>groups</c> claim name groups.</summary>
@@ -338,6 +342,70 @@ public static class AdminEndpoints
         // A broken chain is a verification result, not a server error: 200 with the breaks.
         admin.MapGet("/audit/verify", async (HttpContext context, IAuditSearch search) =>
             Results.Ok(new { breaks = await search.VerifyAsync(context.RequestAborted) }));
+        // #74, ADR-0006: list running instances by Release, step and state.
+        admin.MapGet("/applications/{applicationId:guid}/instances", async (
+            Guid applicationId, int? release, string? step, string? state, int? take, int? skip,
+            HttpContext context, IWorkflows workflows) =>
+        {
+            var pageSize = take ?? 50;
+            if (pageSize > 100)
+                return Results.BadRequest(new { error = "page_too_large", max = 100 });
+            if (pageSize < 1 || (skip ?? 0) < 0)
+                return Results.BadRequest(new { error = "invalid_query" });
+            var items = await workflows.ListInstancesAsync(applicationId, release, step, state, pageSize,
+                skip ?? 0, context.RequestAborted);
+            return Results.Ok(new
+            {
+                items = items.Select(row => new
+                {
+                    instanceId = row.InstanceId,
+                    releaseNo = row.ReleaseNo,
+                    currentStep = row.CurrentStep,
+                    state = row.State,
+                    recordId = row.RecordId,
+                    startedAt = row.StartedAt,
+                    finishedAt = row.FinishedAt,
+                    cancelledAt = row.CancelledAt,
+                    cancelledBy = row.CancelledBy,
+                }),
+                take = pageSize,
+                skip = skip ?? 0,
+            });
+        });
+
+        // #74, ADR-0054: one outcome per id; a finished instance does not stop the batch.
+        admin.MapPost("/applications/{applicationId:guid}/instances/cancel", async (
+            Guid applicationId, InstanceIdsRequest body, HttpContext context, IWorkflows workflows) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var ids = body.InstanceIds?.Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id.Trim())
+                .ToArray() ?? [];
+            if (ids.Length == 0 || string.IsNullOrWhiteSpace(body.Reason))
+                return Results.BadRequest(new { error = "invalid_request" });
+            var results = await workflows.CancelInstancesAsync(applicationId, actorId, ids, body.Reason.Trim(),
+                context.RequestAborted);
+            return Results.Ok(new { results = results.Select(Result) });
+        });
+
+        // #74: a restart is a start request the worker claims; the ledger keeps a retry at one.
+        admin.MapPost("/applications/{applicationId:guid}/instances/restart", async (
+            Guid applicationId, RestartInstancesRequest body, HttpContext context, IWorkflows workflows) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var ids = body.InstanceIds?.Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id.Trim())
+                .ToArray() ?? [];
+            if (ids.Length == 0 || string.IsNullOrWhiteSpace(body.Reason))
+                return Results.BadRequest(new { error = "invalid_request" });
+            if (body.IdempotencyKey is not { Length: > 0 and <= 128 } key
+                || !key.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-'))
+                return Results.BadRequest(new { error = "invalid_idempotency_key" });
+            var results = await workflows.RestartInstancesAsync(applicationId, actorId, ids,
+                body.Reason.Trim(), key, context.RequestAborted);
+            return Results.Json(new { results = results.Select(Result) },
+                statusCode: StatusCodes.Status202Accepted);
+        });
 
         return app;
     }
@@ -356,6 +424,18 @@ public static class AdminEndpoints
         at = parsed;
         return true;
     }
+    private static object Result(InstanceActionResult result) => new
+    {
+        instanceId = result.InstanceId,
+        outcome = result.Outcome switch
+        {
+            InstanceActionOutcome.Cancelled => "cancelled",
+            InstanceActionOutcome.Started => "started",
+            InstanceActionOutcome.AlreadyFinished => "already_finished",
+            _ => "not_found",
+        },
+        startId = result.StartId,
+    };
 
     private static IResult KeycloakUnavailable() =>
         Results.Json(new { error = "keycloak_unavailable" }, statusCode: StatusCodes.Status502BadGateway);
