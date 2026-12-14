@@ -305,7 +305,7 @@ runtime_asset() {
 old_asset=$(runtime_asset)
 [[ -n $old_asset ]] || fail "the Runtime entry does not reference its stylesheet"
 assert_served_by_both_hosts "$old_asset"
-printf '%s\n' "$images"
+printf '%s\n' "$images_h1"
 
 log "killing h2 is routed around"
 load_start "$work/kill.log"
