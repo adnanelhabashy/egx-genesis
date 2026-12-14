@@ -5,6 +5,19 @@ import { useCallback, useEffect, useState } from 'react'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import { Alert, AlertDescription } from '../ui/components/alert'
+import { Badge } from '../ui/components/badge'
+import { Button } from '../ui/components/button'
+import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
+import { Input } from '../ui/components/input'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../ui/components/table'
 
 interface DelegationInfo {
   id: string
@@ -112,60 +125,73 @@ export default function Delegation({ applicationId, currentUserId }: DelegationP
   }
 
   return (
-    <section aria-labelledby="delegation-title">
-      <h2 id="delegation-title">{t('runtime.delegations')}</h2>
-      <form onSubmit={(event) => void create(event)}>
-        <label>
-          {t('runtime.delegate')}{' '}
-          <input type="text" required value={delegateId} onChange={(event) => setDelegateId(event.target.value)} />
-        </label>{' '}
-        <label>
-          {t('runtime.delegationRole')}{' '}
-          <input type="text" required value={roleName} onChange={(event) => setRoleName(event.target.value)} />
-        </label>{' '}
-        <label>
-          {t('runtime.fromDate')}{' '}
-          <input type="date" required value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
-        </label>{' '}
-        <label>
-          {t('runtime.toDate')}{' '}
-          <input type="date" required value={toDate} onChange={(event) => setToDate(event.target.value)} />
-        </label>{' '}
-        <button type="submit" disabled={busy}>{t('runtime.delegateAction')}</button>
-      </form>
-      {message && <p role="alert">{t(message)}</p>}
-      {items !== null && items.length === 0 && <p>{t('runtime.noDelegations')}</p>}
+    <section aria-labelledby="delegation-title" className="space-y-6">
+      <h2 id="delegation-title" className="text-xl font-semibold tracking-tight">{t('runtime.delegations')}</h2>
+      <Card>
+        <CardContent className="pt-6">
+          <form onSubmit={(event) => void create(event)} className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <label className="space-y-1.5 text-sm font-medium">
+              <span className="block">{t('runtime.delegate')}</span>
+              <Input type="text" required value={delegateId} onChange={(event) => setDelegateId(event.target.value)} />
+            </label>
+            <label className="space-y-1.5 text-sm font-medium">
+              <span className="block">{t('runtime.delegationRole')}</span>
+              <Input type="text" required value={roleName} onChange={(event) => setRoleName(event.target.value)} />
+            </label>
+            <label className="space-y-1.5 text-sm font-medium">
+              <span className="block">{t('runtime.fromDate')}</span>
+              <Input type="date" required value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+            </label>
+            <label className="space-y-1.5 text-sm font-medium">
+              <span className="block">{t('runtime.toDate')}</span>
+              <Input type="date" required value={toDate} onChange={(event) => setToDate(event.target.value)} />
+            </label>
+            <Button type="submit" disabled={busy}>{t('runtime.delegateAction')}</Button>
+          </form>
+        </CardContent>
+      </Card>
+      {message && <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>}
+      {items !== null && items.length === 0 && (
+        <p className="py-4 text-center text-sm text-muted-foreground">{t('runtime.noDelegations')}</p>
+      )}
       {items !== null && items.length > 0 && (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">{t('runtime.delegate')}</th>
-              <th scope="col">{t('runtime.delegationRole')}</th>
-              <th scope="col">{t('runtime.fromDate')}</th>
-              <th scope="col">{t('runtime.toDate')}</th>
-              <th scope="col">{t('runtime.revoke')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item) => (
-              <tr key={item.id}>
-                <td>{item.delegateId}</td>
-                <td>{item.roleName}</td>
-                <td>{item.fromDate}</td>
-                <td>{item.toDate}</td>
-                <td>
-                  {item.revokedAt
-                    ? t('runtime.revoked')
-                    : (
-                      <button type="button" disabled={busy} onClick={() => void revoke(item.id)}>
-                        {t('runtime.revoke')}
-                      </button>
-                    )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Card>
+          <CardHeader>
+            <CardTitle className="sr-only">{t('runtime.delegations')}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t('runtime.delegate')}</TableHead>
+                  <TableHead>{t('runtime.delegationRole')}</TableHead>
+                  <TableHead>{t('runtime.fromDate')}</TableHead>
+                  <TableHead>{t('runtime.toDate')}</TableHead>
+                  <TableHead>{t('runtime.revoke')}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {items.map((item) => (
+                  <TableRow key={item.id}>
+                    <TableCell className="font-medium">{item.delegateId}</TableCell>
+                    <TableCell>{item.roleName}</TableCell>
+                    <TableCell>{item.fromDate}</TableCell>
+                    <TableCell>{item.toDate}</TableCell>
+                    <TableCell>
+                      {item.revokedAt
+                        ? <Badge variant="secondary">{t('runtime.revoked')}</Badge>
+                        : (
+                          <Button size="sm" variant="outline" disabled={busy} onClick={() => void revoke(item.id)}>
+                            {t('runtime.revoke')}
+                          </Button>
+                        )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       )}
     </section>
   )

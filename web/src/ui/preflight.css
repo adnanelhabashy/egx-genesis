@@ -165,9 +165,8 @@
 
 
 
-@
-:where(supports (not (-webkit-appearance: -apple-pay-button))  or
-  (contain-intrinsic-size: 1px)):where(:not(.form-area, .form-area *)) {
+@supports (not (-webkit-appearance: -apple-pay-button)) or
+  (contain-intrinsic-size: 1px) {
 :where(*):where(:not(.form-area, .form-area *))::placeholder {
     color: color-mix(in oklab, currentcolor 50%, transparent);
   }

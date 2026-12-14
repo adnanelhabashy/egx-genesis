@@ -7,6 +7,26 @@ import { useCallback, useEffect, useState } from 'react'
 import { formatDate } from '../../i18n/format'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
+import { Alert, AlertDescription } from '../../ui/components/alert'
+import { Badge } from '../../ui/components/badge'
+import { Button } from '../../ui/components/button'
+import { Card, CardContent, CardHeader, CardTitle } from '../../ui/components/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '../../ui/components/dialog'
+import { Skeleton } from '../../ui/components/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../ui/components/table'
+import { Textarea } from '../../ui/components/textarea'
 import { adminWrite } from './adminApi'
 
 interface ManifestPin { kind: string; key: string; version: number }
@@ -92,79 +112,117 @@ export default function ReleasesScreen({ applicationSlug, canRollback }: Release
   }
 
   return (
-    <section aria-labelledby="releases-title">
-      <h2 id="releases-title">{t('releases.title')}</h2>
-      {releaseError && <p role="alert">{t(releaseError)}</p>}
-      {releases === null && !releaseError && <p role="status">{t('common.loading')}</p>}
-      {releases?.length === 0 && <p>{t('releases.empty')}</p>}
+    <section aria-labelledby="releases-title" className="space-y-6">
+      <h2 id="releases-title" className="text-xl font-semibold tracking-tight">{t('releases.title')}</h2>
+      {releaseError && <Alert variant="destructive"><AlertDescription>{t(releaseError)}</AlertDescription></Alert>}
+      {releases === null && !releaseError && (
+        <div className="space-y-3">
+          <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
+          <Skeleton aria-hidden="true" className="h-10 w-full" />
+          <Skeleton aria-hidden="true" className="h-10 w-full" />
+        </div>
+      )}
+      {releases?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('releases.empty')}</p>}
       {releases && releases.length > 0 && (
-        <table>
-          <thead>
-            <tr>
-              <th>{t('releases.number')}</th>
-              <th>{t('releases.publisher')}</th>
-              <th>{t('releases.publishedAt')}</th>
-              <th>{t('releases.pinnedKinds')}</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {releases.map(release => (
-              <tr key={release.releaseNo}>
-                <td>{release.releaseNo}</td>
-                <td>{release.publishedBy}</td>
-                <td>{formatDate(locale, release.publishedAt)}</td>
-                <td>{(release.manifest.definitions ?? [])
-                  .map(pin => `${pin.kind}/${pin.key}@${pin.version}`).join(', ')}</td>
-                <td>
-                  {canRollback && (
-                    <button type="button" onClick={() => { setRollbackError(null); setRollbackTo(release.releaseNo) }}>
-                      {t('releases.rollback')}
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Card>
+          <CardHeader>
+            <CardTitle className="sr-only">{t('releases.title')}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t('releases.number')}</TableHead>
+                  <TableHead>{t('releases.publisher')}</TableHead>
+                  <TableHead>{t('releases.publishedAt')}</TableHead>
+                  <TableHead>{t('releases.pinnedKinds')}</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {releases.map(release => (
+                  <TableRow key={release.releaseNo}>
+                    <TableCell className="font-medium">{release.releaseNo}</TableCell>
+                    <TableCell>{release.publishedBy}</TableCell>
+                    <TableCell>{formatDate(locale, release.publishedAt)}</TableCell>
+                    <TableCell>{(release.manifest.definitions ?? [])
+                      .map(pin => `${pin.kind}/${pin.key}@${pin.version}`).join(', ')}</TableCell>
+                    <TableCell>
+                      {canRollback && (
+                        <Button size="sm" variant="outline" type="button" onClick={() => { setRollbackError(null); setRollbackTo(release.releaseNo) }}>
+                          {t('releases.rollback')}
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       )}
 
-      {rollbackTo !== null && (
-        <dialog open aria-label={t('releases.rollbackTo').replace('{release}', String(rollbackTo))}>
-          {rollbackError && <p role="alert">{t(rollbackError)}</p>}
-          <label>{t('admin.reason')}
-            <textarea value={reason} onChange={event => setReason(event.target.value)} />
-          </label>
-          <button type="button" disabled={!reason.trim()} onClick={() => void rollback()}>
-            {t('releases.confirm')}
-          </button>
-          <button type="button" onClick={() => setRollbackTo(null)}>{t('admin.back')}</button>
-        </dialog>
-      )}
+      <Dialog open={rollbackTo !== null} onOpenChange={(open) => { if (!open) setRollbackTo(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {t('releases.rollbackTo').replace('{release}', String(rollbackTo ?? ''))}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            {rollbackError && <Alert variant="destructive"><AlertDescription>{t(rollbackError)}</AlertDescription></Alert>}
+            <label htmlFor="rollback-reason" className="block space-y-1.5 text-sm font-medium">
+              <span>{t('admin.reason')}</span>
+              <Textarea id="rollback-reason" value={reason} onChange={event => setReason(event.target.value)} />
+            </label>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setRollbackTo(null)}>{t('admin.back')}</Button>
+              <Button type="button" disabled={!reason.trim()} onClick={() => void rollback()}>
+                {t('releases.confirm')}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
-      <h3>{t('releases.hosts')}</h3>
-      {hostError && <p role="alert">{t(hostError)}</p>}
-      {hosts === null && !hostError && <p role="status">{t('common.loading')}</p>}
-      {hosts && hosts.length > 0 && (
-        <table>
-          <thead>
-            <tr>
-              <th>{t('releases.host')}</th>
-              <th>{t('releases.activeRelease')}</th>
-              <th>{t('releases.lastResult')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {hosts.map(host => (
-              <tr key={host.name}>
-                <td>{host.name}</td>
-                <td>{host.activeRelease ?? '—'}</td>
-                <td>{resultLabels[host.lastResult] ? t(resultLabels[host.lastResult]) : host.lastResult}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <Card>
+        <CardHeader>
+          <CardTitle><h3 className="text-base font-semibold">{t('releases.hosts')}</h3></CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {hostError && <Alert variant="destructive"><AlertDescription>{t(hostError)}</AlertDescription></Alert>}
+          {hosts === null && !hostError && (
+            <div className="space-y-3">
+              <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
+              <Skeleton aria-hidden="true" className="h-10 w-full" />
+            </div>
+          )}
+          {hosts && hosts.length > 0 && (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t('releases.host')}</TableHead>
+                  <TableHead>{t('releases.activeRelease')}</TableHead>
+                  <TableHead>{t('releases.lastResult')}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {hosts.map(host => (
+                  <TableRow key={host.name}>
+                    <TableCell className="font-medium">{host.name}</TableCell>
+                    <TableCell>{host.activeRelease ?? '—'}</TableCell>
+                    <TableCell>
+                      <Badge variant={host.lastResult === 'confirmed' ? 'secondary' : 'destructive'}>
+                        {resultLabels[host.lastResult] ? t(resultLabels[host.lastResult]) : host.lastResult}
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
     </section>
   )
 }

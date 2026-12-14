@@ -9,6 +9,11 @@ import { formFields, isFormSchema, type FormFieldInfo, type FormSchema } from '.
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { readRuleSet, type RuleDefinition } from '../rules/definition'
+import { Alert, AlertDescription } from '../ui/components/alert'
+import { Button } from '../ui/components/button'
+import { Card, CardContent } from '../ui/components/card'
+import { Input } from '../ui/components/input'
+import { Skeleton } from '../ui/components/skeleton'
 import RuleEditor from './RuleEditor'
 
 export interface StudioAppProps {
@@ -140,25 +145,36 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
   }
 
   return (
-    <section aria-label={t('studio.title')}>
-      <p>
-        <label>
-          {t('studio.entity')}{' '}
-          <input value={entity} onChange={(event) => setEntity(event.target.value)}
-            placeholder="Disclosure" disabled={status.kind !== 'ready'} />
-        </label>
-      </p>
-      <div className="egx-toolbar">
-        <button type="button" onClick={save} disabled={status.kind !== 'ready'}>{t('studio.saveDraft')}</button>
-      </div>
-      <p role="status" aria-live="polite">
-        {notice && `${t(notice.key)}${notice.detail ? ` (${notice.detail})` : ''}`}
-      </p>
-      {status.kind === 'loading' && <p>{t('common.loading')}</p>}
+    <section aria-label={t('studio.title')} className="space-y-4">
+      <Card>
+        <CardContent className="flex flex-wrap items-end gap-3 pt-6">
+          <label className="min-w-64 flex-1 space-y-1.5 text-sm font-medium">
+            <span className="block">{t('studio.entity')}</span>
+            <Input value={entity} onChange={(event) => setEntity(event.target.value)}
+              placeholder="Disclosure" disabled={status.kind !== 'ready'} />
+          </label>
+          <Button type="button" onClick={save} disabled={status.kind !== 'ready'}>{t('studio.saveDraft')}</Button>
+        </CardContent>
+      </Card>
+      {notice && (
+        <Alert variant={notice.key === 'studio.saved' ? 'default' : 'destructive'}>
+          <AlertDescription role="status" aria-live="polite">
+            {t(notice.key)}{notice.detail ? ` (${notice.detail})` : ''}
+          </AlertDescription>
+        </Alert>
+      )}
+      {status.kind === 'loading' && (
+        <div role="status" aria-label={t('common.loading')} className="space-y-3">
+          <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+          <Skeleton aria-hidden="true" className="h-64 w-full" />
+        </div>
+      )}
       {status.kind === 'error' && (
-        <p role="alert">
-          {t(status.message.key)}{status.message.detail ? ` (${status.message.detail})` : ''}
-        </p>
+        <Alert variant="destructive">
+          <AlertDescription>
+            {t(status.message.key)}{status.message.detail ? ` (${status.message.detail})` : ''}
+          </AlertDescription>
+        </Alert>
       )}
       {status.kind === 'ready' && (
         <>

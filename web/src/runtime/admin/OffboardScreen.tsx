@@ -4,6 +4,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
+import { Alert, AlertDescription } from '../../ui/components/alert'
+import { Button } from '../../ui/components/button'
+import { Card, CardContent, CardHeader, CardTitle } from '../../ui/components/card'
+import { Skeleton } from '../../ui/components/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../ui/components/table'
+import { Textarea } from '../../ui/components/textarea'
 import { AdminGate } from './AdminApp'
 import { adminWrite } from './adminApi'
 import { UserGroupPicker } from './UserGroupPicker'
@@ -119,70 +132,102 @@ export function OffboardScreen({ userId }: OffboardScreenProps) {
   }
 
   return (
-    <section aria-labelledby="admin-offboard-title">
-      <h2 id="admin-offboard-title">{t('admin.offboard')}</h2>
-      {error && <p role="alert">{t(error)}</p>}
-      {done && <p role="status">{t('admin.offboardDone')}</p>}
+    <section aria-labelledby="admin-offboard-title" className="space-y-6">
+      <h2 id="admin-offboard-title" className="text-xl font-semibold tracking-tight">{t('admin.offboard')}</h2>
+      {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
+      {done && <Alert><AlertDescription role="status">{t('admin.offboardDone')}</AlertDescription></Alert>}
 
-      <h3>{t('admin.tasks')}</h3>
-      {tasks === null && !error && <p role="status">{t('common.loading')}</p>}
-      {tasks?.length === 0 && <p>{t('admin.noTasks')}</p>}
-      {tasks && tasks.length > 0 && (
-        <table>
-          <thead><tr><th>{t('admin.name')}</th><th>{t('admin.state')}</th></tr></thead>
-          <tbody>
-            {tasks.map(task => (
-              <tr key={task.id}><td>{task.name}</td><td>{task.state}</td></tr>
+      <Card>
+        <CardHeader>
+          <CardTitle><h3 className="text-base font-semibold">{t('admin.tasks')}</h3></CardTitle>
+        </CardHeader>
+        <CardContent>
+          {tasks === null && !error && (
+            <div className="space-y-3">
+              <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
+              <Skeleton aria-hidden="true" className="h-10 w-full" />
+            </div>
+          )}
+          {tasks?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('admin.noTasks')}</p>}
+          {tasks && tasks.length > 0 && (
+            <Table>
+              <TableHeader><TableRow><TableHead>{t('admin.name')}</TableHead><TableHead>{t('admin.state')}</TableHead></TableRow></TableHeader>
+              <TableBody>
+                {tasks.map(task => (
+                  <TableRow key={task.id}><TableCell className="font-medium">{task.name}</TableCell><TableCell>{task.state}</TableCell></TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle><h3 className="text-base font-semibold">{t('admin.membership')}</h3></CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {rows.filter(row => row.membership).map(row => (
+              <div key={row.application.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
+                <span>{row.application.name}</span>
+                <Button size="sm" variant="outline" type="button" onClick={() => void revokeMembership(row.application)}>
+                  {t('admin.revokeMembership')}
+                </Button>
+              </div>
             ))}
-          </tbody>
-        </table>
-      )}
+          </CardContent>
+        </Card>
 
-      <h3>{t('admin.membership')}</h3>
-      {rows.filter(row => row.membership).map(row => (
-        <p key={row.application.id}>
-          {row.application.name}{' '}
-          <button type="button" onClick={() => void revokeMembership(row.application)}>
-            {t('admin.revokeMembership')}
-          </button>
-        </p>
-      ))}
+        <Card>
+          <CardHeader>
+            <CardTitle><h3 className="text-base font-semibold">{t('admin.rolesHeld')}</h3></CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {rows.map(row => row.roles.map(role => (
+              <div key={`${row.application.id}:${role}`} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
+                <span>{row.application.name}: {role}</span>
+                <Button size="sm" variant="outline" type="button" disabled={revokedRoles.includes(`${row.application.id}:${role}`)}
+                  onClick={() => void revokeRole(row.application, role)}>
+                  {t('admin.revokeRole')}
+                </Button>
+              </div>
+            )))}
+          </CardContent>
+        </Card>
+      </div>
 
-      <h3>{t('admin.rolesHeld')}</h3>
-      {rows.map(row => row.roles.map(role => (
-        <p key={`${row.application.id}:${role}`}>
-          {row.application.name}: {role}{' '}
-          <button type="button" disabled={revokedRoles.includes(`${row.application.id}:${role}`)}
-            onClick={() => void revokeRole(row.application, role)}>
-            {t('admin.revokeRole')}
-          </button>
-        </p>
-      )))}
+      <Card>
+        <CardHeader>
+          <CardTitle><h3 className="text-base font-semibold">{t('admin.reassignTarget')}</h3></CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <UserGroupPicker items={directory.items} loading={directory.loading}
+            error={directory.error ? t(directory.error) : null}
+            onQueryChange={query => void directory.search(query)}
+            onPick={item => {
+              if (item.kind !== 'user') return
+              setToUserId(item.id)
+              setToUserName(item.displayName)
+            }} />
+          {toUserId && <p className="rounded-md bg-accent px-3 py-2 text-sm text-accent-foreground">{t('admin.picked').replace('{name}', toUserName)}</p>}
 
-      <h3>{t('admin.reassignTarget')}</h3>
-      <UserGroupPicker items={directory.items} loading={directory.loading}
-        error={directory.error ? t(directory.error) : null}
-        onQueryChange={query => void directory.search(query)}
-        onPick={item => {
-          if (item.kind !== 'user') return
-          setToUserId(item.id)
-          setToUserName(item.displayName)
-        }} />
-      {toUserId && <p>{t('admin.picked').replace('{name}', toUserName)}</p>}
-
-      <label>{t('admin.reason')}
-        <textarea value={reason} onChange={event => setReason(event.target.value)} />
-      </label>
-      <p>
-        <button type="button" disabled={!reason.trim() || !toUserId || (tasks?.length ?? 0) === 0}
-          onClick={() => void reassignAll()}>
-          {t('admin.reassignOpen')}
-        </button>{' '}
-        <button type="button" disabled={!reason.trim() || (tasks?.length ?? 0) === 0}
-          onClick={() => void forceReleaseAll()}>
-          {t('admin.forceRelease')}
-        </button>
-      </p>
+          <label className="block space-y-1.5 text-sm font-medium">
+            <span>{t('admin.reason')}</span>
+            <Textarea value={reason} onChange={event => setReason(event.target.value)} />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={!reason.trim() || !toUserId || (tasks?.length ?? 0) === 0}
+              onClick={() => void reassignAll()}>
+              {t('admin.reassignOpen')}
+            </Button>
+            <Button type="button" variant="outline" disabled={!reason.trim() || (tasks?.length ?? 0) === 0}
+              onClick={() => void forceReleaseAll()}>
+              {t('admin.forceRelease')}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
     </section>
   )
 }
@@ -196,19 +241,25 @@ export function AdminOffboard() {
   return (
     <AdminGate>
       {userId ? (
-        <>
-          <button type="button" onClick={() => setUserId(null)}>{t('admin.back')}</button>
+        <div className="space-y-4">
+          <Button type="button" variant="outline" size="sm" onClick={() => setUserId(null)}>{t('admin.back')}</Button>
           <OffboardScreen userId={userId} />
-        </>
+        </div>
       ) : (
-        <section aria-labelledby="admin-leaver-title">
-          <h2 id="admin-leaver-title">{t('admin.leaver')}</h2>
-          <p>{t('admin.leaverHint')}</p>
-          <UserGroupPicker items={directory.items} loading={directory.loading}
-            error={directory.error ? t(directory.error) : null}
-            onQueryChange={query => void directory.search(query)}
-            onPick={item => { if (item.kind === 'user') setUserId(item.id) }} />
-        </section>
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <h2 id="admin-leaver-title" className="text-xl font-semibold tracking-tight">{t('admin.leaver')}</h2>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">{t('admin.leaverHint')}</p>
+            <UserGroupPicker items={directory.items} loading={directory.loading}
+              error={directory.error ? t(directory.error) : null}
+              onQueryChange={query => void directory.search(query)}
+              onPick={item => { if (item.kind === 'user') setUserId(item.id) }} />
+          </CardContent>
+        </Card>
       )}
     </AdminGate>
   )
