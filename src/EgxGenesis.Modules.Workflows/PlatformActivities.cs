@@ -9,7 +9,8 @@ namespace EgxGenesis.Modules.Workflows;
 public sealed record PlatformActivitiesRegistered(IReadOnlyList<Type> Activities)
 {
     public static PlatformActivitiesRegistered Instance { get; } =
-        new([typeof(HumanTaskActivity), typeof(EvaluateRuleActivity)]);
+        new([typeof(HumanTaskActivity), typeof(EvaluateRuleActivity), typeof(GetRecordActivity),
+            typeof(UpdateRecordActivity)]);
 }
 
 public static partial class WorkflowsModuleRegistration
@@ -18,6 +19,8 @@ public static partial class WorkflowsModuleRegistration
     {
         elsa.AddActivity<HumanTaskActivity>();
         elsa.AddActivity<EvaluateRuleActivity>();
+        elsa.AddActivity<GetRecordActivity>();
+        elsa.AddActivity<UpdateRecordActivity>();
         elsa.Services.AddScoped<IPropertyUIHandler, RoleOptionsProvider>();
         elsa.Services.AddSingleton(PlatformActivitiesRegistered.Instance);
     }

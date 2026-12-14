@@ -41,10 +41,12 @@ public interface IRecords
 
     /// <summary>Merges submitted fields into a Business Record after checking its revision and
     /// validating against the asking Release's Data Model Version (ADR-0009 amendment).</summary>
+    /// <param name="auditPath">The path that wrote the record in the <c>record.updated</c>
+    /// audit row: "api", "form", "endpoint" or "workflow" (#249).</param>
     Task<RecordWriteResult> UpdateAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
         string entity, Guid id, int revision, string data, int dataModelVersion,
         string? formContent = null, ApplicationTransaction? tx = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, string auditPath = "api");
 
     /// <summary>The field definitions of the Entity's latest published Data Model Version,
     /// or null when the Entity has none (the Form Publish binding check, issue #69, #70).</summary>
@@ -329,7 +331,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     public async Task<RecordWriteResult> UpdateAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, Guid id, int revision, string data,
         int dataModelVersion, string? formContent = null, ApplicationTransaction? tx = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string auditPath = "api")
     {
         JsonElement payload;
         try
@@ -351,17 +353,19 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         {
             tx.SetRole("egx_records");
             return await UpdateInTransactionAsync(tx.Connection, tx.Transaction, applicationId, actorId,
-                groups, entity, id, revision, payload, dataModelVersion, formContent, cancellationToken);
+                groups, entity, id, revision, payload, dataModelVersion, formContent, auditPath,
+                cancellationToken);
         }
         return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
             (conn, _) => UpdateInTransactionAsync(conn, null, applicationId, actorId,
-                groups, entity, id, revision, payload, dataModelVersion, formContent, cancellationToken));
+                groups, entity, id, revision, payload, dataModelVersion, formContent, auditPath,
+                cancellationToken));
     }
 
     private async Task<RecordWriteResult> UpdateInTransactionAsync(
         NpgsqlConnection conn, NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, Guid id, int revision, JsonElement payload,
-        int dataModelVersion, string? formContent, CancellationToken cancellationToken)
+        int dataModelVersion, string? formContent, string auditPath, CancellationToken cancellationToken)
     {
         await using var select = new NpgsqlCommand(
             """
@@ -475,7 +479,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 fromRevision = revision,
                 toRevision = newRevision,
                 fields = changed,
-                path = "api",
+                path = auditPath,
             }));
             await audit.ExecuteScalarAsync(cancellationToken);
         }

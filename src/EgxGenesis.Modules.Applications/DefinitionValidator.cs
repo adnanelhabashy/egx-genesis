@@ -112,6 +112,9 @@ public static class DefinitionValidator
                     foreach (var error in await ValidateHumanTasksAsync(
                                  applicationId, draft.Content, drafts, applications, cancellationToken))
                         errors.Add(new DefinitionError(DefinitionKind.Workflow, draft.Key, error));
+                    foreach (var error in await ValidateRecordActivitiesAsync(
+                                 applicationId, draft.Content, models, records, cancellationToken))
+                        errors.Add(new DefinitionError(DefinitionKind.Workflow, draft.Key, error));
                     break;
             }
         }
@@ -367,6 +370,86 @@ public static class DefinitionValidator
                             $"Human Task \"{id}\": DistinctFrom step \"{stepId}\" is not a Human Task step in this Workflow.");
             }
             return errors;
+        }
+    }
+
+    // #249: a Record Activity names an Entity and fields; every field must belong to the
+    // Entity's Data Model Version, which is the changed Draft or the published Version.
+    private static async Task<IReadOnlyList<string>> ValidateRecordActivitiesAsync(Guid applicationId,
+        string content, IReadOnlyDictionary<string, HashSet<string>> models, IRecords records,
+        CancellationToken cancellationToken)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(content);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+        using (document)
+        {
+            var activities = new List<JsonElement>();
+            FindRecordActivities(document.RootElement, activities);
+            if (activities.Count == 0)
+                return [];
+
+            var errors = new List<string>();
+            foreach (var activity in activities)
+            {
+                var update = StringValue(activity, "type")?.EndsWith("UpdateRecordActivity",
+                    StringComparison.Ordinal) == true;
+                var name = update ? "Update Record" : "Get Record";
+                var id = StringValue(activity, "id") ?? "(unnamed)";
+                var entity = InputLiteral(activity, "entity");
+                if (string.IsNullOrWhiteSpace(entity))
+                {
+                    errors.Add($"{name} \"{id}\": Entity is required.");
+                    continue;
+                }
+                var fields = models.TryGetValue(entity, out var changed)
+                    ? changed
+                    : (await records.GetFieldDefinitionsAsync(applicationId, entity, cancellationToken))
+                        ?.Select(field => field.Name)
+                        .ToHashSet(StringComparer.Ordinal);
+                if (fields is null)
+                {
+                    errors.Add($"{name} \"{id}\": Entity \"{entity}\" is not a Data Model in this Release.");
+                    continue;
+                }
+                var named = update
+                    ? InputJson(activity, "data") is { ValueKind: JsonValueKind.Object } data
+                        ? data.EnumerateObject().Select(property => property.Name).ToArray()
+                        : []
+                    : ArrayValue(activity, "fields");
+                foreach (var field in named.Where(field => !fields.Contains(field)))
+                    errors.Add($"{name} \"{id}\": \"{field}\" is not a field of Entity \"{entity}\".");
+            }
+            return errors;
+        }
+    }
+
+    private static void FindRecordActivities(JsonElement node, List<JsonElement> activities)
+    {
+        switch (node.ValueKind)
+        {
+            case JsonValueKind.Object:
+                if (node.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+                    && type.GetString() is { } typeName
+                    && ((typeName == "GetRecordActivity" || typeName.EndsWith(".GetRecordActivity", StringComparison.Ordinal))
+                        || (typeName == "UpdateRecordActivity" || typeName.EndsWith(".UpdateRecordActivity", StringComparison.Ordinal))))
+                {
+                    activities.Add(node);
+                    return;
+                }
+                foreach (var property in node.EnumerateObject())
+                    FindRecordActivities(property.Value, activities);
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in node.EnumerateArray())
+                    FindRecordActivities(item, activities);
+                break;
         }
     }
 

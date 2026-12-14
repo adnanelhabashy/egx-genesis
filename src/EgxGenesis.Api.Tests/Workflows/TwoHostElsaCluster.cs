@@ -256,6 +256,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
         await ExecuteAsync("""
             truncate workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks,
                      workflows.workflow_starts, workflows.workflow_instances,
+                     workflows.record_write_outcomes,
                      access.application_memberships, access.role_grants, access.role_permissions,
                      access.application_roles, applications.drafts, applications.releases,
                      p3_activity_log, p3_trigger_log
@@ -289,17 +290,28 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
                     @actor)
             ON CONFLICT DO NOTHING
             """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
+        // #249: a Record Activity reads the Data Model Version the instance's Release pins.
         await ExecuteAsync("""
-            INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
-            VALUES (@app, 1,
-                    '{"schemaVersion":"2","definitions":[{"kind":"Form","key":"approval","version":1},{"kind":"Form","key":"review","version":1}],"workflows":[]}'::jsonb,
+            INSERT INTO applications.definition_versions
+                (application_id, kind, key, version, draft_revision, content, published_by)
+            VALUES (@app, 'DataModel', 'Disclosure', 1, 0,
+                    '{"fields":[{"name":"status","type":"string"},{"name":"amount","type":"number"},
+                                {"name":"note","type":"string"}]}'::jsonb,
                     @actor)
             ON CONFLICT DO NOTHING
             """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
         await ExecuteAsync("""
+            INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
+            VALUES (@app, 1,
+                    '{"schemaVersion":"2","definitions":[{"kind":"Form","key":"approval","version":1},{"kind":"Form","key":"review","version":1},{"kind":"DataModel","key":"Disclosure","version":1}],"workflows":[]}'::jsonb,
+                    @actor)
+            ON CONFLICT (application_id, release_no) DO UPDATE SET manifest = excluded.manifest
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
+        await ExecuteAsync("""
             INSERT INTO records.data_model_versions (application_id, entity, version, definition, published_by)
             VALUES (@app, 'Disclosure', 1,
-                    '{"fields":[{"name":"note","type":"string"},{"name":"amount","type":"number"}]}'::jsonb, @actor)
+                    '{"fields":[{"name":"status","type":"string"},{"name":"amount","type":"number"},
+                                {"name":"note","type":"string"}]}'::jsonb, @actor)
             ON CONFLICT (application_id, entity, version) DO UPDATE SET definition = excluded.definition
             """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
         await ExecuteAsync("""
@@ -384,6 +396,87 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
 
     public async Task<long> WorkflowInstanceCountAsync() => (await QueryAsync(
         "select count(*) from workflows.workflow_instances", row => row.GetInt64(0))).Single();
+
+    /// <summary>The instance's SubStatus once it stops executing: Finished, Faulted or Suspended.</summary>
+    public async Task<string?> TerminalStatusAsync(string instanceId)
+    {
+        string? status = null;
+        await Eventually.WaitAsync(async () =>
+            (status = await HostA.RunAsync("status", instanceId)) is "Finished" or "Faulted" or "Suspended",
+            "the Workflow Instance to finish, fault or suspend");
+        return status;
+    }
+
+    // #249: a Business Record the Record Activities act on, and the reads that prove what
+    // they wrote.
+    public async Task<Guid> SeedRecordAsync(string entity, string data, Guid? partnerOwner = null)
+    {
+        var id = Guid.NewGuid();
+        await ExecuteAsync("""
+            INSERT INTO records.business_records
+                (id, application_id, entity, data, revision, data_model_version, partner_owner_id)
+            VALUES (@record, @app, @entity, @data::jsonb, 1, 1, @partner)
+            """, ("record", id), ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("entity", entity),
+            ("data", data), ("partner", partnerOwner is { } owner ? owner : DBNull.Value));
+        return id;
+    }
+
+    public async Task<string?> RecordFieldAsync(Guid recordId, string field) => (await QueryAsync(
+        "select data->>@field from records.business_records where id = @record",
+        row => row.IsDBNull(0) ? null : row.GetString(0),
+        ("field", field), ("record", recordId))).Single();
+
+    public async Task<Guid?> RecordPartnerOwnerAsync(Guid recordId) => (await QueryAsync(
+        "select partner_owner_id from records.business_records where id = @record",
+        row => row.IsDBNull(0) ? (Guid?)null : row.GetGuid(0), ("record", recordId))).Single();
+
+    public async Task<int> RecordRevisionAsync(Guid recordId) => (await QueryAsync(
+        "select revision from records.business_records where id = @record",
+        row => row.GetInt32(0), ("record", recordId))).Single();
+
+    public async Task<long> AuditEventCountAsync(Guid recordId, string eventType) => (await QueryAsync(
+        """
+        select count(*) from audit.audit_records
+        where event_type = @event and details->>'recordId' = @record
+        """, row => row.GetInt64(0), ("event", eventType), ("record", recordId.ToString()))).Single();
+
+    /// <summary>#249: the Workflow's own principal holds Entity read plus the fields it needs
+    /// to write, exactly as the Release's RolePermissions grant it.</summary>
+    public async Task GrantWorkflowPrincipalAsync(string definitionKey)
+    {
+        var actor = WorkflowActor.For(definitionKey);
+        await ExecuteAsync("""
+            INSERT INTO access.application_memberships (application_id, user_id)
+            VALUES (@app, @actor) ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("actor", actor));
+        await ExecuteAsync("""
+            INSERT INTO access.application_roles (application_id, role_name)
+            VALUES (@app, 'workflow') ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId));
+        await ExecuteAsync("""
+            INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+            VALUES (@app, 'workflow', 'read', 'Disclosure', ''),
+                   (@app, 'workflow', 'read', 'Disclosure', 'status'),
+                   (@app, 'workflow', 'read', 'Disclosure', 'amount'),
+                   (@app, 'workflow', 'read', 'Disclosure', 'note'),
+                   (@app, 'workflow', 'write', 'Disclosure', 'status')
+            ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId));
+        await ExecuteAsync("""
+            INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+            VALUES (@app, 'workflow', 'user', @grantee) ON CONFLICT DO NOTHING
+            """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("grantee", actor.ToString()));
+    }
+
+    /// <summary>#249: the ownership row an Entry Point start writes for the record it started
+    /// the instance on; a Record Activity writes only its own instance's record.</summary>
+    public Task SeedWorkflowOwnerAsync(string instanceId, Guid recordId, string state) => ExecuteAsync("""
+        INSERT INTO workflows.workflow_instances
+            (application_id, instance_id, definition_key, release_no, started_by, state, record_id)
+        VALUES (@app, @instance, 'owner', 1, 'start', @state, @record)
+        ON CONFLICT (application_id, instance_id) DO UPDATE SET state = excluded.state
+        """, ("app", TwoHostElsaWorker.HumanTaskApplicationId), ("instance", instanceId),
+        ("state", state), ("record", recordId));
 
     public async Task<List<string>> InstanceIdsForCorrelationAsync(string correlationId) => await QueryAsync(
         """select "Id" from "Elsa"."WorkflowInstances" where "CorrelationId" = @correlation""",

@@ -1460,6 +1460,15 @@ public static partial class WorkflowsModuleRegistration
         // #239: the Record page's history. The Partner scope resolves the caller per request.
         services.AddSingleton<IWorkflowHistory>(sp =>
             new WorkflowHistory(() => connectionString(sp), sp.GetRequiredService<IPartnerScope>()));
+        // #249: the Record Activities' one transaction: Records' write, its audit row and the
+        // idempotent outcome row commit together, as egx_app so both module roles switch
+        // inside it (ADR-0053).
+        services.AddSingleton<IRecordActivities>(sp => new RecordActivities(
+            appConnectionString is null
+                ? () => throw new InvalidOperationException(
+                    "Applications:AppConnectionString is required (Record Activities, ADR-0053).")
+                : () => appConnectionString(sp)!,
+            sp.GetRequiredService<IRecords>(), sp.GetRequiredService<IApplications>()));
         // #178: one instance serves the API's reserve/list and the worker's claim/sweep/cron.
         services.AddSingleton(sp => new EntryPointStarts(() => connectionString(sp),
             appConnectionString is null ? null : () => appConnectionString(sp),
