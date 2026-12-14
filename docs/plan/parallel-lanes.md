@@ -11,11 +11,11 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 
 ## Start now (2026-12-14)
 
-Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It starts after the owner runs checkpoints 2 and 3. **Checkpoint 5 is reached** (#79, #82, #243 merged): start no new issue until it passes (rule 8). By the owner's choice (2026-12-14), #204, #358, #360, #205 and #105 run before that walk. All coding issues are `ready-for-agent`. Free now:
+Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It starts after the owner runs checkpoints 2 and 3. **Checkpoint 5 is reached** (#79, #82, #243 merged): start no new issue until it passes (rule 8). By the owner's choice (2026-12-14), #204, #358, #360, #205 and #105 ran before that walk (all merged). All coding issues are `ready-for-agent`. Free now:
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #360 → #205 → #105 (Lane B rows, taken by Adnan this round), then #363, then #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #87, #244, #89. Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 030 |
+| A (Adnan) | #363, then #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #87, #244, #89. Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 030 (#205 and #105 needed none) |
 | B (Hossam) | #80 (Phase 3) | #186, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
@@ -27,7 +27,7 @@ Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then o
 3. Issues marked **both** are done together.
 4. **Security fixes go first in any phase:** #190 (deny anonymous by default), and the security criteria in #77 (Partner scoping of Human Tasks), #176 (no default Accept), #87 (idempotency scoped to the caller) and #192 (end sessions when access ends).
 5. Start only issues labelled `ready-for-agent`. A new issue without that label waits for the owner.
-6. **Trackers are not work items.** Take the children and close the tracker when the last one merges: #78 (#242, #243); #88 (#244, #245); #92 (#246, #247); #103 (#203, #204, #205); #108 (#224, #225, #226); #109 (#227, #228, #229); #110 (#206, #207, #208, #230, #231, #232); #158 (#233, #234, #235); #164 (#236, #237, #238); #171 (#209, #210, #211, #212, #213); #179 (#214, #215, #216, #217, #218, #219); #182 (#239, #240, #241).
+6. **Trackers are not work items.** Take the children and close the tracker when the last one merges: #78 (#242, #243); #88 (#244, #245); #92 (#246, #247); ~~#103~~ (closed); #108 (#224, #225, #226); #109 (#227, #228, #229); #110 (#206, #207, #208, #230, #231, #232); #158 (#233, #234, #235); #164 (#236, #237, #238); #171 (#209, #210, #211, #212, #213); #179 (#214, #215, #216, #217, #218, #219); #182 (#239, #240, #241).
 7. "needs" in a table lists blockers in the same phase. The full list is at the top of each issue.
 8. **Test checkpoints.** When the last issue of a checkpoint (table below) merges, stop starting new issues until the checkpoint passes: run `scripts/test.sh --all`, walk every step of the draft `docs/testing/checkpoint-NN.md` in a browser on `main` with `scripts/try-it.sh`, correct the draft to what the screens really show and mark it "Run and checked" in `docs/testing/README.md`, and fix any failure first. The owner then runs the same document.
 9. **Shared machine.** Never run `docker compose up` from a second worktree, and never `scripts/smoke.sh` while others test: both recreate the shared containers. Use `--no-recreate`, as `scripts/test.sh` and `scripts/try-it.sh` do.
@@ -85,7 +85,7 @@ Dependency decisions from the review:
 
 ## Phase 2: Core workflow (A 7 · B 7) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #76, #77, #79, #81, #82, #83, #84, #185, #192, #242, #243. Phase 4 done early: #86, #246. Phase 5 done early: #203, #204, #358. Phase 6 done early: #227, #228. Phase 7 done early: #162.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #76, #77, #79, #81, #82, #83, #84, #185, #192, #242, #243. Phase 4 done early: #86, #246. Phase 5 done early: #203, #204, #205, #105, #358, #360. Phase 6 done early: #227, #228. Phase 7 done early: #162.
 
 **Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/~~#178~~ (after ~~#177~~) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
@@ -152,12 +152,12 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #98 Managed Table Entities | L | ~~#203 Page schema and Component registry~~ | L |
 | #183 References between Entities (needs #98, #101) | L | #101 Grids (needs #98) | L |
 | #99 Migration planner (needs #98) | L | ~~#204 Page editor (Puck) (needs #203)~~ | L |
-| #363 Elsa Studio login for every new Application | S | #360 Design system: Tailwind + shadcn/ui on every platform screen (needs ~~#204~~, ~~#358~~) | L |
-| #117 Reporting Views (needs #98) | L | #205 Published Pages in the Runtime (needs #360, ~~#203~~, ~~#204~~) | L |
+| #363 Elsa Studio login for every new Application | S | ~~#360 Design system~~ | L |
+| #117 Reporting Views (needs #98) | L | ~~#205 Published Pages in the Runtime~~ | L |
 | #106 Custom domains | M | #102 Grid grouping and export (needs #101) | M |
-| #100 Storage Mode switch (needs #98, #99) | L | #105 Themes and Layout Templates (needs #360, #205) | M |
-| #118 Telerik reports (needs #117, #204) | L | #104 Dashboards (needs #101, #203, #205) | M |
-|  |  | #107 Builders demo (needs #363, #98, #101, #102, #104, #105, #118, ~~#204~~, #205) | M |
+| #100 Storage Mode switch (needs #98, #99) | L | ~~#105 Themes and Layout Templates~~ | M |
+| #118 Telerik reports (needs #117, #204) | L | #104 Dashboards (needs #101, ~~#203~~, ~~#205~~) | M |
+|  |  | #107 Builders demo (needs #363, #98, #101, #102, #104, ~~#105~~, #118, ~~#204~~, ~~#205~~) | M |
 
 ## Phase 6: Production readiness (A 17 · B 16)
 
