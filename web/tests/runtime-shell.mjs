@@ -52,6 +52,7 @@ function shell(page, store, user) {
     applicationId, slug: "hr", name: "HR", partnerMode: "internal",
   })));
   page.route("**/api/runtime/pages", (route) => route.fulfill(json({ items: [] })));
+  page.route("**/api/runtime/navigation", (route) => route.fulfill(json({ theme: null, menu: [], landingPage: null })));
   page.route("**/api/runtime/forms/main", (route) => route.fulfill(json({
     kind: "Form", key: "main", version: 1, content: JSON.stringify(startForm),
   })));
@@ -214,6 +215,7 @@ test("Runtime_start_sends_the_Form_io_day_value", { timeout: 90_000 }, async () 
         applicationId, slug: "hr", name: "HR", partnerMode: "internal",
       })));
       page.route("**/api/runtime/pages", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/navigation", (route) => route.fulfill(json({ theme: null, menu: [], landingPage: null })));
       page.route("**/api/runtime/entry-points", (route) =>
         route.fulfill(json({ items: [entryPoint] })));
       page.route("**/api/runtime/forms/disclosure", (route) => route.fulfill(json({
@@ -260,6 +262,7 @@ test("Privacy_page_renders", { timeout: 90_000 }, async () => {
         applicationId, slug: "hr", name: "HR", partnerMode: "external",
       })));
       page.route("**/api/runtime/pages", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/navigation", (route) => route.fulfill(json({ theme: null, menu: [], landingPage: null })));
 
       await page.goto(`${origin}/`);
       await page.getByRole("link", { name: "Privacy notice" }).click();

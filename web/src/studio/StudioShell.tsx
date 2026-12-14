@@ -20,6 +20,7 @@ import JsonDefinitionEditor from './JsonDefinitionEditor'
 import { PageDefinitionEditor } from './PageEditor'
 import ReviewScreen from './ReviewScreen'
 import StudioApp from './StudioApp'
+import { ThemeDefinitionEditor } from './ThemeEditor'
 
 export interface StudioShellProps {
   initialSlug?: string
@@ -247,6 +248,10 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
               <DataModelDesigner application={slug} entity={route.key} />
             ) : route.kind === 'Page' ? (
               <PageDefinitionEditor key={`${slug}/${route.key}`}
+                application={slug} definitionKey={route.key}
+                onSaved={() => setListVersion((version) => version + 1)} />
+            ) : route.kind === 'Theme' ? (
+              <ThemeDefinitionEditor key={`${slug}/${route.key}`}
                 application={slug} definitionKey={route.key}
                 onSaved={() => setListVersion((version) => version + 1)} />
             ) : (

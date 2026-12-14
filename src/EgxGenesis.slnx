@@ -16,5 +16,6 @@
   <Project Path="EgxGenesis.Persistence/EgxGenesis.Persistence.csproj" />
   <Project Path="EgxGenesis.Rules/EgxGenesis.Rules.csproj" />
   <Project Path="EgxGenesis.StudioHost/EgxGenesis.StudioHost.csproj" />
+  <Project Path="EgxGenesis.Themes/EgxGenesis.Themes.csproj" />
   <Project Path="EgxGenesis.Worker/EgxGenesis.Worker.csproj" />
 </Solution>

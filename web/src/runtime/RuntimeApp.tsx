@@ -6,9 +6,9 @@ import { useEffect, useState } from 'react'
 import { csrfToken } from '../csrf'
 import FormRenderer from '../forms/FormRenderer'
 import { isFormSchema, type FormSchema } from '../forms/schema'
+import { defaultTheme, type ThemeTokens } from '../forms/themeTokens'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
-import AppShell from '../ui/AppShell'
 import { Alert, AlertDescription } from '../ui/components/alert'
 import { Button } from '../ui/components/button'
 import AdminApp, { AdminPartnerUsers, AdminPartners, AdminReleases } from './admin/AdminApp'
@@ -23,6 +23,7 @@ import defaultRenderers from './defaultRenderers'
 import { isPageDefinition, type PageDefinition } from './pageSchema'
 import PageNav, { type PageLink } from './PageNav'
 import PageRenderer from './PageRenderer'
+import Shell, { type MenuItem } from './Shell'
 import StartScreen, { type EntryPoint } from './StartScreen'
 import { startRefused } from './startError'
 import TaskInbox from './TaskInbox'
@@ -47,7 +48,8 @@ function readContent(body: unknown): string | undefined {
 
 const TASK_PATH = /^\/tasks\/([^/]+)$/
 const RECORD_PATH = /^\/records\/([^/]+)\/([^/]+)$/
-const PAGE_PATH = /^\/pages\/([^/]+)$/
+const PAGE_PATH = /^(?:\/runtime)?\/pages\/([^/]+)$/
+const ENTRY_POINT_PATH = /^\/runtime\/entry-points\/([^/]+)$/
 const RELEASES_PATH = /^\/admin\/applications\/([^/]+)\/releases$/
 const DATA_SOURCES_PATH = /^\/admin\/applications\/([^/]+)\/data-sources$/
 const PARTNER_PATH = /^\/admin\/partners\/([^/]+)$/
@@ -124,7 +126,18 @@ function PageView({ pageKey }: { pageKey: string }) {
   return <PageRenderer schema={schema} renderers={defaultRenderers} />
 }
 
-function StartSection({ formKey }: { formKey: string }) {
+function isMenuItem(value: unknown): value is MenuItem {
+  if (typeof value !== 'object' || value === null) return false
+  const item = value as Partial<MenuItem>
+  return typeof item.key === 'string' && typeof item.path === 'string'
+    && typeof item.label?.ar === 'string' && typeof item.label?.en === 'string'
+}
+
+function StartSection({ formKey, theme, entryPointKey }: {
+  formKey: string
+  theme: ThemeTokens
+  entryPointKey?: string
+}) {
   const { t } = useLocale()
   const [entryPoints, setEntryPoints] = useState<EntryPoint[] | null>(null)
   const [form, setForm] = useState<FormSchema | null>(null)
@@ -197,7 +210,11 @@ function StartSection({ formKey }: { formKey: string }) {
     <section aria-labelledby="start-title">
       <h2 id="start-title">{t('runtime.start')}</h2>
       {entryPoints !== null && entryPoints.length > 0 && (
-        <StartScreen entryPoints={entryPoints} onStart={onStart} />
+        <StartScreen
+          entryPoints={entryPointKey ? entryPoints.filter((item) => item.key === entryPointKey) : entryPoints}
+          theme={theme}
+          onStart={onStart}
+        />
       )}
       {message && (
         <p role="status" aria-live="polite">
@@ -211,7 +228,7 @@ function StartSection({ formKey }: { formKey: string }) {
           </a>
         </p>
       )}
-      {form && <FormRenderer schema={form} />}
+      {form && <FormRenderer schema={form} theme={theme} />}
     </section>
   )
 }
@@ -225,6 +242,34 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [notificationsMessage, setNotificationsMessage] = useState<StringKey | null>(null)
   const [pages, setPages] = useState<PageLink[]>([])
+  const [navigation, setNavigation] = useState<{ theme: ThemeTokens; menu: MenuItem[] }>({
+    theme: defaultTheme,
+    menu: [],
+  })
+
+  // #105: the active Release's Theme and the Menu items the caller may open.
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch('/api/runtime/navigation', { credentials: 'same-origin' })
+        if (!active || !response.ok) return
+        const body: unknown = await response.json()
+        if (typeof body !== 'object' || body === null || !('theme' in body)) return
+        const theme = (body as { theme?: Partial<ThemeTokens> }).theme
+        const menu = (body as { menu?: unknown }).menu
+        setNavigation({
+          theme: theme && typeof theme.primary === 'string' && typeof theme.layoutTemplate === 'string'
+            ? (theme as ThemeTokens)
+            : defaultTheme,
+          menu: Array.isArray(menu) ? menu.filter(isMenuItem) : [],
+        })
+      } catch {
+        // Keep the default Theme and the empty menu when navigation cannot be loaded.
+      }
+    })()
+    return () => { active = false }
+  }, [])
 
   // #205: the nav lists only the Pages the caller may read; fetched once for this Application.
   useEffect(() => {
@@ -361,8 +406,9 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
   const taskId = TASK_PATH.exec(path)?.[1]
   const record = RECORD_PATH.exec(path)
   const pageKey = PAGE_PATH.exec(path)?.[1]
+  const entryPointKey = ENTRY_POINT_PATH.exec(path)?.[1]
   const screen = () => {
-    if (path === '/' || path === '/runtime.html') {
+    if (path === '/' || path === '/runtime.html' || entryPointKey) {
       if (contextMessage) return (
         <section aria-live="polite" className="space-y-4">
           <Alert variant="destructive">
@@ -377,7 +423,11 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           )}
         </section>
       )
-      return <StartSection formKey={formKey} />
+      return <StartSection
+        formKey={formKey}
+        theme={navigation.theme}
+        entryPointKey={entryPointKey ? decodeURIComponent(entryPointKey) : undefined}
+      />
     }
     if (path === '/privacy') return <PrivacyPage lang={locale} />
     if (pageKey) {
@@ -424,18 +474,24 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           key={taskId}
           taskId={taskId}
           applicationId={context?.applicationId}
+          theme={navigation.theme}
           onReleased={() => { history.pushState(null, '', '/tasks'); setPath('/tasks') }}
         />
       )
     return <p role="alert">{t('error.notFound')}</p>
   }
 
+  const menuHasPages = navigation.menu.some((item) => item.path.startsWith('/runtime/pages/'))
   return (
-    <AppShell
-      title={context?.name ?? 'EGX Genesis'}
-      navLabel={t('runtime.home')}
+    <Shell
+      template={navigation.theme.layoutTemplate}
+      appName={context?.name ?? (locale === 'ar' ? navigation.theme.nameArabic : navigation.theme.nameEnglish)}
+      logo={navigation.theme.logo}
+      mode={navigation.theme.mode}
+      menu={navigation.menu}
       mainLandmark={!pageKey}
-      navHeader={<PageNav items={pages} />}
+      navHeader={menuHasPages ? undefined : <PageNav items={pages} />}
+      onNavigate={navigate}
       navItems={[
         {
           href: '/',
@@ -489,6 +545,6 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           />
         )
         : screen()}
-    </AppShell>
+    </Shell>
   )
 }

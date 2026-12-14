@@ -14,6 +14,8 @@ import {
 import { cn } from './lib/utils'
 import { signOut } from './signOut'
 
+export type AppShellLayout = 'sidebar' | 'topbar' | 'portal'
+
 export interface AppShellNavItem {
   href: string
   label: string
@@ -31,6 +33,9 @@ export interface AppShellProps {
   actions?: ReactNode
   /** False when the screen itself renders the single `<main>` landmark (#205 Pages). */
   mainLandmark?: boolean
+  /** Application Layout Template (#105); defaults to the sidebar frame. */
+  layout?: AppShellLayout
+  logo?: ReactNode
   userName?: string
   onSignOut?: () => void
   footer?: ReactNode
@@ -46,6 +51,8 @@ export default function AppShell({
   navFooter,
   actions,
   mainLandmark = true,
+  layout = 'sidebar',
+  logo,
   userName,
   onSignOut,
   footer,
@@ -99,6 +106,7 @@ export default function AppShell({
           >
             {menuOpen ? <XIcon aria-hidden="true" /> : <MenuIcon aria-hidden="true" />}
           </Button>
+          {logo}
           <h1 className="truncate text-lg font-semibold tracking-tight">{title}</h1>
         </div>
 
@@ -136,31 +144,37 @@ export default function AppShell({
         </div>
       </header>
 
-      <div className="flex flex-col md:flex-row">
+      <div data-layout={layout} className={layout === 'sidebar' ? 'flex flex-col md:flex-row' : 'flex flex-col'}>
         <nav
           id="app-navigation"
           aria-label={navLabel}
           className={cn(
-            'shrink-0 border-b border-border bg-sidebar p-4 md:block md:min-h-[calc(100vh-3.5rem)] md:w-64 md:border-b-0 md:border-e',
+            layout === 'sidebar'
+              ? 'shrink-0 border-b border-border bg-sidebar p-4 md:block md:min-h-[calc(100vh-3.5rem)] md:w-64 md:border-b-0 md:border-e'
+              : 'border-b border-border bg-sidebar px-4 py-2 md:block',
             menuOpen ? 'block' : 'hidden',
           )}
         >
           {navHeader}
-          {navItems.length === 0 ? navEmpty : <ul className="space-y-1">{navItems.map(navLink)}</ul>}
+          {navItems.length === 0 ? navEmpty : (
+            <ul className={layout === 'sidebar' ? 'space-y-1' : 'flex flex-wrap items-center gap-1'}>
+              {navItems.map(navLink)}
+            </ul>
+          )}
           {navFooter}
         </nav>
 
         {mainLandmark
           ? (
             <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 p-4 outline-none md:p-6">
-              <div className="mx-auto w-full max-w-6xl">
+              <div className={cn('mx-auto w-full', layout === 'portal' ? 'max-w-3xl' : 'max-w-6xl')}>
                 {children}
               </div>
             </main>
           )
           : (
             <div id="main-content" tabIndex={-1} className="min-w-0 flex-1 p-4 outline-none md:p-6">
-              <div className="mx-auto w-full max-w-6xl">
+              <div className={cn('mx-auto w-full', layout === 'portal' ? 'max-w-3xl' : 'max-w-6xl')}>
                 {children}
               </div>
             </div>

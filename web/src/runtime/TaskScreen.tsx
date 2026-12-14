@@ -42,6 +42,7 @@ export interface TaskScreenProps {
   taskId: string
   /** Present on an Application host; the task link also carries it for a refresh. */
   applicationId?: string
+  theme?: import('../forms/themeTokens').ThemeTokens
   onReleased?: () => void
 }
 
@@ -58,7 +59,7 @@ function problemMessages(body: unknown): string[] {
   return messages
 }
 
-export default function TaskScreen({ taskId, applicationId, onReleased }: TaskScreenProps) {
+export default function TaskScreen({ taskId, applicationId, theme, onReleased }: TaskScreenProps) {
   const { t } = useLocale()
   const [step, setStep] = useState<TaskStep | null>(null)
   const [message, setMessage] = useState<StringKey | null>('common.loading')
@@ -267,6 +268,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
             <FormRenderer
               key={reloads}
               schema={stepSchema}
+              theme={theme}
               initialData={step.record.data}
               recordId={step.task.recordId}
               onReady={(handle) => { form.current = handle }}

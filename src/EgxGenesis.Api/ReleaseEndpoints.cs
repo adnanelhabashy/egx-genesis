@@ -367,6 +367,7 @@ public static class ReleaseEndpoints
                         DefinitionKind.Form => "invalid_form",
                         DefinitionKind.Workflow => "invalid_workflow",
                         DefinitionKind.EntryPoint => "entry_point_invalid",
+                        DefinitionKind.Theme => "invalid_theme",
                         _ => "invalid_definition",
                     },
                     kind = exception.Kind.ToString(),
