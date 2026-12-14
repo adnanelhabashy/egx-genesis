@@ -1447,6 +1447,7 @@
           "EgxGenesis.Modules.Records": "[1.0.0, )",
           "EgxGenesis.Pages": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
+          "EgxGenesis.Themes": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"
         }
       },
@@ -1535,6 +1536,9 @@
           "Elsa.Tenants.AspNetCore": "[3.7.1, )",
           "Elsa.Workflows.Api": "[3.7.1, )"
         }
+      },
+      "egxgenesis.themes": {
+        "type": "Project"
       },
       "egxgenesis.worker": {
         "type": "Project",
