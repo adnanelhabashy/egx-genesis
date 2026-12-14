@@ -56,6 +56,11 @@ test("Language_switch_keeps_state", async (t) => {
         contentType: "application/json",
         body: JSON.stringify({ kind: "Form", key: "main", version: 1, content: JSON.stringify(schema) }),
       }));
+    await page.route("**/api/runtime/pages", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items: [] }),
+    }));
 
       await page.goto(`${origin}/runtime.html`);
       await page.locator(".egx-renderer input").first().waitFor();

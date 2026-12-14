@@ -80,7 +80,8 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
                      "/tasks", "/tasks/5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f",
                      // #358: the Partner Administrator's own screen stays on the Application host.
                      "/admin/partners/7d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6",
-                     "/delegations", "/records/Disclosure/9a2f4b6c-1d3e-4f5a-8b7c-6d5e4f3a2b1c",
+                     "/delegations", "/pages/examiners",
+                     "/records/Disclosure/9a2f4b6c-1d3e-4f5a-8b7c-6d5e4f3a2b1c",
                  })
         {
             using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, path));
@@ -160,7 +161,7 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
 
         foreach (var path in new[]
                  {
-                     "/runtime.html", "/tasks", "/privacy", "/delegations",
+                     "/runtime.html", "/tasks", "/privacy", "/delegations", "/pages/examiners",
                      "/records/Disclosure/9a2f4b6c-1d3e-4f5a-8b7c-6d5e4f3a2b1c",
                      "/admin/partners/7d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6",
                  })

@@ -25,6 +25,11 @@ async function stubPlatformApis(page) {
       partnerMode: "internal",
     }),
   }));
+  await page.route("**/api/runtime/pages", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ items: [] }),
+  }));
   await page.route("**/api/tasks**", (route) => route.fulfill({
     status: 200,
     contentType: "application/json",
