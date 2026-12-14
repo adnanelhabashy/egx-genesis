@@ -120,6 +120,29 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
     }
 
     [Fact]
+    public async Task Start_drops_the_Forms_button_value_and_still_refuses_a_real_unknown_key()
+    {
+        using var browser = await LoginAsync();
+
+        // The Studio's builder saves a submit button, and Form.io submits its value with the
+        // data. A button is not an input, so it is not record data; a truly unknown key is.
+        using var response = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId = Guid.NewGuid(), data = new { amount = 100, reason = "button", submit = true } });
+        Assert.True(response.StatusCode == HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var outcome = await ReadAsync<StartBody>(response);
+        var stored = await fixture.ScalarAsync<string>(
+            "SELECT data::text FROM records.business_records WHERE id = $1", outcome.RecordId);
+        Assert.DoesNotContain("submit", stored);
+
+        using var refused = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId = Guid.NewGuid(), data = new { amount = 100, submit = true, bogus = 1 } });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        var body = JsonDocument.Parse(await refused.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("invalid_data", body.GetProperty("error").GetString());
+        Assert.Equal("Unknown field.", body.GetProperty("errors").GetProperty("bogus").GetString());
+    }
+
+    [Fact]
     public async Task Same_start_id_twice_creates_one_record_and_one_instance()
     {
         using var clerk = await LoginAsync();

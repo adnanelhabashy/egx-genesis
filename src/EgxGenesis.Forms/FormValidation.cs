@@ -108,6 +108,15 @@ public static class FormioValidation
                 data[key] = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Removes a Form's button values from the submitted data. The Studio's builder
+    /// saves a submit button, and Form.io adds its value to the submission; a button is not an
+    /// input, so its key is not record data.</summary>
+    public static void DropButtonValues(string formContent, JsonObject data)
+    {
+        foreach (var key in FormioSchema.ButtonKeys(formContent))
+            data.Remove(key);
+    }
+
     /// <summary>Validates every data component of the given Form content against the
     /// submitted data (ADR-0017). The caller supplies the step's Form content.</summary>
     public static IReadOnlyList<FormValidationError> ValidateSubmission(string formContent, JsonObject data)

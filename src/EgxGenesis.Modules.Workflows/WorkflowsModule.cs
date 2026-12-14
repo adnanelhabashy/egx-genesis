@@ -587,11 +587,9 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         if (binding.Entity is null)
             return new HumanTaskCompletion(TaskCompletionStatus.Invalid, row.Revision,
                 Errors: [new RecordError("$", "The step Form is not bound to an Entity.")]);
-        var bound = binding.Keys.ToHashSet(StringComparer.Ordinal);
-        foreach (var property in data.Value.EnumerateObject())
-            if (!bound.Contains(property.Name))
-                return new HumanTaskCompletion(TaskCompletionStatus.FieldNotOnForm, row.Revision,
-                    Field: property.Name);
+        if (FirstFieldNotOnForm(data.Value, binding, form.Content) is { } offForm)
+            return new HumanTaskCompletion(TaskCompletionStatus.FieldNotOnForm, row.Revision,
+                Field: offForm);
 
         var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, row.RecordId!.Value,
             cancellationToken);
@@ -723,11 +721,9 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         if (binding.Entity is null)
             return new HumanTaskActionResult(TaskActionStatus.Invalid, row.Revision,
                 Errors: [new RecordError("$", "The step Form is not bound to an Entity.")]);
-        var bound = binding.Keys.ToHashSet(StringComparer.Ordinal);
-        foreach (var property in data.EnumerateObject())
-            if (!bound.Contains(property.Name))
-                return new HumanTaskActionResult(TaskActionStatus.FieldNotOnForm, row.Revision,
-                    Field: property.Name);
+        if (FirstFieldNotOnForm(data, binding, form.Content) is { } offForm)
+            return new HumanTaskActionResult(TaskActionStatus.FieldNotOnForm, row.Revision,
+                Field: offForm);
 
         var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, row.RecordId!.Value,
             cancellationToken);
@@ -859,6 +855,19 @@ internal sealed class WorkflowsModule(Func<string> connectionString, IRecords? r
         var definition = await Applications().GetDefinitionVersionAsync(applicationId,
             DefinitionKind.Form, row.FormKey, row.FormVersion.Value, cancellationToken);
         return definition is { } pinned && pinned.Kind == DefinitionKind.Form ? pinned : null;
+    }
+
+    // Form.io puts a Form button's value in the submission data ("submit": true), and the
+    // Studio's builder saves a submit button. A button is not an input, so it is not a field
+    // the step Form lacks (#178); Records drops the value before storing.
+    private static string? FirstFieldNotOnForm(JsonElement data, FormBinding binding, string formContent)
+    {
+        var bound = binding.Keys.ToHashSet(StringComparer.Ordinal);
+        var buttons = FormioSchema.ButtonKeys(formContent).ToHashSet(StringComparer.Ordinal);
+        foreach (var property in data.EnumerateObject())
+            if (!bound.Contains(property.Name) && !buttons.Contains(property.Name))
+                return property.Name;
+        return null;
     }
 
     private static HumanTaskCompletion MapRecordFailure(RecordWriteResult written, int revision) =>
