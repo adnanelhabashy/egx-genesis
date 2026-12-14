@@ -146,6 +146,25 @@ public static class AdminEndpoints
             return Results.Ok(new { renamed.Id, renamed.Slug, renamed.Name });
         });
 
+        // #217: what every host has confirmed for one Application, so a host that missed a
+        // refresh is visible before the 30-second safety net catches it up. Each peer is asked
+        // for its own status; one that cannot be reached is reported as unreachable.
+        admin.MapGet("/hosts", async (string application, HttpContext context,
+            IApplications applications, ActiveReleaseCache cache, ReleaseRefreshClient refresh) =>
+        {
+            var found = await applications.FindBySlugAsync(application, context.RequestAborted);
+            if (found is null)
+                return Results.NotFound(new { error = "unknown_application" });
+
+            var peers = await Task.WhenAll(refresh.Hosts.Select(async peer =>
+                await refresh.StatusAsync(peer, found.Id, context.RequestAborted)
+                    ?? (IReadOnlyList<HostStatus>)[new HostStatus(peer.Authority, null, "unreachable", null)]));
+            return Results.Ok(new
+            {
+                hosts = cache.GetHostStatuses(found.Id).Concat(peers.SelectMany(status => status)),
+            });
+        });
+
         admin.MapGet("/directory", async (string? q, int? take, HttpContext context, IDirectory directory) =>
         {
             var query = (q ?? "").Trim();

@@ -555,7 +555,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal("P3 released v2", await cluster.HostA.RunAsync("store-name", definition));
 
         using var rolledBack = await SendAsync(admin, HttpMethod.Post,
-            DesignUrl(PlatformOrigin, slug, "rollback"), new { releaseNo = 1 });
+            DesignUrl(PlatformOrigin, slug, "rollback"), new { releaseNo = 1, reason = "instance kept its Version" });
         Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);
 
         // The resumed instance keeps its own Version; the newer one is available to new work.
@@ -601,10 +601,17 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
     {
         private readonly HttpMessageInvoker inMemoryApi = new(server);
 
+        /// <summary>False makes the peer refuse every call, the way a host that is down does.</summary>
+        public bool Open { get; set; } = true;
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => request.RequestUri!.Host == peer.Host
+        {
+            if (!Open)
+                throw new HttpRequestException("connection refused");
+            return request.RequestUri!.Host == peer.Host
                 ? inMemoryApi.SendAsync(request, cancellationToken)
                 : base.SendAsync(request, cancellationToken);
+        }
 
         protected override void Dispose(bool disposing)
         {
@@ -704,7 +711,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
         var marker = await AuditSeqMarkerAsync();
         using var rolledBack = await SendAsync(admin, HttpMethod.Post,
-            DesignUrl(PlatformOrigin, slug, "rollback"), new { releaseNo = 1 });
+            DesignUrl(PlatformOrigin, slug, "rollback"), new { releaseNo = 1, reason = "bad totals" });
         Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);
 
         // The earlier Release is active again for new work; nothing was deleted (ADR-0006).
@@ -737,7 +744,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
         // Rolling back to a Release that does not exist changes nothing.
         using var unknown = await SendAsync(admin, HttpMethod.Post,
-            DesignUrl(PlatformOrigin, slug, "rollback"), new { releaseNo = 99 });
+            DesignUrl(PlatformOrigin, slug, "rollback"), new { releaseNo = 99, reason = "no such Release" });
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
         Assert.Equal(1, await ActiveReleaseAsync(applicationId));
 
@@ -747,9 +754,134 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var creatorSub = await SubOfAsync(KeycloakRealm.Username);
         await GrantMembershipAsync(admin, slug, creatorSub, creator: true, reviewer: false);
         using var denied = await SendAsync(creator, HttpMethod.Post,
-            DesignUrl(BffLoginFixture.HrOrigin, slug, "rollback"), new { releaseNo = 2 });
+            DesignUrl(BffLoginFixture.HrOrigin, slug, "rollback"), new { releaseNo = 2, reason = "not a Reviewer" });
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal(1, await ActiveReleaseAsync(applicationId));
+    }
+
+    // #217: a Rollback carries a reason; without one nothing changes and the audit row keeps it.
+    [Fact]
+    public async Task Rollback_requires_a_reason()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var (slug, applicationId) = await TwoReleasesAsync(admin);
+        var marker = await AuditSeqMarkerAsync();
+
+        using var without = await SendAsync(admin, HttpMethod.Post,
+            DesignUrl(PlatformOrigin, slug, "rollback"), new { releaseNo = 1 });
+        Assert.Equal(HttpStatusCode.BadRequest, without.StatusCode);
+        Assert.Equal("reason_required",
+            (await without.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.Equal(2, await ActiveReleaseAsync(applicationId));
+        Assert.Empty(await AuditEventsAfterAsync(marker, "release.rolled_back"));
+
+        using var withReason = await SendAsync(admin, HttpMethod.Post,
+            DesignUrl(PlatformOrigin, slug, "rollback"), new { releaseNo = 1, reason = "bad totals" });
+        Assert.Equal(HttpStatusCode.OK, withReason.StatusCode);
+        Assert.Equal(1, await ActiveReleaseAsync(applicationId));
+        Assert.Equal("bad totals", await AdminScalarAsync<string>(
+            "SELECT details->>'reason' FROM audit.audit_records WHERE seq > $1 AND event_type = 'release.rolled_back'",
+            marker));
+    }
+
+    // #217: the Releases screen's list — number, publisher, UTC publish time and Manifest v2.
+    [Fact]
+    public async Task Releases_list_returns_releases()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var (slug, _) = await TwoReleasesAsync(admin);
+
+        using var listed = await admin.GetAsync(DesignUrl(PlatformOrigin, slug, "releases"));
+        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+        var releases = (await listed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("releases");
+        Assert.Equal([2, 1], releases.EnumerateArray().Select(row => row.GetProperty("releaseNo").GetInt32()));
+
+        var newest = releases.EnumerateArray().First();
+        Assert.Equal(await SubOfAsync(AdminUsername), Guid.Parse(newest.GetProperty("publishedBy").GetString()!));
+        Assert.Equal(TimeSpan.Zero, newest.GetProperty("publishedAt").GetDateTimeOffset().Offset);
+        var manifest = newest.GetProperty("manifest");
+        Assert.Equal(2, manifest.GetProperty("schemaVersion").GetInt32());
+        var pin = Assert.Single(manifest.GetProperty("definitions").EnumerateArray());
+        Assert.Equal("Form", pin.GetProperty("kind").GetString());
+        Assert.Equal("main", pin.GetProperty("key").GetString());
+        Assert.Equal(2, pin.GetProperty("version").GetInt32());
+
+        // Deny by default: an unknown Application is 404, a Creator-only member is 403.
+        using var unknown = await admin.GetAsync(DesignUrl(PlatformOrigin, NewSlug(), "releases"));
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        using var creator = fixture.CreateBrowser();
+        await LoginAsync(creator, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        var creatorSub = await SubOfAsync(KeycloakRealm.Username);
+        await GrantMembershipAsync(admin, slug, creatorSub, creator: true, reviewer: false);
+        using var denied = await creator.GetAsync(DesignUrl(BffLoginFixture.HrOrigin, slug, "releases"));
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    // #217: a peer that missed a refresh is listed with the Release it still serves, and a
+    // peer that cannot be asked at all is listed as unreachable.
+    [Fact]
+    public async Task Stale_host_listed()
+    {
+        var peerUrl = new Uri("http://peer.test");
+        await using var peer = fixture.CreateHost(new Dictionary<string, string?>
+        {
+            ["Platform:HostName"] = "egx-web-2",
+        });
+        var gate = new PeerTransport(peerUrl, peer.Server.CreateHandler());
+        await using var host = fixture.CreateHost(new Dictionary<string, string?>
+        {
+            ["Platform:HostName"] = "egx-web-1",
+            ["Platform:Hosts"] = $"{peerUrl},http://127.0.0.1:9",
+        }).WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddHttpClient(nameof(ReleaseRefreshClient)).ConfigurePrimaryHttpMessageHandler(() => gate)));
+
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+
+        // Release 1 reaches the peer; the down host is named and the Release is active anyway.
+        using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+            new { content = FormSchema("v1") });
+        Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
+        using var first = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.BadGateway, first.StatusCode);
+        Assert.Equal(1, CacheOf(peer).Get(applicationId));
+
+        // The peer misses Release 2, so it keeps serving Release 1 until its own safety net.
+        gate.Open = false;
+        using var secondDraft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+            new { content = FormSchema("v2") });
+        Assert.Equal(HttpStatusCode.NoContent, secondDraft.StatusCode);
+        using var second = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.Equal(HttpStatusCode.BadGateway, second.StatusCode);
+        Assert.Equal(2, await ActiveReleaseAsync(applicationId));
+        Assert.Equal(1, CacheOf(peer).Get(applicationId));
+
+        gate.Open = true;
+        using var hosts = await admin.GetAsync(new Uri(PlatformOrigin, $"/api/admin/hosts?application={slug}"));
+        Assert.Equal(HttpStatusCode.OK, hosts.StatusCode);
+        var rows = (await hosts.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("hosts")
+            .EnumerateArray().ToDictionary(row => row.GetProperty("name").GetString()!);
+        Assert.Equal(2, rows["egx-web-1"].GetProperty("activeRelease").GetInt32());
+        Assert.Equal("confirmed", rows["egx-web-1"].GetProperty("lastResult").GetString());
+        Assert.Equal(1, rows["egx-web-2"].GetProperty("activeRelease").GetInt32());
+        Assert.Equal("unreachable", rows["127.0.0.1:9"].GetProperty("lastResult").GetString());
+
+        // The host route is Admin-only; a Reviewer who is no Admin is refused.
+        using var reviewer = fixture.CreateBrowser(host);
+        await LoginAsync(reviewer, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        using var denied = await reviewer.GetAsync(new Uri(BffLoginFixture.HrOrigin,
+            $"/api/admin/hosts?application={slug}"));
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        // The internal status route keeps the token gate: no token, no host list.
+        using var anonymous = fixture.CreateBrowser(host);
+        using var noToken = await anonymous.GetAsync(
+            new Uri("http://10.10.0.5:8080/internal/releases/status?application=" + applicationId));
+        Assert.Equal(HttpStatusCode.Unauthorized, noToken.StatusCode);
     }
 
     [Fact]
@@ -1081,6 +1213,22 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         """;
 
     private static string NewSlug() => "t" + Guid.NewGuid().ToString("N")[..12];
+
+    // #217: two Releases through the design API, 2 active — the Rollback tests' starting point.
+    private async Task<(string Slug, Guid ApplicationId)> TwoReleasesAsync(HttpClient admin)
+    {
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        foreach (var content in new[] { FormSchema("v1"), FormSchema("v2") })
+        {
+            using var draft = await SendAsync(admin, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
+                new { content });
+            Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
+            using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+            Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+        }
+        return (slug, applicationId);
+    }
 
     private async Task<string> CreateApplicationAsync(HttpClient admin)
     {

@@ -37,6 +37,7 @@ public sealed class EndpointAuthorizationTests : IClassFixture<WebApplicationFac
         ("GET", "bff/user"),                   // API: the handler answers its own 401 JSON contract
         ("POST", "bff/backchannel-logout"),    // API: Keycloak posts a signed RS256 logout token (#192)
         ("POST", "internal/releases/refresh"), // API + worker: guarded by the X-Internal-Token check
+        ("GET", "internal/releases/status"),   // API: same guard; a peer reads this host's own status (#217)
         ("POST", "internal/workflows/publish"),// Studio: guarded by the X-Internal-Token check
         ("GET", "_framework/blazor.web.js"),   // Studio: the Blazor script loads before the cookie exists
         ("GET", "denied"),                     // Studio: the 403 landing page must render anonymously
