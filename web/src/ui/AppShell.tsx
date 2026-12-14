@@ -29,6 +29,8 @@ export interface AppShellProps {
   navEmpty?: ReactNode
   navFooter?: ReactNode
   actions?: ReactNode
+  /** False when the screen itself renders the single `<main>` landmark (#205 Pages). */
+  mainLandmark?: boolean
   userName?: string
   onSignOut?: () => void
   footer?: ReactNode
@@ -43,6 +45,7 @@ export default function AppShell({
   navEmpty,
   navFooter,
   actions,
+  mainLandmark = true,
   userName,
   onSignOut,
   footer,
@@ -147,11 +150,21 @@ export default function AppShell({
           {navFooter}
         </nav>
 
-        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 p-4 outline-none md:p-6">
-          <div className="mx-auto w-full max-w-6xl">
-            {children}
-          </div>
-        </main>
+        {mainLandmark
+          ? (
+            <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 p-4 outline-none md:p-6">
+              <div className="mx-auto w-full max-w-6xl">
+                {children}
+              </div>
+            </main>
+          )
+          : (
+            <div id="main-content" tabIndex={-1} className="min-w-0 flex-1 p-4 outline-none md:p-6">
+              <div className="mx-auto w-full max-w-6xl">
+                {children}
+              </div>
+            </div>
+          )}
       </div>
 
       {footer && (

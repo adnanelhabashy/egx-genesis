@@ -19,6 +19,10 @@ import Delegation from './Delegation'
 import { NotificationsBell, type NotificationItem } from './Notifications'
 import { PrivacyPage } from './PrivacyPage'
 import RecordPage from './RecordPage'
+import defaultRenderers from './defaultRenderers'
+import { isPageDefinition, type PageDefinition } from './pageSchema'
+import PageNav, { type PageLink } from './PageNav'
+import PageRenderer from './PageRenderer'
 import StartScreen, { type EntryPoint } from './StartScreen'
 import { startRefused } from './startError'
 import TaskInbox from './TaskInbox'
@@ -43,6 +47,7 @@ function readContent(body: unknown): string | undefined {
 
 const TASK_PATH = /^\/tasks\/([^/]+)$/
 const RECORD_PATH = /^\/records\/([^/]+)\/([^/]+)$/
+const PAGE_PATH = /^\/pages\/([^/]+)$/
 const RELEASES_PATH = /^\/admin\/applications\/([^/]+)\/releases$/
 const DATA_SOURCES_PATH = /^\/admin\/applications\/([^/]+)\/data-sources$/
 const PARTNER_PATH = /^\/admin\/partners\/([^/]+)$/
@@ -57,6 +62,66 @@ function isNotificationItem(value: unknown): value is NotificationItem {
   if (typeof value !== 'object' || value === null) return false
   const item = value as Partial<NotificationItem>
   return typeof item.id === 'string' && typeof item.message === 'string' && typeof item.link === 'string'
+}
+
+function isPageLink(value: unknown): value is PageLink {
+  if (typeof value !== 'object' || value === null) return false
+  const item = value as Partial<PageLink>
+  return typeof item.key === 'string' && typeof item.title === 'string' && typeof item.order === 'number'
+}
+
+function PageView({ pageKey }: { pageKey: string }) {
+  const { t } = useLocale()
+  const [schema, setSchema] = useState<PageDefinition | null>(null)
+  const [message, setMessage] = useState<StringKey | null>(null)
+  const [signIn, setSignIn] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch(`/api/runtime/pages/${encodeURIComponent(pageKey)}`, {
+          credentials: 'same-origin',
+        })
+        if (!active) return
+        if (response.status === 401) {
+          setMessage('runtime.signIn')
+          setSignIn(true)
+          return
+        }
+        if (response.status === 404) { setMessage('error.notFound'); return }
+        if (!response.ok) { setMessage('runtime.pageLoadFailed'); return }
+        const body: unknown = await response.json()
+        const parsed = typeof body === 'object' && body !== null && 'schema' in body ? body.schema : undefined
+        if (!isPageDefinition(parsed)) { setMessage('runtime.pageLoadFailed'); return }
+        setMessage(null)
+        setSignIn(false)
+        setSchema(parsed)
+      } catch {
+        if (active) setMessage('runtime.pageLoadFailed')
+      }
+    })()
+    return () => { active = false }
+  }, [pageKey])
+
+  if (message) {
+    return (
+      <main>
+        <section aria-live="polite" className="space-y-4">
+          <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>
+          {signIn && (
+            <Button asChild>
+              <a href={`/bff/login?returnUrl=${encodeURIComponent(location.pathname)}`}>
+                {t('common.signIn')}
+              </a>
+            </Button>
+          )}
+        </section>
+      </main>
+    )
+  }
+  if (!schema) return <main><p role="status" aria-live="polite">{t('common.loading')}</p></main>
+  return <PageRenderer schema={schema} renderers={defaultRenderers} />
 }
 
 function StartSection({ formKey }: { formKey: string }) {
@@ -159,6 +224,24 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [notificationsMessage, setNotificationsMessage] = useState<StringKey | null>(null)
+  const [pages, setPages] = useState<PageLink[]>([])
+
+  // #205: the nav lists only the Pages the caller may read; fetched once for this Application.
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch('/api/runtime/pages', { credentials: 'same-origin' })
+        if (!active || !response.ok) return
+        const body: unknown = await response.json()
+        if (typeof body !== 'object' || body === null || !('items' in body) || !Array.isArray(body.items)) return
+        setPages(body.items.filter(isPageLink))
+      } catch {
+        // Navigation stays without Pages when the list cannot be loaded.
+      }
+    })()
+    return () => { active = false }
+  }, [])
 
   // #82: the shell fetches the bell's list; the component itself never fetches.
   useEffect(() => {
@@ -277,6 +360,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
 
   const taskId = TASK_PATH.exec(path)?.[1]
   const record = RECORD_PATH.exec(path)
+  const pageKey = PAGE_PATH.exec(path)?.[1]
   const screen = () => {
     if (path === '/' || path === '/runtime.html') {
       if (contextMessage) return (
@@ -296,6 +380,10 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
       return <StartSection formKey={formKey} />
     }
     if (path === '/privacy') return <PrivacyPage lang={locale} />
+    if (pageKey) {
+      const key = decodeURIComponent(pageKey)
+      return <PageView key={key} pageKey={key} />
+    }
     if (path === '/admin') return <AdminApp />
     if (path === '/admin/offboard') return <AdminOffboard />
     if (path === '/admin/audit') return <AuditScreen />
@@ -346,6 +434,8 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
     <AppShell
       title={context?.name ?? 'EGX Genesis'}
       navLabel={t('runtime.home')}
+      mainLandmark={!pageKey}
+      navHeader={<PageNav items={pages} />}
       navItems={[
         {
           href: '/',

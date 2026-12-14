@@ -199,6 +199,8 @@ export const strings = {
   'runtime.startInvalid': { ar: 'لم يبدأ سير العمل؛ صحّح هذه الحقول:', en: 'The Workflow was not started; correct these fields:' },
   'runtime.started': { ar: 'تم بدء سير العمل.', en: 'The Workflow started.' },
   'runtime.privacy': { ar: 'إشعار الخصوصية', en: 'Privacy notice' },
+  'runtime.pages': { ar: 'الصفحات', en: 'Pages' },
+  'runtime.pageLoadFailed': { ar: 'تعذّر تحميل الصفحة.', en: 'Could not load the Page.' },
   'runtime.signOut': { ar: 'تسجيل الخروج', en: 'Sign out' },
   'runtime.tasksTitle': { ar: 'مهامي', en: 'My tasks' },
   'runtime.taskTitle': { ar: 'المهمة', en: 'Task' },

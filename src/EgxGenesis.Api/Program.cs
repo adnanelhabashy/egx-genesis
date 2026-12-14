@@ -200,7 +200,7 @@ app.UseRequestLocalization("en", "ar");
 // answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
 // its normal headers.
 var runtimeShellRoute = new Regex(
-    @"^/(tasks(/[^/]+)?|privacy|admin(/offboard|/audit|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources))?|delegations|records/[^/]+/[^/]+)$",
+    @"^/(tasks(/[^/]+)?|privacy|pages/[^/]+|admin(/offboard|/audit|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources))?|delegations|records/[^/]+/[^/]+)$",
     RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
@@ -295,6 +295,7 @@ app.MapRecordsEndpoints();
 app.MapAttachmentEndpoints();
 app.MapHistoryEndpoints();
 app.MapFormEndpoints();
+app.MapPageEndpoints();
 app.MapTaskInboxEndpoints();
 app.MapEntryPointEndpoints();
 app.MapRuntimeEndpoints();
