@@ -36,7 +36,9 @@ public sealed class ComponentRegistry
 
     public bool IsAllowedUrl(string value)
     {
-        if (value.StartsWith('/') && !value.StartsWith("//", StringComparison.Ordinal))
+        // "/\host" is protocol-relative once the browser normalises the backslash.
+        if (value.StartsWith('/') && !value.StartsWith("//", StringComparison.Ordinal)
+            && !value.StartsWith("/\\", StringComparison.Ordinal))
             return true;
         return Uri.TryCreate(value, UriKind.Absolute, out var uri)
             && uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)

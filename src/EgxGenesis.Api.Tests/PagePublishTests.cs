@@ -7,7 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace EgxGenesis.Api.Tests;
 
 /// <summary>#203: Publish stores a Page only from registered Components and defined roles;
-/// the roles then become Page read permissions (#205 reads them through CanAsync).</summary>
+/// the roles then become Page read permissions (#205 reads them through CanAsync). Parallel
+/// workers share this PostgreSQL, so each test owns an Application id and resets nothing.</summary>
 [Collection("Postgres")]
 public sealed class PagePublishTests(SharedTablesFixture db) : IClassFixture<SharedTablesFixture>
 {

@@ -23,6 +23,12 @@ public class PageSchemaTests
         Assert.Equal("text", page.Components["greeting"].Component);
         Assert.Equal("Hello", page.Components["greeting"].Props["text"]!.GetValue<string>());
 
+        // Serialize writes the platform schema back, so Parse reads the same Page again.
+        var roundTripped = PageSchema.Parse(PageSchema.Serialize(page));
+        Assert.Equal(page.Components.Keys, roundTripped.Components.Keys);
+        Assert.Equal("Hello", roundTripped.Components["greeting"].Props["text"]!.GetValue<string>());
+        Assert.Empty(roundTripped.Roles);
+
         // A Puck-only document has no Page and does not pass as one.
         Assert.Contains("root.component must be a non-empty string",
             PageSchema.Validate("""{"root":{"props":{}},"content":[]}"""));
@@ -88,6 +94,7 @@ public class PageSchemaTests
         // No host is allowlisted by default, so an external https link is rejected too.
         Assert.NotEmpty(PageSchema.Validate(PageWithUrl("https://evil.example/report")));
         Assert.Empty(PageSchema.Validate(PageWithUrl("/disclosures")));
+        Assert.False(ComponentRegistry.BuiltIn.IsAllowedUrl("/\\evil.example"));
 
         // The host's Pages:UrlAllowlist admits exactly the configured hosts.
         var registry = ComponentRegistry.FromUrlAllowlist("reports.egx.example, intranet.egx.example");
@@ -105,6 +112,8 @@ public class PageSchemaTests
             """;
         var errors = PageSchema.ValidatePublish(content, []);
         Assert.Contains(errors, error => error == """component "greeting": prop "html" is not allowed""");
+        // Parse is the only reader, so it rejects markup too, not just Publish.
+        Assert.Throws<InvalidPageSchemaException>(() => PageSchema.Parse(content));
 
         // Forbidden keys nested inside a prop are caught, so markup cannot hide a level down.
         var nested = PageSchema.Validate("""

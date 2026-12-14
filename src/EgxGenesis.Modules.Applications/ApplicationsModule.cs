@@ -521,6 +521,8 @@ internal sealed class ApplicationsModule(
 
     // A Page is readable by exactly the roles its Definition lists (#203, #205): replace the
     // Application's Page permissions with the Release's set, after RolePermissions exists.
+    // CanAsync("read", "Page.<key>") parses to entity "Page", field "<key>", so the row stores
+    // the Page key in field.
     private static async Task MaterialisePagePermissionsAsync(ApplicationTransaction transaction,
         Guid applicationId, IReadOnlyList<(string Key, IReadOnlyList<string> Roles)> pages,
         CancellationToken cancellationToken)

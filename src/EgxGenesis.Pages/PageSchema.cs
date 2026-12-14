@@ -30,6 +30,12 @@ public static class PageSchema
     public static PageDefinition Parse(string content)
     {
         var (page, errors) = Read(content);
+        if (page is not null && errors.Count == 0)
+        {
+            WalkForbidden(page.Root.Props, "page", errors);
+            foreach (var (id, component) in page.Components)
+                WalkForbidden(component.Props, $"component \"{id}\"", errors);
+        }
         return errors.Count == 0
             ? page!
             : throw new InvalidPageSchemaException(errors);
