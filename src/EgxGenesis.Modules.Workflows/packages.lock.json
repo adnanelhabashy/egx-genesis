@@ -1026,6 +1026,7 @@
           "EgxGenesis.Modules.Access": "[1.0.0, )",
           "EgxGenesis.Modules.Audit": "[1.0.0, )",
           "EgxGenesis.Modules.Records": "[1.0.0, )",
+          "EgxGenesis.Pages": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"
         }
@@ -1055,6 +1056,9 @@
           "EgxGenesis.Rules": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )"
         }
+      },
+      "egxgenesis.pages": {
+        "type": "Project"
       },
       "egxgenesis.persistence": {
         "type": "Project",

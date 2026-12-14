@@ -1260,6 +1260,7 @@
           "EgxGenesis.Modules.Access": "[1.0.0, )",
           "EgxGenesis.Modules.Audit": "[1.0.0, )",
           "EgxGenesis.Modules.Records": "[1.0.0, )",
+          "EgxGenesis.Pages": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"
         }
@@ -1304,6 +1305,9 @@
           "Elsa.Workflows.Runtime.Distributed": "[3.7.1, )",
           "Npgsql": "[10.0.3, )"
         }
+      },
+      "egxgenesis.pages": {
+        "type": "Project"
       },
       "egxgenesis.persistence": {
         "type": "Project",
