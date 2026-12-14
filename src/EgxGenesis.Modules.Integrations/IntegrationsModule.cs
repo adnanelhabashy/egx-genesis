@@ -15,6 +15,22 @@ internal sealed class IntegrationsModule : IIntegrations
 
 public static class IntegrationsModuleRegistration
 {
-    public static IServiceCollection AddIntegrationsModule(this IServiceCollection services)
-        => services.AddSingleton<IIntegrations, IntegrationsModule>();
+    /// <summary>Data Sources (#246): the module owns <c>integrations.data_sources</c>, resolves
+    /// credentials through <see cref="ISecretStore"/>, and tests a source through
+    /// <see cref="IDataSourceProbe"/>.</summary>
+    public static IServiceCollection AddIntegrationsModule(
+        this IServiceCollection services,
+        Func<IServiceProvider, string>? connectionString = null,
+        Func<IServiceProvider, ISecretStore>? secretStore = null,
+        Func<IServiceProvider, IDataSourceProbe>? probe = null)
+    {
+        services.AddSingleton<IIntegrations, IntegrationsModule>();
+        if (secretStore is not null) services.AddSingleton(secretStore);
+        services.AddSingleton<IDataSourceProbe>(probe ?? (_ => new PostgresDataSourceProbe()));
+        services.AddSingleton<IDataSources>(sp => new DataSourceModule(
+            () => (connectionString ?? throw new InvalidOperationException(
+                "Integrations:ConnectionString is required (Data Sources, #246)."))(sp),
+            sp.GetRequiredService<ISecretStore>()));
+        return services;
+    }
 }

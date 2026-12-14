@@ -13,6 +13,7 @@ using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Rules;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Persistence;
+using PersistenceSecretStore = EgxGenesis.Persistence.ISecretStore;
 using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -56,7 +57,16 @@ builder.Services
         ?? throw new InvalidOperationException("Workflows:ConnectionString is required (Human Tasks, ADR-0013)."),
         sp => sp.GetRequiredService<IConfiguration>()["Applications:AppConnectionString"])
     .AddRulesModule()
-    .AddIntegrationsModule()
+    .AddIntegrationsModule(
+        sp => sp.GetRequiredService<IConfiguration>()["Integrations:ConnectionString"]
+            ?? throw new InvalidOperationException("Integrations:ConnectionString is required (Data Sources, #246)."),
+        sp => new OpenBaoSecretStore(
+            new Uri(sp.GetRequiredService<IConfiguration>()["Integrations:OpenBao:Url"]
+                ?? "http://127.0.0.1:8200"),
+            sp.GetRequiredService<IConfiguration>()["Integrations:OpenBao:Token"] ?? "",
+            TimeProvider.System,
+            int.TryParse(sp.GetRequiredService<IConfiguration>()["Integrations:SecretCacheSeconds"],
+                out var cacheSeconds) ? cacheSeconds : 30))
     .AddEndpointsModule()
     .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
         ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."))
@@ -67,7 +77,7 @@ builder.Services.AddKeycloakRedirects(builder.Configuration);
 
 // Secrets arrive by reference (#166, shared with #78) and the directory service account
 // resolves a manager DN to a Keycloak user during a Human Task that needs one.
-builder.Services.AddSingleton<ISecretStore, ConfigurationSecretStore>();
+builder.Services.AddSingleton<PersistenceSecretStore, ConfigurationSecretStore>();
 builder.Services.AddDirectory(builder.Configuration);
 
 // Host refresh (ADR-0045, issue #61): Publish calls every peer host's internal refresh
@@ -146,7 +156,7 @@ app.UseRequestLocalization("en", "ar");
 // answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
 // its normal headers.
 var runtimeShellRoute = new Regex(
-    @"^/(tasks(/[^/]+)?|admin(/offboard|/audit|/applications/[^/]+/releases)?|delegations|records/[^/]+/[^/]+)$",
+    @"^/(tasks(/[^/]+)?|admin(/offboard|/audit|/applications/[^/]+/(releases|data-sources))?|delegations|records/[^/]+/[^/]+)$",
     RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
@@ -233,6 +243,7 @@ app.UseMiddleware<CsrfMiddleware>();
 
 app.MapBffEndpoints();
 app.MapAdminEndpoints();
+app.MapDataSourcesEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
 app.MapHistoryEndpoints();

@@ -1145,7 +1145,9 @@
       "egxgenesis.modules.integrations": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )"
+          "EgxGenesis.Persistence": "[1.0.0, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
+          "Npgsql": "[10.0.3, )"
         }
       },
       "egxgenesis.modules.records": {
