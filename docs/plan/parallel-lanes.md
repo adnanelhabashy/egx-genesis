@@ -11,12 +11,12 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 
 ## Start now (2026-12-14)
 
-Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It starts after the owner runs checkpoints 2 and 3. **Checkpoint 5 is reached** (#79, #82, #243 merged): start no new issue until it passes (rule 8). All coding issues are `ready-for-agent`. Free now:
+Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It starts after the owner runs checkpoints 2 and 3. **Checkpoint 5 is reached** (#79, #82, #243 merged): start no new issue until it passes (rule 8). By the owner's choice (2026-12-14), #204, #358, #360, #205 and #105 run before that walk. All coding issues are `ready-for-agent`. Free now:
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #358, then #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #87, #244, #89. Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 029 |
-| B (Hossam) | #80 (Phase 3) | #186, #204, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340, #356 |
+| A (Adnan) | #360 → #205 → #105 (Lane B rows, taken by Adnan this round), then #363, then #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #87, #244, #89. Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 030 |
+| B (Hossam) | #80 (Phase 3) | #186, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -85,7 +85,7 @@ Dependency decisions from the review:
 
 ## Phase 2: Core workflow (A 7 · B 7) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #76, #77, #79, #81, #82, #83, #84, #185, #192, #242, #243. Phase 4 done early: #86, #246. Phase 5 done early: #203. Phase 6 done early: #227, #228. Phase 7 done early: #162.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #76, #77, #79, #81, #82, #83, #84, #185, #192, #242, #243. Phase 4 done early: #86, #246. Phase 5 done early: #203, #204, #358. Phase 6 done early: #227, #228. Phase 7 done early: #162.
 
 **Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/~~#178~~ (after ~~#177~~) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
@@ -110,8 +110,8 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#219 Production build guard~~ | S |  |  |
 | ~~#239 Record page and history~~ | L |  |  |
 | ~~#240 Audit search and chain verification~~ | M |  |  |
-| #358 Studio, Review and Admin only on the platform domain (ADR-0020) | M |  |  |
-| #75 Internal Disclosure flow (last: browser proof) (needs #358, #70, #74, #172, #174, #175, #176, #177, #178, #180, #184, #209, #210, #211, #214, #215, #216, #218, #239) | M |  |  |
+| ~~#358 Studio, Review and Admin only on the platform domain (ADR-0020)~~ | M |  |  |
+| #75 Internal Disclosure flow (last: browser proof) (needs ~~#358~~, #70, #74, #172, #174, #175, #176, #177, #178, #180, #184, #209, #210, #211, #214, #215, #216, #218, #239) | M |  |  |
 
 ## Phase 3: Partner-facing (A 12 · B 11)
 
@@ -151,12 +151,13 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 |---|---|---|---|
 | #98 Managed Table Entities | L | ~~#203 Page schema and Component registry~~ | L |
 | #183 References between Entities (needs #98, #101) | L | #101 Grids (needs #98) | L |
-| #99 Migration planner (needs #98) | L | #204 Page editor (Puck) (needs #203) | L |
-| #117 Reporting Views (needs #98) | L | #205 Published Pages in the Runtime (needs #203, #204) | L |
+| #99 Migration planner (needs #98) | L | ~~#204 Page editor (Puck) (needs #203)~~ | L |
+| #363 Elsa Studio login for every new Application | S | #360 Design system: Tailwind + shadcn/ui on every platform screen (needs ~~#204~~, ~~#358~~) | L |
+| #117 Reporting Views (needs #98) | L | #205 Published Pages in the Runtime (needs #360, ~~#203~~, ~~#204~~) | L |
 | #106 Custom domains | M | #102 Grid grouping and export (needs #101) | M |
-| #100 Storage Mode switch (needs #98, #99) | L | #105 Themes and Layout Templates (needs #205) | M |
+| #100 Storage Mode switch (needs #98, #99) | L | #105 Themes and Layout Templates (needs #360, #205) | M |
 | #118 Telerik reports (needs #117, #204) | L | #104 Dashboards (needs #101, #203, #205) | M |
-|  |  | #107 Builders demo (needs #98, #101, #102, #104, #105, #118, #204, #205) | M |
+|  |  | #107 Builders demo (needs #363, #98, #101, #102, #104, #105, #118, ~~#204~~, #205) | M |
 
 ## Phase 6: Production readiness (A 17 · B 16)
 
