@@ -104,6 +104,60 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     }
 
     [Fact]
+    public void Builder_saved_empty_settings_are_unset_and_maxLength_still_applies()
+    {
+        // What the Studio's Form.io builder saves after setting Title's Maximum Length
+        // to 3: unset numeric settings are empty strings, not absent (#70).
+        const string form = """
+            {"entity":"Disclosure","components":[
+              {"type":"textfield","key":"title",
+               "validate":{"required":true,"maxLength":3,"minLength":"","pattern":"","custom":""}}
+            ]}
+            """;
+
+        var tooLong = FormioValidation.ValidateSubmission(form, new JsonObject { ["title"] = "Gift" });
+        var atLimit = FormioValidation.ValidateSubmission(form, new JsonObject { ["title"] = "Gif" });
+
+        Assert.Equal([("title", "maxLength")], tooLong.Select(error => (error.Key, error.Rule)));
+        Assert.Empty(atLimit);
+    }
+
+    [Fact]
+    public void Builder_saved_string_limit_is_still_enforced()
+    {
+        const string form = """
+            {"entity":"Disclosure","components":[
+              {"type":"textfield","key":"title","validate":{"maxLength":"3"}}
+            ]}
+            """;
+
+        var tooLong = FormioValidation.ValidateSubmission(form, new JsonObject { ["title"] = "Gift" });
+        var atLimit = FormioValidation.ValidateSubmission(form, new JsonObject { ["title"] = "Gif" });
+
+        Assert.Equal(["maxLength"], tooLong.Select(error => error.Rule));
+        Assert.Empty(atLimit);
+    }
+
+    [Fact]
+    public void Builder_saved_empty_required_is_not_required()
+    {
+        const string empty = """
+            {"entity":"Disclosure","components":[
+              {"type":"textfield","key":"title","validate":{"required":"","minLength":""}}
+            ]}
+            """;
+        const string required = """
+            {"entity":"Disclosure","components":[
+              {"type":"textfield","key":"title","validate":{"required":"true"}}
+            ]}
+            """;
+
+        Assert.Empty(FormioValidation.ValidateSubmission(empty, new JsonObject()));
+        Assert.Equal(["required"], FormioValidation.ValidateSubmission(required, new JsonObject())
+            .Select(error => error.Rule));
+    }
+
+    [Fact]
     public async Task Crafted_request_skips_no_form_rule()
     {
         await db.ResetDataAsync();

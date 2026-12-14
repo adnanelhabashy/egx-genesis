@@ -252,6 +252,32 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
     }
 
     [Fact]
+    public async Task Builder_saved_validate_settings_answer_400_not_500()
+    {
+        using var browser = await LoginAsync();
+        // Release 2: the Studio's builder saved the Form with an empty string for every
+        // unset numeric setting. A 4-character title still fails its Maximum Length 3.
+        Assert.Equal(2, await fixture.PublishNextAsync(
+            (DefinitionKind.Form, EntryPointStartFixture.FormKey,
+                """
+                {"title":"Disclosure","name":"Disclosure","entity":"Disclosure","components":[
+                  {"type":"number","key":"amount","label":"Amount","validate":{"required":true}},
+                  {"type":"textfield","key":"reason","label":"Reason",
+                   "validate":{"required":true,"maxLength":3,"minLength":"","pattern":"","custom":""}}
+                ]}
+                """, 1)));
+
+        using var response = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId = Guid.NewGuid(), data = new { amount = 100, reason = "Gift" } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("invalid_data", body.GetProperty("error").GetString());
+        Assert.Equal("maxLength", body.GetProperty("errors").GetProperty("reason").GetString());
+        Assert.Equal(0L, await fixture.ScalarAsync<long>("SELECT count(*) FROM workflows.workflow_starts"));
+    }
+
+    [Fact]
     public async Task Start_id_of_another_user_is_not_replayed()
     {
         using var browser = await LoginAsync();

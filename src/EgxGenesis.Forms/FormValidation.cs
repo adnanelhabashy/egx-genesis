@@ -28,15 +28,15 @@ public static class FormioValidation
         var settings = schema["validate"] as JsonObject;
         var text = value is JsonValue scalar && scalar.TryGetValue<string>(out var str) ? str : null;
 
-        if (settings?["required"]?.GetValue<bool>() == true && !HasRequiredValue(type, value))
+        if (FormioSetting.Flag(settings, "required") && !HasRequiredValue(type, value))
             errors.Add("required");
 
         if (type is "textfield" or "textarea" or "email" && !string.IsNullOrEmpty(text))
         {
-            if (settings?["minLength"] is { } minLength && text.Length < minLength.GetValue<int>())
+            if (FormioSetting.Integer(settings, "minLength") is { } minLength && text.Length < minLength)
                 errors.Add("minLength");
 
-            if (settings?["maxLength"] is { } maxLength && text.Length > maxLength.GetValue<int>())
+            if (FormioSetting.Integer(settings, "maxLength") is { } maxLength && text.Length > maxLength)
                 errors.Add("maxLength");
 
             if (type == "textfield" && settings?["pattern"]?.GetValue<string>() is { Length: > 0 } pattern
@@ -50,15 +50,15 @@ public static class FormioValidation
         if (type == "number" && value is not null && text != "")
         {
             var hasNumber = TryNumber(value, text, out var number);
-            if (settings?["min"] is { } min && (!hasNumber || number < min.GetValue<decimal>()))
+            if (FormioSetting.Number(settings, "min") is { } min && (!hasNumber || number < min))
                 errors.Add("min");
 
-            if (settings?["max"] is { } max && (!hasNumber || number > max.GetValue<decimal>()))
+            if (FormioSetting.Number(settings, "max") is { } max && (!hasNumber || number > max))
                 errors.Add("max");
         }
 
         if (type == "day" && value is not null && text != "" &&
-            (text is null || !IsValidDay(text, schema["dayFirst"]?.GetValue<bool>() == true)))
+            (text is null || !IsValidDay(text, FormioSetting.Flag(schema["dayFirst"]))))
             errors.Add("invalid_day");
 
         if (type == "datetime" && value is not null && text != "" &&
