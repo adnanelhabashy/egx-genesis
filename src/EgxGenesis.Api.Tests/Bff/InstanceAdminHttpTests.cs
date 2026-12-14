@@ -54,18 +54,7 @@ public sealed class InstanceAdminHttpTests(BffLoginFixture fixture) : IClassFixt
 
         using var browser = fixture.CreateBrowser();
         await LoginAsync(browser, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
-        using var csrf = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/bff/csrf"));
-        csrf.EnsureSuccessStatusCode();
-        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("token").GetString()!;
-        using var request = new HttpRequestMessage(HttpMethod.Post,
-            new Uri(BffLoginFixture.HrOrigin, $"/api/runtime/records/Disclosure/{recordId}/withdraw"))
-        {
-            Content = JsonContent.Create(new { reason = "requested by the applicant" }),
-        };
-        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
-
-        using var response = await browser.SendAsync(request);
+        using var response = await WithdrawAsync(browser, recordId);
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         Assert.Equal("withdrawn", JsonDocument.Parse(await response.Content.ReadAsStringAsync())
@@ -76,6 +65,53 @@ public sealed class InstanceAdminHttpTests(BffLoginFixture fixture) : IClassFixt
             WHERE event_type = 'workflow.instance.withdrawn' AND details->>'recordId' = $1
             ORDER BY seq DESC LIMIT 1
             """, recordId.ToString()));
+    }
+
+    [Fact]
+    public async Task Withdraw_by_another_user_is_404()
+    {
+        // A signed-in user who did not start the run cannot withdraw it; the instance keeps
+        // running, and nothing is audited as a withdrawal (ADR-0054).
+        var requester = Guid.NewGuid();
+        var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
+        var recordId = Guid.NewGuid();
+        var instanceId = Guid.NewGuid().ToString("N");
+        await AdminExecuteAsync(
+            """
+            INSERT INTO workflows.workflow_instances
+                (application_id, instance_id, definition_key, release_no, started_by, state, record_id, current_step)
+            VALUES ($1, $2, 'flow', 1, $3, 'Running', $4, 'review')
+            """, hr, instanceId, requester.ToString(), recordId);
+
+        using var browser = fixture.CreateBrowser();
+        await LoginAsync(browser, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        using var response = await WithdrawAsync(browser, recordId);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("record_not_found", JsonDocument.Parse(await response.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error").GetString());
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            """
+            SELECT count(*) FROM audit.audit_records
+            WHERE event_type = 'workflow.instance.withdrawn' AND details->>'recordId' = $1
+            """, recordId.ToString()));
+        Assert.Equal("Running", await AdminScalarAsync<string>(
+            "SELECT state FROM workflows.workflow_instances WHERE instance_id = $1", instanceId));
+    }
+
+    private static async Task<HttpResponseMessage> WithdrawAsync(HttpClient browser, Guid recordId)
+    {
+        using var csrf = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/bff/csrf"));
+        csrf.EnsureSuccessStatusCode();
+        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("token").GetString()!;
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, $"/api/runtime/records/Disclosure/{recordId}/withdraw"))
+        {
+            Content = JsonContent.Create(new { reason = "requested by the applicant" }),
+        };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        return await browser.SendAsync(request);
     }
 
     private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)
