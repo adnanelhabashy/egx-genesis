@@ -90,4 +90,11 @@ test('Audit_screen_renders', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Verify chain' }))
   expect((await screen.findByRole('alert')).textContent)
     .toContain('The audit chain is broken at seq 37: hash-mismatch')
+  cleanup()
+
+  // Arabic: the shell's direction applies; the screen sets none of its own.
+  vi.stubGlobal('fetch', vi.fn(async () => json({ items: [], nextBeforeSeq: null })))
+  render(<LocaleProvider initialLocale="ar"><AuditScreen /></LocaleProvider>)
+  expect(await screen.findByText('لا توجد أحداث تدقيق تطابق هذه المرشّحات.')).toBeTruthy()
+  expect(document.documentElement.dir).toBe('rtl')
 })

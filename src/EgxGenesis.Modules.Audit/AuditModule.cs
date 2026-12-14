@@ -233,6 +233,7 @@ public static class AuditSearchRegistration
         return services;
     }
 }
+
 public static class AuditModuleRegistration
 {
     public static IServiceCollection AddAuditModule(
