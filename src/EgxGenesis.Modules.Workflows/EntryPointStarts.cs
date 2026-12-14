@@ -409,10 +409,17 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
                         RETURNING record_id
                     )
                     -- A scheduled start has no record; the table's NOT NULL keeps Guid.Empty
-                    -- as the explicit "no record" value.
+                    -- as the explicit "no record" value. The instance's step is the Human Task
+                    -- that suspended it (#74), if the Run opened one.
                     INSERT INTO workflows.workflow_instances
-                        (application_id, instance_id, definition_key, release_no, started_by, state, record_id)
-                    SELECT $1, $4, $5, $6, $2::text, $7, coalesce(record_id, '00000000-0000-0000-0000-000000000000'::uuid)
+                        (application_id, instance_id, definition_key, release_no, started_by, state, record_id,
+                         current_step)
+                    SELECT $1, $4, $5, $6, $2::text, $7,
+                           coalesce(record_id, '00000000-0000-0000-0000-000000000000'::uuid),
+                           (SELECT task.name FROM workflows.human_tasks task
+                            WHERE task.application_id = $1 AND task.workflow_instance_id = $4
+                              AND task.state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
+                            ORDER BY task.id LIMIT 1)
                     FROM started
                     ON CONFLICT (application_id, instance_id) DO NOTHING
                     """, conn);
@@ -424,6 +431,19 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
                 cmd.Parameters.AddWithValue(releaseNo);
                 cmd.Parameters.AddWithValue(state);
                 await cmd.ExecuteNonQueryAsync(cancellationToken);
+                // A restart's ledger row learns the instance Elsa created for its start (#74).
+                await using (var restart = new NpgsqlCommand(
+                    """
+                    UPDATE workflows.instance_restarts SET new_instance_id = $4
+                    WHERE application_id = $1 AND start_id = $3 AND new_instance_id IS NULL
+                    """, conn))
+                {
+                    restart.Parameters.AddWithValue(applicationId);
+                    restart.Parameters.AddWithValue(requesterId);
+                    restart.Parameters.AddWithValue(startId);
+                    restart.Parameters.AddWithValue(instanceId);
+                    await restart.ExecuteNonQueryAsync(cancellationToken);
+                }
                 return true;
             });
 

@@ -659,4 +659,28 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
     public Task<HumanTaskActionResult> ForceReleaseTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, CancellationToken cancellationToken = default) =>
         inner.ForceReleaseTaskAsync(applicationId, taskId, actorId, groups, revision, cancellationToken);
+
+    public Task<IReadOnlyList<WorkflowInstanceRow>> ListInstancesAsync(Guid applicationId, int? release,
+        string? step, string? state, int take, int skip, CancellationToken cancellationToken = default) =>
+        inner.ListInstancesAsync(applicationId, release, step, state, take, skip, cancellationToken);
+
+    public Task MarkInstanceAsync(Guid applicationId, string instanceId, string? currentStep = null,
+        string? state = null, Guid? cancelledBy = null, DateTimeOffset? finishedAt = null,
+        CancellationToken cancellationToken = default) =>
+        inner.MarkInstanceAsync(applicationId, instanceId, currentStep, state, cancelledBy, finishedAt,
+            cancellationToken);
+
+    public Task<IReadOnlyList<InstanceActionResult>> CancelInstancesAsync(Guid applicationId, Guid actorId,
+        IReadOnlyList<string> instanceIds, string reason, CancellationToken cancellationToken = default) =>
+        inner.CancelInstancesAsync(applicationId, actorId, instanceIds, reason, cancellationToken);
+
+    public Task<IReadOnlyList<InstanceActionResult>> RestartInstancesAsync(Guid applicationId, Guid actorId,
+        IReadOnlyList<string> instanceIds, string reason, string idempotencyKey,
+        CancellationToken cancellationToken = default) =>
+        inner.RestartInstancesAsync(applicationId, actorId, instanceIds, reason, idempotencyKey,
+            cancellationToken);
+
+    public Task<InstanceActionOutcome> WithdrawAsync(Guid applicationId, Guid actorId, string entity,
+        Guid recordId, string reason, CancellationToken cancellationToken = default) =>
+        inner.WithdrawAsync(applicationId, actorId, entity, recordId, reason, cancellationToken);
 }

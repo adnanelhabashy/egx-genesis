@@ -49,6 +49,10 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             "INSERT INTO workflows.workflow_starts (application_id, requester_id, start_id, entry_point, release_no) VALUES ($1, gen_random_uuid(), gen_random_uuid(), 'disclosure', 1)"],
         ["workflows.workflow_instances", "workflows",
             "INSERT INTO workflows.workflow_instances (application_id, instance_id, definition_key, release_no, started_by, state, record_id) VALUES ($1, 'aa1446ddc16d0776', 'disclosure', 1, 'test', 'Executing', gen_random_uuid())"],
+        ["workflows.instance_cancel_requests", "workflows",
+            "INSERT INTO workflows.instance_cancel_requests (application_id, instance_id, requested_by, reason) VALUES ($1, 'aa1446ddc16d0776', gen_random_uuid(), 'test')"],
+        ["workflows.instance_restarts", "workflows",
+            "INSERT INTO workflows.instance_restarts (application_id, idempotency_key, source_instance_id, start_id, requested_by, reason) VALUES ($1, 'key-1', 'aa1446ddc16d0776', gen_random_uuid(), gen_random_uuid(), 'test')"],
         ["access.application_memberships", "access",
             "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, gen_random_uuid())"],
         ["access.group_memberships", "access",
@@ -97,7 +101,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             ("applications.releases" or "applications.definition_versions"
                 or "records.data_model_versions" or "workflows.human_task_events"
                 or "access.delegations" or "workflows.workflow_starts"
-                or "workflows.workflow_instances"));
+                or "workflows.workflow_instances" or "workflows.instance_cancel_requests"
+                or "workflows.instance_restarts"));
 
     [Theory]
     [MemberData(nameof(Tables))]
@@ -118,6 +123,10 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         "INSERT INTO workflows.workflow_starts (application_id, requester_id, start_id, entry_point, release_no) VALUES ($1, gen_random_uuid(), gen_random_uuid(), 'disclosure', 1)")]
     [InlineData("workflows.workflow_instances",
         "INSERT INTO workflows.workflow_instances (application_id, instance_id, definition_key, release_no, started_by, state, record_id) VALUES ($1, 'aa1446ddc16d0776', 'disclosure', 1, 'test', 'Executing', gen_random_uuid())")]
+    [InlineData("workflows.instance_cancel_requests",
+        "INSERT INTO workflows.instance_cancel_requests (application_id, instance_id, requested_by, reason) VALUES ($1, 'aa1446ddc16d0776', gen_random_uuid(), 'test')")]
+    [InlineData("workflows.instance_restarts",
+        "INSERT INTO workflows.instance_restarts (application_id, idempotency_key, source_instance_id, start_id, requested_by, reason) VALUES ($1, 'key-1', 'aa1446ddc16d0776', gen_random_uuid(), gen_random_uuid(), 'test')")]
     public async Task Start_ledger_is_cross_application_isolated_and_never_deleted(string table, string seed)
     {
         await db.ResetDataAsync();

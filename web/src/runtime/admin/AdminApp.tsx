@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
 import { adminWrite } from './adminApi'
+import { InstancesScreen } from './InstancesScreen'
 import { UserGroupPicker, type DirectoryItem } from './UserGroupPicker'
 import { useDirectorySearch } from './useDirectorySearch'
 import ReleasesScreen from './ReleasesScreen'
@@ -45,7 +46,7 @@ export function AdminGate({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
-function ApplicationsTable({ onOpen }: { onOpen: (slug: string) => void }) {
+function ApplicationsTable({ onOpen }: { onOpen: (application: AdminApplication) => void }) {
   const { t } = useLocale()
   const [applications, setApplications] = useState<AdminApplication[] | null>(null)
   const [error, setError] = useState<StringKey | null>(null)
@@ -105,7 +106,7 @@ function ApplicationsTable({ onOpen }: { onOpen: (slug: string) => void }) {
               <tr key={application.id}>
                 <td>{application.name}</td>
                 <td>{application.slug}</td>
-                <td><button type="button" onClick={() => onOpen(application.slug)}>{t('admin.chooseApplication')}</button></td>
+                <td><button type="button" onClick={() => onOpen(application)}>{t('admin.chooseApplication')}</button></td>
               </tr>
             ))}
           </tbody>
@@ -115,7 +116,8 @@ function ApplicationsTable({ onOpen }: { onOpen: (slug: string) => void }) {
   )
 }
 
-function ApplicationAdminScreen({ slug, onBack }: { slug: string; onBack: () => void }) {
+function ApplicationAdminScreen({ slug, applicationId, onBack }:
+  { slug: string; applicationId: string; onBack: () => void }) {
   const { t } = useLocale()
   const directory = useDirectorySearch()
   const [picked, setPicked] = useState<DirectoryItem | null>(null)
@@ -257,6 +259,8 @@ function ApplicationAdminScreen({ slug, onBack }: { slug: string; onBack: () => 
         </table>
       )}
 
+      <InstancesScreen applicationId={applicationId} />
+
       <h3>{t('admin.roles')}</h3>
       {roles === null && !error && <p role="status">{t('common.loading')}</p>}
       {roles?.length === 0 && <p>{t('admin.noRoles')}</p>}
@@ -307,12 +311,13 @@ export function AdminReleases({ slug }: { slug: string }) {
 }
 
 export default function AdminApp(_props: AdminAppProps) {
-  const [slug, setSlug] = useState<string | null>(null)
+  const [application, setApplication] = useState<AdminApplication | null>(null)
   return (
     <AdminGate>
-      {slug
-        ? <ApplicationAdminScreen slug={slug} onBack={() => setSlug(null)} />
-        : <ApplicationsTable onOpen={setSlug} />}
+      {application
+        ? <ApplicationAdminScreen slug={application.slug} applicationId={application.id}
+            onBack={() => setApplication(null)} />
+        : <ApplicationsTable onOpen={setApplication} />}
     </AdminGate>
   )
 }

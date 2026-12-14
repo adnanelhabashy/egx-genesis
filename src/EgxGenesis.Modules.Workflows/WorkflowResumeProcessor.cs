@@ -70,7 +70,14 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
                 }
 
                 if (bookmark is not null || await HasFinishedAsync(scoped, request, cancellationToken))
+                {
+                    // The last resume finished the instance; the Admin list shows when (#74).
+                    if (bookmark is null)
+                        await services.GetRequiredService<IWorkflows>().MarkInstanceAsync(
+                            request.ApplicationId, request.WorkflowInstanceId, state: "Finished",
+                            finishedAt: DateTimeOffset.UtcNow, cancellationToken: cancellationToken);
                     await UpdateAsync(request, "Delivered", cancellationToken);
+                }
                 else
                     await UpdateAsync(request, null, cancellationToken);
             }
