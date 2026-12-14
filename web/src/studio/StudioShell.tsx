@@ -4,6 +4,7 @@ import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import DataModelDesigner from './DataModelDesigner'
 import JsonDefinitionEditor from './JsonDefinitionEditor'
+import { PageDefinitionEditor } from './PageEditor'
 import ReviewScreen from './ReviewScreen'
 import StudioApp from './StudioApp'
 
@@ -179,6 +180,10 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
               <StudioApp key={`${slug}/${route.key}`} application={slug} definitionKey={route.key} />
             ) : route.kind === 'DataModel' ? (
               <DataModelDesigner application={slug} entity={route.key} />
+            ) : route.kind === 'Page' ? (
+              <PageDefinitionEditor key={`${slug}/${route.key}`}
+                application={slug} definitionKey={route.key}
+                onSaved={() => setListVersion((version) => version + 1)} />
             ) : (
               <JsonDefinitionEditor key={`${slug}/${route.kind}/${route.key}`}
                 application={slug} kind={route.kind} definitionKey={route.key}

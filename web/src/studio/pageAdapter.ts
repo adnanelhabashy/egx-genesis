@@ -1,4 +1,4 @@
-import type { ComponentData, Content, Data } from '@puckeditor/core'
+import type { Content, Data } from '@puckeditor/core'
 import type { ComponentDefinition, PageComponent, PageDefinition } from '../runtime/pageSchema'
 
 const forbiddenProps = new Set([
