@@ -296,6 +296,7 @@ app.MapAttachmentEndpoints();
 app.MapHistoryEndpoints();
 app.MapFormEndpoints();
 app.MapPageEndpoints();
+app.MapNavigationEndpoints();
 app.MapTaskInboxEndpoints();
 app.MapEntryPointEndpoints();
 app.MapRuntimeEndpoints();

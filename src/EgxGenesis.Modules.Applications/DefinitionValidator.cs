@@ -142,6 +142,10 @@ public static class DefinitionValidator
                     foreach (var error in ThemeTokens.ValidateJson(draft.Content))
                         errors.Add(new DefinitionError(DefinitionKind.Theme, draft.Key, error));
                     break;
+                case DefinitionKind.Menu:
+                    if (MenuDefinition.Validate(draft.Content) is { } menuError)
+                        errors.Add(new DefinitionError(DefinitionKind.Menu, draft.Key, menuError));
+                    break;
                 case DefinitionKind.Workflow:
                     if (HasScheduledStart(draft.Content))
                         errors.Add(new DefinitionError(DefinitionKind.Workflow, draft.Key,
