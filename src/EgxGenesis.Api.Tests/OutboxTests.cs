@@ -185,6 +185,52 @@ public sealed class OutboxTests(SharedTablesFixture db) : IClassFixture<SharedTa
     }
 
     [Fact]
+    public async Task No_relay_still_delivers_in_app()
+    {
+        await db.ResetDataAsync();
+        await EnqueueAsync(User, "task.assigned", Payload(User, "/tasks/no-relay"), "task:no-relay:assigned");
+
+        var sender = new FakeRelaySender();
+        using var helper = new WorkerHelper(sender, DefaultDirectory(), new Dictionary<string, string?>
+        {
+            ["Outbox:RelayHost"] = null,
+        });
+
+        // Not RunOnceAsync: the background loop itself must run with no relay configured.
+        await helper.Worker.StartAsync(default);
+        try
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline
+                   && await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM audit.notifications") == 0)
+                await Task.Delay(20);
+        }
+        finally
+        {
+            await helper.Worker.StopAsync(default);
+        }
+
+        Assert.Equal(1L, await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM audit.notifications"));
+        Assert.Equal("Sent", await db.AdminQuerySingleAsync<string>("SELECT state FROM audit.outbox_messages"));
+        Assert.Empty(sender.Emails);
+    }
+
+    [Fact]
+    public async Task User_without_directory_email_still_gets_in_app()
+    {
+        await db.ResetDataAsync();
+        await EnqueueAsync(User, "task.assigned", Payload(User, "/tasks/no-email"), "task:no-email:assigned");
+
+        var sender = new FakeRelaySender();
+        using var helper = new WorkerHelper(sender, new FakeDirectory(new Dictionary<Guid, string>()));
+        Assert.Equal(1, await helper.Worker.RunOnceAsync(default));
+
+        Assert.Equal(1L, await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM audit.notifications"));
+        Assert.Equal("Sent", await db.AdminQuerySingleAsync<string>("SELECT state FROM audit.outbox_messages"));
+        Assert.Empty(sender.Emails);
+    }
+
+    [Fact]
     [Trait("Suite", "All")]
     public async Task Two_hosts_deliver_once()
     {
