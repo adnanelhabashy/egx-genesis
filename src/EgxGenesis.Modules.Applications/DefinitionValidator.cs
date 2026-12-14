@@ -55,6 +55,15 @@ public static class DefinitionValidator
         var models = changedModels.ToDictionary(model => model.Key,
             model => model.Value.Select(field => field.Name).ToHashSet(StringComparer.Ordinal),
             StringComparer.Ordinal);
+        var endpointKeys = new HashSet<string>(StringComparer.Ordinal);
+        if (drafts.Any(draft => draft.Kind == DefinitionKind.RolePermissions))
+        {
+            foreach (var endpoint in await applications.GetActiveDefinitionsAsync(
+                         applicationId, DefinitionKind.Endpoint, cancellationToken))
+                endpointKeys.Add(endpoint.Key);
+        }
+        foreach (var endpoint in drafts.Where(draft => draft.Kind == DefinitionKind.Endpoint))
+            endpointKeys.Add(endpoint.Key);
 
         foreach (var draft in drafts.OrderBy(draft => draft.Kind).ThenBy(draft => draft.Key, StringComparer.Ordinal))
         {
@@ -81,12 +90,27 @@ public static class DefinitionValidator
                 {
                     var structural = ValidateRolePermissions(draft.Content).ToArray();
                     if (structural.Length == 0)
-                        await ValidateRoleReferencesAsync(draft.Content, models, applicationId, records,
+                        await ValidateRoleReferencesAsync(draft.Content, models, endpointKeys, applicationId, records,
                             cancellationToken);
                     foreach (var error in structural)
                         errors.Add(new DefinitionError(DefinitionKind.RolePermissions, draft.Key, error));
                     break;
                 }
+                case DefinitionKind.Endpoint:
+                    try
+                    {
+                        using var endpointDocument = JsonDocument.Parse(draft.Content);
+                        EndpointDefinition.Parse(draft.Key, endpointDocument.RootElement);
+                    }
+                    catch (EndpointDefinitionException exception)
+                    {
+                        errors.Add(new DefinitionError(DefinitionKind.Endpoint, draft.Key, exception.Message));
+                    }
+                    catch (JsonException exception)
+                    {
+                        errors.Add(new DefinitionError(DefinitionKind.Endpoint, draft.Key, exception.Message));
+                    }
+                    break;
                 case DefinitionKind.EntryPoint:
                     // #178: the Form, Workflow and record Entity an EntryPoint starts with; the
                     // Entity must be part of this Release (a changed model or a published one).
@@ -620,8 +644,8 @@ public static class DefinitionValidator
         || entity.StartsWith("Workflow.", StringComparison.Ordinal);
 
     private static async Task ValidateRoleReferencesAsync(string content,
-        Dictionary<string, HashSet<string>> models, Guid applicationId, IRecords records,
-        CancellationToken cancellationToken)
+        Dictionary<string, HashSet<string>> models, HashSet<string> endpointKeys, Guid applicationId,
+        IRecords records, CancellationToken cancellationToken)
     {
         using var document = JsonDocument.Parse(content);
         if (!document.RootElement.TryGetProperty("permissions", out var permissions)
@@ -635,6 +659,14 @@ public static class DefinitionValidator
                 || entity.ValueKind != JsonValueKind.String
                 || entity.GetString() is not { } entityName
                 || IsReservedResource(entityName))
+                continue;
+
+            if (permission.TryGetProperty("action", out var action)
+                && action.ValueKind == JsonValueKind.String
+                && action.GetString() == "invoke"
+                && endpointKeys.Contains(entityName)
+                && (!permission.TryGetProperty("field", out var endpointField)
+                    || endpointField.ValueKind == JsonValueKind.String && string.IsNullOrEmpty(endpointField.GetString())))
                 continue;
 
             if (!models.TryGetValue(entityName, out var fields))
