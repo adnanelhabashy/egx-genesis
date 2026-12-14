@@ -179,6 +179,19 @@ if (app.Environment.IsDevelopment() && Directory.Exists(webDist))
     {
         FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(webDist),
     });
+
+// Production, when this host serves the bundle itself (the all-in-one container, and the
+// production guard test): Web:DistPath names the built bundle, which holds the Runtime entry
+// alone (#219). Only the shell routes above are rewritten to runtime.html; /api, /bff,
+// /studio and /elsa keep their own answers.
+var productionDist = builder.Configuration["Web:DistPath"];
+if (!app.Environment.IsDevelopment() && !string.IsNullOrWhiteSpace(productionDist)
+    && Directory.Exists(productionDist))
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(
+            Path.GetFullPath(productionDist)),
+    });
 app.UseAuthentication();
 app.UseAuthorization();
 // ADR-0053 / #181: an audit.append failure rolls the action back; answer 500 RFC 9457 naming
