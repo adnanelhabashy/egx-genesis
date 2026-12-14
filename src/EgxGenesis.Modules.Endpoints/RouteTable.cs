@@ -20,7 +20,15 @@ public sealed class RouteTable
 
     private readonly IReadOnlyList<CompiledRoute> routes;
 
-    private RouteTable(IReadOnlyList<CompiledRoute> routes) => this.routes = routes;
+    private RouteTable(Guid applicationId, IReadOnlyList<CompiledRoute> routes)
+    {
+        ApplicationId = applicationId;
+        this.routes = routes;
+    }
+
+    public Guid ApplicationId { get; }
+
+    public IReadOnlyList<RouteEntry> Entries => routes.Select(route => route.Entry).ToArray();
 
     public static RouteTable Build(Guid applicationId, IReadOnlyList<EndpointDefinition> definitions,
         IInlineConstraintResolver? constraints = null)
@@ -44,7 +52,17 @@ public sealed class RouteTable
                 new TemplateMatcher(template, new RouteValueDictionary()),
                 parameterConstraints));
         }
-        return new RouteTable(compiled);
+        return new RouteTable(applicationId, compiled);
+    }
+
+    public IEnumerable<HttpMethod> MethodsFor(PathString path)
+    {
+        foreach (var route in routes)
+        {
+            var values = new RouteValueDictionary();
+            if (route.Matcher.TryMatch(path, values) && ConstraintsPass(route.Constraints, values))
+                yield return route.Entry.Method;
+        }
     }
 
     public RouteMatch? Match(HttpMethod method, PathString path)

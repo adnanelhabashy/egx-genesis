@@ -1414,7 +1414,8 @@
           "EgxGenesis.Modules.Records": "[1.0.0, )",
           "EgxGenesis.Modules.Rules": "[1.0.0, )",
           "EgxGenesis.Modules.Workflows": "[1.0.0, )",
-          "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.3, )"
+          "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.3, )",
+          "Swashbuckle.AspNetCore.SwaggerUI": "[10.3.1, )"
         }
       },
       "egxgenesis.export": {
@@ -1455,7 +1456,15 @@
         }
       },
       "egxgenesis.modules.endpoints": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "EgxGenesis.Forms": "[1.0.0, )",
+          "EgxGenesis.Modules.Access": "[1.0.0, )",
+          "EgxGenesis.Modules.Applications": "[1.0.0, )",
+          "EgxGenesis.Modules.Records": "[1.0.0, )",
+          "EgxGenesis.Modules.Workflows": "[1.0.0, )",
+          "Microsoft.OpenApi": "[2.13.1, )"
+        }
       },
       "egxgenesis.modules.integrations": {
         "type": "Project"

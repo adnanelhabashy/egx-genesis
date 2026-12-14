@@ -1,3 +1,5 @@
+using EgxGenesis.Modules.Applications;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EgxGenesis.Modules.Endpoints;
@@ -16,5 +18,11 @@ internal sealed class EndpointsModule : IEndpoints
 public static class EndpointsModuleRegistration
 {
     public static IServiceCollection AddEndpointsModule(this IServiceCollection services)
-        => services.AddSingleton<IEndpoints, EndpointsModule>();
+        => services.AddSingleton<IEndpoints, EndpointsModule>()
+            .AddSingleton<ActiveRouteCache>(sp => new ActiveRouteCache(
+                sp.GetRequiredService<IApplications>(), sp.GetService<IInlineConstraintResolver>()))
+            .AddSingleton<IEndpointDispatcher, EndpointDispatcher>()
+            .AddSingleton<WorkflowEndpointTarget>()
+            .AddSingleton<RecordsEndpointTarget>()
+            .AddSingleton<IEndpointTargets, CompositeEndpointTargets>();
 }

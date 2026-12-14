@@ -136,6 +136,8 @@ public class PlatformActivitiesTests
             CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<bool> CanAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
             string action, string resource, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> CanEndpointAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+            string endpointKey, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public string ScopeFilter(Guid actorId, string entity) => throw new NotImplementedException();
         public Task DefineRoleAsync(Guid applicationId, string roleName,
             CancellationToken cancellationToken = default) => throw new NotImplementedException();
