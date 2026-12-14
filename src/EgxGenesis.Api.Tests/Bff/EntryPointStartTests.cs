@@ -68,6 +68,58 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
     }
 
     [Fact]
+    public async Task Start_sends_Form_io_day_and_datetime_values_unchanged()
+    {
+        using var browser = await LoginAsync();
+        var startId = Guid.NewGuid();
+
+        // What Form.io submits: a day is MM/DD/YYYY, a datetime is ISO-8601 with an offset.
+        // The server validates those Form.io formats and Records stores the canonical values.
+        using var response = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new
+            {
+                startId,
+                data = new
+                {
+                    amount = 100,
+                    reason = "disclosure",
+                    incidentDate = "03/09/2026",
+                    occurredAt = "2026-03-09T14:30:00+02:00",
+                },
+            });
+
+        Assert.True(response.StatusCode == HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var outcome = await ReadAsync<StartBody>(response);
+        var stored = await fixture.ScalarAsync<string>(
+            "SELECT data::text FROM records.business_records WHERE id = $1", outcome.RecordId);
+        Assert.Contains("\"incidentDate\": \"2026-03-09\"", stored);
+        Assert.Contains("\"occurredAt\": \"2026-03-09T12:30:00Z\"", stored);
+    }
+
+    [Fact]
+    public async Task Start_without_a_dropped_empty_day_succeeds()
+    {
+        using var browser = await LoginAsync();
+
+        // Form.io's empty day is 00/00/0000 (a partial one is 00/14/2026); sent as-is, the
+        // server refuses it because a Data Model date is YYYY-MM-DD.
+        using var placeholder = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId = Guid.NewGuid(), data = new { amount = 100, reason = "empty date", incidentDate = "00/00/0000" } });
+        Assert.Equal(HttpStatusCode.BadRequest, placeholder.StatusCode);
+
+        // The Runtime drops it, so an optional date field is absent from the payload the
+        // server gets and the start succeeds.
+        using var response = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId = Guid.NewGuid(), data = new { amount = 100, reason = "no date" } });
+
+        Assert.True(response.StatusCode == HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var outcome = await ReadAsync<StartBody>(response);
+        var stored = await fixture.ScalarAsync<string>(
+            "SELECT data::text FROM records.business_records WHERE id = $1", outcome.RecordId);
+        Assert.DoesNotContain("incidentDate", stored);
+    }
+
+    [Fact]
     public async Task Same_start_id_twice_creates_one_record_and_one_instance()
     {
         using var clerk = await LoginAsync();
@@ -193,7 +245,7 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
         // Release 2 changes the Form and the Data Model additively; new starts use it.
         var second = await fixture.PublishNextAsync(
             (DefinitionKind.DataModel, EntryPointStartFixture.Entity,
-                """{"fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string"},{"name":"notes","type":"string"}]}""", 1),
+                """{"fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string"},{"name":"notes","type":"string"},{"name":"incidentDate","type":"date"},{"name":"occurredAt","type":"datetime"}]}""", 1),
             (DefinitionKind.Form, EntryPointStartFixture.FormKey,
                 """
                 {"title":"Disclosure v2","name":"Disclosure","entity":"Disclosure","components":[

@@ -8,7 +8,7 @@ import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { taskFormSchema, taskSubmission } from './taskForm'
-import { dataModelValues } from '../forms/formValues'
+import { submissionValues } from '../forms/formValues'
 import { taskStateKey } from './taskState'
 
 interface TaskStepInfo {
@@ -131,7 +131,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
     )
   if (step === null) return null
 
-  const values = () => dataModelValues(step.formSchema,
+  const values = () => submissionValues(step.formSchema,
     taskSubmission(form.current?.data() ?? step.record.data ?? {}, step.writableFields), 'null')
 
   // Checkpoint E3: a stale revision is refused with 409. Say so where the screen shows

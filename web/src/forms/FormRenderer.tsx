@@ -8,7 +8,7 @@ import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import { t, type Locale } from '../i18n/strings'
 import { readRuleSet } from '../rules/definition'
-import { dataModelValues } from './formValues'
+import { submissionValues } from './formValues'
 import { registerAttachmentComponent } from './attachment'
 import { registerLocalisedTextComponent } from './localisedText'
 import { enableNoEval, formioOptions } from './options'
@@ -141,7 +141,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
               done([{ message: t(localeRef.current, 'forms.notBound'), fromServer: true }])
               return
             }
-            const result = await postRecord(entity, dataModelValues(schema, data), localeRef.current)
+            const result = await postRecord(entity, submissionValues(schema, data), localeRef.current)
             if ('errors' in result) {
               done(result.errors)
               return

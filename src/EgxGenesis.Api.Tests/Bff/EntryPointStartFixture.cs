@@ -236,13 +236,15 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
     }
 
     private const string Model =
-        """{"fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string"}]}""";
+        """{"fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string"},{"name":"incidentDate","type":"date"},{"name":"occurredAt","type":"datetime"}]}""";
 
     private const string Form =
         """
         {"title":"Disclosure","name":"Disclosure","entity":"Disclosure","components":[
           {"type":"number","key":"amount","label":"Amount","validate":{"required":true}},
-          {"type":"textfield","key":"reason","label":"Reason"}
+          {"type":"textfield","key":"reason","label":"Reason"},
+          {"type":"day","key":"incidentDate","label":"Incident date"},
+          {"type":"datetime","key":"occurredAt","label":"Occurred at"}
         ]}
         """;
 
@@ -255,7 +257,9 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
           {"action":"start","entity":"Workflow","field":"{{ReviewWorkflowKey}}"},
           {"action":"create","entity":"{{Entity}}","field":""},
           {"action":"write","entity":"{{Entity}}","field":"amount"},
-          {"action":"write","entity":"{{Entity}}","field":"reason"}
+          {"action":"write","entity":"{{Entity}}","field":"reason"},
+          {"action":"write","entity":"{{Entity}}","field":"incidentDate"},
+          {"action":"write","entity":"{{Entity}}","field":"occurredAt"}
         ]}
         """;
 }
