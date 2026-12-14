@@ -9,6 +9,7 @@ using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Audit;
 using EgxGenesis.Modules.Records;
+using EgxGenesis.Pages;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 
@@ -319,7 +320,8 @@ public static class ReleaseEndpoints
 
         design.MapPost("/publish", async (string slug, HttpContext context,
             IApplications applications, IRecords records, IAccess access, ActiveReleaseCache cache,
-            ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases, IConfiguration configuration) =>
+            ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases, IConfiguration configuration,
+            ComponentRegistry pageComponents) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -335,7 +337,7 @@ public static class ReleaseEndpoints
                 // Every changed Draft is validated before any Elsa Version is published (#210).
                 var drafts = await applications.GetChangedDraftsAsync(application.Id, context.RequestAborted);
                 var errors = await DefinitionValidator.ValidateAsync(
-                    application.Id, drafts, records, applications, context.RequestAborted);
+                    application.Id, drafts, records, applications, pageComponents, context.RequestAborted);
                 DefinitionValidator.ThrowIfInvalid(errors);
 
                 var workflows = await workflowReleases.PublishAsync(application.Id, context.RequestAborted);
@@ -363,6 +365,11 @@ public static class ReleaseEndpoints
                     key = exception.Key,
                     errors = exception.Errors,
                 });
+            }
+            catch (InvalidPageSchemaException exception)
+            {
+                // #203: an unknown Component, a forbidden prop or an undefined role released nothing.
+                return Results.BadRequest(new { error = "invalid_page_schema", errors = exception.Errors });
             }
             catch (InvalidPermissionException exception)
             {

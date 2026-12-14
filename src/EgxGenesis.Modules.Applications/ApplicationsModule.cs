@@ -6,6 +6,7 @@ using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Audit;
 using EgxGenesis.Modules.Records;
+using EgxGenesis.Pages;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -73,6 +74,11 @@ public interface IApplications
 
     /// <summary>Drafts whose (kind, key, draft_revision) has no published Version yet (#210).</summary>
     Task<IReadOnlyList<DraftDefinition>> GetChangedDraftsAsync(Guid applicationId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>The keys of the Application's RolePermissions Drafts: the Roles a Page may
+    /// name at Publish (#203, #174).</summary>
+    Task<IReadOnlyList<string>> GetRoleKeysAsync(Guid applicationId,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -174,9 +180,10 @@ public interface IApplications
 // configuration.
 internal sealed class ApplicationsModule(
     Func<string> connectionString, IRecords records, Func<string>? appConnectionString = null,
-    IAccess? access = null, IOutbox? outbox = null) : IApplications
+    IAccess? access = null, IOutbox? outbox = null, ComponentRegistry? pageComponents = null) : IApplications
 {
     private readonly DefinitionsModule definitions = new(connectionString);
+    private readonly ComponentRegistry pages = pageComponents ?? ComponentRegistry.BuiltIn;
     private string? resolved;
 
     private string ConnectionString() => resolved ??= connectionString();
@@ -216,6 +223,28 @@ internal sealed class ApplicationsModule(
             return (IReadOnlyList<DraftDefinition>)drafts;
         });
 
+    public Task<IReadOnlyList<string>> GetRoleKeysAsync(Guid applicationId,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal,
+            conn => ReadRoleKeysAsync(conn, null, applicationId, cancellationToken));
+
+    private static async Task<IReadOnlyList<string>> ReadRoleKeysAsync(NpgsqlConnection conn,
+        NpgsqlTransaction? transaction, Guid applicationId, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT key FROM applications.definitions
+            WHERE application_id = $1 AND kind = 'RolePermissions'
+            ORDER BY key
+            """, conn, transaction);
+        cmd.Parameters.AddWithValue(applicationId);
+        var keys = new List<string>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+            keys.Add(reader.GetString(0));
+        return keys;
+    }
+
     public async Task<int?> PublishAsync(Guid applicationId, Guid actorId, string actorName,
         IReadOnlyList<DraftDefinition> drafts,
         IReadOnlyList<WorkflowReleasePin> workflows,
@@ -246,6 +275,16 @@ internal sealed class ApplicationsModule(
             active.Parameters.AddWithValue(applicationId);
             if (await active.ExecuteScalarAsync(cancellationToken) is null)
                 return null;
+        }
+
+        // #203: a Page is only stored when its Components and roles fit the Release; this runs
+        // before any Version or Release row so a direct caller activates nothing on failure.
+        if (drafts.Any(draft => draft.Kind == DefinitionKind.Page))
+        {
+            var pageErrors = DefinitionValidator.ValidatePages(drafts,
+                await ReadRoleKeysAsync(conn, tx, applicationId, cancellationToken), pages);
+            if (pageErrors.Count > 0)
+                throw new InvalidPageSchemaException(pageErrors);
         }
 
         foreach (var draft in drafts)
@@ -335,9 +374,13 @@ internal sealed class ApplicationsModule(
         // ADR-0023 / #220: materialise the Release's RolePermissions Definitions in the same
         // transaction (ADR-0053), then audit the commit's writes before COMMIT.
         scope.SetRole("egx_applications");
-        var roleDefinitions = ParseRoleDefinitions(await ReadReleaseDefinitionsAsync(conn, applicationId,
-            releaseNo, DefinitionKind.RolePermissions, null, cancellationToken));
+        var releaseDefinitions = await ReadReleaseDefinitionsAsync(conn, applicationId, releaseNo, null, null,
+            cancellationToken);
+        var roleDefinitions = ParseRoleDefinitions(releaseDefinitions
+            .Where(definition => definition.Kind == DefinitionKind.RolePermissions).ToArray());
         var definedRoles = await MaterialiseRolePermissionsAsync(scope, applicationId, roleDefinitions,
+            cancellationToken);
+        await MaterialisePagePermissionsAsync(scope, applicationId, ParsePageRoles(releaseDefinitions),
             cancellationToken);
         scope.SetRole("egx_applications");
 
@@ -475,6 +518,43 @@ internal sealed class ApplicationsModule(
         }
         return defined;
     }
+
+    // A Page is readable by exactly the roles its Definition lists (#203, #205): replace the
+    // Application's Page permissions with the Release's set, after RolePermissions exists.
+    private static async Task MaterialisePagePermissionsAsync(ApplicationTransaction transaction,
+        Guid applicationId, IReadOnlyList<(string Key, IReadOnlyList<string> Roles)> pages,
+        CancellationToken cancellationToken)
+    {
+        transaction.SetRole("egx_access");
+        await using (var clear = new NpgsqlCommand(
+            "DELETE FROM access.role_permissions WHERE application_id = $1 AND entity = 'Page'",
+            transaction.Connection, transaction.Transaction))
+        {
+            clear.Parameters.AddWithValue(applicationId);
+            await clear.ExecuteNonQueryAsync(cancellationToken);
+        }
+        foreach (var (key, roles) in pages)
+        {
+            foreach (var role in roles.Distinct(StringComparer.Ordinal))
+            {
+                await using var insert = new NpgsqlCommand(
+                    """
+                    INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+                    VALUES ($1, $2, 'read', 'Page', $3) ON CONFLICT DO NOTHING
+                    """, transaction.Connection, transaction.Transaction);
+                insert.Parameters.AddWithValue(applicationId);
+                insert.Parameters.AddWithValue(role);
+                insert.Parameters.AddWithValue(key);
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+    }
+
+    private static IReadOnlyList<(string Key, IReadOnlyList<string> Roles)> ParsePageRoles(
+        IReadOnlyList<ActiveDefinition> definitions) =>
+        definitions.Where(definition => definition.Kind == DefinitionKind.Page)
+            .Select(definition => (definition.Key, PageSchema.Parse(definition.Content).Roles))
+            .ToArray();
 
     private static async Task GrantWorkflowPrincipalAsync(Guid applicationId, string workflowKey,
         ApplicationTransaction scope, CancellationToken cancellationToken)
@@ -646,9 +726,12 @@ internal sealed class ApplicationsModule(
 
         // The target Release's RolePermissions become the live set (issue #174); a Release
         // with none clears the permissions but keeps existing grants.
-        var pinned = await ReadReleaseDefinitionsAsync(conn, applicationId, releaseNo,
-            DefinitionKind.RolePermissions, null, cancellationToken);
-        await MaterialiseRolePermissionsAsync(transaction, applicationId, ParseRoleDefinitions(pinned),
+        var pinned = await ReadReleaseDefinitionsAsync(conn, applicationId, releaseNo, null, null,
+            cancellationToken);
+        await MaterialiseRolePermissionsAsync(transaction, applicationId,
+            ParseRoleDefinitions(pinned.Where(definition => definition.Kind == DefinitionKind.RolePermissions)
+                .ToArray()), cancellationToken);
+        await MaterialisePagePermissionsAsync(transaction, applicationId, ParsePageRoles(pinned),
             cancellationToken);
 
         return new RollbackResult(true, previous);
@@ -1075,12 +1158,12 @@ public static class ApplicationsModuleRegistration
 {
     public static IServiceCollection AddApplicationsModule(
         this IServiceCollection services, Func<IServiceProvider, string> connectionString,
-        Func<IServiceProvider, string?>? appConnectionString = null)
+        Func<IServiceProvider, string?>? appConnectionString = null, ComponentRegistry? pageComponents = null)
     {
         services.AddSingleton<IApplications>(sp => new ApplicationsModule(
             () => connectionString(sp), sp.GetRequiredService<IRecords>(),
             appConnectionString is null ? null : () => appConnectionString(sp) ?? connectionString(sp),
-            sp.GetService<IAccess>(), sp.GetService<IOutbox>()));
+            sp.GetService<IAccess>(), sp.GetService<IOutbox>(), pageComponents));
         services.AddSingleton<IDefinitions>(sp => new DefinitionsModule(() => connectionString(sp)));
         return services;
     }

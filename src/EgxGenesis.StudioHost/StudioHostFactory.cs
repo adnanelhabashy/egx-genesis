@@ -18,6 +18,7 @@ using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Pages;
 using EgxGenesis.StudioHost.Components;
 using FastEndpoints;
 using Microsoft.AspNetCore.Authentication;
@@ -168,7 +169,8 @@ public static class StudioHostFactory
                 })));
 
         builder.Services
-            .AddApplicationsModule(_ => options.ApplicationsConnectionString)
+            .AddApplicationsModule(_ => options.ApplicationsConnectionString,
+                pageComponents: ComponentRegistry.FromUrlAllowlist(builder.Configuration["Pages:UrlAllowlist"]))
             .AddAccessModule(_ => options.AccessConnectionString)
             .AddRecordsModule(_ => options.RecordsConnectionString);
         builder.Services.AddWorkflowDesignHost(options.WorkflowsConnectionString, elsa =>

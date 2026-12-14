@@ -6,6 +6,7 @@ using EgxGenesis.Modules.Integrations;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Rules;
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Pages;
 using EgxGenesis.Persistence;
 
 namespace EgxGenesis.Worker;
@@ -46,7 +47,8 @@ public static class WorkerHost
         builder.WebHost.UseUrls(builder.Configuration["Workflows:ListenUrl"] ?? "http://127.0.0.1:0");
         builder.Services
             .AddApplicationsModule(sp => sp.GetRequiredService<IConfiguration>()["Applications:ConnectionString"]
-                ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application registry, ADR-0020)."))
+                ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application registry, ADR-0020)."),
+                pageComponents: ComponentRegistry.FromUrlAllowlist(builder.Configuration["Pages:UrlAllowlist"]))
             .AddAccessModule(sp => sp.GetRequiredService<IConfiguration>()["Access:ConnectionString"]
                 ?? throw new InvalidOperationException("Access:ConnectionString is required (Membership, ADR-0015)."))
             .AddRecordsModule(sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
