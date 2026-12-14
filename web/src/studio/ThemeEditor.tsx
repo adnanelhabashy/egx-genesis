@@ -25,7 +25,7 @@ export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEdito
   const { t } = useLocale()
   const [theme, setTheme] = useState(initial)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<StringKey | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   const textRatio = contrastRatio(theme.text, theme.background)
   const primaryRatio = contrastRatio(theme.primary, theme.background)
@@ -59,8 +59,10 @@ export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEdito
     setError(null)
     try {
       await onSave(theme)
-    } catch {
-      setError('studio.saveFailed')
+    } catch (cause) {
+      setError(cause instanceof Error && !cause.message.startsWith('save_failed_')
+        ? cause.message
+        : t('studio.saveFailed'))
     } finally {
       setSaving(false)
     }
@@ -159,7 +161,7 @@ export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEdito
 
         {error && (
           <Alert variant="destructive">
-            <AlertDescription role="alert">{t(error)}</AlertDescription>
+            <AlertDescription role="alert">{error}</AlertDescription>
           </Alert>
         )}
         <Button type="button" disabled={!contrastOk || saving} onClick={() => void submit()}>

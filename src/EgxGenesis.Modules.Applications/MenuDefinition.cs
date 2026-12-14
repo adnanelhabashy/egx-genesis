@@ -66,7 +66,7 @@ public sealed partial record MenuDefinition(IReadOnlyList<MenuItemDefinition> It
                 || !NonEmpty(item, "key") || !KeyPattern().IsMatch(item.GetProperty("key").GetString()!)
                 || !item.TryGetProperty("label", out var label) || label.ValueKind != JsonValueKind.Object
                 || !NonEmpty(label, "ar") || !NonEmpty(label, "en")
-                || !NonEmpty(item, "target")
+                || !NonEmpty(item, "target") || !KeyPattern().IsMatch(item.GetProperty("target").GetString()!)
                 || !item.TryGetProperty("order", out var order) || !order.TryGetInt32(out var orderNumber)
                 || !item.TryGetProperty("kind", out var kind) || kind.ValueKind != JsonValueKind.String
                 || kind.GetString() is not (EntryPointKind or PageKind))

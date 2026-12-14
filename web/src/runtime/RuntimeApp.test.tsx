@@ -14,6 +14,7 @@ vi.mock('../forms/FormRenderer', () => ({
 
 afterEach(() => {
   cleanup()
+  lastFormTheme = undefined
   vi.restoreAllMocks()
   window.history.replaceState(null, '', '/runtime.html')
 })
