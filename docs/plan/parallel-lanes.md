@@ -15,8 +15,8 @@ Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It 
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 6 free: #222, #224, #111, #191, #188. Follow-up to triage: #337. Next migration is 024 |
-| B (Hossam) | #83 (Phase 3) | #186, #203, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340 |
+| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #87, #244, #89. Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 029 |
+| B (Hossam) | #79 (Phase 3, PR #351 open) | #186, #203, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -85,7 +85,7 @@ Dependency decisions from the review:
 
 ## Phase 2: Core workflow (A 7 · B 7) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #77, #81, #82, #84, #185, #192. Phase 6 done early: #227, #228. Phase 7 done early: #162.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #76, #77, #81, #82, #83, #84, #185, #192, #242, #243. Phase 4 done early: #86, #246. Phase 6 done early: #227, #228. Phase 7 done early: #162.
 
 **Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/~~#178~~ (after ~~#177~~) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
@@ -120,18 +120,18 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#192 End sessions when access ends~~ | L | ~~#82 Notifications~~ | M |
 | ~~#77 Partners and Partner Owner scoping~~ | L | ~~#84 Delegation~~ | M |
 | #241 Submissions and Attachment downloads on the record page (needs #79, #80) | M | #80 Submission Points and Receipts (needs #79) | M |
-| ~~#81 Localised Text~~ | M | #83 Due Times, Reminders, Escalation (needs #82, #192) | M |
-| #76 External Applications (needs #185, #192) | M |  |  |
-| #242 Partner administration API and access review (needs #77, #82, #192) | L |  |  |
-| #243 Partner administration screens (needs #242) | L |  |  |
+| ~~#81 Localised Text~~ | M | ~~#83 Due Times, Reminders, Escalation~~ | M |
+| ~~#76 External Applications~~ | M |  |  |
+| ~~#242 Partner administration API and access review~~ | L |  |  |
+| ~~#243 Partner administration screens~~ | L |  |  |
 | #85 Partner Disclosure flow (needs #76, #77, #79, #80, #81, #243) | M |  |  |
 
 ## Phase 4: Integration and API (A 16 · B 27)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| #86 First published Endpoint | L | #186 Telemetry (can start any time) | M |
-| #87 Idempotency (needs #86) | M | #246 Data Sources, Secret References and the first OpenBao | M |
+| ~~#86 First published Endpoint~~ | L | #186 Telemetry (can start any time) | M |
+| #87 Idempotency (needs #86) | M | ~~#246 Data Sources, Secret References and the first OpenBao~~ | M |
 | #244 Token store, creation, list and revoke (needs #86) | M | #247 Egress guard for every outbound call (needs #246) | M |
 | #245 Token status cache, Keycloak listener and the 5-minute bound (needs #244) | M | #93 Data Operations (Oracle, PostgreSQL) (needs #246, #247) | L |
 | #89 Service Identities (needs #86) | M | #94 REST, SQL Server, SMTP Connectors (needs #93, #246, #247) | M |
