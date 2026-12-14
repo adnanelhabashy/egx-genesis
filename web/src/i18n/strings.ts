@@ -268,6 +268,7 @@ export const strings = {
   'admin.auditForbidden': { ar: 'ليس لديك صلاحية الوصول إلى سجل التدقيق.', en: 'You do not have access to the audit.' },
   'admin.auditFailed': { ar: 'تعذّر تحميل سجل التدقيق', en: 'Could not load the audit' },
   'admin.auditVerify': { ar: 'تحقّق من السلسلة', en: 'Verify chain' },
+  'admin.auditOlder': { ar: 'أقدم', en: 'Older' },
   'admin.auditVerifyFailed': { ar: 'تعذّر التحقّق من السلسلة', en: 'Could not verify the chain' },
   'admin.auditIntact': { ar: 'سلسلة التدقيق سليمة.', en: 'The audit chain is intact.' },
   'admin.auditBroken': { ar: 'سلسلة التدقيق معطوبة عند التسلسل {seq}: {reason}', en: 'The audit chain is broken at seq {seq}: {reason}' },

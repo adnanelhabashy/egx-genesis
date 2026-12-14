@@ -15,6 +15,8 @@ export default function AuditScreen() {
   const [error, setError] = useState('')
   const [verifyError, setVerifyError] = useState('')
   const [loading, setLoading] = useState(true)
+  // The query the current page came from: paging must not pick up unsubmitted form edits.
+  const [applied, setApplied] = useState('take=50')
   const [forbidden, setForbidden] = useState(false)
   const [application, setApplication] = useState('')
   const [actor, setActor] = useState('')
@@ -48,6 +50,15 @@ export default function AuditScreen() {
     // A picked local time is sent as the instant it names; the server filters in UTC.
     if (from) query.set('from', new Date(from).toISOString())
     if (to) query.set('to', new Date(to).toISOString())
+    setApplied(query.toString())
+    void load(query.toString())
+  }
+
+  // One page older, with the filters the current page was read with.
+  const older = () => {
+    if (!page?.nextBeforeSeq) return
+    const query = new URLSearchParams(applied)
+    query.set('before_seq', String(page.nextBeforeSeq))
     void load(query.toString())
   }
 
@@ -114,6 +125,10 @@ export default function AuditScreen() {
             ))}
           </tbody>
         </table>
+      )}
+
+      {page && page.nextBeforeSeq != null && (
+        <button type="button" onClick={older}>{t('admin.auditOlder')}</button>
       )}
 
       <button type="button" onClick={() => void verify()}>{t('admin.auditVerify')}</button>

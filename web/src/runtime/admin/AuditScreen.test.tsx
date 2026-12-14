@@ -39,8 +39,8 @@ test('Audit_screen_renders', async () => {
   const calls: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     calls.push(url)
-    if (url === '/api/admin/audit?take=50') return json({ items: [row], nextBeforeSeq: null })
-    if (url === '/api/admin/audit/verify') return json({ breaks: [] })
+    if (url.startsWith('/api/admin/audit/verify')) return json({ breaks: [] })
+    if (url.startsWith('/api/admin/audit?')) return json({ items: [row], nextBeforeSeq: row.seq })
     return json({}, 404)
   }))
   renderScreen()
@@ -53,6 +53,12 @@ test('Audit_screen_renders', async () => {
   // An intact chain is a status.
   fireEvent.click(screen.getByRole('button', { name: 'Verify chain' }))
   expect(await screen.findByText('The audit chain is intact.')).toBeTruthy()
+
+  // Older pages on with the cursor, keeping the filters the current page was read with:
+  // the unsubmitted form edit must not ride along.
+  fireEvent.change(screen.getByLabelText('Application (id)'), { target: { value: 'unsubmitted' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Older' }))
+  await waitFor(() => expect(calls).toContain('/api/admin/audit?take=50&before_seq=419'))
 
   // The filter form re-queries the server with the filters it was given.
   fireEvent.change(screen.getByLabelText('Application (id)'),

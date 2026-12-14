@@ -85,6 +85,7 @@ function ApplicationsTable({ onOpen }: { onOpen: (slug: string) => void }) {
     <section aria-labelledby="admin-applications-title">
       <h2 id="admin-applications-title">{t('studio.applications')}</h2>
       <p><a href="/admin/offboard">{t('admin.offboard')}</a></p>
+      <p><a href="/admin/audit">{t('admin.audit')}</a></p>
       {error && <p role="alert">{t(error)}</p>}
       <form onSubmit={event => void create(event)}>
         <label>{t('admin.slug')} <input value={slug} onChange={event => setSlug(event.target.value)} required /></label>{' '}
