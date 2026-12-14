@@ -232,11 +232,11 @@ test("Runtime_start_sends_a_Data_Model_date", { timeout: 90_000 }, async () => {
       await expect.poll(() => starts.length).toBe(1);
       assert.equal(starts[0].data.incidentDate, "2026-12-14");
 
-      // Empty is Form.io's 00/00/0000 sentinel: the start carries no value and succeeds.
+      // Empty is Form.io's 00/00/0000 sentinel: a create omits the field and still succeeds.
       await page.getByRole("button", { name: "disclosure" }).click();
       await page.getByRole("button", { name: "Start" }).click();
       await expect.poll(() => starts.length).toBe(2);
-      assert.equal(starts[1].data.incidentDate ?? null, null);
+      assert.equal("incidentDate" in starts[1].data, false);
     });
     assert.deepEqual(offline.externalRequests, [], "external network was attempted");
     assert.deepEqual(offline.pageErrors, [], "a page error was thrown");

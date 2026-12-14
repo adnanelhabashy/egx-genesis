@@ -10,15 +10,24 @@ const ISO_OFFSET = /(Z|[+-]\d{2}:\d{2})$/
 const EMPTY_PART = /^0+$/
 const DIGITS = /^\d+$/
 
+/** What a cleared date field means: `omit` for a create (no field write is attempted and a
+ * required field fails Required), `null` for an update (clears an optional field and a
+ * required one fails Required). */
+export type EmptyValue = 'omit' | 'null'
+
 /** Form.io data as the Data Model's wire values. An empty or partial day/datetime value
- * becomes null, which the server treats as absent (and a required field then fails Required). */
-export function dataModelValues(schema: FormSchema,
-  data: Record<string, unknown>): Record<string, unknown> {
+ * is not sent as Form.io's 00/00/0000 or an empty string. */
+export function dataModelValues(schema: FormSchema, data: Record<string, unknown>,
+  empty: EmptyValue = 'omit'): Record<string, unknown> {
   const values = { ...data }
   for (const field of formFields(schema.components)) {
     if (!(field.key in values)) continue
-    if (field.type === 'day') values[field.key] = dayValue(values[field.key], field.dayFirst === true)
-    else if (field.type === 'datetime') values[field.key] = dateTimeValue(values[field.key])
+    if (field.type !== 'day' && field.type !== 'datetime') continue
+    const converted = field.type === 'day'
+      ? dayValue(values[field.key], field.dayFirst === true)
+      : dateTimeValue(values[field.key])
+    if (converted === null && empty === 'omit') delete values[field.key]
+    else values[field.key] = converted
   }
   return values
 }

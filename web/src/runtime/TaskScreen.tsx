@@ -122,7 +122,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
   if (step === null) return null
 
   const values = () => dataModelValues(step.formSchema,
-    taskSubmission(form.current?.data() ?? step.record.data ?? {}, step.writableFields))
+    taskSubmission(form.current?.data() ?? step.record.data ?? {}, step.writableFields), 'null')
 
   // Checkpoint E3: a stale revision is refused with 409. Say so where the screen shows
   // notices, then replace the Form with the server's newer record (unsaved input is lost).

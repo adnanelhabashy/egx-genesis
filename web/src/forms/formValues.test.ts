@@ -29,17 +29,21 @@ test('Form_io_dates_become_Data_Model_wire_values', () => {
   })
 })
 
-test('Empty_and_partial_day_values_become_null', () => {
-  expect(dataModelValues(schema, { incidentDate: '' }).incidentDate).toBeNull()
-  expect(dataModelValues(schema, { incidentDate: '00/00/0000' }).incidentDate).toBeNull()
-  expect(dataModelValues(schema, { incidentDate: '12/00/2026' }).incidentDate).toBeNull()
-  expect(dataModelValues(schema, { incidentDate: '00/14/2026' }).incidentDate).toBeNull()
-  expect(dataModelValues(schema, { incidentDate: '12/14/0000' }).incidentDate).toBeNull()
+test('Empty_and_partial_day_values_are_omitted_on_create', () => {
+  for (const value of ['', '00/00/0000', '12/00/2026', '00/14/2026', '12/14/0000']) {
+    const data = dataModelValues(schema, { incidentDate: value })
+    expect('incidentDate' in data).toBe(false)
+  }
 })
 
-test('An_ISO_day_and_an_empty_datetime_pass_through_as_wire_values', () => {
+test('An_update_sends_null_for_a_cleared_date', () => {
+  expect(dataModelValues(schema, { incidentDate: '00/00/0000' }, 'null').incidentDate).toBeNull()
+  expect(dataModelValues(schema, { at: '' }, 'null').at).toBeNull()
+})
+
+test('An_ISO_day_and_a_datetime_pass_through_as_wire_values', () => {
   expect(dataModelValues(schema, { incidentDate: '2026-12-14' }).incidentDate).toBe('2026-12-14')
-  expect(dataModelValues(schema, { at: '' }).at).toBeNull()
+  expect('at' in dataModelValues(schema, { at: '' })).toBe(false)
   // No offset: left for the server to refuse rather than guessed at from the browser clock.
   expect(dataModelValues(schema, { at: '2026-12-11T14:30:00' }).at).toBe('2026-12-11T14:30:00')
 })
