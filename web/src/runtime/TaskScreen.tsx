@@ -246,6 +246,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
           key={reloads}
           schema={stepSchema}
           initialData={step.record.data}
+          recordId={step.task.recordId}
           onReady={(handle) => { form.current = handle }}
         />
       )}

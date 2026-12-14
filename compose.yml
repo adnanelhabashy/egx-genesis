@@ -58,6 +58,22 @@ services:
       timeout: 5s
       retries: 24
 
+  seaweedfs:
+    # Digest-pinned (issue #52 convention). Private Attachment object storage (ADR-0028,
+    # #79): S3-compatible, one node, Application-scoped prefixes. Tests use an in-memory
+    # store, so only a manual run needs this container.
+    image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
+    command: server -dir=/data -s3 -s3.port=8333
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - seaweedfs-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
   clamav:
     # Digest-pinned (issue #52 convention). Dev-only: freshclam fetches signatures
     # at container start; production uses an internal mirror (ADR-0028, ADR-0010).
@@ -74,3 +90,4 @@ services:
 
 volumes:
   postgres-data:
+  seaweedfs-data:

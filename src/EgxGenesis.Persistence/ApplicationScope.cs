@@ -82,6 +82,23 @@ public static class ApplicationScope
         }
     }
 
+    /// <summary>The scan worker's named cross-Application scope (#79): no Application is
+    /// declared; only 025_attachments.sql's scan_worker policy admits rows, so the worker can
+    /// claim quarantined Attachments of every Application without seeing anything else.</summary>
+    public static async Task<T> RunAsScanWorkerAsync<T>(string connectionString,
+        Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> work,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync(cancellationToken);
+        await using var tx = await conn.BeginTransactionAsync(cancellationToken);
+        await DeclareAsync(conn, "app.partner_mode", PartnerScope.Internal.Mode);
+        await DeclareAsync(conn, "app.scan_worker", "on");
+        var result = await work(conn, tx);
+        await tx.CommitAsync(cancellationToken);
+        return result;
+    }
+
     public static Task<ApplicationTransaction> BeginAsync(
         string connectionString,
         string role,

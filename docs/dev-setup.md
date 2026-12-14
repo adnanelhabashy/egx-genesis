@@ -194,16 +194,22 @@ present, delete the throwaway `egx-genesis` realm in the admin console at
 `docker compose restart keycloak`; then reapply the database seed above. This replaces only local
 throwaway accounts and clients.
 
-### Running the attachment scan spike
+### Attachment scanning
 
-P10 uploads to a minimal API that type-checks content, quarantines, scans with the ClamAV
-container and gates downloads on the verdict. The first ClamAV start downloads signatures
-(a minute or two). Run it with:
+The Attachment pipeline (#79, ADR-0028) is product code now. The fast suite replaces SeaweedFS
+and ClamAV with an in-memory store and a scripted scanner, so it needs neither container:
 
 ```bash
-docker compose up -d --wait clamav
-dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName~AttachmentScan|FullyQualifiedName~ScanOutage"
+dotnet test src/EgxGenesis.Api.Tests --filter "FullyQualifiedName~AttachmentTests"
 ```
+
+To exercise the real scanner or storage manually, start the digest-pinned containers:
+
+```bash
+docker compose up -d --wait seaweedfs clamav
+```
+
+The first ClamAV start downloads signatures (a minute or two).
 
 ### Running the two-host worker tests
 

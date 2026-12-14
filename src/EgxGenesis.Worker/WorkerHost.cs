@@ -76,6 +76,23 @@ public static class WorkerHost
         builder.Services.AddHostedService<Worker>();
         builder.Services.AddHostedService<AuditJobs>();
         builder.Services.AddHostedService<OutboxWorker>();
+        // #79/ADR-0028: only a host configured with the object store and the scanner runs the
+        // scan worker; the API reserves and serves, the worker scans.
+        if (!string.IsNullOrWhiteSpace(builder.Configuration["Attachments:Endpoint"]))
+        {
+            builder.Services.AddSingleton<IAttachmentStore>(_ => new S3AttachmentStore(new AttachmentStoreOptions(
+                new Uri(builder.Configuration["Attachments:Endpoint"]!),
+                builder.Configuration["Attachments:Bucket"] ?? "egx-attachments",
+                builder.Configuration["Attachments:Region"] ?? "us-east-1",
+                builder.Configuration["Attachments:AccessKey"] ?? "",
+                builder.Configuration["Attachments:SecretKey"] ?? "")));
+            builder.Services.AddSingleton<IAttachmentScanner>(sp => new ClamAvAttachmentScanner(
+                builder.Configuration["Attachments:ClamAvHost"] ?? "127.0.0.1",
+                builder.Configuration.GetValue("Attachments:ClamAvPort", 3310),
+                TimeSpan.FromSeconds(builder.Configuration.GetValue("Attachments:ClamAvTimeoutSeconds", 15)),
+                sp.GetRequiredService<ILogger<ClamAvAttachmentScanner>>()));
+            builder.Services.AddHostedService<AttachmentScanWorker>();
+        }
         if (!string.IsNullOrWhiteSpace(builder.Configuration["Access:ConnectionString"]))
         {
             builder.Services.AddBffSessionStore(_ => builder.Configuration["Access:ConnectionString"]!);

@@ -32,6 +32,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
     [
         ["records.business_records", "records", BusinessRecordSeed],
         ["records.data_model_versions", "records", DataModelVersionSeed],
+        ["records.attachments", "records",
+            "INSERT INTO records.attachments (id, application_id, field, file_name, stored_content_type, size_bytes, sha256, storage_key, uploaded_by) VALUES (gen_random_uuid(), $1, 'disclosure', 'a.pdf', 'application/pdf', 1, repeat('a', 64), gen_random_uuid()::text, gen_random_uuid())"],
         ["workflows.human_tasks", "workflows",
             "INSERT INTO workflows.human_tasks (id, application_id, assignee_id) VALUES (gen_random_uuid(), $1, NULL)"],
         ["workflows.human_task_events", "workflows",

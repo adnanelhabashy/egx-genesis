@@ -107,8 +107,8 @@ function StartSection({ formKey }: { formKey: string }) {
     return () => { active = false }
   }, [formKey, entryPoints])
 
-  const onStart = async (key: string, data: Record<string, unknown>) => {
-    const startId = crypto.randomUUID()
+  const onStart = async (key: string, data: Record<string, unknown>, startId?: string) => {
+    startId ??= crypto.randomUUID()
     const token = await csrfToken()
     const response = await fetch(`/api/runtime/entry-points/${encodeURIComponent(key)}/start`, {
       method: 'POST',

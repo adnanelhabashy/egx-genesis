@@ -252,7 +252,8 @@ public static class FormioSchema
         var settings = component["validate"] as JsonObject;
         var componentType = type switch
         {
-            "textfield" or "textarea" or "email" or "select" or "radio" or "attachment" => "string",
+            "textfield" or "textarea" or "email" or "select" or "radio" => "string",
+            "attachment" => "attachment",
             "day" => "date",
             "datetime" => "datetime",
             "localisedText" => "localisedText",
@@ -277,6 +278,7 @@ public static class FormioSchema
             "datetime" => componentType == "datetime",
             "decimal" => componentType is "number" or "integer",
             "localisedText" => componentType == "localisedText",
+            "attachment" => componentType == "attachment",
             _ => false,
         };
         if (!compatible)

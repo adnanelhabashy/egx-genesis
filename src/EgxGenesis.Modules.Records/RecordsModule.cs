@@ -228,6 +228,15 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         if (errors.Count > 0)
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
 
+        // #79: an Attachment id in an attachment-typed field binds only a Clean, unbound
+        // Attachment of the same Application, Partner and field, uploaded by the caller or
+        // the task assignee. The rows are locked before the record is written.
+        var bindings = AttachmentBinding.Values(fields, payload);
+        var bindErrors = await AttachmentBinding.LockAsync(conn, transaction, applicationId, actorId,
+            bindings, partner, recordId: null, taskAssigneeId: null, cancellationToken);
+        if (bindErrors.Count > 0)
+            return new RecordWriteResult(RecordOutcome.Invalid, Errors: bindErrors);
+
         // Dates and decimals are stored as canonical text (ADR-0007): datetime in UTC,
         // decimal as the plain decimal it was sent as.
         var canonical = Canonicalize(fields, payload);
@@ -245,6 +254,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         cmd.Parameters.AddWithValue(canonical.ToJsonString());
         cmd.Parameters.AddWithValue(partner.PartnerId is { } owner ? owner : DBNull.Value);
         await cmd.ExecuteNonQueryAsync(cancellationToken);
+        await AttachmentBinding.BindAsync(conn, transaction, applicationId, id, bindings, cancellationToken);
         return new RecordWriteResult(RecordOutcome.Ok, id, dataModelVersion);
     }
 
@@ -369,19 +379,21 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     {
         await using var select = new NpgsqlCommand(
             """
-            SELECT data, revision FROM records.business_records
+            SELECT data, revision, partner_owner_id FROM records.business_records
             WHERE id = $1 AND entity = $2
             """, conn, transaction);
         select.Parameters.AddWithValue(id);
         select.Parameters.AddWithValue(entity);
         JsonObject stored;
         int storedRevision;
+        Guid? recordPartner;
         await using (var reader = await select.ExecuteReaderAsync(cancellationToken))
         {
             if (!await reader.ReadAsync(cancellationToken))
                 return new RecordWriteResult(RecordOutcome.NotFound);
             stored = JsonNode.Parse(reader.GetString(0))!.AsObject();
             storedRevision = reader.GetInt32(1);
+            recordPartner = reader.IsDBNull(2) ? null : reader.GetGuid(2);
         }
 
         if (storedRevision != revision)
@@ -433,6 +445,14 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         if (errors.Count > 0)
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
 
+        // #79: the Attachment must already belong to this record (or to none yet).
+        var bindings = AttachmentBinding.Values(model.Fields, payload);
+        var recordScope = new PartnerScope(recordPartner is null ? "internal" : "partner", recordPartner);
+        var bindErrors = await AttachmentBinding.LockAsync(conn, transaction, applicationId, actorId,
+            bindings, recordScope, id, taskAssigneeId: null, cancellationToken);
+        if (bindErrors.Count > 0)
+            return new RecordWriteResult(RecordOutcome.Invalid, Errors: bindErrors);
+
         await using var update = new NpgsqlCommand(
             """
             UPDATE records.business_records
@@ -459,6 +479,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             return new RecordWriteResult(RecordOutcome.StaleRevision, CurrentRevision: latest);
         }
         var (newRevision, storedVersion) = row;
+        await AttachmentBinding.BindAsync(conn, transaction, applicationId, id, bindings, cancellationToken);
 
         // ADR-0023 / ADR-0053: the audit row commits in the same transaction, naming only
         // the fields whose values changed — never their values.
@@ -651,6 +672,13 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                         || !FormioValidation.TryParseDateTime(timestamp, out _))
                         errors.Add(new RecordError(field.Name, "Must be a date-time with a UTC offset."));
                     break;
+                case "attachment":
+                    // The id of a Clean, bindable Attachment (records.attachments); the
+                    // write path checks that binding.
+                    if (value.ValueKind != JsonValueKind.String
+                        || !Guid.TryParse(value.GetString(), out _))
+                        errors.Add(new RecordError(field.Name, "invalid_attachment"));
+                    break;
                 case "localisedText":
                     ValidateLocalised(errors, field, value);
                     break;
@@ -811,7 +839,15 @@ public static class RecordsModuleRegistration
 {
     public static IServiceCollection AddRecordsModule(
         this IServiceCollection services, Func<IServiceProvider, string> connectionString)
-        => services.AddSingleton<IRecords>(sp =>
+    {
+        services.AddSingleton<IRecords>(sp =>
             new RecordsModule(() => connectionString(sp), sp.GetRequiredService<IAccess>(),
                 sp.GetRequiredService<IPartnerScope>()));
+        // #79: uploads, authorized downloads and the scan-state poll share the Records
+        // schema and its RLS; the host provides the object store (SeaweedFS in production).
+        services.AddSingleton<IAttachments>(sp =>
+            new AttachmentsModule(() => connectionString(sp), sp.GetRequiredService<IAccess>(),
+                sp.GetRequiredService<IPartnerScope>(), sp.GetRequiredService<IAttachmentStore>()));
+        return services;
+    }
 }
