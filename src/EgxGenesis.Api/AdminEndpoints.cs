@@ -466,8 +466,7 @@ public static class AdminEndpoints
         ["application"] = application.Id.ToString(),
         ["application_slug"] = slug,
         ["uri"] = KeycloakRedirects.RedirectUri(slug,
-            context.RequestServices.GetRequiredService<IConfiguration>()["Platform:Domain"]
-            ?? throw new InvalidOperationException("Platform:Domain is required (ADR-0020).")),
+            KeycloakRedirects.PublicHost(context.RequestServices.GetRequiredService<IConfiguration>())),
     };
 
     // PUT and DELETE share one handler: a grant or revocation on an undefined role is 404.

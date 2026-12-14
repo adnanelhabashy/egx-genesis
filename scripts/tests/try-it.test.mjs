@@ -53,12 +53,12 @@ test("dev realm import defines the directory client and Amira's manager", () => 
   assert.ok(amira.attributes.manager[0].startsWith(`CN=${manager.firstName} ${manager.lastName},`));
 });
 
-test("directory provisioning grants view-users only and is idempotent on re-run", async () => {
+test("service clients get only their realm-management roles and provisioning is idempotent", async () => {
   const state = {
     clients: [{ id: "realm-mgmt-uuid", clientId: "realm-management" }],
-    serviceAccountRoles: [],
-    realmRoles: [{ id: "default-role", name: "default-roles-egx-genesis" }],
-    defaultScopes: ["profile"],
+    serviceAccountRoles: {},
+    realmRoles: { "sa-egx-directory": [{ id: "default-role", name: "default-roles-egx-genesis" }] },
+    defaultScopes: {},
     users: [],
     posts: 0,
     amira: { id: "amira-uuid", username: "amira.hassan", attributes: { department: ["Disclosure Operations"] } },
@@ -83,52 +83,60 @@ test("directory provisioning grants view-users only and is idempotent on re-run"
     }
     if (url.pathname === "/admin/realms/egx-genesis/clients" && req.method === "POST") {
       state.posts += 1;
-      state.clients.push({ id: "directory-uuid", ...body });
+      state.clients.push({ id: `${body.clientId}-uuid`, ...body });
       res.statusCode = 201;
       res.end("{}");
       return;
     }
-    if (url.pathname === "/admin/realms/egx-genesis/clients/directory-uuid" && req.method === "PUT") {
-      const index = state.clients.findIndex((client) => client.id === "directory-uuid");
-      state.clients[index] = { ...state.clients[index], ...body };
-      res.statusCode = 204;
-      res.end("{}");
+    const clientPath = url.pathname.match(/^\/admin\/realms\/egx-genesis\/clients\/([^/]+)-uuid(\/.*)?$/);
+    if (clientPath && clientPath[1] !== "realm-mgmt") {
+      const [, clientId, rest = ""] = clientPath;
+      if (rest === "" && req.method === "PUT") {
+        const index = state.clients.findIndex((client) => client.clientId === clientId);
+        state.clients[index] = { ...state.clients[index], ...body };
+        res.statusCode = 204;
+        res.end("{}");
+        return;
+      }
+      if (rest === "/service-account-user") {
+        res.end(JSON.stringify({ id: `sa-${clientId}`, username: `service-account-${clientId}` }));
+        return;
+      }
+      const scopes = (state.defaultScopes[clientId] ??= ["profile"]);
+      if (rest === "/default-client-scopes") {
+        res.end(JSON.stringify(scopes.map((name) => ({ id: `${name}-id`, name }))));
+        return;
+      }
+      if (rest === "/default-client-scopes/kc-admin-api-id" && req.method === "PUT") {
+        scopes.push("kc-admin-api");
+        res.statusCode = 200;
+        res.end("");
+        return;
+      }
+    }
+    const roleName = url.pathname.match(/^\/admin\/realms\/egx-genesis\/clients\/realm-mgmt-uuid\/roles\/(.+)$/);
+    if (roleName) {
+      res.end(JSON.stringify({ id: `${roleName[1]}-id`, name: roleName[1] }));
       return;
     }
-    if (url.pathname === "/admin/realms/egx-genesis/clients/directory-uuid/service-account-user") {
-      res.end(JSON.stringify({ id: "sa-uuid", username: "service-account-egx-directory" }));
-      return;
-    }
-    if (url.pathname === "/admin/realms/egx-genesis/clients/realm-mgmt-uuid/roles/view-users") {
-      res.end(JSON.stringify({ id: "view-users-id", name: "view-users" }));
-      return;
-    }
-    if (url.pathname === "/admin/realms/egx-genesis/users/sa-uuid/role-mappings/clients/realm-mgmt-uuid") {
+    const userPath = url.pathname.match(/^\/admin\/realms\/egx-genesis\/users\/(sa-[^/]+)\/role-mappings\/(clients\/realm-mgmt-uuid|realm)$/);
+    if (userPath) {
+      const [, user, kind] = userPath;
+      if (kind === "realm") {
+        if (req.method === "DELETE") state.realmRoles[user] = [];
+        res.end(JSON.stringify(state.realmRoles[user] ?? []));
+        return;
+      }
+      const roles = (state.serviceAccountRoles[user] ??= []);
       if (req.method === "POST") {
-        state.serviceAccountRoles.push(...body.map((role) => role.name));
+        roles.push(...body.map((role) => role.name));
         res.statusCode = 204;
       }
-      res.end(JSON.stringify(state.serviceAccountRoles.map((name) => ({ id: `${name}-id`, name }))));
-      return;
-    }
-    if (url.pathname === "/admin/realms/egx-genesis/users/sa-uuid/role-mappings/realm") {
-      if (req.method === "DELETE") state.realmRoles = [];
-      res.end(JSON.stringify(state.realmRoles));
+      res.end(JSON.stringify(roles.map((name) => ({ id: `${name}-id`, name }))));
       return;
     }
     if (url.pathname === "/admin/realms/egx-genesis/client-scopes") {
       res.end(JSON.stringify([{ id: "kc-admin-api-id", name: "kc-admin-api" }]));
-      return;
-    }
-    if (url.pathname === "/admin/realms/egx-genesis/clients/directory-uuid/default-client-scopes") {
-      res.end(JSON.stringify(state.defaultScopes.map((name) => ({ id: `${name}-id`, name }))));
-      return;
-    }
-    if (url.pathname === "/admin/realms/egx-genesis/clients/directory-uuid/default-client-scopes/kc-admin-api-id" &&
-        req.method === "PUT") {
-      state.defaultScopes.push("kc-admin-api");
-      res.statusCode = 200;
-      res.end("");
       return;
     }
     if (url.pathname === "/admin/realms/egx-genesis/users" && url.searchParams.get("username") === "ahmed.mahmoud") {
@@ -185,18 +193,23 @@ test("directory provisioning grants view-users only and is idempotent on re-run"
     assert.equal(firstManager, "manager-uuid");
     assert.equal(secondManager, "manager-uuid");
     const directory = state.clients.find((client) => client.clientId === "egx-directory");
-    assert.equal(state.clients.length, 2);
+    const keycloakAdmin = state.clients.find((client) => client.clientId === "egx-keycloak-admin");
+    assert.equal(state.clients.length, 3);
     assert.equal(directory.publicClient, false);
     assert.equal(directory.serviceAccountsEnabled, true);
     assert.equal(directory.standardFlowEnabled, false);
     assert.equal(directory.directAccessGrantsEnabled, false);
-    assert.deepEqual(state.serviceAccountRoles, ["view-users"]);
-    assert.deepEqual(state.realmRoles, []);
-    assert.ok(state.defaultScopes.includes("kc-admin-api"));
+    assert.equal(keycloakAdmin.secret, "egx-keycloak-admin-dev-only");
+    assert.equal(keycloakAdmin.serviceAccountsEnabled, true);
+    assert.deepEqual(state.serviceAccountRoles["sa-egx-directory"], ["view-users"]);
+    assert.deepEqual(state.serviceAccountRoles["sa-egx-keycloak-admin"], ["view-clients", "manage-clients"]);
+    assert.deepEqual(state.realmRoles["sa-egx-directory"], []);
+    assert.ok(state.defaultScopes["egx-directory"].includes("kc-admin-api"));
+    assert.ok(state.defaultScopes["egx-keycloak-admin"].includes("kc-admin-api"));
     assert.equal(state.users.length, 1);
     assert.equal(state.users[0].firstName, "Ahmed");
     assert.equal(state.users[0].lastName, "Mahmoud");
-    assert.equal(state.posts, 1);
+    assert.equal(state.posts, 2);
     assert.deepEqual(state.amira.attributes.manager,
       ["CN=Ahmed Mahmoud,OU=Disclosure,DC=egx,DC=local"]);
     assert.ok(state.profile.attributes.some((attribute) => attribute.name === "manager"));

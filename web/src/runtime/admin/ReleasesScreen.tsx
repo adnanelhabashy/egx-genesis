@@ -15,7 +15,8 @@ interface ReleaseRow {
   releaseNo: number
   publishedBy: string
   publishedAt: string
-  manifest: { definitions: ManifestPin[] }
+  // A v1 Manifest (before #210) has no Definition pins.
+  manifest: { definitions?: ManifestPin[] }
 }
 
 interface HostRow { name: string; activeRelease: number | null; lastResult: string }
@@ -113,7 +114,7 @@ export default function ReleasesScreen({ applicationSlug, canRollback }: Release
                 <td>{release.releaseNo}</td>
                 <td>{release.publishedBy}</td>
                 <td>{formatDate(locale, release.publishedAt)}</td>
-                <td>{release.manifest.definitions
+                <td>{(release.manifest.definitions ?? [])
                   .map(pin => `${pin.kind}/${pin.key}@${pin.version}`).join(', ')}</td>
                 <td>
                   {canRollback && (

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Modules.Access;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -183,6 +184,23 @@ public sealed class RedirectUriTests(BffLoginFixture fixture) : IClassFixture<Bf
                 reader.IsDBNull(1) ? null : reader.GetString(1),
                 reader.IsDBNull(2) ? null : reader.GetString(2)));
         return rows;
+    }
+
+    [Theory]
+    [InlineData(null, "https://demo.dev.localhost/signin-oidc")]
+    [InlineData("5235", "https://demo.dev.localhost:5235/signin-oidc")]
+    public void Redirect_uri_carries_the_public_port_when_configured(string? port, string expected)
+    {
+        // Checkpoint 3 D3: dev hosts listen on 5235, so a URI without the port fails the login.
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Platform:Domain"] = "dev.localhost.",
+                ["Platform:PublicPort"] = port,
+            })
+            .Build();
+
+        Assert.Equal(expected, KeycloakRedirects.RedirectUri("Demo", KeycloakRedirects.PublicHost(configuration)));
     }
 
     private sealed class UnavailableRedirects : IKeycloakRedirects

@@ -214,7 +214,8 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
                       <td>{definition.activeVersion === null
                         ? t('studio.noActiveVersion')
                         : t('studio.activeVersion').replace('{version}', String(definition.activeVersion))}</td>
-                      <td>{t(definition.differsFromActive ? 'studio.differsFromActive' : 'studio.matchesActive')}</td>
+                      <td>{t(definition.activeVersion === null ? 'studio.notPublished'
+                        : definition.differsFromActive ? 'studio.differsFromActive' : 'studio.matchesActive')}</td>
                     </tr>
                   ))}
                 </tbody>

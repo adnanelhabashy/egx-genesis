@@ -111,7 +111,7 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
 
         foreach (var path in new[]
                  {
-                     "/studio", "/studio/hr", "/studio/hr/Form", "/studio/hr/Form/disclosure",
+                     "/studio", "/studio/", "/studio/hr", "/studio/hr/Form", "/studio/hr/Form/disclosure",
                      "/studio/hr/Workflow/disclosure", "/review", "/review.html",
                  })
         {
@@ -122,11 +122,25 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         }
 
         // Not a catch-all: paths outside the shell's own routes keep their normal answer.
-        foreach (var path in new[] { "/api/unknown", "/studio/", "/studioExtra", "/review/other" })
+        foreach (var path in new[] { "/api/unknown", "/studioExtra", "/review/other" })
         {
             using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, path));
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         }
+    }
+
+    [Fact]
+    public async Task Workflow_links_redirect_to_the_Elsa_Studio_host_in_development()
+    {
+        // #214: the Studio shell's Workflow link opens Elsa Studio, which runs on its own port in dev.
+        using var browser = fixture.Factory.CreateClient(new() { AllowAutoRedirect = false });
+
+        using var response = await browser.GetAsync(
+            new Uri(BffLoginFixture.HrOrigin, "/workflows/definitions/disclosure/edit?x=1"));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(new Uri("https://hr.egx.test:5237/workflows/definitions/disclosure/edit?x=1"),
+            response.Headers.Location);
     }
 
     internal static void AssertSessionCookieAttributes(string setCookie)

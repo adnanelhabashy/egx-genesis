@@ -11,8 +11,9 @@ export interface DataModelDesignerProps {
   entity: string
 }
 
-type FieldType = 'string' | 'number' | 'integer' | 'boolean'
-type LengthProperty = 'minLength' | 'maxLength'
+// The server's field types (DataModelDefinition); a type this list lacks is kept, never replaced.
+type FieldType = string
+type LengthProperty = 'minLength' | 'maxLength' | 'precision' | 'scale'
 
 interface FieldRow {
   name: string
@@ -22,6 +23,10 @@ interface FieldRow {
   max: string
   minLength: string
   maxLength: string
+  precision: string
+  scale: string
+  // Properties this editor does not show (for example a string's format), saved back unchanged.
+  extra: Record<string, unknown>
 }
 
 type Status =
@@ -29,7 +34,11 @@ type Status =
   | { kind: 'ready' }
   | { kind: 'error'; message: string }
 
-const fieldTypes: FieldType[] = ['string', 'number', 'integer', 'boolean']
+const fieldTypes: FieldType[] = ['string', 'number', 'integer', 'decimal', 'boolean', 'date', 'datetime', 'localisedText']
+const shownProperties = ['name', 'type', 'required', 'min', 'max', 'minLength', 'maxLength', 'precision', 'scale']
+const emptyRow: FieldRow = {
+  name: '', type: 'string', required: false, min: '', max: '', minLength: '', maxLength: '', precision: '', scale: '', extra: {},
+}
 const fieldLabelKeys: Record<string, StringKey> = {
   name: 'designer.fieldName',
   type: 'designer.fieldType',
@@ -38,6 +47,8 @@ const fieldLabelKeys: Record<string, StringKey> = {
   max: 'designer.fieldMax',
   minLength: 'designer.fieldMinLength',
   maxLength: 'designer.fieldMaxLength',
+  precision: 'designer.fieldPrecision',
+  scale: 'designer.fieldScale',
 }
 
 function text(value: unknown): string {
@@ -48,12 +59,15 @@ function rowFrom(value: unknown): FieldRow {
   const field = typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
   return {
     name: typeof field.name === 'string' ? field.name : '',
-    type: fieldTypes.includes(field.type as FieldType) ? field.type as FieldType : 'string',
+    type: typeof field.type === 'string' ? field.type : 'string',
     required: field.required === true,
     min: text(field.min),
     max: text(field.max),
     minLength: text(field.minLength),
     maxLength: text(field.maxLength),
+    precision: text(field.precision),
+    scale: text(field.scale),
+    extra: Object.fromEntries(Object.entries(field).filter(([key]) => !shownProperties.includes(key))),
   }
 }
 
@@ -73,7 +87,7 @@ function rowsFrom(content: string | null): FieldRow[] | null {
 function toDefinition(fields: FieldRow[]): string {
   return JSON.stringify({
     fields: fields.map((field) => {
-      const json: Record<string, unknown> = { name: field.name, type: field.type, required: field.required }
+      const json: Record<string, unknown> = { ...field.extra, name: field.name, type: field.type, required: field.required }
       if (field.type === 'number' || field.type === 'integer') {
         if (field.min !== '') json.min = Number(field.min)
         if (field.max !== '') json.max = Number(field.max)
@@ -81,6 +95,10 @@ function toDefinition(fields: FieldRow[]): string {
       if (field.type === 'string') {
         if (field.minLength !== '') json.minLength = Number(field.minLength)
         if (field.maxLength !== '') json.maxLength = Number(field.maxLength)
+      }
+      if (field.type === 'decimal') {
+        if (field.precision !== '') json.precision = Number(field.precision)
+        if (field.scale !== '') json.scale = Number(field.scale)
       }
       return json
     }),
@@ -111,6 +129,7 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
   const [notice, setNotice] = useState('')
   const [validation, setValidation] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
+  const [hasActive, setHasActive] = useState(false)
 
   const url = (target: string) =>
     `/api/design/applications/${encodeURIComponent(application)}/definitions/DataModel/${encodeURIComponent(target)}`
@@ -145,8 +164,50 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
     setFields(rows)
     setRevision(typeof body === 'object' && body !== null
       && 'revision' in body && typeof body.revision === 'number' ? body.revision : 0)
-    setCanEdit(typeof body === 'object' && body !== null && 'canEdit' in body && body.canEdit === true)
+    const editable = typeof body === 'object' && body !== null && 'canEdit' in body && body.canEdit === true
+    setCanEdit(editable)
     setStatus({ kind: 'ready' })
+    const published = editable ? await fetch(`${url(target)}/active`, { credentials: 'same-origin' }).catch(() => undefined) : undefined
+    setHasActive(published?.ok === true)
+  }
+
+  // #214 Discard: the active Version becomes the Draft again, through the same revision check.
+  async function discard() {
+    setNotice('')
+    setValidation({})
+    setSaving(true)
+    try {
+      const published = await fetch(`${url(key)}/active`, { credentials: 'same-origin' })
+      const body: unknown = published.ok ? await published.json() : undefined
+      const content = typeof body === 'object' && body !== null && 'content' in body && typeof body.content === 'string'
+        ? body.content : null
+      const rows = rowsFrom(content)
+      if (content === null || rows === null) {
+        setHasActive(false)
+        return
+      }
+      const response = await fetch(url(key), {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await csrfToken() },
+        body: JSON.stringify({ content, expectedRevision: revision }),
+      })
+      if (response.status === 409) {
+        setNotice(t('designer.conflict'))
+        return
+      }
+      if (!response.ok) {
+        setNotice(`${t('studio.saveFailed')} (${response.status})`)
+        return
+      }
+      const saved: unknown = await response.json()
+      if (typeof saved === 'object' && saved !== null && 'revision' in saved && typeof saved.revision === 'number')
+        setRevision(saved.revision)
+      setFields(rows)
+      setNotice(t('studio.saved'))
+    } finally {
+      setSaving(false)
+    }
   }
 
   useEffect(() => {
@@ -158,7 +219,9 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
   }, [])
 
   function update(index: number, patch: Partial<FieldRow>) {
-    setFields((rows) => rows.map((row, at) => at === index ? { ...row, ...patch } : row))
+    // A new type drops the hidden properties that belonged to the old one.
+    setFields((rows) => rows.map((row, at) => at !== index ? row
+      : { ...row, ...patch, extra: patch.type !== undefined && patch.type !== row.type ? {} : row.extra }))
   }
 
   function startNew() {
@@ -270,9 +333,14 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
             </button>
           )}
           <button type="button" disabled={!canEdit}
-            onClick={() => setFields((rows) => [...rows, { name: '', type: 'string', required: false, min: '', max: '', minLength: '', maxLength: '' }])}>
+            onClick={() => setFields((rows) => [...rows, emptyRow])}>
             {t('designer.addField')}
           </button>
+          {canEdit && (
+            <button type="button" onClick={() => void discard()} disabled={saving || !hasActive}>
+              {t('studio.discard')}
+            </button>
+          )}
         </div>
         <p role="status" aria-live="polite">{notice}</p>
         {saving && <p>{t('designer.saving')}</p>}
@@ -302,7 +370,8 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
                       aria-invalid={errorFor(index, 'type') ? true : undefined}
                       aria-describedby={describedBy(index, 'type')}
                       onChange={(event) => update(index, { type: event.target.value as FieldType })}>
-                      {fieldTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+                      {(fieldTypes.includes(field.type) ? fieldTypes : [...fieldTypes, field.type])
+                        .map((type) => <option key={type} value={type}>{type}</option>)}
                     </select>
                     {errorSpan(index, 'type')}
                   </td>
@@ -317,6 +386,9 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
                     )}
                     {field.type === 'string' && (
                       <>{constraint(index, 'minLength', true)}{constraint(index, 'maxLength', true)}</>
+                    )}
+                    {field.type === 'decimal' && (
+                      <>{constraint(index, 'precision', true)}{constraint(index, 'scale', true)}</>
                     )}
                   </td>
                 </tr>

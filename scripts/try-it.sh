@@ -45,6 +45,8 @@ for module in Access Applications Records Workflows Audit; do
 done
 export Applications__AppConnectionString="Host=127.0.0.1;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=$db"
 export Directory__KeycloakAdminUrl=http://127.0.0.1:8080 Directory__Realm=egx-genesis
+# .NET on Windows tries ::1 first for localhost and waits ~20 s, longer than the Keycloak admin client's 10 s.
+export Auth__Authority=http://127.0.0.1:8080/realms/egx-genesis
 export Platform__InternalToken=internal-dev-only-token Platform__WorkerUrl=http://127.0.0.1:5238
 export Audit__ReaderConnectionString="Host=127.0.0.1;Port=5432;Username=egx_audit_reader;Password=egx-audit-reader-dev-only;Database=$db"
 

@@ -153,6 +153,7 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Auth:RequireHttpsMetadata"] = "false", // throwaway dev realm over http
                     ["Platform:Domain"] = PlatformDomain,
                     ["Platform:StudioUrl"] = "",
+                    ["Platform:PublicPort"] = "", // the test hosts use the default port
                     ["Access:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("access"),
                     ["Applications:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("applications"),
                     ["Applications:AppConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("app"),
