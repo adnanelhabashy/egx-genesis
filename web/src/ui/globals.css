@@ -47,6 +47,14 @@
 @import 'tailwindcss/utilities.css' layer(utilities);
 
 @layer base {
+  :where(*):where(:not(.form-area, .form-area *)),
+  :where(*):where(:not(.form-area, .form-area *))::before,
+  :where(*):where(:not(.form-area, .form-area *))::after,
+  :where(*):where(:not(.form-area, .form-area *))::backdrop {
+    border-color: var(--border);
+    outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+
   :where(html):where(:not(.form-area, .form-area *)) {
     font-family: var(--font-sans);
     background-color: var(--background);
