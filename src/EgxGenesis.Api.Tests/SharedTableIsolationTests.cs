@@ -89,6 +89,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             "INSERT INTO applications.review_notes (application_id, kind, key, note, returned_by) VALUES ($1, 'Form', 'main', 'note', gen_random_uuid())"],
         ["applications.review_submissions", "applications",
             "INSERT INTO applications.review_submissions (application_id, submitted_by) VALUES ($1, gen_random_uuid())"],
+        ["integrations.data_sources", "integrations",
+            "INSERT INTO integrations.data_sources (application_id, key, name, kind, mode, is_production, secret_reference, allowed_hosts, settings, created_by) VALUES ($1, 'erp', 'ERP', 'postgres', 'read_only', false, 'bao://secret/data/applications/' || $1::text || '/erp', '{}', '{}'::jsonb, gen_random_uuid())"],
     ];
 
     // applications.releases, applications.definition_versions, records.data_model_versions and

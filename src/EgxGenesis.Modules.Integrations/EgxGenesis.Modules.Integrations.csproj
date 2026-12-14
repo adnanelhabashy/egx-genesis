@@ -10,4 +10,14 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Data Sources and Secret References (#246) live in the module's own schema;
+         Npgsql is allowlisted for this module in ModuleRules. -->
+    <PackageReference Include="Npgsql" Version="10.0.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
+  </ItemGroup>
+
 </Project>

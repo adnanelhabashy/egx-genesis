@@ -787,7 +787,11 @@
         "type": "Project"
       },
       "egxgenesis.modules.integrations": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "EgxGenesis.Persistence": "[1.0.0, )",
+          "Npgsql": "[10.0.3, )"
+        }
       },
       "egxgenesis.modules.records": {
         "type": "Project",
