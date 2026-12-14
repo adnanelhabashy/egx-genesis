@@ -85,6 +85,10 @@ internal static class TwoHostElsaWorker
                     options.Workflows[nameof(P67FlowchartWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P67FlowchartWorkflow());
                     options.Workflows[nameof(P176TwoFormsWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P176TwoFormsWorkflow());
                     options.Workflows[nameof(P176ReturnWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P176ReturnWorkflow());
+                    options.Workflows[nameof(P249RecordUpdateWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P249RecordUpdateWorkflow());
+                    options.Workflows[nameof(P249RuleWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P249RuleWorkflow());
+                    options.Workflows[nameof(P249DeniedWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P249DeniedWorkflow());
+                    options.Workflows[nameof(P249OwnRecordWorkflow)] = _ => ValueTask.FromResult<IWorkflow>(new P249OwnRecordWorkflow());
                 });
             });
         await host.StartAsync();
@@ -217,6 +221,51 @@ internal static class TwoHostElsaWorker
                 });
                 return returnedInstance.WorkflowInstanceId;
 
+            // #249: start a Record Activity Workflow on one Business Record.
+            case "start-record-update":
+            case "start-rule":
+            case "start-denied":
+            case "start-own-record":
+                var recordRuntime = services.GetRequiredService<IWorkflowRuntime>();
+                var recordClient = await recordRuntime.CreateClientAsync();
+                var recordWorkflow = command[0] switch
+                {
+                    "start-rule" => nameof(P249RuleWorkflow),
+                    "start-denied" => nameof(P249DeniedWorkflow),
+                    "start-own-record" => nameof(P249OwnRecordWorkflow),
+                    _ => nameof(P249RecordUpdateWorkflow),
+                };
+                var recordId = Guid.Parse(command[1]);
+                var recordInstance = await recordClient.CreateAndRunInstanceAsync(new CreateAndRunWorkflowInstanceRequest
+                {
+                    WorkflowDefinitionHandle = WorkflowDefinitionHandle.ByDefinitionId(
+                        recordWorkflow, VersionOptions.Published),
+                    Input = RecordInstanceInput(recordId),
+                    Variables = RecordInstanceInput(recordId),
+                });
+                return recordInstance.WorkflowInstanceId;
+
+            // #249: the same Activity write twice; the second call returns the stored outcome.
+            case "write-record":
+            case "replay-record":
+            {
+                var recordActivities = services.GetRequiredService<IRecordActivities>();
+                var record = Guid.Parse(command[1]);
+                var instanceId = Guid.NewGuid().ToString("N");
+                var activityId = Guid.NewGuid().ToString("N");
+                var data = new Dictionary<string, string>
+                {
+                    ["status"] = """{"t":"string","v":"accepted"}""",
+                };
+                var first = await recordActivities.WriteAsync(HumanTaskApplicationId, HumanTaskReleaseNo,
+                    nameof(P249RecordUpdateWorkflow), instanceId, activityId, "Disclosure", record, 0, data);
+                if (command[0] == "write-record")
+                    return $"{first.Revision}";
+                var second = await recordActivities.WriteAsync(HumanTaskApplicationId, HumanTaskReleaseNo,
+                    nameof(P249RecordUpdateWorkflow), instanceId, activityId, "Disclosure", record, 0, data);
+                return $"{first.Revision}/{second.Revision}";
+            }
+
             case "arm-crash":
                 CrashAfterOpenWorkflows.Armed = true;
                 return null;
@@ -310,6 +359,13 @@ internal static class TwoHostElsaWorker
         ["ApplicationId"] = HumanTaskApplicationId,
         ["ReleaseNo"] = HumanTaskReleaseNo,
         ["RecordId"] = HumanTaskRecordId,
+    };
+
+    private static Dictionary<string, object> RecordInstanceInput(Guid recordId) => new()
+    {
+        ["ApplicationId"] = HumanTaskApplicationId,
+        ["ReleaseNo"] = HumanTaskReleaseNo,
+        ["RecordId"] = recordId,
     };
 
     private sealed class FireRecorder(string host, string connection) : TriggerListenerSupport
@@ -582,6 +638,116 @@ public sealed class P176ReturnWorkflow : WorkflowBase
                 new Connection(new Endpoint(preparer, HumanTaskOutcomes.Accept), new Endpoint(approver)),
                 new Connection(new Endpoint(approver, HumanTaskOutcomes.Accept), new Endpoint(approved)),
                 new Connection(new Endpoint(approver, HumanTaskOutcomes.Return), new Endpoint(corrector)),
+            },
+        };
+    }
+}
+
+// #249: the first step writes status=accepted with no prior Get, so the Activity re-reads
+// the record's revision once; the write is recorded as the Workflow's own.
+public sealed class P249RecordUpdateWorkflow : WorkflowBase
+{
+    protected override void Build(IWorkflowBuilder builder)
+    {
+        builder.DefinitionId = nameof(P249RecordUpdateWorkflow);
+        builder.Root = new Sequence
+        {
+            Activities =
+            {
+                new UpdateRecordActivity
+                {
+                    Entity = new Input<string>("Disclosure"),
+                    Data = new Input<IDictionary<string, string>>(new Dictionary<string, string>
+                    {
+                        ["status"] = """{"lit":{"t":"string","v":"accepted"}}""",
+                    }),
+                },
+            },
+        };
+    }
+}
+
+// #249: a Get Record step then a Rule that branches on the record's own amount field.
+public sealed class P249RuleWorkflow : WorkflowBase
+{
+    protected override void Build(IWorkflowBuilder builder)
+    {
+        builder.DefinitionId = nameof(P249RuleWorkflow);
+        builder.Root = new Sequence
+        {
+            Activities =
+            {
+                new GetRecordActivity
+                {
+                    Entity = new Input<string>("Disclosure"),
+                    Fields = new Input<string[]>(["status", "amount"]),
+                },
+                new UpdateRecordActivity
+                {
+                    Entity = new Input<string>("Disclosure"),
+                    Data = new Input<IDictionary<string, string>>(new Dictionary<string, string>
+                    {
+                        ["status"] = """
+                            {"op":"if","args":[
+                                {"op":"gt","args":[{"field":"amount"},{"lit":{"t":"decimal","v":"100"}}]},
+                                {"lit":{"t":"string","v":"accepted"}},
+                                {"lit":{"t":"string","v":"rejected"}}]}
+                            """,
+                    }),
+                },
+            },
+        };
+    }
+}
+
+// #249: a Workflow whose principal the Release's RolePermissions do not grant.
+public sealed class P249DeniedWorkflow : WorkflowBase
+{
+    protected override void Build(IWorkflowBuilder builder)
+    {
+        builder.DefinitionId = nameof(P249DeniedWorkflow);
+        builder.Root = new Sequence
+        {
+            Activities =
+            {
+                new UpdateRecordActivity
+                {
+                    Entity = new Input<string>("Disclosure"),
+                    Data = new Input<IDictionary<string, string>>(new Dictionary<string, string>
+                    {
+                        ["status"] = """{"lit":{"t":"string","v":"accepted"}}""",
+                    }),
+                },
+            },
+        };
+    }
+}
+
+// #249: a Human Task step opens on the record, then its own Workflow writes it.
+public sealed class P249OwnRecordWorkflow : WorkflowBase
+{
+    protected override void Build(IWorkflowBuilder builder)
+    {
+        builder.DefinitionId = nameof(P249OwnRecordWorkflow);
+        builder.Root = new Sequence
+        {
+            Activities =
+            {
+                new HumanTaskActivity
+                {
+                    TaskName = new Input<string>("Review for the record update"),
+                    AssigneeId = new Input<Guid>(TwoHostElsaWorker.HumanTaskAssigneeId),
+                    FormKey = new Input<string>("review"),
+                    AllowedOutcomes = new Input<string[]>([HumanTaskOutcomes.Accept]),
+                },
+                new UpdateRecordActivity
+                {
+                    Entity = new Input<string>("Disclosure"),
+                    Data = new Input<IDictionary<string, string>>(new Dictionary<string, string>
+                    {
+                        ["status"] = """{"lit":{"t":"string","v":"accepted"}}""",
+                    }),
+                },
             },
         };
     }

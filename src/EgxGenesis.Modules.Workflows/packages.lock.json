@@ -1044,6 +1044,7 @@
           "EgxGenesis.Forms": "[1.0.0, )",
           "EgxGenesis.Modules.Access": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
+          "EgxGenesis.Rules": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Npgsql": "[10.0.3, )"
         }

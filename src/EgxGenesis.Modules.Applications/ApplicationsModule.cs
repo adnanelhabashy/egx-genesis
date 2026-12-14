@@ -480,8 +480,8 @@ internal sealed class ApplicationsModule(
         ApplicationTransaction scope, CancellationToken cancellationToken)
     {
         scope.SetRole("egx_access");
-        var grantee = $"workflow:{workflowKey}";
-        var workflowActor = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(grantee))[..16]);
+        var grantee = WorkflowActor.Name(workflowKey);
+        var workflowActor = WorkflowActor.For(workflowKey);
         await using (var membership = new NpgsqlCommand(
             """
             INSERT INTO access.application_memberships (application_id, user_id, creator, reviewer)
@@ -533,7 +533,9 @@ internal sealed class ApplicationsModule(
                     """, scope.Connection, scope.Transaction);
                 grant.Parameters.AddWithValue(applicationId);
                 grant.Parameters.AddWithValue(roleName);
-                grant.Parameters.AddWithValue(grantee);
+                // Access matches a user grantee by the actor's id, so the Release's
+                // "workflow:<key>" grant lands as the Workflow's principal Guid (#249).
+                grant.Parameters.AddWithValue(workflowActor.ToString());
                 await grant.ExecuteNonQueryAsync(cancellationToken);
             }
         }

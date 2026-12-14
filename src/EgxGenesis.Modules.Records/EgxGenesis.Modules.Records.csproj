@@ -18,6 +18,8 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
     <ProjectReference Include="..\EgxGenesis.Forms\EgxGenesis.Forms.csproj" />
     <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
+    <!-- #249: a stored value tagged for the typed Rule format (ADR-0007). -->
+    <ProjectReference Include="..\EgxGenesis.Rules\EgxGenesis.Rules.csproj" />
   </ItemGroup>
 
 </Project>
