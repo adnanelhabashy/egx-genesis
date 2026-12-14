@@ -1,13 +1,14 @@
 -- Record Activities (#249): one Update Record write per (instance, activity), so a replayed
 -- resume returns the stored outcome instead of writing the record a second time. The row
--- commits in the same transaction as the record change and its audit row.
+-- commits in the same transaction as the record change and its audit row. It holds only the
+-- record id and revision: a copy of Business Record data outside Records would escape the
+-- field permissions and Partner scope Records enforces (ADR-0047).
 CREATE TABLE IF NOT EXISTS workflows.record_write_outcomes (
     application_id uuid NOT NULL,
     instance_id text NOT NULL,
     activity_id text NOT NULL,
     record_id uuid NOT NULL,
     revision integer NOT NULL,
-    data jsonb NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (application_id, instance_id, activity_id)
 );

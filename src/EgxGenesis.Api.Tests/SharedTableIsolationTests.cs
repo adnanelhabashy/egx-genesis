@@ -53,6 +53,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             "INSERT INTO workflows.instance_cancel_requests (application_id, instance_id, requested_by, reason) VALUES ($1, 'aa1446ddc16d0776', gen_random_uuid(), 'test')"],
         ["workflows.instance_restarts", "workflows",
             "INSERT INTO workflows.instance_restarts (application_id, idempotency_key, source_instance_id, start_id, requested_by, reason) VALUES ($1, 'key-1', 'aa1446ddc16d0776', gen_random_uuid(), gen_random_uuid(), 'test')"],
+        ["workflows.record_write_outcomes", "workflows",
+            "INSERT INTO workflows.record_write_outcomes (application_id, instance_id, activity_id, record_id, revision) VALUES ($1, 'aa1446ddc16d0776', 'activity-1', gen_random_uuid(), 1)"],
         ["access.application_memberships", "access",
             "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, gen_random_uuid())"],
         ["access.group_memberships", "access",
@@ -94,15 +96,17 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
     // ADR-0009, #67, #209), so the write theories would hit a 42501 grant error instead of
     // "0 rows changed". access.delegations has no DELETE grant either: revocation is an
     // UPDATE (revoked_at, #84). The Entry Point start ledger is SELECT, INSERT, UPDATE (#178):
-    // a start is never deleted. They run over the mutable tables; the *_AreImmutable tests
-    // (and DefinitionsTests.Versions_are_insert_only) prove the grant denial explicitly.
+    // a start is never deleted. A Record Activity's write outcome is append-only (SELECT,
+    // INSERT — #249): the stored outcome is the one truth a replay returns. They run over the
+    // mutable tables; the *_AreImmutable tests (and DefinitionsTests.Versions_are_insert_only)
+    // prove the grant denial explicitly.
     public static IEnumerable<object[]> MutableTables =>
         Tables.Where(t => (string)t[0] is not
             ("applications.releases" or "applications.definition_versions"
                 or "records.data_model_versions" or "workflows.human_task_events"
                 or "access.delegations" or "workflows.workflow_starts"
                 or "workflows.workflow_instances" or "workflows.instance_cancel_requests"
-                or "workflows.instance_restarts"));
+                or "workflows.instance_restarts" or "workflows.record_write_outcomes"));
 
     [Theory]
     [MemberData(nameof(Tables))]
@@ -238,6 +242,26 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         var visible = await ApplicationScope.RunAsync(connStr, null, null, PartnerScope.Internal,
             conn => ScalarAsync<long>(conn, "SELECT count(*) FROM records.data_model_versions"));
         Assert.Equal(0L, visible);
+    }
+
+    [Fact]
+    public async Task RecordWriteOutcomes_AreImmutable_EvenToTheirOwningModule()
+    {
+        // #249: a replayed Activity reads the stored outcome; it never rewrites it.
+        await db.ResetDataAsync();
+        await SeedAsync("workflows",
+            "INSERT INTO workflows.record_write_outcomes (application_id, instance_id, activity_id, record_id, revision) VALUES ($1, 'aa1446ddc16d0776', 'activity-1', gen_random_uuid(), 1)",
+            AppA);
+
+        var connStr = SharedTablesFixture.ConnectionStringFor("workflows");
+        var update = await Assert.ThrowsAsync<PostgresException>(() =>
+            ApplicationScope.RunAsync(connStr, AppA, null, PartnerScope.Internal,
+                conn => ExecuteAsync(conn, "UPDATE workflows.record_write_outcomes SET revision = 2")));
+        Assert.Equal("42501", update.SqlState);
+        var delete = await Assert.ThrowsAsync<PostgresException>(() =>
+            ApplicationScope.RunAsync(connStr, AppA, null, PartnerScope.Internal,
+                conn => ExecuteAsync(conn, "DELETE FROM workflows.record_write_outcomes")));
+        Assert.Equal("42501", delete.SqlState);
     }
 
     [Fact]

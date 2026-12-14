@@ -113,8 +113,8 @@ internal sealed class RecordActivities(Func<string> connectionString, IRecords r
         await using var insert = new NpgsqlCommand(
             """
             INSERT INTO workflows.record_write_outcomes
-                (application_id, instance_id, activity_id, record_id, revision, data)
-            VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+                (application_id, instance_id, activity_id, record_id, revision)
+            VALUES ($1, $2, $3, $4, $5)
             ON CONFLICT DO NOTHING
             """, scope.Connection, scope.Transaction);
         insert.Parameters.AddWithValue(applicationId);
@@ -122,7 +122,6 @@ internal sealed class RecordActivities(Func<string> connectionString, IRecords r
         insert.Parameters.AddWithValue(activityId);
         insert.Parameters.AddWithValue(recordId);
         insert.Parameters.AddWithValue(outcome.Revision);
-        insert.Parameters.AddWithValue(updated.Data.ToJsonString());
         if (await insert.ExecuteNonQueryAsync(cancellationToken) == 0)
         {
             // A concurrent replay won the race; returning rolls this transaction back, so
