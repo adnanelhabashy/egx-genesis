@@ -21,7 +21,7 @@ function json(body: unknown, status = 200) {
 
 test('Partner_users_actions', async () => {
   const calls: { method: string; url: string; body?: Record<string, unknown> }[] = []
-  let items = [user]
+  let items: { id: string; email: string; roles: string[]; lastConfirmedAt: string | null }[] = [user]
   const invited = { id: '33333333-3333-3333-3333-333333333333', email: 'new@egx.com', roles: [], lastConfirmedAt: null }
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'

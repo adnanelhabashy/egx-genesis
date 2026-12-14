@@ -64,3 +64,40 @@ test('Sign_out_posts_a_form_to_the_bff', async () => {
     .toBe('csrf-token')
   expect(form.isConnected).toBe(true)
 })
+
+test('Partner_admin_routes_render_bilingually', async () => {
+  const partnerId = '11111111-1111-1111-1111-111111111111'
+  for (const locale of ['en', 'ar'] as Locale[]) {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/bff/user') return new Response(JSON.stringify({ groups: ['egx-admins'] }))
+      if (url === '/api/admin/partners') return new Response(JSON.stringify({ items: [] }))
+      if (url === `/api/partners/${partnerId}/users`) return new Response(JSON.stringify({ items: [] }))
+      return new Response('{}', { status: 404 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    window.history.replaceState(null, '', '/admin')
+    const view = render(<LocaleProvider initialLocale={locale}><RuntimeApp /></LocaleProvider>)
+    expect((await screen.findByRole('link', { name: t(locale, 'partners.title') })).getAttribute('href'))
+      .toBe('/admin/partners')
+    view.unmount()
+    cleanup()
+
+    window.history.replaceState(null, '', '/admin/partners')
+    const partnersView = render(<LocaleProvider initialLocale={locale}><RuntimeApp /></LocaleProvider>)
+    expect(await screen.findByRole('button', { name: t(locale, 'partners.create') })).toBeTruthy()
+    partnersView.unmount()
+    cleanup()
+
+    // A Partner Administrator is not in egx-admins; the Partner route still reaches the API.
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/bff/user') return new Response(JSON.stringify({ groups: [] }))
+      if (url === `/api/partners/${partnerId}/users`) return new Response(JSON.stringify({ items: [] }))
+      return new Response('{}', { status: 404 })
+    }))
+    window.history.replaceState(null, '', `/admin/partners/${partnerId}`)
+    render(<LocaleProvider initialLocale={locale}><RuntimeApp /></LocaleProvider>)
+    expect(await screen.findByRole('button', { name: t(locale, 'partnerUsers.invite') })).toBeTruthy()
+    cleanup()
+  }
+  window.history.replaceState(null, '', '/runtime.html')
+})

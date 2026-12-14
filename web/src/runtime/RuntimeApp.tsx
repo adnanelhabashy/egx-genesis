@@ -9,7 +9,7 @@ import { isFormSchema, type FormSchema } from '../forms/schema'
 import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
-import AdminApp, { AdminReleases } from './admin/AdminApp'
+import AdminApp, { AdminPartnerUsers, AdminPartners, AdminReleases } from './admin/AdminApp'
 import { DataSourcesScreen } from './admin/DataSourcesScreen'
 import AuditScreen from './admin/AuditScreen'
 import { AdminOffboard } from './admin/OffboardScreen'
@@ -43,6 +43,7 @@ const TASK_PATH = /^\/tasks\/([^/]+)$/
 const RECORD_PATH = /^\/records\/([^/]+)\/([^/]+)$/
 const RELEASES_PATH = /^\/admin\/applications\/([^/]+)\/releases$/
 const DATA_SOURCES_PATH = /^\/admin\/applications\/([^/]+)\/data-sources$/
+const PARTNER_PATH = /^\/admin\/partners\/([^/]+)$/
 
 function readNotifications(body: unknown): NotificationItem[] | undefined {
   if (typeof body !== 'object' || body === null || !('items' in body)) return undefined
@@ -303,6 +304,9 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
     if (path === '/admin') return <AdminApp />
     if (path === '/admin/offboard') return <AdminOffboard />
     if (path === '/admin/audit') return <AuditScreen />
+    if (path === '/admin/partners') return <AdminPartners />
+    const partner = PARTNER_PATH.exec(path)
+    if (partner) return <AdminPartnerUsers partnerId={decodeURIComponent(partner[1])} />
     const releases = RELEASES_PATH.exec(path)
     if (releases) return <AdminReleases slug={decodeURIComponent(releases[1])} />
     const dataSources = DATA_SOURCES_PATH.exec(path)
