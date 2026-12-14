@@ -9,6 +9,8 @@ import { InstancesScreen } from './InstancesScreen'
 import { UserGroupPicker, type DirectoryItem } from './UserGroupPicker'
 import { useDirectorySearch } from './useDirectorySearch'
 import ReleasesScreen from './ReleasesScreen'
+import PartnersScreen from './PartnersScreen'
+import PartnerUsersScreen from './PartnerUsersScreen'
 
 type AdminApplication = { id: string; slug: string; name: string }
 type Membership = { userId: string; creator: boolean; reviewer: boolean }
@@ -88,6 +90,7 @@ function ApplicationsTable({ onOpen }: { onOpen: (application: AdminApplication)
       <h2 id="admin-applications-title">{t('studio.applications')}</h2>
       <p><a href="/admin/offboard">{t('admin.offboard')}</a></p>
       <p><a href="/admin/audit">{t('admin.audit')}</a></p>
+      <p><a href="/admin/partners">{t('partners.title')}</a></p>
       {error && <p role="alert">{t(error)}</p>}
       <form onSubmit={event => void create(event)}>
         <label>{t('admin.slug')} <input value={slug} onChange={event => setSlug(event.target.value)} required /></label>{' '}
@@ -309,6 +312,60 @@ export function AdminReleases({ slug }: { slug: string }) {
   }, [slug])
 
   return <ReleasesScreen applicationSlug={slug} canRollback={canRollback} />
+}
+
+/** /admin/partners (#243): only the egx-admins group (ADR-0015) administers Partners. */
+export function AdminPartners() {
+  const { t } = useLocale()
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch('/bff/user', { credentials: 'same-origin' })
+        const body: unknown = response.ok ? await response.json() : null
+        const groups = typeof body === 'object' && body !== null && 'groups' in body && Array.isArray(body.groups)
+          ? body.groups as unknown[]
+          : []
+        if (active) setIsAdmin(groups.includes('egx-admins'))
+      } catch {
+        if (active) setIsAdmin(false)
+      }
+    })()
+    return () => { active = false }
+  }, [])
+
+  if (isAdmin === null) return <p role="status">{t('common.loading')}</p>
+  return <PartnersScreen canAdminister={isAdmin} />
+}
+
+/** /admin/partners/{partnerId} (#243): Partner Administrators are not in the Keycloak groups
+ * claim, so any signed-in user reaches the screen and the API's 403 decides access. */
+export function AdminPartnerUsers({ partnerId }: { partnerId: string }) {
+  const { t } = useLocale()
+  const [signedIn, setSignedIn] = useState<boolean | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch('/bff/user', { credentials: 'same-origin' })
+        if (active) setSignedIn(response.ok)
+      } catch {
+        if (active) setSignedIn(false)
+      }
+    })()
+    return () => { active = false }
+  }, [])
+
+  if (signedIn === null) return <p role="status">{t('common.loading')}</p>
+  return (
+    <>
+      <p><a href="/admin/partners">{t('partnerUsers.back')}</a></p>
+      <PartnerUsersScreen partnerId={partnerId} canAdminister={signedIn} />
+    </>
+  )
 }
 
 export default function AdminApp(_props: AdminAppProps) {
