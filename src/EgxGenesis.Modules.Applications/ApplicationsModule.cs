@@ -13,7 +13,7 @@ using NpgsqlTypes;
 
 namespace EgxGenesis.Modules.Applications;
 
-public sealed record ApplicationInfo(Guid Id, string Slug, string Name);
+public sealed record ApplicationInfo(Guid Id, string Slug, string Name, int ApiMajor = 1);
 
 /// <summary>An exact Elsa Workflow Version pinned by a Release.</summary>
 public sealed record WorkflowReleasePin(string DefinitionId, int Version, string VersionId);
@@ -84,7 +84,8 @@ public interface IApplications
     Task<int?> PublishAsync(Guid applicationId, Guid actorId, string actorName,
         IReadOnlyList<DraftDefinition> drafts,
         IReadOnlyList<WorkflowReleasePin> workflows,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        Func<int, IReadOnlyList<EndpointDefinition>, string>? openApiBuilder = null);
 
     /// <summary>The active Release's exact Workflow Versions, empty when it has none.</summary>
     Task<IReadOnlyList<WorkflowReleasePin>> GetActiveReleaseWorkflowsAsync(Guid applicationId,
@@ -107,6 +108,14 @@ public interface IApplications
     /// <summary>One Definition Version pinned by a specific Release, or null (#210).</summary>
     Task<ActiveDefinition?> GetReleaseDefinitionAsync(Guid applicationId, int releaseNo,
         DefinitionKind kind, string key, CancellationToken cancellationToken = default);
+
+    /// <summary>Every Definition Version a specific Release pins, optionally filtered by kind (#86).</summary>
+    Task<IReadOnlyList<ActiveDefinition>> GetReleaseDefinitionsAsync(Guid applicationId, int releaseNo,
+        DefinitionKind? kind = null, CancellationToken cancellationToken = default);
+
+    /// <summary>The OpenAPI 3.1 document stored with a Release at Publish (#86), or null.</summary>
+    Task<string?> GetReleaseOpenApiAsync(Guid applicationId, int releaseNo,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Every Draft beside the active Release's content, the per-Definition notes and
     /// the current submission (#216); the Review screen renders one row per Definition.</summary>
@@ -219,7 +228,8 @@ internal sealed class ApplicationsModule(
     public async Task<int?> PublishAsync(Guid applicationId, Guid actorId, string actorName,
         IReadOnlyList<DraftDefinition> drafts,
         IReadOnlyList<WorkflowReleasePin> workflows,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<int, IReadOnlyList<EndpointDefinition>, string>? openApiBuilder = null)
     {
         await using var scope = await ApplicationScope.BeginAsync(
             appConnectionString?.Invoke() ?? ConnectionString(), "egx_applications", applicationId, null,
@@ -282,9 +292,38 @@ internal sealed class ApplicationsModule(
         int releaseNo;
         try
         {
+            string? openApi = null;
+            if (openApiBuilder is not null)
+            {
+                int nextReleaseNo;
+                await using (var nextRelease = new NpgsqlCommand(
+                    "SELECT coalesce(max(release_no), 0) + 1 FROM applications.releases WHERE application_id = $1", conn, tx))
+                {
+                    nextRelease.Parameters.AddWithValue(applicationId);
+                    nextReleaseNo = (int)(await nextRelease.ExecuteScalarAsync(cancellationToken))!;
+                }
+                var endpoints = new List<EndpointDefinition>();
+                await using (var endpointRows = new NpgsqlCommand(
+                    """
+                    SELECT key, content::text FROM (
+                        SELECT DISTINCT ON (key) key, content
+                        FROM applications.definition_versions
+                        WHERE application_id = $1 AND kind = 'Endpoint'
+                        ORDER BY key, version DESC) latest
+                    """, conn, tx))
+                {
+                    endpointRows.Parameters.AddWithValue(applicationId);
+                    await using var reader = await endpointRows.ExecuteReaderAsync(cancellationToken);
+                    while (await reader.ReadAsync(cancellationToken))
+                        endpoints.Add(EndpointDefinition.Parse(reader.GetString(0),
+                            JsonDocument.Parse(reader.GetString(1)).RootElement));
+                }
+                openApi = openApiBuilder(nextReleaseNo, endpoints);
+            }
+
             await using var insertRelease = new NpgsqlCommand(
                 """
-                INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
+                INSERT INTO applications.releases (application_id, release_no, manifest, openapi, published_by)
                 SELECT $1, next.n, jsonb_build_object(
                     'schemaVersion', 2,
                     'definitions', (
@@ -295,7 +334,7 @@ internal sealed class ApplicationsModule(
                               WHERE application_id = $1
                               ORDER BY kind, key, version DESC) latest),
                     'workflows', $3::jsonb),
-                    $2
+                    $4::jsonb, $2
                 FROM (SELECT coalesce(max(release_no), 0) + 1 AS n
                       FROM applications.releases WHERE application_id = $1) next
                 RETURNING release_no
@@ -305,6 +344,11 @@ internal sealed class ApplicationsModule(
             insertRelease.Parameters.Add(new NpgsqlParameter
             {
                 Value = JsonSerializer.Serialize(workflows, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+                NpgsqlDbType = NpgsqlDbType.Jsonb,
+            });
+            insertRelease.Parameters.Add(new NpgsqlParameter
+            {
+                Value = (object?)openApi ?? DBNull.Value,
                 NpgsqlDbType = NpgsqlDbType.Jsonb,
             });
             releaseNo = (int)(await insertRelease.ExecuteScalarAsync(cancellationToken))!;
@@ -687,6 +731,22 @@ internal sealed class ApplicationsModule(
             return definitions.FirstOrDefault();
         });
 
+    public async Task<IReadOnlyList<ActiveDefinition>> GetReleaseDefinitionsAsync(Guid applicationId,
+        int releaseNo, DefinitionKind? kind = null, CancellationToken cancellationToken = default) =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+            await ReadReleaseDefinitionsAsync(conn, applicationId, releaseNo, kind, null, cancellationToken));
+
+    public async Task<string?> GetReleaseOpenApiAsync(Guid applicationId, int releaseNo,
+        CancellationToken cancellationToken = default) =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                "SELECT openapi::text FROM applications.releases WHERE application_id = $1 AND release_no = $2", conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(releaseNo);
+            return await cmd.ExecuteScalarAsync(cancellationToken) as string;
+        });
+
     public async Task<ReviewState> GetReviewAsync(Guid applicationId,
         CancellationToken cancellationToken = default)
     {
@@ -990,11 +1050,11 @@ internal sealed class ApplicationsModule(
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var cmd = new NpgsqlCommand(
-            "SELECT id, slug, name FROM applications.applications WHERE id = $1", connection);
+            "SELECT id, slug, name, api_major FROM applications.applications WHERE id = $1", connection);
         cmd.Parameters.AddWithValue(applicationId);
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
-            ? new ApplicationInfo(reader.GetGuid(0), reader.GetString(1), reader.GetString(2))
+            ? new ApplicationInfo(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3))
             : null;
     }
 
@@ -1002,22 +1062,23 @@ internal sealed class ApplicationsModule(
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var cmd = new NpgsqlCommand(
-            "SELECT id, slug, name FROM applications.applications WHERE slug = $1", connection);
+            "SELECT id, slug, name, api_major FROM applications.applications WHERE slug = $1", connection);
         cmd.Parameters.AddWithValue(slug);
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
-            ? new ApplicationInfo(reader.GetGuid(0), reader.GetString(1), reader.GetString(2))
+            ? new ApplicationInfo(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3))
             : null;
     }
 
     public async Task<IReadOnlyList<ApplicationInfo>> ListAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken);
-        await using var command = new NpgsqlCommand("SELECT id, slug, name FROM applications.applications", connection);
+        await using var command = new NpgsqlCommand(
+            "SELECT id, slug, name, api_major FROM applications.applications", connection);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var applications = new List<ApplicationInfo>();
         while (await reader.ReadAsync(cancellationToken))
-            applications.Add(new ApplicationInfo(reader.GetGuid(0), reader.GetString(1), reader.GetString(2)));
+            applications.Add(new ApplicationInfo(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3)));
         return applications;
     }
 
@@ -1029,13 +1090,15 @@ internal sealed class ApplicationsModule(
             """
             INSERT INTO applications.applications (slug, name) VALUES ($1, $2)
             ON CONFLICT (slug) DO NOTHING
-            RETURNING id
+            RETURNING id, api_major
             """,
             connection);
         cmd.Parameters.AddWithValue(slug);
         cmd.Parameters.AddWithValue(name);
-        var id = await cmd.ExecuteScalarAsync(cancellationToken);
-        return id is Guid applicationId ? new ApplicationInfo(applicationId, slug, name) : null;
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new ApplicationInfo(reader.GetGuid(0), slug, name, reader.GetInt32(1))
+            : null;
     }
 
     public async Task<ApplicationInfo?> RenameAsync(Guid applicationId, string slug,

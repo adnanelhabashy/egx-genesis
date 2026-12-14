@@ -807,6 +807,11 @@
           "Microsoft.IdentityModel.Logging": "8.0.1"
         }
       },
+      "Microsoft.OpenApi": {
+        "type": "Transitive",
+        "resolved": "2.13.1",
+        "contentHash": "qPyM4L+CQvM7ljcJN15e3lTx3439fBZoGs03OlpfxiUUxxhPJX+7h8BCJQO1z6ANQbxBAirMA4JkHq7j/naA/A=="
+      },
       "Microsoft.TestPlatform.ObjectModel": {
         "type": "Transitive",
         "resolved": "17.14.1",
@@ -1139,7 +1144,12 @@
       "egxgenesis.modules.endpoints": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )"
+          "EgxGenesis.Forms": "[1.0.0, )",
+          "EgxGenesis.Modules.Access": "[1.0.0, )",
+          "EgxGenesis.Modules.Applications": "[1.0.0, )",
+          "EgxGenesis.Modules.Records": "[1.0.0, )",
+          "EgxGenesis.Modules.Workflows": "[1.0.0, )",
+          "Microsoft.OpenApi": "[2.13.1, )"
         }
       },
       "egxgenesis.modules.integrations": {

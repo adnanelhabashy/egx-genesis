@@ -119,6 +119,8 @@ builder.Services.AddSingleton(sp =>
 // The Api is the BFF (ADR-0025): OIDC to Keycloak (ADR-0014), cookie session backed by the
 // Access module's server-side store, so the browser holds only a host-only session cookie.
 builder.Services.AddBffAuthentication(builder.Configuration);
+// #86: bearer-only dispatcher; cookie sessions are never forwarded to it.
+builder.Services.AddRuntimeBearer();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -219,6 +221,7 @@ if (!app.Environment.IsDevelopment() && !string.IsNullOrWhiteSpace(productionDis
             Path.GetFullPath(productionDist)),
     });
 app.UseAuthentication();
+app.UseRuntimeProblems();
 app.UseAuthorization();
 // ADR-0053 / #181: an audit.append failure rolls the action back; answer 500 RFC 9457 naming
 // the audit without leaking the exception message or SQL.
@@ -250,6 +253,8 @@ app.MapHistoryEndpoints();
 app.MapFormEndpoints();
 app.MapTaskInboxEndpoints();
 app.MapEntryPointEndpoints();
+app.MapRuntimeEndpoints();
+app.UseRuntimeSwaggerAssets();
 app.MapNotificationEndpoints();
 app.MapDelegationEndpoints();
 app.MapRazorPages();
