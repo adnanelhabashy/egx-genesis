@@ -15,8 +15,8 @@ Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It 
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 6 free: #222, #224, #111, #191, #188. Follow-up to triage: #337. Next migration is 024 |
-| B (Hossam) | #83 (Phase 3) | #186, #203, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340 |
+| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 6 free: #222, #224, #111, #191, #188. Follow-up to triage: #337. Next migration is 030 (shared numbering) |
+| B (Hossam) | Checkpoint 5 is due (#79, #82, #243 merged); its section D also needs #80 and Lane A's #241 | #80, #247, #204, #186, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 030 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -42,7 +42,7 @@ The owner tests the running system every few issues, so nothing waits until the 
 | 2 | #177, #178 | Start a Form, the Human Task in the Task Inbox, complete it, the Business Record changes | [draft](../testing/checkpoint-02.md) |
 | 3 | #214, #215, #216, #217 | Studio shell and Drafts, Admin area, Review screen, Releases and Rollback | [run and checked](../testing/checkpoint-03.md) |
 | 4 | #75 | Phase 2 end: the Internal Disclosure flow end to end in the browser | [draft](../testing/checkpoint-04.md) |
-| 5 | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | [draft](../testing/checkpoint-05.md) |
+| 5 | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | [draft, due now](../testing/checkpoint-05.md) |
 | 6 | #85 | Phase 3 end: the Partner Disclosure flow | [draft](../testing/checkpoint-06.md) |
 | 7 | #97 | Phase 4 end: Endpoints, tokens, Data Operations, Incidents (API and integration demo) | [draft](../testing/checkpoint-07.md) |
 | 8 | #107 | Phase 5 end: Managed Tables, Grids, Pages, Dashboards, Themes, reports (builders demo) | [draft](../testing/checkpoint-08.md) |
@@ -85,7 +85,7 @@ Dependency decisions from the review:
 
 ## Phase 2: Core workflow (A 7 · B 7) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #77, #81, #82, #84, #185, #192. Phase 6 done early: #227, #228. Phase 7 done early: #162.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #77, #79, #81, #82, #83, #84, #185, #192. Phase 4 done early: #246. Phase 5 done early: #203. Phase 6 done early: #227, #228. Phase 7 done early: #162.
 
 **Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/~~#178~~ (after ~~#177~~) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
@@ -116,11 +116,11 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| ~~#185 Security headers and CSP~~ | M | #79 Attachments (needs #77) | L |
+| ~~#185 Security headers and CSP~~ | M | ~~#79 Attachments~~ | L |
 | ~~#192 End sessions when access ends~~ | L | ~~#82 Notifications~~ | M |
 | ~~#77 Partners and Partner Owner scoping~~ | L | ~~#84 Delegation~~ | M |
 | #241 Submissions and Attachment downloads on the record page (needs #79, #80) | M | #80 Submission Points and Receipts (needs #79) | M |
-| ~~#81 Localised Text~~ | M | #83 Due Times, Reminders, Escalation (needs #82, #192) | M |
+| ~~#81 Localised Text~~ | M | ~~#83 Due Times, Reminders, Escalation~~ | M |
 | #76 External Applications (needs #185, #192) | M |  |  |
 | #242 Partner administration API and access review (needs #77, #82, #192) | L |  |  |
 | #243 Partner administration screens (needs #242) | L |  |  |
@@ -131,7 +131,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | Lane A | W | Lane B | W |
 |---|---|---|---|
 | #86 First published Endpoint | L | #186 Telemetry (can start any time) | M |
-| #87 Idempotency (needs #86) | M | #246 Data Sources, Secret References and the first OpenBao | M |
+| #87 Idempotency (needs #86) | M | ~~#246 Data Sources, Secret References and the first OpenBao~~ | M |
 | #244 Token store, creation, list and revoke (needs #86) | M | #247 Egress guard for every outbound call (needs #246) | M |
 | #245 Token status cache, Keycloak listener and the 5-minute bound (needs #244) | M | #93 Data Operations (Oracle, PostgreSQL) (needs #246, #247) | L |
 | #89 Service Identities (needs #86) | M | #94 REST, SQL Server, SMTP Connectors (needs #93, #246, #247) | M |
@@ -148,7 +148,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| #98 Managed Table Entities | L | #203 Page schema and Component registry | L |
+| #98 Managed Table Entities | L | ~~#203 Page schema and Component registry~~ | L |
 | #183 References between Entities (needs #98, #101) | L | #101 Grids (needs #98) | L |
 | #99 Migration planner (needs #98) | L | #204 Page editor (Puck) (needs #203) | L |
 | #117 Reporting Views (needs #98) | L | #205 Published Pages in the Runtime (needs #203, #204) | L |
