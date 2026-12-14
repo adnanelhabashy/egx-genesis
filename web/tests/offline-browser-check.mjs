@@ -30,6 +30,11 @@ async function stubPlatformApis(page) {
     contentType: "application/json",
     body: JSON.stringify({ items: [] }),
   }));
+  await page.route("**/api/runtime/navigation", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ theme: null, menu: [], landingPage: null }),
+  }));
   await page.route("**/api/tasks**", (route) => route.fulfill({
     status: 200,
     contentType: "application/json",

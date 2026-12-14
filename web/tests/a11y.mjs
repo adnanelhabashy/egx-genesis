@@ -67,6 +67,11 @@ test("a11y_baseline", async (t) => {
           contentType: "application/json",
           body: JSON.stringify({ language: locale }),
         }));
+        await page.route("**/api/runtime/navigation", (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ theme: null, menu: [], landingPage: null }),
+        }));
         await page.route("**/api/runtime/forms/main", (route) => route.fulfill({
           status: 200,
           contentType: "application/json",

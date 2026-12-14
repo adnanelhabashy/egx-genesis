@@ -37,6 +37,7 @@ test("Partner_admin_screens_end_to_end", { timeout: 90_000 }, async () => {
           applicationId: partnerId, slug: "company-a", name: "Company A", partnerMode: "external",
         })));
         page.route("**/api/runtime/pages", (route) => route.fulfill(json({ items: [] })));
+        page.route("**/api/runtime/navigation", (route) => route.fulfill(json({ theme: null, menu: [], landingPage: null })));
 
         page.route("**/api/admin/applications", (route) => route.fulfill(json({ items: [] })));
         page.route("**/api/admin/partners", async (route) => {
