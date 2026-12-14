@@ -58,6 +58,7 @@ internal sealed class OutboxWorker(
         var directory = scope.ServiceProvider.GetRequiredService<IDirectory>();
         var preferences = scope.ServiceProvider.GetService<IUserPreferencesStore>();
         var relayConfigured = !string.IsNullOrWhiteSpace(configuration["Outbox:RelayHost"]);
+        var loggedNoEmailKinds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var message in batch)
         {
             try
@@ -76,9 +77,10 @@ internal sealed class OutboxWorker(
                     var to = await directory.FindEmailByIdAsync(userId, cancellationToken);
                     if (string.IsNullOrWhiteSpace(to))
                     {
-                        logger.LogInformation(
-                            "Outbox message {MessageId} ({Kind}) delivered in-app only: no directory email.",
-                            message.Id, message.Kind);
+                        if (loggedNoEmailKinds.Add(message.Kind))
+                            logger.LogInformation(
+                                "Outbox email skipped for {Kind}: the recipient has no directory email; the in-app notification still delivers.",
+                                message.Kind);
                     }
                     else
                     {
