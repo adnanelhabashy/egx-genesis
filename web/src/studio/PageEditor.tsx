@@ -85,29 +85,8 @@ function ComponentCard({ id, definition, props, emptyLabel }: {
   props: Record<string, unknown>
   emptyLabel: string
 }) {
-  const { t } = useLocale()
-  const appState = usePagePuck((s) => s.appState)
-  const dispatch = usePagePuck((s) => s.dispatch)
-  const getSelectorForId = usePagePuck((s) => s.getSelectorForId)
-  const selector = id ? getSelectorForId(id) : undefined
-  const zoneLength = selector?.zone
-    ? appState.data.zones?.[selector.zone]?.length ?? appState.data.content.length
-    : 0
-  const index = selector?.index ?? -1
-  const move = (delta: number) => {
-    if (!selector?.zone || index < 0) return
-    dispatch({ type: 'reorder', sourceIndex: index, destinationIndex: index + delta, destinationZone: selector.zone })
-  }
   return (
     <div className="egx-page-component" data-testid={`canvas-${id ?? definition.component}`} data-component={definition.component}>
-      {id && (
-        <div className="egx-page-component-actions" onPointerDown={(event) => event.stopPropagation()}>
-          <button type="button" aria-label={`${t('page.moveUp')}: ${definition.label}`}
-            disabled={index <= 0} onClick={() => move(-1)}>{t('page.moveUp')}</button>
-          <button type="button" aria-label={`${t('page.moveDown')}: ${definition.label}`}
-            disabled={index < 0 || index >= zoneLength - 1} onClick={() => move(1)}>{t('page.moveDown')}</button>
-        </div>
-      )}
       <ComponentPreview definition={definition} props={props} emptyLabel={emptyLabel} />
     </div>
   )
@@ -130,17 +109,27 @@ function Palette({ components }: { components: ComponentDefinition[] }) {
 function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
   const { t } = useLocale()
   const selectedItem = usePagePuck((s) => s.selectedItem)
+  const appState = usePagePuck((s) => s.appState)
   const dispatch = usePagePuck((s) => s.dispatch)
   const getSelectorForId = usePagePuck((s) => s.getSelectorForId)
   const definition = components.find((entry) => entry.component === selectedItem?.type)
   const id = typeof selectedItem?.props.id === 'string' ? selectedItem.props.id : undefined
   const selector = id ? getSelectorForId(id) : undefined
+  const zoneLength = selector?.zone
+    ? appState.data.zones?.[selector.zone]?.length ?? appState.data.content.length
+    : 0
+  const index = selector?.index ?? -1
+
+  const move = (delta: number) => {
+    if (!selector?.zone || index < 0) return
+    dispatch({ type: 'reorder', sourceIndex: index, destinationIndex: index + delta, destinationZone: selector.zone })
+  }
 
   const update = (name: string, value: unknown) => {
-    if (!selectedItem || !selector?.zone || selector.index < 0) return
+    if (!selectedItem || !selector?.zone || index < 0) return
     dispatch({
       type: 'replace',
-      destinationIndex: selector.index,
+      destinationIndex: index,
       destinationZone: selector.zone,
       data: { ...selectedItem, props: { ...selectedItem.props, [name]: value } },
     })
@@ -152,7 +141,14 @@ function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
       {!selectedItem || !definition ? (
         <p>{t('page.noSelection')}</p>
       ) : (
-        Object.entries(definition.props.properties)
+        <>
+          <div className="egx-page-component-actions">
+            <button type="button" aria-label={`${t('page.moveUp')}: ${definition.label}`}
+              disabled={index <= 0} onClick={() => move(-1)}>{t('page.moveUp')}</button>
+            <button type="button" aria-label={`${t('page.moveDown')}: ${definition.label}`}
+              disabled={index < 0 || index >= zoneLength - 1} onClick={() => move(1)}>{t('page.moveDown')}</button>
+          </div>
+          {Object.entries(definition.props.properties)
           .filter(([name]) => !forbiddenFields.has(name))
           .map(([name, schema]) => {
             const value = selectedItem.props[name]
@@ -189,7 +185,8 @@ function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
               return <p key={name}>{name}: {t('page.arrayItems').replace('{count}', String(Array.isArray(value) ? value.length : 0))}</p>
             }
             return null
-          })
+          })}
+        </>
       )}
     </aside>
   )

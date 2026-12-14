@@ -104,6 +104,18 @@ test('A11y_blocks_save', () => {
   expect(screen.getByTestId('a11y-issues').textContent).toContain('4.5')
 })
 
+test('Keyboard_move_up_and_down_reorders_components', () => {
+  const onSave = vi.fn(async (_page: PageDefinition, _expectedRevision: number) => ({ revision: 4 }))
+  renderEditor({ onSave })
+  fireEvent.click(screen.getByTestId('canvas-t1'))
+  fireEvent.click(within(screen.getByTestId('page-properties')).getByRole('button', { name: 'نقل لأسفل: Text' }))
+  fireEvent.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
+  return waitFor(() => expect(onSave).toHaveBeenCalled()).then(() => {
+    const saved = onSave.mock.calls[0][0] as PageDefinition
+    expect(Object.keys(saved.components)).toEqual(['t2', 't1'])
+  })
+})
+
 test('Save_revision_and_discard', async () => {
   const activePage: PageDefinition = {
     root: { component: 'page', props: {} },
