@@ -1,0 +1,17 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`themeVariables (ADR-0021 token → Bootstrap variable mapping) > Theme_snapshot 1`] = `
+{
+  "--bs-body-bg": "#0f172a",
+  "--bs-body-color": "#f8fafc",
+  "--bs-body-font-family": "'Noto Sans Arabic', sans-serif",
+  "--bs-border-radius": "1rem",
+  "--bs-border-radius-lg": "calc(1rem * 1.25)",
+  "--bs-border-radius-sm": "calc(1rem * 0.75)",
+  "--bs-btn-border-radius": "1rem",
+  "--bs-primary": "#1d4ed8",
+  "--bs-secondary": "#7c3aed",
+  "--egx-primary": "#1d4ed8",
+  "--egx-secondary": "#7c3aed",
+}
+`;

@@ -189,7 +189,14 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
   }, [schema, recordId, startId, entity, lang])
 
   return (
-    <section className="form-area" dir={dir} lang={locale} style={themeVariables(theme)}>
+    <section
+      className="form-area"
+      dir={dir}
+      lang={locale}
+      data-bs-theme={theme.mode}
+      data-density={theme.density}
+      style={themeVariables(theme)}
+    >
       <div ref={host} className="egx-renderer" />
     </section>
   )

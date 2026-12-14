@@ -7,8 +7,24 @@ describe('themeVariables (ADR-0021 token → Bootstrap variable mapping)', () =>
 
     expect(variables['--bs-primary']).toBe(defaultTheme.primary)
     expect(variables['--bs-secondary']).toBe(defaultTheme.secondary)
-    expect(variables['--bs-body-font-family']).toBe(defaultTheme.font)
+    expect(variables['--bs-body-bg']).toBe(defaultTheme.background)
+    expect(variables['--bs-body-color']).toBe(defaultTheme.text)
+    expect(variables['--bs-body-font-family']).toBe(`'${defaultTheme.font}', sans-serif`)
     expect(variables['--bs-border-radius']).toBe(defaultTheme.cornerRadius)
+  })
+
+  test('Theme_snapshot', () => {
+    const custom = {
+      ...defaultTheme,
+      primary: '#1d4ed8',
+      secondary: '#7c3aed',
+      background: '#0f172a',
+      text: '#f8fafc',
+      cornerRadius: '1rem',
+      mode: 'dark' as const,
+      layoutTemplate: 'topbar' as const,
+    }
+    expect(themeVariables(custom)).toMatchSnapshot()
   })
 
   test('derives the small and large radii from the theme corner radius', () => {
