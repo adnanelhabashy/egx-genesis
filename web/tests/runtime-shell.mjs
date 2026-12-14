@@ -190,9 +190,9 @@ test("Runtime_shell_navigates_and_completes_task", { timeout: 90_000 }, async ()
 });
 
 // Checkpoint C: the Start screen opens the Entry Point's Form.io Form. Its `day` component
-// submits MM/DD/YYYY and 00/00/0000 when empty; the Entry Point start must carry the Data
-// Model's YYYY-MM-DD (or no value), never Form.io's display text.
-test("Runtime_start_sends_a_Data_Model_date", { timeout: 90_000 }, async () => {
+// submits MM/DD/YYYY and 00/00/0000 when empty; the Entry Point start must carry the Form.io
+// value unchanged (the server validates and canonicalises it) and omit the empty sentinel.
+test("Runtime_start_sends_the_Form_io_day_value", { timeout: 90_000 }, async () => {
   const entryPoint = {
     key: "disclosure", formKey: "disclosure", workflowKey: "disclosure", recordEntity: "Disclosure",
   };
@@ -230,7 +230,7 @@ test("Runtime_start_sends_a_Data_Model_date", { timeout: 90_000 }, async () => {
       await page.locator("#incidentDate-year").fill("2026");
       await page.getByRole("button", { name: "Start" }).click();
       await expect.poll(() => starts.length).toBe(1);
-      assert.equal(starts[0].data.incidentDate, "2026-12-14");
+      assert.equal(starts[0].data.incidentDate, "12/14/2026");
 
       // Empty is Form.io's 00/00/0000 sentinel: a create omits the field and still succeeds.
       await page.getByRole("button", { name: "disclosure" }).click();
