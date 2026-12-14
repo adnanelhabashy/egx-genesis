@@ -94,7 +94,7 @@ test('A11y_blocks_save', () => {
   expect(screen.getByTestId('a11y-issues').textContent).toContain('t2')
 
   fireEvent.click(screen.getByTestId('canvas-t2'))
-  fireEvent.change(screen.getByLabelText('headingLevel'), { target: { value: '2' } })
+  fireEvent.change(screen.getByLabelText('مستوى العنوان'), { target: { value: '2' } })
   expect(screen.queryByTestId('a11y-issues')).toBeNull()
   expect(save.disabled).toBe(false)
   unmount()
@@ -152,7 +152,7 @@ test('Save_revision_and_discard', async () => {
   await waitFor(() => expect(save.disabled).toBe(false))
 
   fireEvent.click(screen.getByTestId('canvas-t1'))
-  fireEvent.change(screen.getByLabelText('text'), { target: { value: 'صافي الأرباح المعدل' } })
+  fireEvent.change(screen.getByLabelText('Text', { exact: true }), { target: { value: 'صافي الأرباح المعدل' } })
   fireEvent.click(save)
   await waitFor(() => expect(puts).toHaveLength(1))
   expect(puts[0].expectedRevision).toBe(3)
@@ -162,7 +162,7 @@ test('Save_revision_and_discard', async () => {
   failNext = true
   fireEvent.click(save)
   await screen.findByText('This page changed (current revision 4).')
-  expect((screen.getByLabelText('text') as HTMLInputElement).value).toBe('صافي الأرباح المعدل')
+  expect((screen.getByLabelText('Text', { exact: true }) as HTMLInputElement).value).toBe('صافي الأرباح المعدل')
 
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
   await waitFor(() => expect(puts).toHaveLength(2))

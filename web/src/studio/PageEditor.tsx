@@ -6,7 +6,7 @@ import { defaultTheme, themeVariables, type ThemeTokens } from '../forms/themeTo
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { builtInComponents, isPageDefinition, type ComponentDefinition, type PageDefinition } from '../runtime/pageSchema'
-import { fromPuck, toPuck } from './pageAdapter'
+import { forbiddenProps, fromPuck, toPuck } from './pageAdapter'
 import { checkPage } from './pageA11y'
 import './pageEditor.css'
 
@@ -18,9 +18,21 @@ const breakpoints = [
   { key: 'mobile', testId: 'preview-mobile', width: 375, labelKey: 'page.mobile' },
 ] as const satisfies readonly { key: string; testId: string; width: number; labelKey: StringKey }[]
 
-const forbiddenFields = new Set([
-  'html', 'innerHTML', 'dangerouslySetInnerHTML', 'css', 'style', 'js', 'script', 'className', 'template',
-])
+const propLabelKeys: Record<string, StringKey> = {
+  text: 'page.prop.text',
+  headingLevel: 'page.prop.headingLevel',
+  url: 'page.prop.url',
+  label: 'page.prop.label',
+  entity: 'page.prop.entity',
+  columns: 'page.prop.columns',
+  filters: 'page.prop.filters',
+  form: 'page.prop.form',
+  aggregate: 'page.prop.aggregate',
+  valueField: 'page.prop.valueField',
+  groupBy: 'page.prop.groupBy',
+  chartType: 'page.prop.chartType',
+  report: 'page.prop.report',
+}
 
 const emptyPage: PageDefinition = { root: { component: 'page', props: {} }, components: {}, roles: [] }
 
@@ -37,7 +49,7 @@ export interface PageEditorProps {
 function defaultPropsFor(definition: ComponentDefinition): Record<string, unknown> {
   const props: Record<string, unknown> = {}
   for (const [name, schema] of Object.entries(definition.props.properties)) {
-    if (forbiddenFields.has(name)) continue
+    if (forbiddenProps.has(name)) continue
     if (name === 'headingLevel') props[name] = 2
     else if (schema.enum) props[name] = schema.enum[0]
     else if (schema.type === 'number') props[name] = 0
@@ -50,7 +62,7 @@ function defaultPropsFor(definition: ComponentDefinition): Record<string, unknow
 function toPuckFields(definition: ComponentDefinition): Fields {
   const fields: Fields = {}
   for (const [name, schema] of Object.entries(definition.props.properties)) {
-    if (forbiddenFields.has(name)) continue
+    if (forbiddenProps.has(name)) continue
     if (schema.enum) fields[name] = { type: 'select', options: schema.enum.map((value) => ({ label: String(value), value: value as string | number | boolean | object | null | undefined })) }
     else if (schema.type === 'number') fields[name] = { type: 'number' }
     else if (schema.type === 'string' || schema.type === 'url') fields[name] = { type: 'text' }
@@ -149,14 +161,14 @@ function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
               disabled={index < 0 || index >= zoneLength - 1} onClick={() => move(1)}>{t('page.moveDown')}</button>
           </div>
           {Object.entries(definition.props.properties)
-          .filter(([name]) => !forbiddenFields.has(name))
+          .filter(([name]) => !forbiddenProps.has(name))
           .map(([name, schema]) => {
             const value = selectedItem.props[name]
             if (schema.enum) {
               return (
                 <label key={name}>
-                  {name}
-                  <select name={name} aria-label={name} value={String(value ?? '')}
+                  {propLabelKeys[name] ? t(propLabelKeys[name]) : name}
+                  <select name={name} aria-label={propLabelKeys[name] ? t(propLabelKeys[name]) : name} value={String(value ?? '')}
                     onChange={(event) => update(name, schema.type === 'number' ? Number(event.target.value) : event.target.value)}>
                     {schema.enum.map((option) => <option key={String(option)} value={String(option)}>{String(option)}</option>)}
                   </select>
@@ -166,8 +178,8 @@ function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
             if (schema.type === 'number') {
               return (
                 <label key={name}>
-                  {name}
-                  <input type="number" name={name} aria-label={name} value={typeof value === 'number' ? value : ''}
+                  {propLabelKeys[name] ? t(propLabelKeys[name]) : name}
+                  <input type="number" name={name} aria-label={propLabelKeys[name] ? t(propLabelKeys[name]) : name} value={typeof value === 'number' ? value : ''}
                     onChange={(event) => update(name, event.target.value === '' ? undefined : Number(event.target.value))} />
                 </label>
               )
@@ -175,14 +187,14 @@ function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
             if (schema.type === 'string' || schema.type === 'url') {
               return (
                 <label key={name}>
-                  {name}
-                  <input type="text" name={name} aria-label={name} value={typeof value === 'string' ? value : ''}
+                  {propLabelKeys[name] ? t(propLabelKeys[name]) : name}
+                  <input type="text" name={name} aria-label={propLabelKeys[name] ? t(propLabelKeys[name]) : name} value={typeof value === 'string' ? value : ''}
                     onChange={(event) => update(name, event.target.value)} />
                 </label>
               )
             }
             if (schema.type === 'array') {
-              return <p key={name}>{name}: {t('page.arrayItems').replace('{count}', String(Array.isArray(value) ? value.length : 0))}</p>
+              return <p key={name}>{propLabelKeys[name] ? t(propLabelKeys[name]) : name}: {t('page.arrayItems').replace('{count}', String(Array.isArray(value) ? value.length : 0))}</p>
             }
             return null
           })}

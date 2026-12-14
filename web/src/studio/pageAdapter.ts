@@ -1,7 +1,7 @@
 import type { Content, Data } from '@puckeditor/core'
 import type { ComponentDefinition, PageComponent, PageDefinition } from '../runtime/pageSchema'
 
-const forbiddenProps = new Set([
+export const forbiddenProps = new Set([
   'html', 'innerHTML', 'dangerouslySetInnerHTML', 'css', 'style', 'js', 'script', 'className', 'template',
 ])
 
@@ -43,7 +43,8 @@ export function fromPuck(data: Data, components: ComponentDefinition[]): PageDef
   const rebuilt: Record<string, PageComponent> = {}
   let generated = 0
 
-  function readItems(items: Content | undefined) {
+  function readItems(items: Content | undefined): string[] {
+    const ids: string[] = []
     for (const item of items ?? []) {
       const definition = registry.get(item.type)
       if (!definition) continue
@@ -51,8 +52,8 @@ export function fromPuck(data: Data, components: ComponentDefinition[]): PageDef
       const id = typeof rawId === 'string' && rawId.length > 0 ? rawId : `${item.type}-${++generated}`
       if (id in rebuilt) continue
       rebuilt[id] = { component: item.type, version: definition.version, props: {}, children: [] }
-      const childIds: string[] = []
-      readZone(data.zones?.[`${id}:children`], childIds)
+      ids.push(id)
+      const childIds = readItems(data.zones?.[`${id}:children`])
       rebuilt[id] = {
         component: item.type,
         version: definition.version,
@@ -60,15 +61,7 @@ export function fromPuck(data: Data, components: ComponentDefinition[]): PageDef
         children: childIds,
       }
     }
-  }
-
-  function readZone(items: Content | undefined, into: string[]) {
-    for (const item of items ?? []) {
-      const rawId = item.props.id
-      const id = typeof rawId === 'string' && rawId.length > 0 ? rawId : `${item.type}-${++generated}`
-      into.push(id)
-    }
-    readItems(items)
+    return ids
   }
 
   readItems(data.content)

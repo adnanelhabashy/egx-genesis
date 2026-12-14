@@ -34,3 +34,9 @@ test('Schema_nested_children_round_trip', () => {
   expect(puck.zones?.['g1:children'].map((item) => item.type)).toEqual(['text'])
   expect(fromPuck(puck, registry)).toEqual(nested)
 })
+
+test('fromPuck_skips_unregistered_nested_children', () => {
+  const puck = toPuck(page)
+  puck.content.push({ type: 'unknown', props: { id: 'x1' } })
+  expect(fromPuck(puck, registry)).toEqual(page)
+})
