@@ -6,6 +6,10 @@ using System.Text.Json.Nodes;
 
 namespace EgxGenesis.Api.Tests.Bff;
 
+/// <summary>A person as the Admin API returns them, for invite/enable assertions (#242).</summary>
+public sealed record KeycloakUser(Guid Id, string Username, string Email, bool Enabled,
+    IReadOnlyList<string> RequiredActions);
+
 /// <summary>
 /// Imports the development realm definition under a unique test name and removes it on teardown.
 /// </summary>
@@ -19,8 +23,9 @@ public sealed class KeycloakRealm
     public string RealmName { get; } = $"egx-bff-test-{Guid.NewGuid():N}";
     public const string ClientId = "bff";
     public const string DirectoryClientId = "egx-directory";
-    /// <summary>The dedicated redirect-URI client (#218): realm-management view-clients and
-    /// manage-clients only, declared in the dev realm the fixture imports.</summary>
+    /// <summary>The dedicated admin client (#218, #242): realm-management view-clients,
+    /// manage-clients, view-users and manage-users only, declared in the dev realm the
+    /// fixture imports.</summary>
     public const string AdminClientId = "egx-keycloak-admin";
     public const string AdminClientSecret = "egx-keycloak-admin-dev-only";
 
@@ -387,6 +392,64 @@ public sealed class KeycloakRealm
             .Select(role => role!.AsObject()).ToArray();
     }
 
+    /// <summary>A person by email, with the required actions an invite sets (#242).</summary>
+    public async Task<KeycloakUser?> FindUserAsync(string email)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        using var search = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get,
+            $"{BaseUrl}/admin/realms/{RealmName}/users?email={Uri.EscapeDataString(email)}&exact=true")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        search.EnsureSuccessStatusCode();
+        using var found = JsonDocument.Parse(await search.Content.ReadAsStringAsync());
+        if (!found.RootElement.EnumerateArray().Any())
+            return null;
+        var id = found.RootElement.EnumerateArray().First().GetProperty("id").GetGuid();
+
+        using var full = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/{id}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        full.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await full.Content.ReadAsStringAsync());
+        var user = document.RootElement;
+        return new KeycloakUser(id,
+            user.TryGetProperty("username", out var username) ? username.GetString() ?? "" : "",
+            user.TryGetProperty("email", out var address) ? address.GetString() ?? "" : "",
+            !user.TryGetProperty("enabled", out var enabled) || enabled.GetBoolean(),
+            user.TryGetProperty("requiredActions", out var actions)
+                ? actions.EnumerateArray().Select(action => action.GetString() ?? "").ToArray()
+                : []);
+    }
+
+    /// <summary>Creates a Keycloak person with the invite's required actions, for seeding
+    /// Partner users in tests that do not exercise the API's own invite (#242).</summary>
+    public async Task<Guid> InviteUserAsync(string email)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Post, $"{BaseUrl}/admin/realms/{RealmName}/users")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+            Content = JsonContent.Create(new
+            {
+                username = email,
+                email,
+                enabled = true,
+                requiredActions = new[] { "UPDATE_PASSWORD", "CONFIGURE_TOTP" },
+            }),
+        });
+        response.EnsureSuccessStatusCode();
+        return Guid.Parse((response.Headers.Location
+            ?? throw new HttpRequestException($"Keycloak created {email} without a Location header."))
+            .Segments[^1]);
+    }
+
     public async Task<Guid> GetUserIdAsync(string username)
     {
         using var http = new HttpClient();
@@ -401,9 +464,36 @@ public sealed class KeycloakRealm
         return document.RootElement.EnumerateArray().Single().GetProperty("id").GetGuid();
     }
 
-    public Task DisableUserAsync(string username) => SetUserEnabledAsync(username, false);
+    public Task SetEnabledAsync(string username, bool enabled) => SetUserEnabledAsync(username, enabled);
 
-    public Task EnableUserAsync(string username) => SetUserEnabledAsync(username, true);
+    public Task DisableUserAsync(string username) => SetEnabledAsync(username, false);
+
+    public Task EnableUserAsync(string username) => SetEnabledAsync(username, true);
+
+    public async Task<bool> UserEnabledAsync(string username)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var userId = await GetUserIdAsync(username);
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return !document.RootElement.TryGetProperty("enabled", out var enabled) || enabled.GetBoolean();
+    }
+
+    /// <summary>Ends the person's Keycloak sessions, as a removal must (#242, #192).</summary>
+    public async Task EndSessionsAsync(string username)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var userId = await GetUserIdAsync(username);
+        await SendAsync(http, HttpMethod.Post, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}/logout",
+            adminToken, allowNotFound: true);
+    }
 
     private async Task SetUserEnabledAsync(string username, bool enabled)
     {

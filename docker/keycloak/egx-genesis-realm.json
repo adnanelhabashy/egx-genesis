@@ -156,7 +156,7 @@
     },
     {
       "clientId": "egx-keycloak-admin",
-      "name": "EGX Genesis Keycloak admin (redirect URIs, #218)",
+      "name": "EGX Genesis Keycloak admin (redirect URIs, #218; Partner users, #242)",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
@@ -230,7 +230,7 @@
       "username": "service-account-egx-keycloak-admin",
       "enabled": true,
       "serviceAccountClientId": "egx-keycloak-admin",
-      "clientRoles": { "realm-management": ["view-clients", "manage-clients"] }
+      "clientRoles": { "realm-management": ["view-clients", "manage-clients", "view-users", "manage-users"] }
     }
   ]
 }

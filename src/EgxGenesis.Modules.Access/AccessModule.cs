@@ -1,3 +1,4 @@
+using EgxGenesis.Modules.Audit;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -471,5 +472,9 @@ public static class AccessModuleRegistration
         this IServiceCollection services, Func<IServiceProvider, string> connectionString)
         => services.AddSingleton<IAccess>(sp => new AccessModule(() => connectionString(sp)))
             .AddSingleton<IPartnerScope>(sp => new PartnerScopeResolver(() => connectionString(sp)))
-            .AddSingleton<IDelegations>(sp => new DelegationModule(() => connectionString(sp)));
+            .AddSingleton<IDelegations>(sp => new DelegationModule(() => connectionString(sp)))
+            .AddKeycloakUsers()
+            .AddSingleton<IPartnerAdministration>(sp => new PartnerAdministration(
+                () => connectionString(sp), sp.GetRequiredService<IKeycloakUsers>(),
+                sp.GetRequiredService<IAudit>(), sp.GetRequiredService<IOutbox>()));
 }

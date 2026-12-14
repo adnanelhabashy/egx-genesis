@@ -244,6 +244,7 @@ app.UseMiddleware<CsrfMiddleware>();
 app.MapBffEndpoints();
 app.MapAdminEndpoints();
 app.MapDataSourcesEndpoints();
+app.MapPartnerEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
 app.MapHistoryEndpoints();
