@@ -200,6 +200,7 @@ export function PageEditor({ page, revision, components, theme, onSave, onDiscar
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const latest = useRef(data)
+  const emptyLabel = t('page.emptyText')
   const config = useMemo(() => ({
     root: {
       render: ({ children }: { children?: ReactNode }) => <main className="egx-page-root">{children}</main>,
@@ -211,11 +212,11 @@ export function PageEditor({ page, revision, components, theme, onSave, onDiscar
         fields: toPuckFields(definition),
         defaultProps: defaultPropsFor(definition),
         render: ({ id, ...props }: Record<string, unknown>) => (
-          <ComponentCard id={typeof id === 'string' ? id : undefined} definition={definition} props={props} emptyLabel={t('page.emptyText')} />
+          <ComponentCard id={typeof id === 'string' ? id : undefined} definition={definition} props={props} emptyLabel={emptyLabel} />
         ),
       },
     ])),
-  }) as Config, [components, locale])
+  }) as Config, [components, emptyLabel])
 
   const issues = checkPage({ ...fromPuck(data, components), roles: page.roles }, theme, locale)
 

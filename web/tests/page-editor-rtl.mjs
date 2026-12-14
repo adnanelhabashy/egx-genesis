@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium, expect } from "playwright/test";
+import { expect } from "playwright/test";
 import { offlineReport, withDistServer, withOfflineBrowser } from "./offline-browser.mjs";
 
 const require = createRequire(import.meta.url);
