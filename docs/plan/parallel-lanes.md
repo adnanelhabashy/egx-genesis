@@ -15,7 +15,7 @@ Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It 
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #87, #244, #89. Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 029 |
+| A (Adnan) | #358, then #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #87, #244, #89. Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 029 |
 | B (Hossam) | #80 (Phase 3) | #186, #204, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340, #356 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
@@ -110,7 +110,8 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#219 Production build guard~~ | S |  |  |
 | ~~#239 Record page and history~~ | L |  |  |
 | ~~#240 Audit search and chain verification~~ | M |  |  |
-| #75 Internal Disclosure flow (last: browser proof) (needs #70, #74, #172, #174, #175, #176, #177, #178, #180, #184, #209, #210, #211, #214, #215, #216, #218, #239) | M |  |  |
+| #358 Studio, Review and Admin only on the platform domain (ADR-0020) | M |  |  |
+| #75 Internal Disclosure flow (last: browser proof) (needs #358, #70, #74, #172, #174, #175, #176, #177, #178, #180, #184, #209, #210, #211, #214, #215, #216, #218, #239) | M |  |  |
 
 ## Phase 3: Partner-facing (A 12 · B 11)
 
