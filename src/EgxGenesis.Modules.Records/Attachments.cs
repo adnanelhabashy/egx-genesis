@@ -68,7 +68,7 @@ public interface IAttachments
 }
 
 // Runs as egx_records under the Application's (and the caller's Partner's) scope; the
-// policies in 025_attachments.sql isolate every row and every object key by Application.
+// policies in 029_attachments.sql isolate every row and every object key by Application.
 internal sealed class AttachmentsModule(Func<string> connectionString, IAccess access,
     IPartnerScope partnerScope, IAttachmentStore store) : IAttachments
 {

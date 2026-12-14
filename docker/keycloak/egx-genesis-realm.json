@@ -4,10 +4,155 @@
   "displayName": "EGX Genesis (dev)",
   "ssoSessionIdleTimeout": 28800,
   "ssoSessionMaxLifespan": 28800,
+  "browserFlow": "browser-partner-mfa",
+  "bruteForceProtected": true,
+  "permanentLockout": true,
+  "failureFactor": 5,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "maxDeltaTimeSeconds": 43200,
+  "roles": {
+    "realm": [
+      {
+        "name": "egx-admins",
+        "description": "EGX staff on the internet path; the browser flow refuses them (ADR-0027). Provisioned by the directory sync (#222), never by this file."
+      }
+    ]
+  },
   "groups": [
     {
       "name": "egx-admins",
       "description": "Platform-wide Admin (ADR-0015); in production mapped from the EGX directory group."
+    }
+  ],
+  "authenticationFlows": [
+    {
+      "alias": "browser-partner-mfa",
+      "description": "Partner MFA (ADR-0027): OTP for Partner Users, staff refused",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-cookie",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "requirement": "ALTERNATIVE",
+          "priority": 20,
+          "autheticatorFlow": true,
+          "flowAlias": "browser-partner-mfa forms",
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "browser-partner-mfa forms",
+      "description": "",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-username-password-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "requirement": "CONDITIONAL",
+          "priority": 20,
+          "autheticatorFlow": true,
+          "flowAlias": "browser-partner-mfa otp",
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "requirement": "CONDITIONAL",
+          "priority": 30,
+          "autheticatorFlow": true,
+          "flowAlias": "browser-partner-mfa staff",
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "browser-partner-mfa otp",
+      "description": "Conditional: a user with a partner_id attribute needs the OTP form.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-user-attribute",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "autheticatorFlow": false,
+          "authenticatorConfig": "partner-id-present",
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "browser-partner-mfa staff",
+      "description": "Conditional: a user with the egx-admins role is refused.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-user-role",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "autheticatorFlow": false,
+          "authenticatorConfig": "egx-staff-role",
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "deny-access-authenticator",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    }
+  ],
+  "authenticatorConfig": [
+    {
+      "alias": "partner-id-present",
+      "config": {
+        "attribute_name": "partner_id",
+        "attribute_expected_value": ".+",
+        "regex": "true",
+        "not": "false"
+      }
+    },
+    {
+      "alias": "egx-staff-role",
+      "config": {
+        "condUserRole": "egx-admins",
+        "negate": "false"
+      }
     }
   ],
   "clients": [
@@ -166,6 +311,19 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
       "defaultClientScopes": ["kc-admin-api"]
+    },
+    {
+      "clientId": "egx-manage-users",
+      "name": "EGX Genesis Partner users (#242)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "egx-manage-users-dev-only",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": ["kc-admin-api"]
     }
   ],
   "users": [
@@ -231,6 +389,12 @@
       "enabled": true,
       "serviceAccountClientId": "egx-keycloak-admin",
       "clientRoles": { "realm-management": ["view-clients", "manage-clients"] }
+    },
+    {
+      "username": "service-account-egx-manage-users",
+      "enabled": true,
+      "serviceAccountClientId": "egx-manage-users",
+      "clientRoles": { "realm-management": ["view-users", "manage-users"] }
     }
   ]
 }

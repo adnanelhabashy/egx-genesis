@@ -1,0 +1,37 @@
+# The internet gateway for External Applications (ADR-0027, issue #76): nginx with ModSecurity
+# and OWASP CRS v4 on the `owasp/modsecurity-crs` image, TLS terminated here. The allowlist
+# itself is deploy/gateway/nginx.conf.template, rendered by deploy/gateway/render.sh.
+#
+# TLS certificates come from EGX_GATEWAY_TLS_DIR (tls.crt, tls.key); no certificate is stored in
+# the repository. Upstreams are the internal load balancer and Keycloak, reached privately.
+name: egx-gateway
+
+services:
+  gateway:
+    # CRS v4 with nginx; the rolling tag is pinned by digest (issue #52 convention, ADR-0050).
+    image: ${EGX_GATEWAY_IMAGE:-owasp/modsecurity-crs:nginx-alpine@sha256:71cbbab40a2a69236822a0e9efe622c8fc8fafdc5d5807a8c4f690dfb3c67aeb}
+    container_name: ${EGX_GATEWAY_CONTAINER:-egx-gateway}
+    restart: always
+    # TLS on 443 and the rendered configuration under /etc need the image's root default; the
+    # worker processes still drop to the image's nginx user.
+    user: "0:0"
+    environment:
+      EGX_EXTERNAL_HOSTS: ${EGX_EXTERNAL_HOSTS:?EGX_EXTERNAL_HOSTS is required}
+      EGX_GATEWAY_UPSTREAM: ${EGX_GATEWAY_UPSTREAM:?EGX_GATEWAY_UPSTREAM is required}
+      EGX_KEYCLOAK_URL: ${EGX_KEYCLOAK_URL:?EGX_KEYCLOAK_URL is required}
+      EGX_KEYCLOAK_UPSTREAM: ${EGX_KEYCLOAK_UPSTREAM:?EGX_KEYCLOAK_UPSTREAM is required}
+      EGX_TLS_CERT: /etc/egx/tls/tls.crt
+      EGX_TLS_KEY: /etc/egx/tls/tls.key
+      # The WAF itself (OWASP CRS v4); the override adds this deployment's limits.
+      MODSEC_RULE_ENGINE: on
+      MODSEC_AUDIT_LOG: /dev/stdout
+    volumes:
+      - ./render.sh:/docker-entrypoint.d/98-egx-gateway.sh:ro
+      - ./nginx.conf.template:/opt/egx/nginx.conf.template:ro
+      - ./modsecurity/override.conf:/etc/nginx/templates/modsecurity.d/modsecurity-override.conf:ro
+      - ${EGX_GATEWAY_TLS_DIR:?EGX_GATEWAY_TLS_DIR must hold tls.crt and tls.key}:/etc/egx/tls:ro
+    ports:
+      - "${EGX_GATEWAY_BIND_ADDRESS:-127.0.0.1}:${EGX_GATEWAY_HTTPS_PORT:-8443}:443"
+    extra_hosts:
+      # Lets the gateway reach host-published ports on Linux engines and on Docker Desktop.
+      - "host.docker.internal:host-gateway"

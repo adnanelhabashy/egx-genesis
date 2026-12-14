@@ -1,6 +1,6 @@
 namespace EgxGenesis.Modules.Audit;
 
-/// <summary>The eight notification kinds (ADR-0037, #82) in Arabic and English. Only
+/// <summary>The nine notification kinds (ADR-0037, #82, #242) in Arabic and English. Only
 /// <c>applicationName</c>, <c>link</c> and the control fields <c>language</c>,
 /// <c>escalated</c> and <c>outcome</c> are read: every other payload key is ignored, so a
 /// Business Record value can never reach an email or the in-app list. The relative
@@ -15,6 +15,7 @@ public static class NotificationTemplates
     public const string DraftReview = "draft.review";
     public const string RequestFinished = "request.finished";
     public const string PartnerInvited = "partner.invited";
+    public const string AccessReviewReminder = "access_review.reminder";
 
     public static string Render(string kind, string language, IReadOnlyDictionary<string, string> payload)
     {
@@ -48,6 +49,8 @@ public static class NotificationTemplates
             (RequestFinished, true) => App("اكتمل طلبك", app, "."),
             (PartnerInvited, false) => App("You were invited", app, "."),
             (PartnerInvited, true) => App("تمت دعوتك", app, "."),
+            (AccessReviewReminder, false) => App("Your Partner access review is due", app, "."),
+            (AccessReviewReminder, true) => App("حان موعد مراجعة وصول الشريك", app, "."),
             _ => throw new ArgumentException($"Unknown notification kind '{kind}'.", nameof(kind)),
         };
     }

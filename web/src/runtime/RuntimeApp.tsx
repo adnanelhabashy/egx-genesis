@@ -15,6 +15,7 @@ import AuditScreen from './admin/AuditScreen'
 import { AdminOffboard } from './admin/OffboardScreen'
 import Delegation from './Delegation'
 import { NotificationsBell, type NotificationItem } from './Notifications'
+import { PrivacyPage } from './PrivacyPage'
 import RecordPage from './RecordPage'
 import StartScreen, { type EntryPoint } from './StartScreen'
 import { startRefused } from './startError'
@@ -298,6 +299,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
       )
       return <StartSection formKey={formKey} />
     }
+    if (path === '/privacy') return <PrivacyPage lang={locale} />
     if (path === '/admin') return <AdminApp />
     if (path === '/admin/offboard') return <AdminOffboard />
     if (path === '/admin/audit') return <AuditScreen />
@@ -361,6 +363,9 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
         <a href="/delegations" onClick={navigate('/delegations')}>{t('runtime.delegations')}</a>
         {isAdmin && <>{' '}<a href="/admin" onClick={navigate('/admin')}>{t('admin.title')}</a></>}
       </nav>
+      <footer>
+        <a href="/privacy" onClick={navigate('/privacy')}>{t('runtime.privacy')}</a>
+      </footer>
       {record
         ? (
           <RecordPage

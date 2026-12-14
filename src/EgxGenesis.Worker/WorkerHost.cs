@@ -94,6 +94,12 @@ public static class WorkerHost
                 sp.GetRequiredService<ILogger<ClamAvAttachmentScanner>>()));
             builder.Services.AddHostedService<AttachmentScanWorker>();
         }
+        // #242: the 90-day access review runs every hour (ADR-0041). It needs the Partner
+        // store and the Partner-user Keycloak client; a focused test worker skips it.
+        if (!string.IsNullOrWhiteSpace(builder.Configuration["Access:ConnectionString"])
+            && !string.IsNullOrWhiteSpace(builder.Configuration["Auth:Authority"])
+            && !string.IsNullOrWhiteSpace(builder.Configuration["Auth:ManageUsersClientId"]))
+            builder.Services.AddHostedService<AccessReviewJob>();
         if (!string.IsNullOrWhiteSpace(builder.Configuration["Access:ConnectionString"]))
         {
             builder.Services.AddBffSessionStore(_ => builder.Configuration["Access:ConnectionString"]!);

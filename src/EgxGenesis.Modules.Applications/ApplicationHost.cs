@@ -1,6 +1,8 @@
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EgxGenesis.Modules.Applications;
 
@@ -47,9 +49,12 @@ public sealed partial class ApplicationHost
 /// Resolves <see cref="ApplicationHost"/> for every request and rejects unknown hosts with 400;
 /// a well-formed slug that names no registered Application gets 404 (issue #59). Health probes
 /// (/healthz) and the host-to-host refresh surface (/internal, ADR-0045) are exempt: they
-/// address a host, not an Application.
+/// address a host, not an Application. A request the internet gateway forwarded (ADR-0027)
+/// may reach only an External Application's Runtime: the platform domain and every other
+/// Application answer 404, so nothing internal is reachable from outside.
 /// </summary>
-public sealed class ApplicationHostMiddleware(RequestDelegate next, string platformDomain)
+public sealed class ApplicationHostMiddleware(
+    RequestDelegate next, string platformDomain, EdgeGatewayPolicy edge)
 {
     // shortcut: one registry query per subdomain request; add a short-TTL cache when runtime
     // traffic makes it measurable.
@@ -86,6 +91,16 @@ public sealed class ApplicationHostMiddleware(RequestDelegate next, string platf
                     return;
                 }
             }
+            if (edge.IsGateway(context) && application is not { External: true })
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    error = "external_application_only",
+                    message = "The internet gateway serves only External Applications' Runtime (ADR-0027).",
+                });
+                return;
+            }
             context.Items[ApplicationHost.HttpContextItemKey] = host.Slug;
             context.Items[ApplicationHost.ApplicationItemKey] = application;
         }
@@ -97,5 +112,6 @@ public sealed class ApplicationHostMiddleware(RequestDelegate next, string platf
 public static class ApplicationHostMiddlewareRegistration
 {
     public static IApplicationBuilder UseApplicationHost(this IApplicationBuilder app, string platformDomain) =>
-        app.UseMiddleware<ApplicationHostMiddleware>(platformDomain);
+        app.UseMiddleware<ApplicationHostMiddleware>(platformDomain,
+            new EdgeGatewayPolicy(app.ApplicationServices.GetRequiredService<IConfiguration>()));
 }

@@ -316,6 +316,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         covered.Add("access.user_preferences");
         covered.Add("access.partners");
         covered.Add("access.partner_users");
+        covered.Add("access.partner_administrators");
+        covered.Add("access.access_reviews");
         Assert.Equal(covered.Order(), rows.Select(r => r.Table).Order());
     }
 

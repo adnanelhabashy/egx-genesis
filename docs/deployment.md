@@ -7,6 +7,7 @@ ADR-0044), deployed one host at a time by plain, idempotent scripts.
 |---|---|---|
 | `deploy/compose.yml` | every application host | API + BFF, worker, Runtime bundle, Studio bundle (dev and test only) |
 | `deploy/lb/compose.yml` | the load balancer host | HAProxy, configured by `deploy/lb/render.sh` (ADR-0052) |
+| `deploy/gateway/compose.yml` | the internet edge | nginx with ModSecurity and OWASP CRS v4, TLS terminated here; configured by `deploy/gateway/render.sh` (ADR-0027, #76) |
 | `scripts/deploy.sh` | CI or an operator | host-by-host rollout; calls `deploy/deploy-host.sh` per host |
 | `scripts/two-host-smoke.sh` | CI and developers | proves failover, host-by-host deploy and idempotency on one engine |
 
@@ -69,10 +70,12 @@ deployment's secret provider and never committed (ADR-0039).
 | `PLATFORM_HOSTS`, `PLATFORM_INTERNAL_TOKEN` | the private API addresses for Release refresh and the shared internal credential (ADR-0045) |
 | `AUTH_AUTHORITY`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` | the Keycloak realm and the BFF's confidential client (ADR-0014) |
 | `AUTH_ADMIN_CLIENT_ID`, `AUTH_ADMIN_CLIENT_SECRET` | a dedicated confidential client with only `realm-management` `view-clients` and `manage-clients`, used to register each Application's redirect URI (#218). The BFF client needs no realm role |
+| `AUTH_MANAGE_USERS_CLIENT_ID`, `AUTH_MANAGE_USERS_CLIENT_SECRET` | a separate confidential client with only `realm-management` `view-users` and `manage-users`, used by the API and the worker's access review job to invite, disable and end Partner users' sessions (#242). It never registers redirect URIs |
 | `AUTH_SESSION_EXTERNALIDLEMINUTES`, `AUTH_SESSION_INTERNALIDLEHOURS` | idle session timeouts: 30 minutes on Application subdomains, 8 hours on the platform host (#192) |
 | `AUTH_KEYRING_DIR`, `AUTH_KEYRING_CERTIFICATE_PASSWORD` | Data Protection key ring shared by every host, holding `egx-keyring.pfx`. The directory must be writable and the certificate readable by the API's uid 1654 |
 | `EGX_ASSETS_DIR` | shared filesystem directory mounted on every host, separate from the key ring. Bundle containers publish content-hashed assets here before serving HTML. Keep assets for HTML still in use, including rollback versions. Studio and Runtime use separate directories |
 | `EDGE_KNOWN_PROXIES`, `EDGE_KNOWN_NETWORKS` | the load balancer, the only source of trusted `X-Forwarded-*` headers. Empty means every forwarded header is ignored |
+| `EDGE_GATEWAY_SOURCES` | the internet gateway, the only source whose `X-Egx-Edge: gateway` header is read (`Edge:GatewaySources`). Comma-separated CIDRs; empty means the header is ignored everywhere |
 | `EGX_REGISTRY`, `EGX_IMAGE_TAG` | where the images come from; unset uses local images |
 | `EGX_BIND_ADDRESS`, `API_PORT`, `RUNTIME_PORT`, `STUDIO_PORT` | the private host address and ports reachable by the load balancer. Ports default to 8080, 8081 and 8082. The default bind is loopback; for multiple hosts use a private interface. Allow the load balancer and private peer hosts to reach the API port. Restrict the bundle ports to the load balancer |
 
@@ -83,6 +86,50 @@ browser's `Host` and replaces both forwarded headers with the client scheme and 
 HAProxy only passes those headers from configured gateways. Set `EGX_LB_BIND_ADDRESS` to the
 private interface if the gateway is remote, and limit ingress to the gateway.
 `EGX_LB_IMAGE` accepts a digest-pinned reference to the internal HAProxy mirror.
+
+### The internet gateway (ADR-0027, #76)
+
+`deploy/gateway/compose.yml` runs the only surface the internet reaches: nginx with ModSecurity
+and OWASP CRS v4, TLS terminated there, deny-by-default. `deploy/gateway/render.sh` renders
+`deploy/gateway/nginx.conf.template` at container start from:
+
+| Key | Purpose |
+|---|---|
+| `EGX_EXTERNAL_HOSTS` | the External Applications' public host names, comma-separated. Any other host, `PLATFORM_DOMAIN` included, has no server block and answers 404 |
+| `EGX_GATEWAY_UPSTREAM` | the internal load balancer, `host:port` |
+| `EGX_KEYCLOAK_URL` | Keycloak's public URL; its host gets a server block that serves only `/realms/egx-genesis/*` and `/resources/*` |
+| `EGX_KEYCLOAK_UPSTREAM` | Keycloak's private address, `host:port` |
+| `EGX_GATEWAY_TLS_DIR` | directory holding `tls.crt` and `tls.key`; no certificate is stored in the repository |
+| `EGX_GATEWAY_HTTPS_PORT` | host port published for 443, default 8443 |
+
+The allowlist is `/signin-oidc`, `/signout-callback-oidc`, `/bff/*`, `/runtime/*`, `/assets/*`,
+`/healthz`, the Runtime client routes (`/`, `/tasks`, `/records/*`, `/privacy`) and the Runtime
+API prefixes (`/api/forms`, `/api/records`, `/api/tasks`, `/api/attachments`, `/api/lookups`,
+`/api/notifications`, `/api/partner`, `/api/receipts`, `/api/outage`, `/api/account`,
+`/api/csp-report`, `/api/runtime/context`, `/api/runtime/entry-points`, `/api/delegations`).
+Studio, Elsa Studio, the Admin API, the platform Task Inbox and `/internal` have no route.
+ModSecurity settings live in `deploy/gateway/modsecurity/override.conf`.
+
+Every proxied request carries `X-Egx-Edge: gateway`, replacing any value the caller sent. The API
+honours that header only from `EDGE_GATEWAY_SOURCES` (comma-separated CIDRs, `Edge:GatewaySources`
+in `deploy/compose.yml`): gateway traffic to the platform domain, or to an Application whose
+`external` flag is false, answers 404 `external_application_only`. `/internal` and `/healthz`
+stay exempt. The Admin marks an Application External with
+`PUT /api/admin/applications/{slug}/external` `{"external": true}`; the flag and its
+`application.external_changed` audit row commit together.
+
+`EDGE_GATEWAY_SOURCES` names the hop the API actually sees, checked against the address the
+connection arrived from before any `X-Forwarded-*` rewrite: the client's forwarded address is
+never what the decision uses. Point `EGX_GATEWAY_UPSTREAM` at the Application hosts' API
+addresses when the gateway proxies them directly, or at the load balancer when one is in
+between — then `EDGE_GATEWAY_SOURCES` is the load balancer's address and the load balancer's own
+`EGX_GATEWAY_SOURCES` must trust the gateway, so HAProxy forwards the gateway's
+`X-Forwarded-For`. A source that names the internet client instead of the last internal hop
+disables the gate for every request.
+
+`node --test scripts/tests/gateway-allowlist.test.mjs` renders this gateway with a throwaway
+certificate and local upstreams, and checks the allowlist, the Keycloak routing, the CRS block
+and the 404s.
 
 To deploy Studio in a test environment, set `ASPNETCORE_ENVIRONMENT=Test` and
 `COMPOSE_PROFILES=studio` on each host, and enable `EGX_STUDIO_ENABLED=true` with a Studio address

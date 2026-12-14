@@ -27,9 +27,12 @@ public static class AdminEndpoints
     public sealed record CreateApplicationRequest(string Slug, string Name);
     public sealed record RenameApplicationRequest(string Slug);
     public sealed record GrantMembershipRequest(bool Creator, bool Reviewer);
+    public sealed record SetExternalRequest(bool External);
     public sealed record InstanceIdsRequest(IReadOnlyList<string>? InstanceIds, string? Reason);
     public sealed record RestartInstancesRequest(IReadOnlyList<string>? InstanceIds, string? Reason,
         string? IdempotencyKey);
+    public sealed record CreatePartnerRequest(string Name, string AdministratorEmail);
+    public sealed record PartnerReasonRequest(string Reason);
 
     /// <summary>One picker result (#215): a directory user or group. A group's identity is its
     /// name because grants and the session's <c>groups</c> claim name groups.</summary>
@@ -49,8 +52,32 @@ public static class AdminEndpoints
                     application.Id,
                     application.Slug,
                     application.Name,
+                    application.External,
                 }),
             });
+        });
+
+        // ADR-0027 / #76: only an External Application's Runtime is published to the internet.
+        // The flag and its audit row commit together (ADR-0053).
+        admin.MapPut("/applications/{slug}/external", async (
+            string slug, SetExternalRequest body, HttpContext context, IApplications applications, IAudit audit) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+
+            await using var scope = await applications.BeginAsync(application.Id, context.RequestAborted);
+            if (!await applications.SetExternalAsync(application.Id, body.External, scope,
+                    context.RequestAborted))
+                return Results.NotFound(new { error = "unknown_application" });
+            var details = Details(context, application);
+            details["external"] = body.External.ToString();
+            await AppendAuditAsync(audit, scope, "application.external_changed", actorId, details,
+                context.RequestAborted);
+            await scope.Transaction.CommitAsync(context.RequestAborted);
+            return Results.NoContent();
         });
 
         admin.MapPost("/applications", async (
@@ -256,6 +283,9 @@ public static class AdminEndpoints
             var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
             if (application is null)
                 return Results.NotFound(new { error = "unknown_application" });
+            // #76: granting oneself Membership is a privilege change that needs a fresh login.
+            if (userId == actorId && StepUp.Refuse(context) is { } stale)
+                return stale;
 
             await using var scope = await access.BeginAsync(application.Id, context.RequestAborted);
             await access.GrantMembershipAsync(scope, application.Id, userId, body.Creator, body.Reviewer,
@@ -426,7 +456,94 @@ public static class AdminEndpoints
                 statusCode: StatusCodes.Status202Accepted);
         });
 
+        // #242: a Partner and its first Partner Administrator (ADR-0041). The invite email is
+        // the person's first credential path; the Partner row and the administrator commit
+        // together and the audit names both.
+        admin.MapPost("/partners", async (CreatePartnerRequest body, HttpContext context,
+            IPartnerAdministration partners) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var name = (body.Name ?? "").Trim();
+            var email = (body.AdministratorEmail ?? "").Trim();
+            if (name.Length == 0 || !PartnerEndpoints.IsEmail(email))
+                return Results.BadRequest(new { error = "invalid_partner" });
+
+            try
+            {
+                var created = await partners.CreatePartnerAsync(name, email, actorId,
+                    context.RequestAborted);
+                return Results.Created($"/api/admin/partners/{created.PartnerId}", new
+                {
+                    id = created.PartnerId,
+                    name,
+                    administrator = new { id = created.AdministratorUserId, email },
+                });
+            }
+            catch (EmailExistsException)
+            {
+                return Results.Conflict(new { error = "email_exists" });
+            }
+            catch (KeycloakAdminException)
+            {
+                return KeycloakUnavailable();
+            }
+        });
+
+        admin.MapGet("/partners", async (IPartnerAdministration partners, HttpContext context) =>
+        {
+            var list = await partners.ListPartnersAsync(context.RequestAborted);
+            return Results.Ok(new
+            {
+                items = list.Select(partner => new
+                {
+                    id = partner.Id,
+                    partner.Name,
+                    administratorEmail = partner.AdministratorEmail,
+                }),
+            });
+        });
+
+        // #242: the Admin disables or re-enables any Partner account, with a reason. The BFF
+        // session is marked for revalidation so a disabled user's next call ends it.
+        admin.MapPost("/partners/{partnerId:guid}/users/{userId:guid}/disable", async (
+            Guid partnerId, Guid userId, PartnerReasonRequest body, HttpContext context,
+            IPartnerAdministration partners, IBffSessionStore sessions) =>
+            await SetPartnerUserEnabledAsync(partnerId, userId, body, enabled: false, context, partners,
+                sessions));
+
+        admin.MapPost("/partners/{partnerId:guid}/users/{userId:guid}/enable", async (
+            Guid partnerId, Guid userId, PartnerReasonRequest body, HttpContext context,
+            IPartnerAdministration partners, IBffSessionStore sessions) =>
+            await SetPartnerUserEnabledAsync(partnerId, userId, body, enabled: true, context, partners,
+                sessions));
+
         return app;
+    }
+
+    private static async Task<IResult> SetPartnerUserEnabledAsync(Guid partnerId, Guid userId,
+        PartnerReasonRequest body, bool enabled, HttpContext context,
+        IPartnerAdministration partners, IBffSessionStore sessions)
+    {
+        if (ActorAuthorization.ActorId(context) is not { } actorId)
+            return Results.Forbid();
+        var reason = (body.Reason ?? "").Trim();
+        if (reason.Length == 0)
+            return Results.BadRequest(new { error = "invalid_request" });
+
+        try
+        {
+            if (!await partners.SetEnabledAsync(partnerId, actorId, userId, enabled, reason,
+                    context.RequestAborted))
+                return Results.NotFound(new { error = "user_not_found" });
+        }
+        catch (KeycloakAdminException)
+        {
+            return KeycloakUnavailable();
+        }
+        if (!enabled)
+            await sessions.MarkForRevalidationAsync(userId.ToString(), context.RequestAborted);
+        return Results.NoContent();
     }
 
     // An empty filter is no filter; a time without an offset is UTC, like the stored trail.

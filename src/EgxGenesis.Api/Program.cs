@@ -170,6 +170,13 @@ builder.Services.AddRazorPages(options => options.Conventions.AuthorizePage("/In
 
 var app = builder.Build();
 
+// ADR-0027 / #76: the internet gateway is recognised by the address the connection arrived from.
+// Captured here, before UseForwardedHeaders replaces RemoteIpAddress with the forwarded client.
+app.Use((context, next) =>
+{
+    EdgeGatewayPolicy.CapturePeer(context);
+    return next(context);
+});
 // Before anything reads the scheme or the client address (the CSRF origin check, the audit).
 app.UseForwardedHeaders();
 app.UseMiddleware<SecurityHeaders>();
@@ -185,7 +192,7 @@ app.UseRequestLocalization("en", "ar");
 // answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
 // its normal headers.
 var runtimeShellRoute = new Regex(
-    @"^/(tasks(/[^/]+)?|admin(/offboard|/audit|/applications/[^/]+/(releases|data-sources))?|delegations|records/[^/]+/[^/]+)$",
+    @"^/(tasks(/[^/]+)?|privacy|admin(/offboard|/audit|/applications/[^/]+/(releases|data-sources))?|delegations|records/[^/]+/[^/]+)$",
     RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
@@ -274,6 +281,7 @@ app.UseMiddleware<CsrfMiddleware>();
 app.MapBffEndpoints();
 app.MapAdminEndpoints();
 app.MapDataSourcesEndpoints();
+app.MapPartnerEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
 app.MapAttachmentEndpoints();
