@@ -12,6 +12,7 @@
   <Project Path="EgxGenesis.Modules.Records/EgxGenesis.Modules.Records.csproj" />
   <Project Path="EgxGenesis.Modules.Rules/EgxGenesis.Modules.Rules.csproj" />
   <Project Path="EgxGenesis.Modules.Workflows/EgxGenesis.Modules.Workflows.csproj" />
+  <Project Path="EgxGenesis.Pages/EgxGenesis.Pages.csproj" />
   <Project Path="EgxGenesis.Persistence/EgxGenesis.Persistence.csproj" />
   <Project Path="EgxGenesis.Rules/EgxGenesis.Rules.csproj" />
   <Project Path="EgxGenesis.StudioHost/EgxGenesis.StudioHost.csproj" />

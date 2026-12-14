@@ -25,6 +25,8 @@
     <ProjectReference Include="..\EgxGenesis.Forms\EgxGenesis.Forms.csproj" />
     <!-- The Form binding check reads the Entity's field names through Records (ADR-0001). -->
     <ProjectReference Include="..\EgxGenesis.Modules.Records\EgxGenesis.Modules.Records.csproj" />
+    <!-- Publish validates Page Definitions against the Component registry (issue #203). -->
+    <ProjectReference Include="..\EgxGenesis.Pages\EgxGenesis.Pages.csproj" />
     <!-- Publish materialises RolePermissions Definitions into Access (issue #174). -->
     <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
     <!-- AuditUnavailableException: an audit.append failure rolls back the action (#181). -->
