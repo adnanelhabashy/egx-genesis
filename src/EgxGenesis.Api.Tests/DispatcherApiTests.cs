@@ -207,7 +207,7 @@ public sealed class DispatcherApiTests(BffLoginFixture fixture) : IClassFixture<
 
         using var invalidUpdate = new HttpRequestMessage(HttpMethod.Put, $"{origin}/orders/{recordId}")
         {
-            Content = JsonContent.Create(new { revision = 1, data = new { } }),
+            Content = JsonContent.Create(new { revision = 1, data = new { amount = "not-a-number" } }),
         };
         invalidUpdate.Headers.Authorization = new("Bearer", userId.ToString());
         await AssertProblemAsync(await client.SendAsync(invalidUpdate), 422, "body_invalid");
