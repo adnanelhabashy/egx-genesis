@@ -4,10 +4,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
-import ReleasesScreen from './ReleasesScreen'
 import { adminWrite } from './adminApi'
 import { UserGroupPicker, type DirectoryItem } from './UserGroupPicker'
 import { useDirectorySearch } from './useDirectorySearch'
+import ReleasesScreen from './ReleasesScreen'
 
 type AdminApplication = { id: string; slug: string; name: string }
 type Membership = { userId: string; creator: boolean; reviewer: boolean }
