@@ -16,7 +16,7 @@ Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues
 | Lane | First | Also free |
 |---|---|---|
 | A (Adnan) | #219, #240 (Phase 2, free) | Phase 6 free: #222, #224, #111, #191, #188. #74 and #75 wait on Lane B's #178; next Lane A migration is 020 |
-| B (Hossam) | Checkpoint 2 walk (gate: #178 merged) | Free after the checkpoint: #249 (critical path toward #75), #217, #83 (Phase 3), #186, #203, #206. Follow-ups to triage: #319, #320, #321 |
+| B (Hossam) | #249 (critical path toward #75; checkpoint 2 passed) | #217, #83 (Phase 3), #186, #203, #206. Follow-ups to triage: #319, #320, #321 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
