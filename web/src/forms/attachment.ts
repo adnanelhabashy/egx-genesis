@@ -12,7 +12,7 @@ interface AttachmentFieldBase {
   component: { key?: string; label?: string }
   key: string
   dataValue: unknown
-  options?: { recordId?: string; startId?: string; lang?: Locale }
+  options?: { recordId?: string; startId?: string; entity?: string; lang?: Locale }
   refs: Record<string, HTMLElement | HTMLElement[] | undefined>
   loadRefs(element: HTMLElement, refs: Record<string, 'single' | 'multiple'>): void
   addEventListener(elements: HTMLElement[] | undefined, event: string,
@@ -181,8 +181,12 @@ class AttachmentComponent extends TextFieldBase {
     const field = encodeURIComponent(this.component.key ?? this.key)
     const recordId = this.options?.recordId
     const startId = this.options?.startId
+    const entity = this.options?.entity
     if (recordId) return `/api/attachments?recordId=${encodeURIComponent(recordId)}&field=${field}`
-    if (startId) return `/api/attachments?startId=${encodeURIComponent(startId)}&field=${field}`
+    // A start-Form upload names its Entity; the server requires create and the field write
+    // on it before anything is stored (#79 step 2).
+    if (startId && entity)
+      return `/api/attachments?startId=${encodeURIComponent(startId)}&entity=${encodeURIComponent(entity)}&field=${field}`
     return null
   }
 

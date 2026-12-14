@@ -97,6 +97,8 @@ export interface FormRendererProps {
   recordId?: string
   /** The Entry Point start Form's client-generated id, before a record exists (#79, #178). */
   startId?: string
+  /** The Entry Point's record Entity, which a start-Form Attachment upload authorizes against. */
+  entity?: string
   /** The UI language the Attachment component labels itself in; defaults to the locale. */
   lang?: Locale
 }
@@ -106,7 +108,7 @@ export interface FormRendererHandle {
 }
 
 export default function FormRenderer({ schema, theme = defaultTheme, initialData, onReady,
-  recordId, startId, lang }: FormRendererProps) {
+  recordId, startId, entity, lang }: FormRendererProps) {
   const host = useRef<HTMLDivElement>(null)
   const { locale, dir } = useLocale()
   const localeRef = useRef(locale)
@@ -135,6 +137,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
       // #79: the Attachment component reads these; Form.io ignores unknown options.
       recordId,
       startId,
+      entity,
       lang: lang ?? localeRef.current,
       submission: { data: initialDataRef.current ?? {} },
       hooks: {
@@ -184,7 +187,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
       detachRules?.()
       form?.destroy?.()
     }
-  }, [schema, recordId, startId, lang])
+  }, [schema, recordId, startId, entity, lang])
 
   return (
     <section className="form-area" dir={dir} lang={locale} style={themeVariables(theme)}>

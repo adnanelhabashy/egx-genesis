@@ -48,8 +48,8 @@ public interface IAttachments
     /// Record's field) or startId (the EntryPoint start Form, before the record exists) is
     /// given. The id the Form keeps is bound to the record by the record write.</summary>
     Task<AttachmentUploadResult> UploadAsync(Guid applicationId, Guid actorId,
-        IReadOnlyCollection<string> groups, Guid? recordId, Guid? startId, string field,
-        string fileName, string declaredContentType, Stream content,
+        IReadOnlyCollection<string> groups, string? entity, Guid? recordId, Guid? startId,
+        string field, string fileName, string declaredContentType, Stream content,
         CancellationToken cancellationToken = default);
 
     Task<AttachmentDownloadResult> DownloadAsync(Guid applicationId, Guid actorId,
@@ -80,8 +80,8 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
     private string ConnectionString() => resolved ??= connectionString();
 
     public async Task<AttachmentUploadResult> UploadAsync(Guid applicationId, Guid actorId,
-        IReadOnlyCollection<string> groups, Guid? recordId, Guid? startId, string field,
-        string fileName, string declaredContentType, Stream content,
+        IReadOnlyCollection<string> groups, string? entity, Guid? recordId, Guid? startId,
+        string field, string fileName, string declaredContentType, Stream content,
         CancellationToken cancellationToken = default)
     {
         groups ??= [];
@@ -89,13 +89,10 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
             return Invalid("invalid_field");
         if ((recordId is null) == (startId is null))
             return Invalid("invalid_request");
-
-        var bytes = await ReadBoundedAsync(content, AttachmentContent.MaxBytes, cancellationToken);
-        if (bytes is null)
-            return Invalid("payload_too_large");
-        var check = AttachmentContent.Check(bytes);
-        if (check.Outcome != AttachmentCheckOutcome.Ok)
-            return Invalid(check.ErrorCode!);
+        // #79 step 2: a start-Form upload names its Entity; the caller must hold create on
+        // it and write on the field before any byte reaches quarantine.
+        if (startId is not null && string.IsNullOrWhiteSpace(entity))
+            return Invalid("invalid_request");
 
         var partner = await partnerScope.ResolveAsync(applicationId, actorId, groups, cancellationToken);
         if (recordId is { } existingRecord)
@@ -107,6 +104,21 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
                 return new AttachmentUploadResult(authorized, ErrorCode: authorized == AttachmentOutcome.Invalid
                     ? "invalid_field" : null);
         }
+        else if (startId is not null)
+        {
+            if (!await access.CanAsync(applicationId, actorId, groups, "create", entity!, cancellationToken))
+                return new AttachmentUploadResult(AttachmentOutcome.Denied);
+            if (!await access.CanAsync(applicationId, actorId, groups, "write", $"{entity}.{field}",
+                    cancellationToken))
+                return new AttachmentUploadResult(AttachmentOutcome.Denied);
+        }
+
+        var bytes = await ReadBoundedAsync(content, AttachmentContent.MaxBytes, cancellationToken);
+        if (bytes is null)
+            return Invalid("payload_too_large");
+        var check = AttachmentContent.Check(bytes);
+        if (check.Outcome != AttachmentCheckOutcome.Ok)
+            return Invalid(check.ErrorCode!);
 
         var id = Guid.NewGuid();
         var key = AttachmentKeys.Quarantine(applicationId, id);

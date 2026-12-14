@@ -30,7 +30,11 @@ public static class AttachmentEndpoints
                 var field = context.Request.Query["field"].ToString();
                 var recordId = Parse(context.Request.Query["recordId"]);
                 var startId = Parse(context.Request.Query["startId"]);
-                if (string.IsNullOrWhiteSpace(field) || (recordId is null) == (startId is null))
+                // A start-Form upload must name the Entry Point's Entity so the module can
+                // require create and the field write before anything is quarantined.
+                var entity = context.Request.Query["entity"].ToString();
+                if (string.IsNullOrWhiteSpace(field) || (recordId is null) == (startId is null)
+                    || (startId is not null && string.IsNullOrWhiteSpace(entity)))
                     return Results.BadRequest(new { code = "invalid_request" });
                 if (!context.Request.HasFormContentType)
                     return Results.BadRequest(new { code = "invalid_request" });
@@ -54,7 +58,7 @@ public static class AttachmentEndpoints
 
                 await using var content = file.OpenReadStream();
                 var result = await attachments.UploadAsync(application.Id, actorId, Groups(context),
-                    recordId, startId, field, file.FileName, file.ContentType, content,
+                    entity, recordId, startId, field, file.FileName, file.ContentType, content,
                     context.RequestAborted);
                 return UploadResult(result);
             })

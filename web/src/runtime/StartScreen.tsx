@@ -117,6 +117,7 @@ export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
           {form && (
             <>
               <FormRenderer schema={form} startId={startId ?? undefined}
+                entity={chosen.recordEntity}
                 onReady={(handle) => { values.current = handle }} />
               <button type="button" disabled={busy} onClick={() => void submit()}>
                 {t('runtime.start')}

@@ -134,6 +134,43 @@ public sealed class AttachmentTests(BffLoginFixture fixture) : IClassFixture<Bff
     }
 
     [Fact]
+    public async Task Start_upload_without_create_is_403()
+    {
+        using var seed = await SeedAsync();
+        // A signed-in reader holds no create grant on the Entity: the upload never stores.
+        using var missingEntity = Form(Pdf(), "disclosure.pdf");
+        using var noEntity = await SendFormAsync(seed.Reader,
+            $"/api/attachments?startId={Guid.NewGuid()}&field=disclosure", missingEntity);
+        Assert.Equal(HttpStatusCode.BadRequest, noEntity.StatusCode);
+        Assert.Equal("invalid_request", (await JsonAsync(noEntity)).GetProperty("code").GetString());
+
+        using var form = Form(Pdf(), "disclosure.pdf");
+        using var response = await SendFormAsync(seed.Reader,
+            $"/api/attachments?startId={Guid.NewGuid()}&entity={seed.Entity}&field=disclosure", form);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("forbidden", (await JsonAsync(response)).GetProperty("code").GetString());
+        Assert.Equal(0L, await AdminScalarAsync<long>("SELECT count(*) FROM records.attachments"));
+        Assert.Equal(0, fixture.Store.Count);
+    }
+
+    [Fact]
+    public async Task Start_upload_without_field_write_is_403()
+    {
+        using var seed = await SeedAsync();
+        // Create is granted, the disclosure field is not: the field write is its own gate.
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantRoleToUserAsync(seed.ApplicationId, "attachment-starter", seed.AdminSub);
+
+        using var form = Form(Pdf(), "disclosure.pdf");
+        using var response = await SendFormAsync(seed.Reader,
+            $"/api/attachments?startId={Guid.NewGuid()}&entity={seed.Entity}&field=disclosure", form);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("forbidden", (await JsonAsync(response)).GetProperty("code").GetString());
+        Assert.Equal(0L, await AdminScalarAsync<long>("SELECT count(*) FROM records.attachments"));
+        Assert.Equal(0, fixture.Store.Count);
+    }
+
+    [Fact]
     public async Task Upload_to_foreign_partner_record_is_404()
     {
         using var seed = await SeedAsync();
@@ -152,7 +189,7 @@ public sealed class AttachmentTests(BffLoginFixture fixture) : IClassFixture<Bff
     {
         using var seed = await SeedAsync();
         // An unbound start-Form upload belongs to Partner A; Partner B cannot bind it.
-        var id = await UploadStartAsync(seed.Amira, "disclosure");
+        var id = await UploadStartAsync(seed.Amira, seed.Entity, "disclosure");
         await WaitUntilStateAsync(seed.Amira, id, "Clean");
 
         using var foreign = await SendAsync(seed.Ahmed, HttpMethod.Post,
@@ -318,6 +355,16 @@ public sealed class AttachmentTests(BffLoginFixture fixture) : IClassFixture<Bff
               {"action":"read","entity":"{{entity}}","field":"amount"}
             ]}
             """);
+        // Granted by the field-write negative only: create yes, write on disclosure no.
+        await SaveDraftAsync(applications, applicationId, adminSub, DefinitionKind.RolePermissions,
+            "attachment-starter", $$"""
+            {"permissions":[
+              {"action":"create","entity":"{{entity}}"},
+              {"action":"write","entity":"{{entity}}","field":"amount"},
+              {"action":"read","entity":"{{entity}}"},
+              {"action":"read","entity":"{{entity}}","field":"amount"}
+            ]}
+            """);
         using (var published = await SendAsync(admin, HttpMethod.Post,
                    new Uri(PlatformOrigin, "/api/design/applications/hr/publish")))
             Assert.Equal(HttpStatusCode.OK, published.StatusCode);
@@ -383,11 +430,12 @@ public sealed class AttachmentTests(BffLoginFixture fixture) : IClassFixture<Bff
         return body.GetProperty("id").GetGuid();
     }
 
-    private async Task<Guid> UploadStartAsync(HttpClient client, string field)
+    private async Task<Guid> UploadStartAsync(HttpClient client, string entity, string field)
     {
         using var form = Form(Pdf(), "disclosure.pdf");
         using var response = await SendFormAsync(client,
-            $"/api/attachments?startId={Guid.NewGuid()}&field={field}", form);
+            $"/api/attachments?startId={Guid.NewGuid()}&entity={Uri.EscapeDataString(entity)}&field={field}",
+            form);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await JsonAsync(response)).GetProperty("id").GetGuid();
     }
