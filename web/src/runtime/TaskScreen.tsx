@@ -1,7 +1,7 @@
 // #177: one Human Task step in the Runtime (#176): the pinned Form Version on its Business
 // Record, the fields the caller may write, the step's outcomes, save progress, release and
 // reassign, and the "Completed, processing" poll until the Worker delivered the resume.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import FormRenderer, { type FormRendererHandle } from '../forms/FormRenderer'
 import type { FormSchema } from '../forms/schema'
 import { csrfToken } from '../csrf'
@@ -58,6 +58,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
   const [message, setMessage] = useState<StringKey | null>('common.loading')
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [reloads, setReloads] = useState(0)
   const [target, setTarget] = useState<'user' | 'role'>('user')
   const [targetValue, setTargetValue] = useState('')
   const [reason, setReason] = useState('')
@@ -66,6 +67,15 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
     ?? new URLSearchParams(location.search).get('applicationId')
     ?? ''
   const url = `/api/tasks/${encodeURIComponent(taskId)}?applicationId=${encodeURIComponent(hostApplicationId)}`
+
+  // FormRenderer recreates the Form when the schema object changes. Keep it stable across a
+  // normal Save (which only advances the revision) so the instance keeps the user's input.
+  const formSchema = step?.formSchema
+  const writableFields = step?.writableFields
+  const stepSchema = useMemo(
+    () => formSchema && writableFields ? taskFormSchema(formSchema, writableFields) : null,
+    [formSchema, writableFields],
+  )
 
   useEffect(() => {
     let active = true
@@ -132,6 +142,7 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
       const response = await fetch(url, { credentials: 'same-origin' })
       if (!response.ok) return
       setStep((await response.json()) as TaskStep)
+      setReloads((count) => count + 1)
     } catch {
       // The notice stays; the next action tries again.
     }
@@ -229,13 +240,15 @@ export default function TaskScreen({ taskId, applicationId, onReleased }: TaskSc
       {step.task.state === 'Completed' && step.processing && (
         <p role="status" aria-live="polite">{t('runtime.completedProcessing')}</p>
       )}
-      {/* The key remounts after a 409 reload, so the Form takes the newer initialData. */}
-      <FormRenderer
-        key={step.task.revision}
-        schema={taskFormSchema(step.formSchema, step.writableFields)}
-        initialData={step.record.data}
-        onReady={(handle) => { form.current = handle }}
-      />
+      {/* Only a 409 reload changes the key; a normal Save keeps this Form instance. */}
+      {stepSchema && (
+        <FormRenderer
+          key={reloads}
+          schema={stepSchema}
+          initialData={step.record.data}
+          onReady={(handle) => { form.current = handle }}
+        />
+      )}
       {notice && <p role="status" aria-live="polite">{notice}</p>}
       <div>
         <button type="button" disabled={busy || completed} onClick={() => void save()}>

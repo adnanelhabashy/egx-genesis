@@ -1,12 +1,33 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useEffect, useRef, useState } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { LocaleProvider } from '../i18n/LocaleProvider'
 import TaskScreen from './TaskScreen'
 
+// Mimics FormRenderer's [schema] effect: a new schema object recreates the Form and
+// re-reads initialData; an initialData change alone does not. A user edit lives in the
+// instance, so a needless recreation visibly reverts it.
 vi.mock('../forms/FormRenderer', () => ({
-  default: ({ initialData }: { initialData?: Record<string, unknown> }) => (
-    <div data-testid="form-renderer" data-initial={JSON.stringify(initialData ?? {})} />
-  ),
+  default: function FormRendererMock({ schema, initialData, onReady }: {
+    schema: unknown
+    initialData?: Record<string, unknown>
+    onReady?: (handle: { data: () => Record<string, unknown> }) => void
+  }) {
+    const [note, setNote] = useState(String(initialData?.decisionNote ?? ''))
+    const schemaRef = useRef(schema)
+    useEffect(() => {
+      if (schemaRef.current === schema) return
+      schemaRef.current = schema
+      setNote(String(initialData?.decisionNote ?? ''))
+    }, [schema, initialData])
+    onReady?.({ data: () => ({ decisionNote: note }) })
+    return (
+      <div data-testid="form-renderer" data-initial={JSON.stringify(initialData ?? {})}>
+        <input aria-label="Decision note" value={note}
+          onChange={(event) => setNote(event.target.value)} />
+      </div>
+    )
+  },
 }))
 
 afterEach(() => {
@@ -97,4 +118,39 @@ test('Save_conflict_shows_the_notice_and_reloads_the_newer_revision', async () =
   expect(await screen.findByText('The task changed; reloading…')).toBeTruthy()
   await waitFor(() => expect(gets).toBe(2))
   expect(screen.getByTestId('form-renderer').getAttribute('data-initial')).toContain('new')
+})
+
+// A normal Save advances the revision but must not recreate the Form: the user's typed
+// value stays, and a second Save sends that value, not the stale initialData.
+test('Save_keeps_the_value_the_user_typed', async () => {
+  const posts: { data?: Record<string, unknown> }[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/bff/csrf')
+      return new Response(JSON.stringify({ token: 'test-token' }), { status: 200 })
+    if (init?.method === 'POST') {
+      posts.push(JSON.parse(String(init.body)) as { data?: Record<string, unknown> })
+      return new Response(JSON.stringify({ id: step(false).task.id, revision: 3, state: 'Pending' }),
+        { status: 200 })
+    }
+    return new Response(JSON.stringify({
+      ...step(false),
+      task: { ...step(false).task, state: 'Pending', revision: 2 },
+      record: { ...step(false).record, data: { decisionNote: 'old' } },
+      writableFields: ['decisionNote'],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <TaskScreen taskId={step(false).task.id} applicationId={step(false).task.applicationId} />
+    </LocaleProvider>,
+  )
+
+  const note = await screen.findByLabelText('Decision note') as HTMLInputElement
+  fireEvent.change(note, { target: { value: 'Approved' } })
+  screen.getByRole('button', { name: 'Save progress' }).click()
+
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0].data).toEqual({ decisionNote: 'Approved' })
+  expect((screen.getByLabelText('Decision note') as HTMLInputElement).value).toBe('Approved')
 })
