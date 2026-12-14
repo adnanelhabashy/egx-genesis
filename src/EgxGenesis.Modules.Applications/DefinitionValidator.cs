@@ -2,6 +2,7 @@ using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Pages;
+using EgxGenesis.Themes;
 
 namespace EgxGenesis.Modules.Applications;
 
@@ -136,6 +137,10 @@ public static class DefinitionValidator
                             cancellationToken) is null)
                         errors.Add(new DefinitionError(DefinitionKind.EntryPoint, draft.Key,
                             $"""recordEntity "{entryPoint.RecordEntity}" is not an Entity in this Release."""));
+                    break;
+                case DefinitionKind.Theme:
+                    foreach (var error in ThemeTokens.ValidateJson(draft.Content))
+                        errors.Add(new DefinitionError(DefinitionKind.Theme, draft.Key, error));
                     break;
                 case DefinitionKind.Workflow:
                     if (HasScheduledStart(draft.Content))
