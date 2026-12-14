@@ -9,14 +9,14 @@ Two developers work in parallel. GitHub labels `lane:a` and `lane:b` are the sou
 
 Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is balanced, so neither lane waits long at a phase boundary.
 
-## Start now (2026-12-13)
+## Start now (2026-12-14)
 
-Phases 0 and 1 are done. **Phase 2 is the current phase.** All 108 coding issues are `ready-for-agent`. These Phase 2 issues have no open blocker:
+Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It starts after the owner runs checkpoints 2 and 3. All coding issues are `ready-for-agent`. Free now:
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #219, #240 (Phase 2, free) | Phase 6 free: #222, #224, #111, #191, #188. #74 and #75 wait on Lane B's #178; next Lane A migration is 020 |
-| B (Hossam) | #249 (critical path toward #75; checkpoint 2 passed) | #217, #83 (Phase 3), #186, #203, #206. Follow-ups to triage: #319, #320, #321 |
+| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 6 free: #222, #224, #111, #191, #188. Next migration is 024 |
+| B (Hossam) | #83 (Phase 3) | #186, #203, #206. Follow-ups to triage: #319, #320, #321, #337, #338, #339, #340 |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -40,7 +40,7 @@ The owner tests the running system every few issues, so nothing waits until the 
 |---|---|---|---|
 | 1 | #190 | Login, Form Studio, Publish, Elsa Studio, no access without login | [done](../testing/checkpoint-01.md) |
 | 2 | #177, #178 | Start a Form, the Human Task in the Task Inbox, complete it, the Business Record changes | [draft](../testing/checkpoint-02.md) |
-| 3 | #214, #215, #216, #217 | Studio shell and Drafts, Admin area, Review screen, Releases and Rollback | [draft](../testing/checkpoint-03.md) |
+| 3 | #214, #215, #216, #217 | Studio shell and Drafts, Admin area, Review screen, Releases and Rollback | [run and checked](../testing/checkpoint-03.md) |
 | 4 | #75 | Phase 2 end: the Internal Disclosure flow end to end in the browser | [draft](../testing/checkpoint-04.md) |
 | 5 | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | [draft](../testing/checkpoint-05.md) |
 | 6 | #85 | Phase 3 end: the Partner Disclosure flow | [draft](../testing/checkpoint-06.md) |
@@ -103,13 +103,13 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#211 Runtime reads Definitions by key~~ | L | ~~#215 Admin area in the Runtime~~ | L |
 | ~~#184 Field types: date, date-time, decimal~~ | M | ~~#178 Entry Points: Form and schedule~~ | L |
 | ~~#213 Additive-only model changes at Publish~~ | M | ~~#216 Review screen~~ | M |
-| ~~#212 Rollback across every kind~~ | M | #217 Releases and Rollback screen (needs #181, #212, #215) | M |
-| #74 Pinning and Admin bulk actions (needs #178, #210, #221) | M | #249 Read Record and Update Record Activities (needs #172, #173, #176, #178) | M |
+| ~~#212 Rollback across every kind~~ | M | ~~#217 Releases and Rollback screen~~ | M |
+| ~~#74 Pinning and Admin bulk actions~~ | M | ~~#249 Read Record and Update Record Activities~~ | M |
 | ~~#199 Rules parity follow-ups~~ | M |  |  |
 | ~~#218 Keycloak redirect URI per Application~~ | S |  |  |
-| #219 Production build guard (needs #214, #215) | S |  |  |
+| ~~#219 Production build guard~~ | S |  |  |
 | ~~#239 Record page and history~~ | L |  |  |
-| #240 Audit search and chain verification (needs #181, #215) | M |  |  |
+| ~~#240 Audit search and chain verification~~ | M |  |  |
 | #75 Internal Disclosure flow (last: browser proof) (needs #70, #74, #172, #174, #175, #176, #177, #178, #180, #184, #209, #210, #211, #214, #215, #216, #218, #239) | M |  |  |
 
 ## Phase 3: Partner-facing (A 12 · B 11)
@@ -234,4 +234,4 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 - Lane A owner: sign-offs #32, #33, #34, #35, #37, #194.
 - Lane B owner: the names listed above.
 
-**Open weight (MVP, Phases 2–6, one lane only):** Lane A 80 · Lane B 85. Shared issues are extra.
+**Open weight (MVP, Phases 2–6, one lane only):** Lane A 75 · Lane B 81. Shared issues are extra.
