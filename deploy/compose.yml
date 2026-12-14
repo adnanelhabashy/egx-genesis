@@ -55,6 +55,8 @@ services:
       # X-Forwarded-* headers are honoured only from these proxies, i.e. the load balancer.
       Edge__KnownProxies: ${EDGE_KNOWN_PROXIES:-}
       Edge__KnownNetworks: ${EDGE_KNOWN_NETWORKS:-}
+      # X-Egx-Edge is read only from the internet gateway (#76, ADR-0027); empty ignores it.
+      Edge__GatewaySources: ${EDGE_GATEWAY_SOURCES:-}
       # ADR-0045: Publish refreshes every host directly and reports success only when all
       # confirm. Hosts is every host's private API address; the internal token authenticates
       # the host-to-host refresh calls (ADR-0032).

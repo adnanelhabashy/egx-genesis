@@ -135,6 +135,7 @@ and CC0-1.0. Some upstream declarations need clarification from package text:
 | Docker Engine + Compose plugin | 29.x / v5 | Apache-2.0 | docker.com | Local containers (ADR-0044); Docker Desktop stays banned (ADR-0050) |
 | HAProxy | 3.2-alpine @ `sha256:7c37838c41c055e5105217cd118c26274a698c00d4a68c0b26271277f25c6b61` | GPL-2.0 | Docker Hub → Harbor | Internal load balancer with active health checks and drain (ADR-0052) |
 | NGINX | 1.29-alpine @ `sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de` | BSD-2-Clause | Docker Hub → Harbor | Serves the static Runtime and Studio bundles |
+| nginx + ModSecurity + OWASP CRS v4 | `owasp/modsecurity-crs:nginx-alpine` @ `sha256:71cbbab40a2a69236822a0e9efe622c8fc8fafdc5d5807a8c4f690dfb3c67aeb` | nginx BSD-2-Clause, ModSecurity Apache-2.0, CRS Apache-2.0 | Docker Hub → Harbor | The internet gateway's WAF (#76, ADR-0027); the tag is rolling, hence the digest pin |
 | .NET SDK / ASP.NET runtime | 10.0 @ `sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff` / `sha256:446dbac5f41166b69462c29c109999b5bfc893993c4fe112cfe4a25e953272c5` | MIT | MCR → Harbor | Builds and runs the API and worker images |
 | Node.js | 24-alpine @ `sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54` | MIT | Docker Hub → Harbor | Builds the frontend bundles inside their images |
 

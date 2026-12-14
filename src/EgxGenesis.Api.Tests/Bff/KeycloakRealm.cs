@@ -168,6 +168,61 @@ public sealed class KeycloakRealm
             content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
     }
 
+    /// <summary>The realm representation (#76): browser flow, brute-force settings and roles.</summary>
+    public async Task<JsonElement> RealmAsync()
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.Clone();
+    }
+
+    /// <summary>One authentication flow's executions, flattened (#76).</summary>
+    public async Task<IReadOnlyList<FlowExecution>> FlowExecutionsAsync(string alias)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get,
+            $"{BaseUrl}/admin/realms/{RealmName}/authentication/flows/{Uri.EscapeDataString(alias)}/executions")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.EnumerateArray().Select(execution => new FlowExecution(
+            execution.GetProperty("displayName").GetString() ?? "",
+            execution.GetProperty("requirement").GetString() ?? "",
+            execution.TryGetProperty("providerId", out var provider) ? provider.GetString() : null,
+            execution.TryGetProperty("authenticationConfig", out var config) ? config.GetString() : null,
+            execution.GetProperty("level").GetInt32())).ToList();
+    }
+
+    /// <summary>An execution's configuration, keyed by its name (for example attribute_name).</summary>
+    public async Task<IReadOnlyDictionary<string, string>> ExecutionConfigAsync(string configurationId)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/authentication/config/{configurationId}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.GetProperty("config").EnumerateObject()
+            .ToDictionary(property => property.Name, property => property.Value.GetString() ?? "");
+    }
+
+    public readonly record struct FlowExecution(string DisplayName, string Requirement,
+        string? ProviderId, string? ConfigurationId, int Level);
+
     /// <summary>The BFF client's redirect URIs, read through the Keycloak master admin (#218).</summary>
     public async Task<IReadOnlyList<string>> RedirectUrisAsync(string clientId = ClientId)
     {
@@ -472,6 +527,126 @@ public sealed class KeycloakRealm
     public Task DisableUserAsync(string username) => SetEnabledAsync(username, false);
 
     public Task EnableUserAsync(string username) => SetEnabledAsync(username, true);
+
+    /// <summary>Grants one realm role to a group (#76: the directory sync maps /egx-admins to it).</summary>
+    public async Task GrantGroupRealmRoleAsync(string group, string role)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var groupId = await GroupIdAsync(http, adminToken, group);
+        using var role_ = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/roles/{Uri.EscapeDataString(role)}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        role_.EnsureSuccessStatusCode();
+        // The endpoint takes an array of roles, never the single representation the GET returns.
+        await SendAsync(http, HttpMethod.Post,
+            $"{BaseUrl}/admin/realms/{RealmName}/groups/{groupId}/role-mappings/realm", adminToken,
+            content: new StringContent($"[{await role_.Content.ReadAsStringAsync()}]", Encoding.UTF8,
+                "application/json"));
+    }
+
+    /// <summary>The realm roles a group carries (#76: the condition matches the role, the
+    /// directory sync fills the group).</summary>
+    public async Task<IReadOnlyList<string>> GroupRealmRolesAsync(string group)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/groups/{await GroupIdAsync(http, adminToken, group)}/role-mappings/realm")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.EnumerateArray()
+            .Select(entry => entry.GetProperty("name").GetString() ?? "").ToList();
+    }
+
+    /// <summary>The groups a user belongs to, by name (#76).</summary>
+    public async Task<IReadOnlyList<string>> UserGroupNamesAsync(string username)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var userId = await GetUserIdAsync(username);
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}/groups")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.EnumerateArray()
+            .Select(entry => entry.GetProperty("name").GetString() ?? "").ToList();
+    }
+
+    private async Task<string> GroupIdAsync(HttpClient http, string adminToken, string group)
+    {
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get,
+            $"{BaseUrl}/admin/realms/{RealmName}/groups?search={Uri.EscapeDataString(group)}&exact=true")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.EnumerateArray()
+            .Single(entry => entry.GetProperty("name").GetString() == group)
+            .GetProperty("id").GetString()
+            ?? throw new InvalidOperationException($"Group {group} has no id.");
+    }
+
+    /// <summary>Five failed password logins against a client with direct grants (#76).</summary>
+    public async Task FailLoginsAsync(string username, int attempts)
+    {
+        using var http = new HttpClient();
+        for (var attempt = 0; attempt < attempts; attempt++)
+        {
+            using var response = await http.PostAsync($"{Authority}/protocol/openid-connect/token",
+                new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["grant_type"] = "password",
+                    ["client_id"] = "elsa-studio",
+                    ["client_secret"] = "elsa-studio-dev-only",
+                    ["username"] = username,
+                    ["password"] = $"wrong-{attempt}",
+                }));
+            Assert.NotEqual(HttpStatusCode.OK, response.StatusCode);
+        }
+    }
+
+    /// <summary>The status of a password login, without following any HTML (#76, lockout).</summary>
+    public async Task<HttpStatusCode> PasswordLoginStatusAsync(string username, string password)
+    {
+        using var http = new HttpClient();
+        using var response = await http.PostAsync($"{Authority}/protocol/openid-connect/token",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["grant_type"] = "password",
+                ["client_id"] = "elsa-studio",
+                ["client_secret"] = "elsa-studio-dev-only",
+                ["username"] = username,
+                ["password"] = password,
+            }));
+        return response.StatusCode;
+    }
+
+    /// <summary>Keycloak's brute-force counter and lock state for one account (#76).</summary>
+    public async Task<JsonElement> BruteForceStatusAsync(string username)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var userId = await GetUserIdAsync(username);
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/attack-detection/brute-force/users/{userId}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.Clone();
+    }
 
     public async Task<bool> UserEnabledAsync(string username)
     {

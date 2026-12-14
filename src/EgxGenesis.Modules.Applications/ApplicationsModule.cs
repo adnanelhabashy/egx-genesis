@@ -13,7 +13,7 @@ using NpgsqlTypes;
 
 namespace EgxGenesis.Modules.Applications;
 
-public sealed record ApplicationInfo(Guid Id, string Slug, string Name, int ApiMajor = 1);
+public sealed record ApplicationInfo(Guid Id, string Slug, string Name, int ApiMajor = 1, bool External = false);
 
 /// <summary>An exact Elsa Workflow Version pinned by a Release.</summary>
 public sealed record WorkflowReleasePin(string DefinitionId, int Version, string VersionId);
@@ -174,6 +174,11 @@ public interface IApplications
 
     /// <summary>Changes the slug; null when the new slug is already taken (#218).</summary>
     Task<ApplicationInfo?> RenameAsync(Guid applicationId, string slug,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Marks the Application External (ADR-0027, #76) inside the caller's transaction,
+    /// so the audit row commits with the flag (ADR-0053); false when it does not exist.</summary>
+    Task<bool> SetExternalAsync(Guid applicationId, bool external, ApplicationTransaction transaction,
         CancellationToken cancellationToken = default);
 }
 
@@ -1046,40 +1051,53 @@ internal sealed class ApplicationsModule(
             return (IReadOnlyDictionary<Guid, ActiveRelease>)active;
         });
 
+    private const string ApplicationColumns = "id, slug, name, api_major, external";
+
+    private static ApplicationInfo ReadApplication(NpgsqlDataReader reader) =>
+        new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3), reader.GetBoolean(4));
+
     public async Task<ApplicationInfo?> GetAsync(Guid applicationId, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var cmd = new NpgsqlCommand(
-            "SELECT id, slug, name, api_major FROM applications.applications WHERE id = $1", connection);
+            $"SELECT {ApplicationColumns} FROM applications.applications WHERE id = $1", connection);
         cmd.Parameters.AddWithValue(applicationId);
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken)
-            ? new ApplicationInfo(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3))
-            : null;
+        return await reader.ReadAsync(cancellationToken) ? ReadApplication(reader) : null;
     }
 
     public async Task<ApplicationInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var cmd = new NpgsqlCommand(
-            "SELECT id, slug, name, api_major FROM applications.applications WHERE slug = $1", connection);
+            $"SELECT {ApplicationColumns} FROM applications.applications WHERE slug = $1", connection);
         cmd.Parameters.AddWithValue(slug);
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken)
-            ? new ApplicationInfo(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3))
-            : null;
+        return await reader.ReadAsync(cancellationToken) ? ReadApplication(reader) : null;
     }
 
     public async Task<IReadOnlyList<ApplicationInfo>> ListAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = new NpgsqlCommand(
-            "SELECT id, slug, name, api_major FROM applications.applications", connection);
+            $"SELECT {ApplicationColumns} FROM applications.applications", connection);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var applications = new List<ApplicationInfo>();
         while (await reader.ReadAsync(cancellationToken))
-            applications.Add(new ApplicationInfo(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3)));
+            applications.Add(ReadApplication(reader));
         return applications;
+    }
+
+    public async Task<bool> SetExternalAsync(Guid applicationId, bool external, ApplicationTransaction transaction,
+        CancellationToken cancellationToken = default)
+    {
+        transaction.SetRole("egx_applications");
+        await using var cmd = new NpgsqlCommand(
+            "UPDATE applications.applications SET external = $2 WHERE id = $1", transaction.Connection,
+            transaction.Transaction);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(external);
+        return await cmd.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
     public async Task<ApplicationInfo?> CreateAsync(
@@ -1108,7 +1126,7 @@ internal sealed class ApplicationsModule(
         await using var cmd = new NpgsqlCommand(
             """
             UPDATE applications.applications SET slug = $2 WHERE id = $1
-            RETURNING slug, name
+            RETURNING slug, name, api_major, external
             """,
             connection);
         cmd.Parameters.AddWithValue(applicationId);
@@ -1117,7 +1135,8 @@ internal sealed class ApplicationsModule(
         {
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             return await reader.ReadAsync(cancellationToken)
-                ? new ApplicationInfo(applicationId, reader.GetString(0), reader.GetString(1))
+                ? new ApplicationInfo(applicationId, reader.GetString(0), reader.GetString(1),
+                    reader.GetInt32(2), reader.GetBoolean(3))
                 : null;
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)

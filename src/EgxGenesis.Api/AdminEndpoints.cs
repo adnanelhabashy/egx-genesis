@@ -27,6 +27,7 @@ public static class AdminEndpoints
     public sealed record CreateApplicationRequest(string Slug, string Name);
     public sealed record RenameApplicationRequest(string Slug);
     public sealed record GrantMembershipRequest(bool Creator, bool Reviewer);
+    public sealed record SetExternalRequest(bool External);
     public sealed record InstanceIdsRequest(IReadOnlyList<string>? InstanceIds, string? Reason);
     public sealed record RestartInstancesRequest(IReadOnlyList<string>? InstanceIds, string? Reason,
         string? IdempotencyKey);
@@ -51,8 +52,32 @@ public static class AdminEndpoints
                     application.Id,
                     application.Slug,
                     application.Name,
+                    application.External,
                 }),
             });
+        });
+
+        // ADR-0027 / #76: only an External Application's Runtime is published to the internet.
+        // The flag and its audit row commit together (ADR-0053).
+        admin.MapPut("/applications/{slug}/external", async (
+            string slug, SetExternalRequest body, HttpContext context, IApplications applications, IAudit audit) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+
+            await using var scope = await applications.BeginAsync(application.Id, context.RequestAborted);
+            if (!await applications.SetExternalAsync(application.Id, body.External, scope,
+                    context.RequestAborted))
+                return Results.NotFound(new { error = "unknown_application" });
+            var details = Details(context, application);
+            details["external"] = body.External.ToString();
+            await AppendAuditAsync(audit, scope, "application.external_changed", actorId, details,
+                context.RequestAborted);
+            await scope.Transaction.CommitAsync(context.RequestAborted);
+            return Results.NoContent();
         });
 
         admin.MapPost("/applications", async (
@@ -258,6 +283,9 @@ public static class AdminEndpoints
             var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
             if (application is null)
                 return Results.NotFound(new { error = "unknown_application" });
+            // #76: granting oneself Membership is a privilege change that needs a fresh login.
+            if (userId == actorId && StepUp.Refuse(context) is { } stale)
+                return stale;
 
             await using var scope = await access.BeginAsync(application.Id, context.RequestAborted);
             await access.GrantMembershipAsync(scope, application.Id, userId, body.Creator, body.Reviewer,

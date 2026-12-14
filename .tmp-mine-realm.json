@@ -1,0 +1,418 @@
+{
+  "realm": "egx-genesis",
+  "enabled": true,
+  "displayName": "EGX Genesis (dev)",
+  "ssoSessionIdleTimeout": 28800,
+  "ssoSessionMaxLifespan": 28800,
+  "browserFlow": "browser-partner-mfa",
+  "bruteForceProtected": true,
+  "permanentLockout": true,
+  "failureFactor": 5,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "maxDeltaTimeSeconds": 43200,
+  "groups": [
+    {
+      "name": "egx-admins",
+      "description": "Platform-wide Admin (ADR-0015); in production mapped from the EGX directory group."
+    }
+  ],
+  "authenticationFlows": [
+    {
+      "alias": "browser-partner-mfa",
+      "description": "Partner MFA (ADR-0027): OTP for Partner Users, staff refused",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-cookie",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "requirement": "ALTERNATIVE",
+          "priority": 20,
+          "autheticatorFlow": true,
+          "flowAlias": "browser-partner-mfa forms",
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "browser-partner-mfa forms",
+      "description": "",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-username-password-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "requirement": "CONDITIONAL",
+          "priority": 20,
+          "autheticatorFlow": true,
+          "flowAlias": "browser-partner-mfa otp",
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "requirement": "CONDITIONAL",
+          "priority": 30,
+          "autheticatorFlow": true,
+          "flowAlias": "browser-partner-mfa staff",
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "browser-partner-mfa otp",
+      "description": "Conditional: a user with a partner_id attribute needs the OTP form.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-user-attribute",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "autheticatorFlow": false,
+          "authenticatorConfig": "partner-id-present",
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "browser-partner-mfa staff",
+      "description": "Conditional: a user with the egx-admins role is refused.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-user-role",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "autheticatorFlow": false,
+          "authenticatorConfig": "egx-staff-role",
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "deny-access-authenticator",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    }
+  ],
+  "authenticatorConfig": [
+    {
+      "alias": "partner-id-present",
+      "config": {
+        "attribute_name": "partner_id",
+        "attribute_expected_value": ".+",
+        "regex": "true",
+        "not": "false"
+      }
+    },
+    {
+      "alias": "egx-staff-role",
+      "config": {
+        "condUserRole": "egx-admins",
+        "negate": "false"
+      }
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "bff",
+      "name": "EGX Genesis BFF (ADR-0025)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "bff-dev-only-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://egx.test/signout-callback-oidc##https://hr.egx.test/signout-callback-oidc##https://procurement.egx.test/signout-callback-oidc##https://dev.localhost:5235/signout-callback-oidc##https://hr.dev.localhost:5235/signout-callback-oidc##https://procurement.dev.localhost:5235/signout-callback-oidc"
+      },
+      "redirectUris": [
+        "https://egx.test/signin-oidc",
+        "https://hr.egx.test/signin-oidc",
+        "https://procurement.egx.test/signin-oidc",
+        "https://dev.localhost:5235/signin-oidc",
+        "https://hr.dev.localhost:5235/signin-oidc",
+        "https://procurement.dev.localhost:5235/signin-oidc"
+      ],
+      "webOrigins": [
+        "+"
+      ],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email",
+        "basic"
+      ],
+      "protocolMappers": [
+        {
+          "name": "audience-bff",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "bff",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "groups",
+            "jsonType.label": "String",
+            "full.group.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "false"
+          }
+        },
+        {
+          "name": "department",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "department",
+            "claim.name": "department",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "manager",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "manager",
+            "claim.name": "manager",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "elsa-studio",
+      "name": "EGX Genesis Elsa Studio (dev/test only)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "elsa-studio-dev-only",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "redirectUris": [
+        "https://hr.dev.localhost:5237/signin-oidc",
+        "https://procurement.dev.localhost:5237/signin-oidc"
+      ],
+      "webOrigins": [
+        "+"
+      ],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email",
+        "basic"
+      ],
+      "protocolMappers": [
+        {
+          "name": "audience-elsa-studio",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "elsa-studio",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "groups",
+            "jsonType.label": "String",
+            "full.group.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "egx-directory",
+      "name": "EGX Genesis Directory lookup (ADR-0016)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "egx-directory-dev-only",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ]
+    },
+    {
+      "clientId": "egx-keycloak-admin",
+      "name": "EGX Genesis Keycloak admin (redirect URIs, #218)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "egx-keycloak-admin-dev-only",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "5eed0000-0000-4000-8000-000000000101",
+      "username": "amira.hassan",
+      "enabled": true,
+      "firstName": "Amira",
+      "lastName": "Hassan",
+      "email": "amira.hassan@egx.example",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "amira-dev-only",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "department": [
+          "Disclosure Operations"
+        ],
+        "manager": [
+          "CN=Ahmed Mahmoud,OU=Disclosure,DC=egx,DC=local"
+        ]
+      }
+    },
+    {
+      "id": "5eed0000-0000-4000-8000-000000000102",
+      "username": "sara.adel",
+      "enabled": true,
+      "firstName": "Sara",
+      "lastName": "Adel",
+      "email": "sara.adel@egx.example",
+      "emailVerified": true,
+      "groups": [
+        "/egx-admins"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "sara-dev-only",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "department": [
+          "Platform Operations"
+        ],
+        "manager": [
+          "CN=Omar Fahmy,OU=Platform,DC=egx,DC=local"
+        ]
+      }
+    },
+    {
+      "id": "5eed0000-0000-4000-8000-000000000103",
+      "username": "ahmed.mahmoud",
+      "enabled": true,
+      "firstName": "Ahmed",
+      "lastName": "Mahmoud",
+      "email": "ahmed.mahmoud@egx.example",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "ahmed-dev-only",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "service-account-egx-keycloak-admin",
+      "enabled": true,
+      "serviceAccountClientId": "egx-keycloak-admin",
+      "clientRoles": {
+        "realm-management": [
+          "view-clients",
+          "manage-clients"
+        ]
+      }
+    }
+  ],
+  "roles": {
+    "realm": [
+      {
+        "name": "egx-admins",
+        "description": "EGX staff on the internet path; the browser flow refuses them (ADR-0027). Provisioned by the directory sync (#222), never by this file."
+      }
+    ]
+  }
+}

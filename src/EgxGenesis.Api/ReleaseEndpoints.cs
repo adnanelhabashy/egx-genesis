@@ -330,6 +330,8 @@ public static class ReleaseEndpoints
                 return Results.NotFound(new { error = "unknown_application" });
             if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
                 return Results.Forbid();
+            if (StepUp.Refuse(context) is { } stale)
+                return stale;
 
             int? releaseNo;
             try
@@ -413,6 +415,8 @@ public static class ReleaseEndpoints
                 return Results.NotFound(new { error = "unknown_application" });
             if (!await ActorAuthorization.MayAsync(context, access, application.Id, actorId, m => m.Reviewer))
                 return Results.Forbid();
+            if (StepUp.Refuse(context) is { } staleLogin)
+                return staleLogin;
             // #217: a Rollback without a reason changes nothing; the audit row carries it.
             var reason = body.Reason?.Trim();
             if (string.IsNullOrWhiteSpace(reason))

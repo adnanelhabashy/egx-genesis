@@ -244,3 +244,35 @@ test("Runtime_start_sends_the_Form_io_day_value", { timeout: 90_000 }, async () 
     assert.deepEqual(failures, [], "a same-origin request failed");
   });
 });
+
+// #76 (ADR-0027): the External login links a bilingual privacy notice; /privacy renders it in
+// the language the shell is in, with the account, cookie, audit and retention facts.
+test("Privacy_page_renders", { timeout: 90_000 }, async () => {
+  await withDistServer(async (origin) => {
+    const offline = offlineReport();
+    await withOfflineBrowser(origin, offline, async (page) => {
+      page.route("**/bff/preferences", (route) => route.fulfill(json({ language: "en" })));
+      page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
+      page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/context", (route) => route.fulfill(json({
+        applicationId, slug: "hr", name: "HR", partnerMode: "external",
+      })));
+
+      await page.goto(`${origin}/`);
+      await page.getByRole("link", { name: "Privacy notice" }).click();
+      await expect(page).toHaveURL(`${origin}/privacy`);
+      await expect(page.getByRole("heading", { name: "Privacy notice" })).toBeVisible();
+      await expect(page.getByText("Session cookie")).toBeVisible();
+      await expect(page.getByText(/Retention/)).toBeVisible();
+
+      // The notice follows the shell's language; Arabic is RTL.
+      await page.getByLabel(/Language/).selectOption("ar");
+      await expect(page.getByRole("heading", { name: "إشعار الخصوصية" })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    });
+    assert.deepEqual(offline.externalRequests, [], "external network was attempted");
+    assert.deepEqual(offline.pageErrors, [], "a page error was thrown");
+    const failures = offline.sameOriginFailures.filter((failure) => !failure.url.endsWith("/favicon.ico"));
+    assert.deepEqual(failures, [], "a same-origin request failed");
+  });
+});
