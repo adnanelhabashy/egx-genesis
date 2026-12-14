@@ -33,8 +33,8 @@ public interface IKeycloakUsers
 
 /// <summary>
 /// Keycloak Admin REST client for Partner administration. It authenticates with the dedicated
-/// <c>Auth:AdminClientId</c> service account, whose realm-management roles are
-/// <c>view-users</c> and <c>manage-users</c> alongside the redirect-URI roles (#218, #242).
+/// <c>Auth:ManageUsersClientId</c> service account, whose only realm-management roles are
+/// <c>view-users</c> and <c>manage-users</c> (#242); redirect URIs keep their own client (#218).
 /// </summary>
 internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
 {
@@ -51,8 +51,8 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
         if (realms < 0)
             throw new InvalidOperationException("Auth:Authority must end with /realms/{realm} (ADR-0014).");
         adminBase = $"{authority[..realms]}/admin/realms/{authority[(realms + "/realms/".Length)..]}";
-        clientId = Required(configuration, "Auth:AdminClientId");
-        clientSecret = Required(configuration, "Auth:AdminClientSecret");
+        clientId = Required(configuration, "Auth:ManageUsersClientId");
+        clientSecret = Required(configuration, "Auth:ManageUsersClientSecret");
     }
 
     public async Task<KeycloakIdentity?> FindByEmailAsync(string email,

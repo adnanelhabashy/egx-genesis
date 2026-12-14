@@ -194,24 +194,28 @@ test("service clients get only their realm-management roles and provisioning is 
     assert.equal(secondManager, "manager-uuid");
     const directory = state.clients.find((client) => client.clientId === "egx-directory");
     const keycloakAdmin = state.clients.find((client) => client.clientId === "egx-keycloak-admin");
-    assert.equal(state.clients.length, 3);
+    const manageUsers = state.clients.find((client) => client.clientId === "egx-manage-users");
+    assert.equal(state.clients.length, 4);
     assert.equal(directory.publicClient, false);
     assert.equal(directory.serviceAccountsEnabled, true);
     assert.equal(directory.standardFlowEnabled, false);
     assert.equal(directory.directAccessGrantsEnabled, false);
     assert.equal(keycloakAdmin.secret, "egx-keycloak-admin-dev-only");
     assert.equal(keycloakAdmin.serviceAccountsEnabled, true);
+    assert.equal(manageUsers.secret, "egx-manage-users-dev-only");
+    assert.equal(manageUsers.serviceAccountsEnabled, true);
     assert.deepEqual(state.serviceAccountRoles["sa-egx-directory"], ["view-users"]);
-    // #218/#242: redirect URIs, then Partner users and their sessions.
-    assert.deepEqual(state.serviceAccountRoles["sa-egx-keycloak-admin"],
-      ["view-clients", "manage-clients", "view-users", "manage-users"]);
+    // #218: redirect URIs only. #242: Partner users and their sessions, on their own client.
+    assert.deepEqual(state.serviceAccountRoles["sa-egx-keycloak-admin"], ["view-clients", "manage-clients"]);
+    assert.deepEqual(state.serviceAccountRoles["sa-egx-manage-users"], ["view-users", "manage-users"]);
     assert.deepEqual(state.realmRoles["sa-egx-directory"], []);
     assert.ok(state.defaultScopes["egx-directory"].includes("kc-admin-api"));
     assert.ok(state.defaultScopes["egx-keycloak-admin"].includes("kc-admin-api"));
+    assert.ok(state.defaultScopes["egx-manage-users"].includes("kc-admin-api"));
     assert.equal(state.users.length, 1);
     assert.equal(state.users[0].firstName, "Ahmed");
     assert.equal(state.users[0].lastName, "Mahmoud");
-    assert.equal(state.posts, 2);
+    assert.equal(state.posts, 3);
     assert.deepEqual(state.amira.attributes.manager,
       ["CN=Ahmed Mahmoud,OU=Disclosure,DC=egx,DC=local"]);
     assert.ok(state.profile.attributes.some((attribute) => attribute.name === "manager"));

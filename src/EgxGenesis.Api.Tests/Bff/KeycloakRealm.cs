@@ -23,11 +23,14 @@ public sealed class KeycloakRealm
     public string RealmName { get; } = $"egx-bff-test-{Guid.NewGuid():N}";
     public const string ClientId = "bff";
     public const string DirectoryClientId = "egx-directory";
-    /// <summary>The dedicated admin client (#218, #242): realm-management view-clients,
-    /// manage-clients, view-users and manage-users only, declared in the dev realm the
-    /// fixture imports.</summary>
+    /// <summary>The dedicated redirect-URI client (#218): realm-management view-clients and
+    /// manage-clients only, declared in the dev realm the fixture imports.</summary>
     public const string AdminClientId = "egx-keycloak-admin";
     public const string AdminClientSecret = "egx-keycloak-admin-dev-only";
+    /// <summary>The dedicated Partner-user client (#242): realm-management view-users and
+    /// manage-users only.</summary>
+    public const string ManageUsersClientId = "egx-manage-users";
+    public const string ManageUsersClientSecret = "egx-manage-users-dev-only";
 
     /// <summary>The secret <see cref="EnsureDirectoryClientAsync"/> gave the disposable
     /// realm's directory client, for a <c>ConfigurationSecretStore</c> in tests.</summary>

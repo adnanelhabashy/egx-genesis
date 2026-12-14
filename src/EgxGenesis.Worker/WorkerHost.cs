@@ -78,9 +78,10 @@ public static class WorkerHost
         builder.Services.AddHostedService<AuditJobs>();
         builder.Services.AddHostedService<OutboxWorker>();
         // #242: the 90-day access review runs every hour (ADR-0041). It needs the Partner
-        // store and Keycloak; a host configured for neither (a focused test worker) skips it.
+        // store and the Partner-user Keycloak client; a focused test worker skips it.
         if (!string.IsNullOrWhiteSpace(builder.Configuration["Access:ConnectionString"])
-            && !string.IsNullOrWhiteSpace(builder.Configuration["Auth:Authority"]))
+            && !string.IsNullOrWhiteSpace(builder.Configuration["Auth:Authority"])
+            && !string.IsNullOrWhiteSpace(builder.Configuration["Auth:ManageUsersClientId"]))
             builder.Services.AddHostedService<AccessReviewJob>();
         if (!string.IsNullOrWhiteSpace(builder.Configuration["Access:ConnectionString"]))
         {

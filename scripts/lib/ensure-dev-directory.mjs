@@ -1,5 +1,5 @@
-// Converges the throwaway dev realm's egx-directory and egx-keycloak-admin service accounts
-// (ADR-0016, #166, #218) and
+// Converges the throwaway dev realm's egx-directory, egx-keycloak-admin and egx-manage-users
+// service accounts (ADR-0016, #166, #218, #242) and
 // Amira's manager on an already-imported realm, where Keycloak skips the startup import.
 // Prints the manager's Keycloak user id so try-it.sh can grant his Application Membership.
 //
@@ -94,10 +94,15 @@ async function ensureServiceClient(clientId, secret, roleNames) {
 const realmFile = JSON.parse(readFileSync(
   new URL("../../docker/keycloak/egx-genesis-realm.json", import.meta.url), "utf8"))
 await ensureServiceClient("egx-directory", clientSecret, ["view-users"]);
-// #218/#242: redirect URIs, then Partner users and their sessions, through this client.
+// #218: the Admin area registers each Application's redirect URI through this client.
 const keycloakAdmin = realmFile.clients.find((client) => client.clientId === "egx-keycloak-admin");
 await ensureServiceClient(keycloakAdmin.clientId, keycloakAdmin.secret,
   realmFile.users.find((user) => user.serviceAccountClientId === keycloakAdmin.clientId)
+    .clientRoles["realm-management"]);
+// #242: Partner users and their sessions get their own client, never the redirect client.
+const manageUsers = realmFile.clients.find((client) => client.clientId === "egx-manage-users");
+await ensureServiceClient(manageUsers.clientId, manageUsers.secret,
+  realmFile.users.find((user) => user.serviceAccountClientId === manageUsers.clientId)
     .clientRoles["realm-management"]);
 
 const managerSpec = {
