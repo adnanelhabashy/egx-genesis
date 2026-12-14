@@ -101,6 +101,18 @@ internal sealed partial class WorkflowsModule
                 tasks.Parameters.AddWithValue(instanceId);
                 tasks.Parameters.AddWithValue(cancelledBy!.Value);
                 await tasks.ExecuteNonQueryAsync(cancellationToken);
+                // #83: a cancelled task never fires its remaining reminders or escalation.
+                await using var silenced = new NpgsqlCommand(
+                    """
+                    UPDATE workflows.human_task_timers timer SET sent_at = now()
+                    FROM workflows.human_tasks task
+                    WHERE timer.application_id = $1 AND task.application_id = $1
+                      AND task.id = timer.human_task_id
+                      AND task.workflow_instance_id = $2 AND timer.sent_at IS NULL
+                    """, conn);
+                silenced.Parameters.AddWithValue(applicationId);
+                silenced.Parameters.AddWithValue(instanceId);
+                await silenced.ExecuteNonQueryAsync(cancellationToken);
                 // A resume already queued for one of those tasks is acknowledged and dropped;
                 // Elsa never advances a cancelled instance (ADR-0054).
                 await using var dropped = new NpgsqlCommand(

@@ -281,7 +281,8 @@ public sealed class DelegationTests(SharedTablesFixture db) : IClassFixture<Shar
         string activityId, IReadOnlyCollection<string>? distinctFrom = null, string? escalationRole = null) =>
         Workflows().OpenTask(applicationId, assigneeId, null, "user", "Review disclosure",
             workflowInstanceId, activityId, $"execution-{activityId}", "review", 1, RecordId,
-            HumanTaskOutcomes.All, distinctFrom, escalationRole);
+            HumanTaskOutcomes.All, distinctFromActivityIds: distinctFrom,
+            escalationRole: escalationRole);
 
     private Task<string> AssignmentAsync(Guid taskId) =>
         db.AdminQuerySingleAsync<string>(

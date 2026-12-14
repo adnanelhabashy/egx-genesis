@@ -99,6 +99,10 @@ public static class WorkerHost
             // the Application's Elsa tenant scope explicitly instead.
             builder.Services.AddHostedService<WorkflowReleaseSync>();
             builder.Services.AddHostedService<HumanTaskResumeWorker>();
+            // #83: due reminders and escalations on the shared clock (#192).
+            builder.Services.AddSingleton<IReminderWorker>(sp =>
+                new ReminderWorker(() => connection, sp.GetRequiredService<IOutbox>()));
+            builder.Services.AddHostedService<HumanTaskTimerWorker>();
             builder.Services.AddHostedService<EntryPointStartWorker>();
             builder.Services.AddHostedService<EntryPointStartReconcileWorker>();
             builder.Services.AddHostedService<EntryPointScheduleRegistrar>();
