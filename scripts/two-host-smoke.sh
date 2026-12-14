@@ -282,8 +282,12 @@ lb up -d
 wait_for_status UP 90
 
 log "both hosts serve traffic"
-images=$(for name in h1 h2; do host "$name" ps --format '{{.Service}} {{.Image}}'; done | sort -u)
-[[ $(wc -l <<< "$images") -eq 4 ]] || fail "the hosts are not identical: $images"
+# The hosts must run the same services from the same images. The set itself is not fixed
+# here: adding a service to deploy/compose.yml must not require editing this count.
+images_h1=$(host h1 ps --format '{{.Service}} {{.Image}}' | sort)
+images_h2=$(host h2 ps --format '{{.Service}} {{.Image}}' | sort)
+[[ -n "$images_h1" ]] || fail "no services are running on h1"
+[[ "$images_h1" == "$images_h2" ]] || fail "the hosts are not identical: $(diff <(echo "$images_h1") <(echo "$images_h2"))"
 assert_served_by_both_hosts /healthz
 assert_served_by_both_hosts /runtime/
 assert_served_by_both_hosts /studio/
