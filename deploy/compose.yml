@@ -43,6 +43,10 @@ services:
       # #218: a dedicated client with only realm-management view-clients and manage-clients.
       Auth__AdminClientId: ${AUTH_ADMIN_CLIENT_ID:?AUTH_ADMIN_CLIENT_ID is required}
       Auth__AdminClientSecret: ${AUTH_ADMIN_CLIENT_SECRET:?AUTH_ADMIN_CLIENT_SECRET is required}
+      # #242: a separate client with only realm-management view-users and manage-users for
+      # inviting, disabling and ending Partner users' sessions.
+      Auth__ManageUsersClientId: ${AUTH_MANAGE_USERS_CLIENT_ID:?AUTH_MANAGE_USERS_CLIENT_ID is required}
+      Auth__ManageUsersClientSecret: ${AUTH_MANAGE_USERS_CLIENT_SECRET:?AUTH_MANAGE_USERS_CLIENT_SECRET is required}
       # A Data Protection key ring shared by every host: without it a session started on one
       # host cannot be read on the other (docs/deployment.md).
       Auth__KeyRingDirectory: /var/lib/egx/keyring
@@ -97,6 +101,11 @@ services:
       DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       Workflows__ListenUrl: http://0.0.0.0:8080
       Platform__InternalToken: ${PLATFORM_INTERNAL_TOKEN:?PLATFORM_INTERNAL_TOKEN is required}
+      # #242: the access review job invites and suspends Partner users; it never registers
+      # redirect URIs, so the worker gets no redirect-URI client (#218).
+      Auth__Authority: ${AUTH_AUTHORITY:?AUTH_AUTHORITY is required}
+      Auth__ManageUsersClientId: ${AUTH_MANAGE_USERS_CLIENT_ID:?AUTH_MANAGE_USERS_CLIENT_ID is required}
+      Auth__ManageUsersClientSecret: ${AUTH_MANAGE_USERS_CLIENT_SECRET:?AUTH_MANAGE_USERS_CLIENT_SECRET is required}
       # Notifications outbox (#82, ADR-0037). Unset RelayHost disables the relay worker; the
       # password stays a secret reference resolved at send time, never a value in the host file.
       Outbox__RelayHost: ${OUTBOX_RELAY_HOST:-}

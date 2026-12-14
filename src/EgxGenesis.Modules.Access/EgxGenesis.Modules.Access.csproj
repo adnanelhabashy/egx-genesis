@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
+    <!-- Partner administration appends its audit row in the caller's transaction (#242). -->
+    <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
   </ItemGroup>
 
 </Project>
