@@ -146,6 +146,46 @@ public static class FormioSchema
         }
     }
 
+    /// <summary>Every button component's key. Form.io submits a button's value with the
+    /// data, but a button carries no record field.</summary>
+    public static IReadOnlyList<string> ButtonKeys(string content)
+    {
+        var keys = new List<string>();
+        JsonNode? form;
+        try
+        {
+            form = JsonNode.Parse(content, documentOptions: new JsonDocumentOptions { MaxDepth = 64 });
+        }
+        catch (JsonException)
+        {
+            return keys;
+        }
+        if (form is JsonObject root)
+            CollectButtonKeys(root["components"], keys);
+        return keys;
+    }
+
+    private static void CollectButtonKeys(JsonNode? node, List<string> keys)
+    {
+        switch (node)
+        {
+            case JsonObject component:
+                if (component["type"] is JsonValue typeValue
+                    && typeValue.TryGetValue<string>(out var type) && type == "button"
+                    && component["key"] is JsonValue keyValue
+                    && keyValue.TryGetValue<string>(out var key)
+                    && key.Trim().Length > 0)
+                    keys.Add(key);
+                foreach (var (_, value) in component)
+                    CollectButtonKeys(value, keys);
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                    CollectButtonKeys(item, keys);
+                break;
+        }
+    }
+
     private static readonly HashSet<string> LayoutTypes =
         new(StringComparer.Ordinal) { "columns", "panel", "fieldset", "button" };
 

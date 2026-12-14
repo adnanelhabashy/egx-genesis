@@ -206,6 +206,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             // A Form.io day component submits dd/MM/yyyy (or MM/dd/yyyy); the Data Model
             // stores the calendar date as YYYY-MM-DD.
             FormioValidation.CanonicalizeDayValues(formContent, rules.Data);
+            FormioValidation.DropButtonValues(formContent, rules.Data);
             using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
             payload = filtered.RootElement.Clone();
         }
@@ -405,6 +406,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             if (rules.Errors.Count > 0)
                 return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
             FormioValidation.CanonicalizeDayValues(formContent, rules.Data);
+            FormioValidation.DropButtonValues(formContent, rules.Data);
             using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
             payload = filtered.RootElement.Clone();
         }

@@ -244,7 +244,8 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
           {"type":"number","key":"amount","label":"Amount","validate":{"required":true}},
           {"type":"textfield","key":"reason","label":"Reason"},
           {"type":"day","key":"incidentDate","label":"Incident date"},
-          {"type":"datetime","key":"occurredAt","label":"Occurred at"}
+          {"type":"datetime","key":"occurredAt","label":"Occurred at"},
+          {"type":"button","key":"submit","action":"submit","label":"Submit"}
         ]}
         """;
 

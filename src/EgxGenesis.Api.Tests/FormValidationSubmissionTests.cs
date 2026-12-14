@@ -174,6 +174,60 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
     }
 
     [Fact]
+    public async Task Button_values_are_not_record_data_on_create_and_update()
+    {
+        await db.ResetDataAsync();
+        await SeedClerkAsync(AppA, UserU);
+        await SaveModelAsync("Disclosure", 1, DisclosureModel);
+        const string form = """
+            {"entity":"Disclosure","components":[
+              {"type":"textfield","key":"reason"},
+              {"type":"button","key":"submit","action":"submit"}
+            ]}
+            """;
+
+        // The Studio's Form.io builder adds this button, and Form.io submits its value.
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"amount": 5, "reason": "ok", "submit": true}""", formContent: form);
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+        var id = created.Id!.Value;
+        Assert.DoesNotContain("submit", await StoredDataAsync(id));
+
+        var updated = await records.UpdateAsync(AppA, UserU, NoGroups, "Disclosure", id, 1,
+            """{"reason": "ok again", "submit": false}""", 1, formContent: form);
+        Assert.Equal(RecordOutcome.Ok, updated.Outcome);
+        var stored = await StoredDataAsync(id);
+        Assert.DoesNotContain("submit", stored);
+        Assert.Contains("\"reason\": \"ok again\"", stored);
+    }
+
+    [Fact]
+    public async Task Unknown_key_is_still_refused_through_a_form_with_a_button()
+    {
+        await db.ResetDataAsync();
+        await SeedClerkAsync(AppA, UserU);
+        await SaveModelAsync("Disclosure", 1, DisclosureModel);
+        const string form = """
+            {"entity":"Disclosure","components":[
+              {"type":"textfield","key":"reason"},
+              {"type":"button","key":"submit","action":"submit"}
+            ]}
+            """;
+
+        var result = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1,
+            """{"amount": 5, "reason": "ok", "submit": true, "bogus": 1}""", formContent: form);
+
+        Assert.Equal(RecordOutcome.Invalid, result.Outcome);
+        var error = Assert.Single(result.Errors!);
+        Assert.Equal(("bogus", "Unknown field."), (error.Field, error.Message));
+        Assert.Equal(0L, await db.AdminQuerySingleAsync<long>(
+            $"SELECT count(*) FROM records.business_records WHERE application_id = '{AppA}'"));
+    }
+
+    private Task<string> StoredDataAsync(Guid id) => db.AdminQuerySingleAsync<string>(
+        $"SELECT data::text FROM records.business_records WHERE id = '{id}'");
+
+    [Fact]
     public async Task Crafted_request_without_create_permission_is_denied_before_form_validation()
     {
         await db.ResetDataAsync();

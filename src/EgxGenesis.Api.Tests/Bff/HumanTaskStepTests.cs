@@ -158,6 +158,36 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
     }
 
     [Fact]
+    public async Task Save_and_complete_drop_the_Forms_button_value()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync();
+
+        // The Studio's builder saves a submit button, and Form.io submits its value with the
+        // step data. A button is not an input, so it is neither stored nor "not on the Form".
+        using var saved = await SendAsync(browser, seed.TaskId, "save", new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            data = new { note = "Draft note", submit = true },
+        });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Equal("Draft note:2", await LoadRecordStateAsync(seed.RecordId));
+
+        using var completed = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 2,
+            outcome = "Accept",
+            data = new { note = "Filed by step", submit = false },
+        });
+        Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+        Assert.Equal("Filed by step:3", await LoadRecordStateAsync(seed.RecordId));
+        Assert.DoesNotContain("submit", await ScalarAsync<string>(
+            $"SELECT data::text FROM records.business_records WHERE id = '{seed.RecordId}'"));
+    }
+
+    [Fact]
     public async Task Save_progress_keeps_task_open()
     {
         using var browser = await LoginAsync();
@@ -442,7 +472,8 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
         {"title":"{{version}}","name":"Disclosure","entity":"{{entity}}","components":[
           {"type":"number","key":"amount","label":"Amount"},
           {"type":"textfield","key":"note","label":"Note"},
-          {"type":"textfield","key":"secret","label":"Secret"}
+          {"type":"textfield","key":"secret","label":"Secret"},
+          {"type":"button","key":"submit","action":"submit","label":"Submit"}
         ]}
         """;
 
