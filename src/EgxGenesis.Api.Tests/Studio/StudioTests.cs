@@ -194,7 +194,7 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
 
         await using var host = fixture.CreateBffHost(address.Port);
         using var admin = fixture.Bff.CreateBrowser(host);
-        await fixture.LoginBffAsync(admin, fixture.ApplicationA, AdminUsername, AdminPassword);
+        await fixture.LoginPlatformAsync(admin, AdminUsername, AdminPassword);
         using var published = await SendBffAsync(admin, host, fixture.ApplicationA, "publish");
         Assert.Equal(HttpStatusCode.BadRequest, published.StatusCode);
         using var body = JsonDocument.Parse(await published.Content.ReadAsStringAsync());
@@ -339,7 +339,7 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
         await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: false, reviewer: true);
         await using var host = fixture.CreateBffHost();
         using var reviewer = fixture.Bff.CreateBrowser(host);
-        await fixture.LoginBffAsync(reviewer, fixture.ApplicationA);
+        await fixture.LoginPlatformAsync(reviewer);
         using var published1 = await SendBffAsync(reviewer, host, fixture.ApplicationA, "publish");
         Assert.Equal(HttpStatusCode.OK, published1.StatusCode);
         var pins1 = await WorkflowPinsAsync(fixture.ApplicationA.Id, 1);
@@ -622,7 +622,7 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
     private async Task<HttpResponseMessage> SendBffAsync(HttpClient browser,
         WebApplicationFactory<Program> host, ApplicationInfo application, string operation, object? body = null)
     {
-        var origin = fixture.BffOrigin(application);
+        var origin = fixture.PlatformOrigin;
         using var csrf = await browser.GetAsync(new Uri(origin, "/bff/csrf"));
         csrf.EnsureSuccessStatusCode();
         var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())

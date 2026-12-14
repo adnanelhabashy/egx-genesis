@@ -77,9 +77,9 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
 
         foreach (var path in new[]
                  {
-                     "/tasks", "/tasks/5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f", "/admin", "/admin/offboard",
-                     "/admin/partners", "/admin/partners/7d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6",
-                     "/admin/applications/hr/releases",
+                     "/tasks", "/tasks/5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f",
+                     // #358: the Partner Administrator's own screen stays on the Application host.
+                     "/admin/partners/7d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6",
                      "/delegations", "/records/Disclosure/9a2f4b6c-1d3e-4f5a-8b7c-6d5e4f3a2b1c",
                  })
         {
@@ -104,7 +104,8 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         // a client route must return its shell, exactly like the Runtime's (#177).
         using var browser = fixture.Factory.CreateClient();
 
-        using var shell = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/studio.html"));
+        // #358: the Studio shell answers on the platform domain only; an Application host redirects.
+        using var shell = await browser.GetAsync(new Uri(BffLoginFixture.PlatformOrigin, "/studio.html"));
         Assert.True(shell.IsSuccessStatusCode,
             "studio.html was not served; build the web bundle (npm run build --prefix web).");
         Assert.Equal("text/html", shell.Content.Headers.ContentType?.MediaType);
@@ -116,7 +117,7 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
                      "/studio/hr/Workflow/disclosure", "/review", "/review.html",
                  })
         {
-            using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, path));
+            using var response = await browser.GetAsync(new Uri(BffLoginFixture.PlatformOrigin, path));
             Assert.True(response.IsSuccessStatusCode, $"{path} answered {(int)response.StatusCode}.");
             Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
             Assert.Equal(expected, await response.Content.ReadAsStringAsync());
@@ -125,9 +126,124 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
         // Not a catch-all: paths outside the shell's own routes keep their normal answer.
         foreach (var path in new[] { "/api/unknown", "/studioExtra", "/review/other" })
         {
-            using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, path));
+            using var response = await browser.GetAsync(new Uri(BffLoginFixture.PlatformOrigin, path));
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         }
+    }
+
+    [Fact]
+    public async Task Platform_pages_redirect_from_application_host()
+    {
+        // #358 / ADR-0020: an Application's origin carries only that Application's Runtime, so
+        // Studio, Review and the platform Admin pages move to the platform domain with 308.
+        using var browser = fixture.Factory.CreateClient(new() { AllowAutoRedirect = false });
+
+        foreach (var path in new[]
+                 {
+                     "/studio", "/studio/", "/studio.html", "/studio/hr", "/studio/hr/Form/disclosure",
+                     "/studio/hr/form/x?a=1", "/review?application=hr", "/review.html",
+                     "/admin", "/admin/offboard", "/admin/audit", "/admin/partners",
+                     "/admin/applications/hr/releases",
+                 })
+        {
+            using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, path));
+            Assert.Equal(HttpStatusCode.PermanentRedirect, response.StatusCode);
+            // Same scheme and port, same path and query, platform domain.
+            Assert.Equal(new Uri(BffLoginFixture.PlatformOrigin, path), response.Headers.Location);
+        }
+    }
+
+    [Fact]
+    public async Task Application_pages_stay_on_application_host()
+    {
+        using var browser = fixture.Factory.CreateClient(new() { AllowAutoRedirect = false });
+
+        foreach (var path in new[]
+                 {
+                     "/runtime.html", "/tasks", "/privacy", "/delegations",
+                     "/records/Disclosure/9a2f4b6c-1d3e-4f5a-8b7c-6d5e4f3a2b1c",
+                     "/admin/partners/7d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6",
+                 })
+        {
+            using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, path));
+            Assert.Null(response.Headers.Location);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+        }
+    }
+
+    [Fact]
+    public async Task Platform_api_is_404_on_application_host()
+    {
+        // #358: no session on an Application host can reach the Studio or platform Admin APIs.
+        using var hr = fixture.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(hr,
+            new Uri(BffLoginFixture.HrOrigin, "/bff/login"), KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        login.Callback?.Dispose();
+        Assert.True(login.LoggedIn && login.UsedCredentials);
+
+        string[] paths = ["/api/design/applications/hr/definitions", "/api/admin/applications"];
+        foreach (var path in paths)
+        {
+            using var response = await hr.GetAsync(new Uri(BffLoginFixture.HrOrigin, path));
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal("platform_only",
+                (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        }
+
+        // On the platform domain both answer as before.
+        using var platform = fixture.CreateBrowser();
+        var admin = await KeycloakBrowser.TryLoginAsync(platform,
+            new Uri(BffLoginFixture.PlatformOrigin, "/bff/login"), "sara.adel", "sara-dev-only");
+        admin.Callback?.Dispose();
+        Assert.True(admin.LoggedIn && admin.UsedCredentials);
+        foreach (var path in paths)
+        {
+            using var response = await platform.GetAsync(new Uri(BffLoginFixture.PlatformOrigin, path));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task Admin_tasks_api_stays_on_both_hosts()
+    {
+        // #177: /api/admin/tasks also serves an Application's own reassign holders, so the
+        // platform-only rule must leave it alone (negative test for over-blocking).
+        using var hr = fixture.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(hr,
+            new Uri(BffLoginFixture.HrOrigin, "/bff/login"), KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        login.Callback?.Dispose();
+        Assert.True(login.LoggedIn);
+        using var onApplication = await hr.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/api/admin/tasks"));
+        Assert.Equal(HttpStatusCode.BadRequest, onApplication.StatusCode);
+        Assert.Equal("invalid_query",
+            (await onApplication.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+
+        using var platform = fixture.CreateBrowser();
+        var admin = await KeycloakBrowser.TryLoginAsync(platform,
+            new Uri(BffLoginFixture.PlatformOrigin, "/bff/login"), "sara.adel", "sara-dev-only");
+        admin.Callback?.Dispose();
+        Assert.True(admin.LoggedIn);
+        using var onPlatform = await platform.GetAsync(new Uri(BffLoginFixture.PlatformOrigin, "/api/admin/tasks"));
+        Assert.Equal(HttpStatusCode.BadRequest, onPlatform.StatusCode);
+    }
+
+    [Fact]
+    public async Task Partner_admin_api_stays_on_application_host()
+    {
+        // #242 (ADR-0041): a Partner Administrator works inside their External Application, so
+        // their API reaches its own authorization, not the platform-only 404.
+        using var hr = fixture.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(hr,
+            new Uri(BffLoginFixture.HrOrigin, "/bff/login"), KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        login.Callback?.Dispose();
+        Assert.True(login.LoggedIn);
+
+        using var response = await hr.GetAsync(
+            new Uri(BffLoginFixture.HrOrigin, $"/api/partners/{Guid.NewGuid()}/users"));
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("not_partner_administrator",
+            (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
     }
 
     [Fact]

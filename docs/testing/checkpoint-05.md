@@ -10,7 +10,7 @@ About 45 minutes. First do "Start the system" in the [README](README.md). This c
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| A1 | As Sara, open /admin/partners and create Company A with its first Partner Administrator (an email) | Company A in the list; **Create** stays off until the name and a valid email are filled | ☐ |
+| A1 | As Sara, open https://dev.localhost:5235/admin/partners and create Company A with its first Partner Administrator (an email) | Company A in the list; **Create** stays off until the name and a valid email are filled | ☐ |
 | A2 | Open the invitation email (the dev mail viewer named in the README) and set a password and second factor | The Partner Administrator logs in | ☐ |
 | A3 | As that Administrator, invite a Preparer; the Preparer completes the email setup | The Preparer logs in, with only the roles granted | ☐ |
 | A4 | As the Partner Administrator, try to grant an EGX or Studio role | Refused | ☐ |

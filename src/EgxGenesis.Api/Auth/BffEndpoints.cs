@@ -21,13 +21,17 @@ public static class BffEndpoints
         var sessionRequired = new AuthorizationPolicyBuilder(CookieAuthenticationDefaults.AuthenticationScheme)
             .RequireAuthenticatedUser().Build();
 
-        app.MapGet("/bff/user", (HttpContext context) =>
+        app.MapGet("/bff/user", (HttpContext context, IConfiguration configuration) =>
         {
             if (context.User.Identity?.IsAuthenticated != true)
                 return Results.Json(new { error = "unauthorized" }, statusCode: StatusCodes.Status401Unauthorized);
 
             context.Response.Headers.CacheControl = "no-store";
             var person = DirectoryProfile.From(context.User);
+            // #358: the SPA links to the platform domain from here, never a hard-coded host: the
+            // Admin menu needs the platform origin, the Studio its domain and Elsa Studio's port.
+            var platformDomain = configuration["Platform:Domain"] ?? context.Request.Host.Host;
+            var publicPort = configuration["Platform:PublicPort"];
             return Results.Ok(new
             {
                 person.Name,
@@ -37,6 +41,12 @@ public static class BffEndpoints
                 // #215: the Runtime bundle shows the Admin area only to this group (ADR-0015).
                 groups = context.User.FindAll("groups").Select(claim => claim.Value).ToArray(),
                 applicationSlug = ApplicationHost.SlugOf(context),
+                platformDomain,
+                platformUrl = $"{context.Request.Scheme}://{platformDomain}"
+                    + (string.IsNullOrWhiteSpace(publicPort) ? "" : $":{publicPort}"),
+                elsaStudioPort = int.TryParse(configuration["Platform:ElsaStudioPort"], out var port)
+                    ? port
+                    : (int?)null,
             });
         }).AllowAnonymous(); // #190 allowlist: the handler answers its own 401 JSON contract.
 

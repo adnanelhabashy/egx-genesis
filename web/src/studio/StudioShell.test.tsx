@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import StudioShell from './StudioShell'
+import StudioShell, { definitionHref } from './StudioShell'
 
 afterEach(() => {
   cleanup()
@@ -16,12 +16,13 @@ test('Shell_root_without_trailing_slash_shows_picker', async () => {
     const url = String(input)
     if (url === '/api/design/applications') return Promise.resolve(json({ applications: [
       { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'] } ] }))
+    if (url === '/bff/user') return Promise.resolve(json({}, 401)) // signed out: no Elsa host
     return Promise.reject(new Error(`unexpected ${url}`))
   })
   vi.stubGlobal('fetch', send)
   render(<StudioShell />)
   expect(await screen.findByRole('link', { name: 'Claims' })).toBeTruthy()
-  expect(send).toHaveBeenCalledTimes(1)
+  expect(send).toHaveBeenCalledTimes(2)
 })
 
 test('Shell_reaches_every_editor', async () => {
@@ -104,6 +105,7 @@ test('Differs_status_shown', async () => {
     const url = String(input)
     if (url === '/api/design/applications') return Promise.resolve(json({ applications: [
       { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'] } ] }))
+    if (url === '/bff/user') return Promise.resolve(json({ platformDomain: 'egx.test', elsaStudioPort: 5237 }))
     if (url === '/api/design/applications/claims/definitions') return Promise.resolve(json({ definitions: [
       { kind: 'Form', key: 'main', draftRevision: 3, activeVersion: 2, differsFromActive: true },
       { kind: 'Workflow', key: 'approval', draftRevision: 1, activeVersion: 1, differsFromActive: false } ] }))
@@ -113,7 +115,19 @@ test('Differs_status_shown', async () => {
   fireEvent.click(await screen.findByRole('link', { name: 'Claims' }))
   expect(await screen.findByText('Draft differs from active Version')).toBeTruthy()
   expect(screen.getByText('Draft matches active Version')).toBeTruthy()
-  expect(screen.getByRole('link', { name: 'approval' }).getAttribute('href')).toBe('/workflows/definitions/approval/edit')
+  expect(screen.getByRole('link', { name: 'approval' }).getAttribute('href'))
+    .toBe('https://claims.egx.test:5237/workflows/definitions/approval/edit')
+})
+
+test('Studio_links_workflows_to_the_application_elsa_host', () => {
+  // #358: Elsa Studio runs on the Application's own host and port; the platform domain has no
+  // Elsa tenant and no Keycloak redirect URI.
+  expect(definitionHref('hr', 'Workflow', 'disclosure', { platformDomain: 'egx.test', port: 5237 }))
+    .toBe('https://hr.egx.test:5237/workflows/definitions/disclosure/edit')
+  // Without the BFF's Elsa host (deployments), the link keeps its same-origin form.
+  expect(definitionHref('hr', 'Workflow', 'disclosure')).toBe('/workflows/definitions/disclosure/edit')
+  expect(definitionHref('hr', 'Form', 'main', { platformDomain: 'egx.test', port: 5237 }))
+    .toBe('/studio/hr/form/main')
 })
 
 test('Discard_restores', async () => {

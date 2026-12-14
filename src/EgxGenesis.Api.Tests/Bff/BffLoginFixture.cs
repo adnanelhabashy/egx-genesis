@@ -22,6 +22,8 @@ public sealed class BffLoginFixture : IAsyncLifetime
     public const string PlatformDomain = "egx.test";
     public static readonly Uri HrOrigin = new("https://hr.egx.test");
     public static readonly Uri ProcurementOrigin = new("https://procurement.egx.test");
+    /// <summary>#358: the Studio, Review and platform Admin live on the platform domain alone.</summary>
+    public static readonly Uri PlatformOrigin = new($"https://{PlatformDomain}");
 
     public KeycloakRealm Realm { get; } = new();
     /// <summary>#79: the scanner the hosted scan worker calls; a test holds or sets a verdict.</summary>

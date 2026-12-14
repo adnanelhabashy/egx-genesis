@@ -37,13 +37,13 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var applicationId = await ApplicationIdAsync(slug);
 
         using var creator = fixture.CreateBrowser();
-        await LoginAsync(creator, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        await LoginAsync(creator, BffLoginFixture.PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         var creatorSub = await SubOfAsync(KeycloakRealm.Username);
         await GrantMembershipAsync(admin, slug, creatorSub, creator: true, reviewer: false);
 
         // The Creator saves a Draft (ADR-0015).
         var v1 = FormSchema("v1");
-        using var saved = await SendAsync(creator, HttpMethod.Put, DesignUrl(BffLoginFixture.HrOrigin, slug, "draft"),
+        using var saved = await SendAsync(creator, HttpMethod.Put, DesignUrl(BffLoginFixture.PlatformOrigin, slug, "draft"),
             new { content = v1 });
         Assert.Equal(HttpStatusCode.NoContent, saved.StatusCode);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(v1), JsonNode.Parse(await AdminScalarAsync<string>(
@@ -52,7 +52,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
         // ...but cannot Publish: 403, and no Release exists.
         using var denied = await SendAsync(creator, HttpMethod.Post,
-            DesignUrl(BffLoginFixture.HrOrigin, slug, "publish"));
+            DesignUrl(BffLoginFixture.PlatformOrigin, slug, "publish"));
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal(0L, await AdminScalarAsync<long>(
             "SELECT count(*) FROM applications.releases WHERE application_id = $1", applicationId));
@@ -60,13 +60,13 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         // Anonymous callers get 401 before anything is validated or written.
         using var anonymous = fixture.CreateBrowser();
         using var unauthenticated = await anonymous.PutAsJsonAsync(
-            DesignUrl(BffLoginFixture.HrOrigin, slug, "draft"), new { content = "x" });
+            DesignUrl(BffLoginFixture.PlatformOrigin, slug, "draft"), new { content = "x" });
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
 
         // A member of nothing is denied on another Application (deny by default).
         var otherSlug = await CreateApplicationAsync(admin);
         using var notMember = await SendAsync(creator, HttpMethod.Put,
-            DesignUrl(BffLoginFixture.HrOrigin, otherSlug, "draft"), new { content = "x" });
+            DesignUrl(BffLoginFixture.PlatformOrigin, otherSlug, "draft"), new { content = "x" });
         Assert.Equal(HttpStatusCode.Forbidden, notMember.StatusCode);
     }
 
@@ -367,13 +367,13 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var applicationId = await ApplicationIdAsync(slug);
 
         using var reviewer = fixture.CreateBrowser();
-        await LoginAsync(reviewer, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        await LoginAsync(reviewer, BffLoginFixture.PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         var reviewerSub = await SubOfAsync(KeycloakRealm.Username);
         await GrantMembershipAsync(admin, slug, reviewerSub, creator: false, reviewer: true);
 
         // No Draft yet: Publish conflicts instead of releasing nothing.
         using var noDraft = await SendAsync(reviewer, HttpMethod.Post,
-            DesignUrl(BffLoginFixture.HrOrigin, slug, "publish"));
+            DesignUrl(BffLoginFixture.PlatformOrigin, slug, "publish"));
         Assert.Equal(HttpStatusCode.Conflict, noDraft.StatusCode);
 
         var v1 = FormSchema("v1");
@@ -383,7 +383,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
         var marker = await AuditSeqMarkerAsync();
         using var published = await SendAsync(reviewer, HttpMethod.Post,
-            DesignUrl(BffLoginFixture.HrOrigin, slug, "publish"));
+            DesignUrl(BffLoginFixture.PlatformOrigin, slug, "publish"));
         Assert.Equal(HttpStatusCode.OK, published.StatusCode);
         Assert.Equal(1, JsonDocument.Parse(await published.Content.ReadAsStringAsync())
             .RootElement.GetProperty("release").GetInt32());
@@ -406,7 +406,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
             new { content = v2 });
         Assert.Equal(HttpStatusCode.NoContent, draft2.StatusCode);
         using var published2 = await SendAsync(reviewer, HttpMethod.Post,
-            DesignUrl(BffLoginFixture.HrOrigin, slug, "publish"));
+            DesignUrl(BffLoginFixture.PlatformOrigin, slug, "publish"));
         Assert.Equal(HttpStatusCode.OK, published2.StatusCode);
 
         Assert.Equal(2, await ActiveReleaseAsync(applicationId));
@@ -750,11 +750,11 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
         // A Creator-only member cannot roll back (same authority as Publish).
         using var creator = fixture.CreateBrowser();
-        await LoginAsync(creator, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        await LoginAsync(creator, BffLoginFixture.PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         var creatorSub = await SubOfAsync(KeycloakRealm.Username);
         await GrantMembershipAsync(admin, slug, creatorSub, creator: true, reviewer: false);
         using var denied = await SendAsync(creator, HttpMethod.Post,
-            DesignUrl(BffLoginFixture.HrOrigin, slug, "rollback"), new { releaseNo = 2, reason = "not a Reviewer" });
+            DesignUrl(BffLoginFixture.PlatformOrigin, slug, "rollback"), new { releaseNo = 2, reason = "not a Reviewer" });
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal(1, await ActiveReleaseAsync(applicationId));
     }
@@ -812,10 +812,10 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         using var unknown = await admin.GetAsync(DesignUrl(PlatformOrigin, NewSlug(), "releases"));
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
         using var creator = fixture.CreateBrowser();
-        await LoginAsync(creator, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        await LoginAsync(creator, BffLoginFixture.PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         var creatorSub = await SubOfAsync(KeycloakRealm.Username);
         await GrantMembershipAsync(admin, slug, creatorSub, creator: true, reviewer: false);
-        using var denied = await creator.GetAsync(DesignUrl(BffLoginFixture.HrOrigin, slug, "releases"));
+        using var denied = await creator.GetAsync(DesignUrl(BffLoginFixture.PlatformOrigin, slug, "releases"));
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
     }
 
@@ -872,8 +872,8 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
         // The host route is Admin-only; a Reviewer who is no Admin is refused.
         using var reviewer = fixture.CreateBrowser(host);
-        await LoginAsync(reviewer, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
-        using var denied = await reviewer.GetAsync(new Uri(BffLoginFixture.HrOrigin,
+        await LoginAsync(reviewer, BffLoginFixture.PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        using var denied = await reviewer.GetAsync(new Uri(BffLoginFixture.PlatformOrigin,
             $"/api/admin/hosts?application={slug}"));
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
 
@@ -1020,26 +1020,28 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         await fixture.Realm.AllowOriginAsync(memberOrigin);
 
         using var member = fixture.CreateBrowser();
+        // #358: the Studio's design API lives on the platform domain; the Runtime on the slug host.
+        await LoginAsync(member, PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         await LoginAsync(member, memberOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         var memberSub = await SubOfAsync(KeycloakRealm.Username);
         await GrantMembershipAsync(admin, slug, memberSub, creator: true, reviewer: false);
 
         // The Studio loads the Draft through the design API.
-        using var empty = await member.GetAsync(DesignUrl(memberOrigin, slug, "draft"));
+        using var empty = await member.GetAsync(DesignUrl(PlatformOrigin, slug, "draft"));
         Assert.Equal(HttpStatusCode.NotFound, empty.StatusCode);
 
         var content = FormSchema("draft");
-        using var saved = await SendAsync(member, HttpMethod.Put, DesignUrl(memberOrigin, slug, "draft"),
+        using var saved = await SendAsync(member, HttpMethod.Put, DesignUrl(PlatformOrigin, slug, "draft"),
             new { content });
         Assert.Equal(HttpStatusCode.NoContent, saved.StatusCode);
-        using var loaded = await member.GetAsync(DesignUrl(memberOrigin, slug, "draft"));
+        using var loaded = await member.GetAsync(DesignUrl(PlatformOrigin, slug, "draft"));
         Assert.Equal(HttpStatusCode.OK, loaded.StatusCode);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(content), JsonNode.Parse(
             JsonDocument.Parse(await loaded.Content.ReadAsStringAsync())
                 .RootElement.GetProperty("content").GetString()!)));
 
         // The Role that grants "view Form" is a Definition and publishes with the Form (#174).
-        var roleUrl = new Uri(memberOrigin,
+        var roleUrl = new Uri(PlatformOrigin,
             $"/api/design/applications/{slug}/definitions/RolePermissions/viewer");
         using var roleDraft = await SendAsync(member, HttpMethod.Put, roleUrl,
             new { content = """{"permissions":[{"action":"view","entity":"Form"}]}""", expectedRevision = 0 });
@@ -1075,7 +1077,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         var otherOrigin = new Uri($"https://{otherSlug}.egx.test");
         await fixture.Realm.AllowOriginAsync(otherOrigin);
         await LoginAsync(member, otherOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
-        using var otherDraft = await member.GetAsync(DesignUrl(otherOrigin, otherSlug, "draft"));
+        using var otherDraft = await member.GetAsync(DesignUrl(PlatformOrigin, otherSlug, "draft"));
         Assert.Equal(HttpStatusCode.Forbidden, otherDraft.StatusCode);
         using var otherForm = await member.GetAsync(new Uri(otherOrigin, "/api/runtime/forms/main"));
         Assert.Equal(HttpStatusCode.Forbidden, otherForm.StatusCode);

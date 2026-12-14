@@ -100,6 +100,8 @@ public sealed class StudioFixture : IAsyncLifetime
     public Uri StudioOrigin(ApplicationInfo application, int? studioPort = null) =>
         Origin(application, studioPort ?? StudioPort);
     public Uri BffOrigin(ApplicationInfo application) => Origin(application, null);
+    /// <summary>#358: the Studio's design API answers on the platform domain alone.</summary>
+    public Uri PlatformOrigin => new($"https://{BffLoginFixture.PlatformDomain}");
 
     public HttpClient CreateStudioBrowser() => Bff.CreateBrowser(StudioTransport());
 
@@ -112,13 +114,13 @@ public sealed class StudioFixture : IAsyncLifetime
         Assert.True(attempt.LoggedIn, $"Studio login as {username} did not complete.");
     }
 
-    public async Task LoginBffAsync(HttpClient browser, ApplicationInfo application,
+    public async Task LoginPlatformAsync(HttpClient browser,
         string username = KeycloakRealm.Username, string password = KeycloakRealm.UserPassword)
     {
         var attempt = await KeycloakBrowser.TryLoginAsync(browser,
-            new Uri(BffOrigin(application), "/bff/login"), username, password);
+            new Uri(PlatformOrigin, "/bff/login"), username, password);
         attempt.Callback?.Dispose();
-        Assert.True(attempt.LoggedIn, $"BFF login as {username} did not complete.");
+        Assert.True(attempt.LoggedIn, $"Platform login as {username} did not complete.");
     }
 
     public Task<string> UserTokenAsync(string username = KeycloakRealm.Username,

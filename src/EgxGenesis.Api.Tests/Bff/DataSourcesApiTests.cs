@@ -72,9 +72,10 @@ public sealed class DataSourcesApiTests(BffLoginFixture fixture) : IClassFixture
         // Authenticated without the platform-wide Admin role: 403, even with a CSRF token.
         using var host = CreateHost(new InMemorySecretStore());
         using var browser = fixture.CreateBrowser(host);
-        await LoginAsync(browser, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        // #358: the Data Sources Admin API lives on the platform domain.
+        await LoginAsync(browser, PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         using (var denied = await SendAdminAsync(browser, HttpMethod.Post,
-            new Uri(BffLoginFixture.HrOrigin, "/api/admin/data-sources"), Request(applicationId)))
+            new Uri(PlatformOrigin, "/api/admin/data-sources"), Request(applicationId)))
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
 
         Assert.Equal(0L, await AdminScalarAsync<long>(

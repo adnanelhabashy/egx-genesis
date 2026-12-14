@@ -209,6 +209,8 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
   }
 
   const [isAdmin, setIsAdmin] = useState(false)
+  // #358: the Admin area lives on the platform domain only; the BFF names that origin.
+  const [platformUrl, setPlatformUrl] = useState<string | null>(null)
 
 
   useEffect(() => {
@@ -240,7 +242,12 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
         const groups = typeof body === 'object' && body !== null && 'groups' in body && Array.isArray(body.groups)
           ? body.groups as unknown[]
           : []
-        if (active) setIsAdmin(groups.includes('egx-admins'))
+        const origin = typeof body === 'object' && body !== null && 'platformUrl' in body
+          && typeof body.platformUrl === 'string' ? body.platformUrl : null
+        if (active) {
+          setIsAdmin(groups.includes('egx-admins'))
+          setPlatformUrl(origin)
+        }
       } catch {
         // A guest stays outside the Admin area.
       }
@@ -365,7 +372,8 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
         <a href="/" onClick={navigate('/')}>{t('runtime.home')}</a>{' '}
         <a href="/tasks" onClick={navigate('/tasks')}>{t('runtime.myTasks')}</a>{' '}
         <a href="/delegations" onClick={navigate('/delegations')}>{t('runtime.delegations')}</a>
-        {isAdmin && <>{' '}<a href="/admin" onClick={navigate('/admin')}>{t('admin.title')}</a></>}
+        {/* #358: a top-level navigation to the platform domain, not a client route on this host. */}
+        {isAdmin && <>{' '}<a href={`${platformUrl ?? ''}/admin`}>{t('admin.title')}</a></>}
       </nav>
       <footer>
         <a href="/privacy" onClick={navigate('/privacy')}>{t('runtime.privacy')}</a>
