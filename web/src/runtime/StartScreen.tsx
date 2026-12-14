@@ -13,7 +13,8 @@ import { StartRefusedError, type StartFieldError } from './startError'
 export type EntryPoint = { key: string; formKey: string; workflowKey: string; recordEntity: string }
 export type StartScreenProps = {
   entryPoints: EntryPoint[]
-  onStart: (key: string, data: Record<string, unknown>) => Promise<{ startId: string; recordId: string }>
+  onStart: (key: string, data: Record<string, unknown>, startId: string)
+    => Promise<{ startId: string; recordId: string }>
 }
 
 type Message = { key: StringKey; detail?: string }
@@ -27,6 +28,9 @@ export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
   const { t } = useLocale()
   const [chosen, setChosen] = useState<EntryPoint | null>(null)
   const [form, setForm] = useState<FormSchema | null>(null)
+  // #79: the start id is minted when the Entry Point is chosen, so an Attachment uploaded
+  // from the Form and the started Workflow share it (a double-click is still one start).
+  const [startId, setStartId] = useState<string | null>(null)
   const [message, setMessage] = useState<Message | null>(null)
   const [fieldErrors, setFieldErrors] = useState<StartFieldError[]>([])
   const [busy, setBusy] = useState(false)
@@ -57,10 +61,12 @@ export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
     setMessage(null)
     setFieldErrors([])
     try {
-      const outcome = await onStart(chosen.key, submissionValues(form, values.current?.data() ?? {}))
+      const outcome = await onStart(chosen.key,
+        submissionValues(form, values.current?.data() ?? {}), startId ?? crypto.randomUUID())
       setMessage({ key: 'runtime.started', detail: outcome.recordId })
       setChosen(null)
       setForm(null)
+      setStartId(null)
     } catch (error) {
       if (error instanceof StartRefusedError && error.errors.length > 0) setFieldErrors(error.errors)
       else setMessage({ key: 'runtime.startFailed' })
@@ -79,6 +85,7 @@ export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
           <li key={entryPoint.key}>
             <button type="button" onClick={() => {
               setChosen(entryPoint)
+              setStartId(crypto.randomUUID())
               setMessage(null)
               setFieldErrors([])
             }}>
@@ -109,7 +116,9 @@ export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
           <h3 id="start-form-title">{chosen.key}</h3>
           {form && (
             <>
-              <FormRenderer schema={form} onReady={(handle) => { values.current = handle }} />
+              <FormRenderer schema={form} startId={startId ?? undefined}
+                entity={chosen.recordEntity}
+                onReady={(handle) => { values.current = handle }} />
               <button type="button" disabled={busy} onClick={() => void submit()}>
                 {t('runtime.start')}
               </button>

@@ -157,7 +157,7 @@ and CC0-1.0. Some upstream declarations need clarification from package text:
 
 | Dependency | Version | Licence | Source (mirror) | Used for |
 |---|---|---|---|---|
-| SeaweedFS | ≥ 4.55.0 | Apache-2.0 | GitHub releases → Harbor | Object storage, Object Lock (ADR-0023) |
+| SeaweedFS | 4.57 @ `sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f` | Apache-2.0 | GitHub releases → Harbor | Private Attachment object storage (ADR-0028, #79); Object Lock for the audit fallback (ADR-0023) |
 | OpenBao | 2.7.3 | MPL-2.0 | openbao.org → Harbor | Secrets by reference |
 | Valkey | only if a cache is measured necessary | BSD-3-Clause | — | Optional cache |
 | Patroni (`patroni[psycopg3,etcd3]`) | 4.1.5 | MIT | PyPI | PostgreSQL HA (ADR-0033, issue #227), in `deploy/images/postgres.Dockerfile` |

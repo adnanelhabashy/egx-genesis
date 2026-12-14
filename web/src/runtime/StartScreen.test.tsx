@@ -50,5 +50,5 @@ test('Start_shows_the_server_field_error_and_sends_the_form_io_value', async () 
   ;(await screen.findByRole('button', { name: 'Start' })).click()
 
   expect(await screen.findByText(/Incident date: Must be a date in YYYY-MM-DD format\./)).toBeTruthy()
-  expect(onStart).toHaveBeenCalledWith('disclosure', { incidentDate: '12/14/2026' })
+  expect(onStart).toHaveBeenCalledWith('disclosure', { incidentDate: '12/14/2026' }, expect.any(String))
 })

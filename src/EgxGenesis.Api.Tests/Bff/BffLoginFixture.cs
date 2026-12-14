@@ -2,6 +2,12 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using System.Net;
 using Microsoft.AspNetCore.Mvc.Testing;
+using EgxGenesis.Api.Tests.Attachments;
+using EgxGenesis.Modules.Records;
+using EgxGenesis.Worker;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace EgxGenesis.Api.Tests.Bff;
 
@@ -18,9 +24,13 @@ public sealed class BffLoginFixture : IAsyncLifetime
     public static readonly Uri ProcurementOrigin = new("https://procurement.egx.test");
 
     public KeycloakRealm Realm { get; } = new();
+    /// <summary>#79: the scanner the hosted scan worker calls; a test holds or sets a verdict.</summary>
+    public FakeAttachmentScanner Scanner { get; } = new();
+    /// <summary>#79: SeaweedFS is replaced in the fast suite.</summary>
+    public InMemoryAttachmentStore Store { get; } = new();
     public WebApplicationFactory<Program> Factory { get; }
 
-    public BffLoginFixture() => Factory = new BffApiFactory(Realm.Authority);
+    public BffLoginFixture() => Factory = new BffApiFactory(Realm.Authority, Scanner, Store);
 
     public async Task InitializeAsync()
     {
@@ -60,7 +70,21 @@ public sealed class BffLoginFixture : IAsyncLifetime
     /// </summary>
     public WebApplicationFactory<Program> CreateHost(
         IReadOnlyDictionary<string, string?>? overrides = null, KeycloakRealm? realm = null)
-        => new BffApiFactory((realm ?? Realm).Authority, overrides);
+        => new BffApiFactory((realm ?? Realm).Authority, Scanner, Store, overrides);
+
+    /// <summary>Polls an Attachment download until it answers the expected status (#79).</summary>
+    public static async Task WaitUntilDownloadStatusAsync(HttpClient client, Guid attachmentId,
+        HttpStatusCode expected)
+    {
+        HttpStatusCode? last = null;
+        await Eventually.WaitAsync(async () =>
+        {
+            using var response = await client.GetAsync(
+                new Uri(HrOrigin, $"/api/attachments/{attachmentId}"));
+            last = response.StatusCode;
+            return response.StatusCode == expected;
+        }, $"Attachment {attachmentId} download status {expected} (last: {last})");
+    }
 
     private sealed class BrowserSession(Uri realm, HttpMessageHandler app) : DelegatingHandler(app)
     {
@@ -136,7 +160,8 @@ public sealed class BffLoginFixture : IAsyncLifetime
     }
 
     private sealed class BffApiFactory(
-        string authority, IReadOnlyDictionary<string, string?>? overrides = null) : WebApplicationFactory<Program>
+        string authority, FakeAttachmentScanner scanner, InMemoryAttachmentStore store,
+        IReadOnlyDictionary<string, string?>? overrides = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -164,10 +189,22 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Audit:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("audit"),
                     ["Integrations:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("integrations"),
                     ["Audit:ReaderConnectionString"] = AuditFixture.ReaderConnectionString,
+                    // #79: the scan worker runs in-process for tests; its store and scanner
+                    // are the doubles above, so no SeaweedFS or ClamAV is involved.
+                    ["Attachments:ScanPollMilliseconds"] = "100",
+                    ["Attachments:UploadsPerMinute"] = "60",
                 };
                 foreach (var (key, value) in overrides ?? new Dictionary<string, string?>())
                     settings[key] = value;
                 config.AddInMemoryCollection(settings);
+            });
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IAttachmentStore>();
+                services.AddSingleton<IAttachmentStore>(store);
+                services.RemoveAll<IAttachmentScanner>();
+                services.AddSingleton<IAttachmentScanner>(scanner);
+                services.AddHostedService<AttachmentScanWorker>();
             });
         }
     }

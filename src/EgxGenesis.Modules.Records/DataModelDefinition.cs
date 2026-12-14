@@ -13,7 +13,7 @@ public sealed record DataModelValidationError(string Path, string Message);
 public static class DataModelDefinition
 {
     private static readonly string[] FieldTypes =
-        ["string", "number", "integer", "boolean", "date", "datetime", "decimal", "localisedText"];
+        ["string", "number", "integer", "boolean", "date", "datetime", "decimal", "localisedText", "attachment"];
     private static readonly string[] StringFormats = ["email", "date", "url"];
     private static readonly string[] RequiredLanguageValues = ["both", "ar", "en", "either"];
     // Any other key (e.g. "pattern") would be stored but never enforced.
@@ -108,6 +108,13 @@ public static class DataModelDefinition
             }
             if (fieldType is "date" or "datetime")
             {
+                foreach (var key in new[] { "min", "max", "minLength", "maxLength", "precision", "scale" })
+                    if (field.TryGetProperty(key, out _))
+                        NotEnforced(key);
+            }
+            else if (fieldType == "attachment")
+            {
+                // An Attachment id carries no length or numeric bound of its own.
                 foreach (var key in new[] { "min", "max", "minLength", "maxLength", "precision", "scale" })
                     if (field.TryGetProperty(key, out _))
                         NotEnforced(key);

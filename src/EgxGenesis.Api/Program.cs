@@ -82,6 +82,18 @@ builder.Services.AddKeycloakRedirects(builder.Configuration);
 // Secrets arrive by reference (#166, shared with #78) and the directory service account
 // resolves a manager DN to a Keycloak user during a Human Task that needs one.
 builder.Services.AddSingleton<PersistenceSecretStore, ConfigurationSecretStore>();
+// #79: the private, Application-scoped object store (SeaweedFS S3, ADR-0046). The settings
+// are documented in docs/deployment.md; tests replace this with an in-memory store.
+builder.Services.AddSingleton<IAttachmentStore>(sp =>
+{
+    var configuration = sp.GetRequiredService<IConfiguration>();
+    return new S3AttachmentStore(new AttachmentStoreOptions(
+        new Uri(configuration["Attachments:Endpoint"] ?? "http://127.0.0.1:8333"),
+        configuration["Attachments:Bucket"] ?? "egx-attachments",
+        configuration["Attachments:Region"] ?? "us-east-1",
+        configuration["Attachments:AccessKey"] ?? "",
+        configuration["Attachments:SecretKey"] ?? ""));
+});
 builder.Services.AddDirectory(builder.Configuration);
 
 // Host refresh (ADR-0045, issue #61): Publish calls every peer host's internal refresh
@@ -128,6 +140,21 @@ builder.Services.AddRuntimeBearer();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    // #79: 60 uploads per minute per user; the code is part of the contract, so the
+    // rejection answers the same shape as the other Attachment refusals.
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        await context.HttpContext.Response.WriteAsJsonAsync(new { code = "rate_limited" }, cancellationToken);
+    };
+    options.AddPolicy(AttachmentEndpoints.UploadPolicy, httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DesignTimeAuthorization.ActorId(httpContext.User)?.ToString() ?? "anonymous",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = builder.Configuration.GetValue("Attachments:UploadsPerMinute", 60),
+                Window = TimeSpan.FromMinutes(1),
+            }));
     options.AddPolicy("bff-backchannel", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
             httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -261,6 +288,7 @@ app.MapDataSourcesEndpoints();
 app.MapPartnerEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
+app.MapAttachmentEndpoints();
 app.MapHistoryEndpoints();
 app.MapFormEndpoints();
 app.MapTaskInboxEndpoints();

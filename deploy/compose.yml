@@ -62,6 +62,12 @@ services:
       # the host-to-host refresh calls (ADR-0032).
       Platform__Hosts: ${PLATFORM_HOSTS:-}
       Platform__InternalToken: ${PLATFORM_INTERNAL_TOKEN:?PLATFORM_INTERNAL_TOKEN is required}
+      # #79/ADR-0028: the private Attachment object store on this host.
+      Attachments__Endpoint: ${ATTACHMENTS_ENDPOINT:-http://seaweedfs:8333}
+      Attachments__Bucket: ${ATTACHMENTS_BUCKET:-egx-attachments}
+      Attachments__Region: ${ATTACHMENTS_REGION:-us-east-1}
+      Attachments__AccessKey: ${ATTACHMENTS_ACCESS_KEY:-}
+      Attachments__SecretKey: ${ATTACHMENTS_SECRET_KEY:-}
       # Data Source secrets (#246). Dev-mode custody only until #230 supplies a real endpoint
       # and a least-privilege token; an empty token fails resolution closed.
       Integrations__OpenBao__Url: ${OPENBAO_URL:-http://openbao:8200}
@@ -115,6 +121,15 @@ services:
       Outbox__FromAddress: ${OUTBOX_FROM_ADDRESS:-}
       Outbox__RelayUsername: ${OUTBOX_RELAY_USERNAME:-}
       Outbox__RelayPasswordSecret: ${OUTBOX_RELAY_PASSWORD_SECRET:-}
+      # #79/ADR-0028: the worker scans every quarantined Attachment. ClamAV stays on
+      # loopback (or the internal AV gateway named by ICAP, #40).
+      Attachments__Endpoint: ${ATTACHMENTS_ENDPOINT:-http://seaweedfs:8333}
+      Attachments__Bucket: ${ATTACHMENTS_BUCKET:-egx-attachments}
+      Attachments__Region: ${ATTACHMENTS_REGION:-us-east-1}
+      Attachments__AccessKey: ${ATTACHMENTS_ACCESS_KEY:-}
+      Attachments__SecretKey: ${ATTACHMENTS_SECRET_KEY:-}
+      Attachments__ClamAvHost: ${ATTACHMENTS_CLAMAV_HOST:-127.0.0.1}
+      Attachments__ClamAvPort: ${ATTACHMENTS_CLAMAV_PORT:-3310}
     healthcheck:
       test:
         - CMD
@@ -128,6 +143,20 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  # Private Attachment object storage (ADR-0028, #79): one S3-compatible node per host.
+  # The S3 port is never published; only this host's API and worker reach it.
+  seaweedfs:
+    image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f}
+    restart: always
+    command: server -dir=/data -s3 -s3.port=8333
+    volumes:
+      - seaweedfs-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   # Dev-mode OpenBao for a test host (#246); production custody is #230. Never start this
   # profile in production: it keeps every secret in memory and unseals itself.
@@ -187,3 +216,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+
+volumes:
+  seaweedfs-data:

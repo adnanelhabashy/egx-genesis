@@ -30,6 +30,21 @@ with the host that served it. The gateway and the load balancer must not strip
 `Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options`,
 `Referrer-Policy`, `Permissions-Policy` or `Cross-Origin-Opener-Policy`.
 
+## Attachments (ADR-0028, #79)
+
+Every upload is type-checked from its bytes, stored under `quarantine/{applicationId}/{attachmentId}`
+in SeaweedFS, and scanned by the worker. Only a `Clean` verdict copies the bytes to
+`clean/{applicationId}/{attachmentId}`; pending, infected and failed files are a 404 to everyone.
+The API and the worker each read the same settings; the worker additionally needs ClamAV.
+
+- **Object storage.** `deploy/compose.yml` runs one SeaweedFS node per host with a named volume
+  (`seaweedfs-data`) and an S3 port reachable only on the Compose network. Replication and backups
+  are #109/#208; quarantine retention is #191.
+- **Bucket.** `egx-attachments`; the store creates it on first upload. Objects are private and
+  addressed only by the platform's own keys, never by the browser.
+- **Scanner.** ClamAV over clamd INSTREAM, signatures from the internal mirror. A timeout, a closed
+  connection or a partial reply is `Failed`, never `Clean`; the Attachment stays unopenable.
+
 ## Configuring a host
 
 `deploy/.env.example` lists every key. On a host the file is `deploy/.env`, filled from the
@@ -46,6 +61,9 @@ deployment's secret provider and never committed (ADR-0039).
 | `OPENBAO_URL`, `OPENBAO_TOKEN` | the OpenBao endpoint Data Sources resolve from, and its token. Empty fails resolution closed. Dev-mode only until #230 supplies custody |
 | `MIGRATIONS_CONNECTION_STRING` | the `egx_deploy` login used only by `scripts/deploy.sh`'s one-shot `worker migrate` run (`SET ROLE egx_migrator`) |
 | `MIGRATIONS_WORKFLOWS_CONNECTION_STRING` | optional migration-capable connection for the Elsa and Quartz schemas; defaults to `WORKFLOWS_CONNECTION_STRING` |
+| `ATTACHMENTS_ENDPOINT`, `ATTACHMENTS_BUCKET`, `ATTACHMENTS_REGION` | the host-local SeaweedFS S3 service (ADR-0028, #79). The endpoint is the Compose service address and is never published; the bucket defaults to `egx-attachments` and is created on first upload. Region is the SigV4 signing region |
+| `ATTACHMENTS_ACCESS_KEY`, `ATTACHMENTS_SECRET_KEY` | the SeaweedFS S3 identity. Empty accepts any credential (development only); a deployed host configures an identity and keeps the secret in `.env` (ADR-0039) |
+| `ATTACHMENTS_CLAMAV_HOST`, `ATTACHMENTS_CLAMAV_PORT` | the worker's ClamAV daemon (or the internal AV gateway, #40). Loopback and 3310 by default; signatures come from the internal mirror (ADR-0010) |
 | `OUTBOX_RELAY_HOST`, `OUTBOX_RELAY_PORT` | EGX's mail relay, the only outbound email path (ADR-0037). Port defaults to 587. Empty host disables the relay worker; nothing is sent |
 | `OUTBOX_FROM_ADDRESS` | the `From` address on every notification email; plain text only, no attachments or HTML |
 | `OUTBOX_RELAY_USERNAME`, `OUTBOX_RELAY_PASSWORD_SECRET` | optional SMTP username, and the **secret reference** whose value is the relay password (ADR-0046). The password is resolved from `Secrets:<reference>` at send time and never stored, logged or written to the outbox |

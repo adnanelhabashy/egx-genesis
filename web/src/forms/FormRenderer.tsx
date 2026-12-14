@@ -93,13 +93,22 @@ export interface FormRendererProps {
   initialData?: Record<string, unknown>
   /** Gives the caller the form's current values, for a Human Task save or completion (#177). */
   onReady?: (handle: FormRendererHandle) => void
+  /** The Business Record an Attachment field uploads to (#79); absent on an Entry Point start. */
+  recordId?: string
+  /** The Entry Point start Form's client-generated id, before a record exists (#79, #178). */
+  startId?: string
+  /** The Entry Point's record Entity, which a start-Form Attachment upload authorizes against. */
+  entity?: string
+  /** The UI language the Attachment component labels itself in; defaults to the locale. */
+  lang?: Locale
 }
 
 export interface FormRendererHandle {
   data: () => Record<string, unknown>
 }
 
-export default function FormRenderer({ schema, theme = defaultTheme, initialData, onReady }: FormRendererProps) {
+export default function FormRenderer({ schema, theme = defaultTheme, initialData, onReady,
+  recordId, startId, entity, lang }: FormRendererProps) {
   const host = useRef<HTMLDivElement>(null)
   const { locale, dir } = useLocale()
   const localeRef = useRef(locale)
@@ -125,6 +134,11 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
     // errors to Form.io's error display. No Form.io server is involved (ADR-0003).
     const options = formioOptions({
       language: localeRef.current,
+      // #79: the Attachment component reads these; Form.io ignores unknown options.
+      recordId,
+      startId,
+      entity,
+      lang: lang ?? localeRef.current,
       submission: { data: initialDataRef.current ?? {} },
       hooks: {
         customValidation: (submission: unknown, done: (errors?: unknown) => void) => {
@@ -173,7 +187,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
       detachRules?.()
       form?.destroy?.()
     }
-  }, [schema])
+  }, [schema, recordId, startId, entity, lang])
 
   return (
     <section className="form-area" dir={dir} lang={locale} style={themeVariables(theme)}>
