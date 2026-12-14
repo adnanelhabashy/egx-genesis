@@ -20,6 +20,13 @@ interface ReleaseRow {
 
 interface HostRow { name: string; activeRelease: number | null; lastResult: string }
 
+/** The refresh results the API reports, in the viewer's language; an unknown value stays raw. */
+const resultLabels: Record<string, StringKey> = {
+  confirmed: 'releases.resultConfirmed',
+  failed: 'releases.resultFailed',
+  unreachable: 'releases.resultUnreachable',
+}
+
 export interface ReleasesScreenProps {
   applicationSlug: string
   canRollback: boolean
@@ -151,7 +158,7 @@ export default function ReleasesScreen({ applicationSlug, canRollback }: Release
               <tr key={host.name}>
                 <td>{host.name}</td>
                 <td>{host.activeRelease ?? '—'}</td>
-                <td>{host.lastResult}</td>
+                <td>{resultLabels[host.lastResult] ? t(resultLabels[host.lastResult]) : host.lastResult}</td>
               </tr>
             ))}
           </tbody>

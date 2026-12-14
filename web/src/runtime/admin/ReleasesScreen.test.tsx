@@ -32,9 +32,9 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-function renderScreen(canRollback = true) {
+function renderScreen(canRollback = true, locale: 'en' | 'ar' = 'en') {
   render(
-    <LocaleProvider initialLocale="en">
+    <LocaleProvider initialLocale={locale}>
       <ReleasesScreen applicationSlug="vacation" canRollback={canRollback} />
     </LocaleProvider>,
   )
@@ -111,6 +111,17 @@ test('Releases_list_renders', async () => {
   expect(screen.getByText('egx-web-2')).toBeTruthy()
   expect(screen.getByText('confirmed')).toBeTruthy()
   expect(screen.getByText('failed')).toBeTruthy()
+  cleanup()
+
+  // The refresh result is translated: the Arabic screen never shows the raw value.
+  renderScreen(true, 'ar')
+  expect(await screen.findByText('مؤكد')).toBeTruthy()
+  expect(screen.queryByText('confirmed')).toBeNull()
+  expect(screen.getByText('فشل')).toBeTruthy()
+  cleanup()
+
+  renderScreen()
+  expect(await screen.findAllByText(publisherId)).toHaveLength(2)
 
   // The Rollback dialog needs a non-empty reason before it posts anything.
   fireEvent.click(screen.getAllByRole('button', { name: 'Rollback' })[1])
