@@ -140,3 +140,15 @@ test('Releases_list_renders', async () => {
   await waitFor(() => expect(screen.queryByText('Form/leave@2')).toBeNull())
   expect(screen.getByText('Form/leave@1')).toBeTruthy()
 })
+
+test('Releases_list_shows_v1_manifest_rows', async () => {
+  // A Release published before Manifest v2 (#210) has no Definition pins and must not break the list.
+  const legacy = { releaseNo: 1, publishedBy: publisherId, publishedAt: '2026-12-09T09:00:00Z',
+    manifest: { workflows: [], pinnedVersion: 1 } }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/releases')
+    ? json({ releases: [releases[0], legacy] })
+    : json({ hosts })))
+  renderScreen()
+  expect(await screen.findByText('Form/leave@2')).toBeTruthy()
+  expect(screen.getAllByRole('row')).toHaveLength(1 + 2 + 1 + hosts.length)
+})

@@ -1,6 +1,6 @@
 // The Studio's Form editor (ADR-0003, ADR-0025): a Creator loads the Form Definition's Draft,
 // builds the Form visually and saves it with its expected revision (#209); a Reviewer publishes
-// it (rejections from the ADR-0017 allowlist are shown). The shell supplies the Application,
+// it on the Review screen (#216). The shell supplies the Application,
 // Definition key and LanguageSwitch.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { csrfToken } from '../csrf'
@@ -139,28 +139,6 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
     setNotice({ key: 'studio.saved' })
   }
 
-  async function publish() {
-    setNotice(null)
-    const response = await fetch(`/api/design/applications/${encodeURIComponent(application)}/publish`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await csrfToken() },
-    })
-    if (response.ok) {
-      const body: unknown = await response.json()
-      const release = typeof body === 'object' && body !== null && 'release' in body ? body.release : '?'
-      setNotice({ key: 'studio.published', detail: String(release) })
-      return
-    }
-    const body: unknown = await response.json().catch(() => undefined)
-    const errors = typeof body === 'object' && body !== null && 'errors' in body && Array.isArray(body.errors)
-      ? body.errors.join('; ')
-      : undefined
-    setNotice(errors
-      ? { key: 'studio.publishFailed', detail: errors }
-      : { key: 'studio.publishFailed', detail: `${response.status}` })
-  }
-
   return (
     <section aria-label={t('studio.title')}>
       <p>
@@ -172,12 +150,9 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
       </p>
       <div className="egx-toolbar">
         <button type="button" onClick={save} disabled={status.kind !== 'ready'}>{t('studio.saveDraft')}</button>
-        <button type="button" onClick={publish} disabled={status.kind !== 'ready'}>{t('studio.publish')}</button>
       </div>
       <p role="status" aria-live="polite">
-        {notice && (notice.key === 'studio.published'
-          ? t(notice.key).replace('{release}', notice.detail ?? '')
-          : `${t(notice.key)}${notice.detail ? ` (${notice.detail})` : ''}`)}
+        {notice && `${t(notice.key)}${notice.detail ? ` (${notice.detail})` : ''}`}
       </p>
       {status.kind === 'loading' && <p>{t('common.loading')}</p>}
       {status.kind === 'error' && (

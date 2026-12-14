@@ -1,4 +1,5 @@
-// Converges the throwaway dev realm's egx-directory service account (ADR-0016, #166) and
+// Converges the throwaway dev realm's egx-directory and egx-keycloak-admin service accounts
+// (ADR-0016, #166, #218) and
 // Amira's manager on an already-imported realm, where Keycloak skips the startup import.
 // Prints the manager's Keycloak user id so try-it.sh can grant his Application Membership.
 //
@@ -41,50 +42,63 @@ const admin = (path, options) => call(`/admin/realms/${realm}${path}`, {
   headers: { authorization: `Bearer ${token}` },
 });
 
-const clientSpec = {
-  clientId: "egx-directory",
-  secret: clientSecret,
-  publicClient: false,
-  serviceAccountsEnabled: true,
-  standardFlowEnabled: false,
-  implicitFlowEnabled: false,
-  directAccessGrantsEnabled: false,
-  protocol: "openid-connect",
-};
-let [client] = await admin("/clients?clientId=egx-directory");
-if (!client) {
-  await admin("/clients", { method: "POST", body: JSON.stringify(clientSpec) });
-  [client] = await admin("/clients?clientId=egx-directory");
-} else {
-  await admin(`/clients/${client.id}`, { method: "PUT", body: JSON.stringify({ ...client, ...clientSpec }) });
+// A service-account client with only the realm-management roles it needs; an already-imported
+// realm skips the startup import, so each client is converged here from its spec.
+async function ensureServiceClient(clientId, secret, roleNames) {
+  const spec = {
+    clientId,
+    secret,
+    publicClient: false,
+    serviceAccountsEnabled: true,
+    standardFlowEnabled: false,
+    implicitFlowEnabled: false,
+    directAccessGrantsEnabled: false,
+    protocol: "openid-connect",
+  };
+  let [client] = await admin(`/clients?clientId=${clientId}`);
+  if (!client) {
+    await admin("/clients", { method: "POST", body: JSON.stringify(spec) });
+    [client] = await admin(`/clients?clientId=${clientId}`);
+  } else {
+    await admin(`/clients/${client.id}`, { method: "PUT", body: JSON.stringify({ ...client, ...spec }) });
+  }
+
+  const serviceAccount = await admin(`/clients/${client.id}/service-account-user`);
+  const [realmManagement] = await admin("/clients?clientId=realm-management");
+  const mappings = `/users/${serviceAccount.id}/role-mappings/clients/${realmManagement.id}`;
+  const granted = await admin(mappings);
+  const missing = [];
+  for (const name of roleNames) {
+    const role = await admin(`/clients/${realmManagement.id}/roles/${name}`);
+    if (!granted.some((existing) => existing.id === role.id)) missing.push(role);
+  }
+  if (missing.length > 0) await admin(mappings, { method: "POST", body: JSON.stringify(missing) });
+
+  // Keycloak 26.8.2's Admin API audience check requires the kc-admin-api client scope (ADR-0016).
+  const scopes = await admin("/client-scopes");
+  const adminScope = scopes.find((scope) => scope.name === "kc-admin-api");
+  const assignedScopes = await admin(`/clients/${client.id}/default-client-scopes`);
+  if (!assignedScopes.some((scope) => scope.id === adminScope.id)) {
+    await admin(`/clients/${client.id}/default-client-scopes/${adminScope.id}`, { method: "PUT" });
+  }
+
+  const realmRoles = await admin(`/users/${serviceAccount.id}/role-mappings/realm`);
+  if (realmRoles.length > 0) {
+    await admin(`/users/${serviceAccount.id}/role-mappings/realm`, {
+      method: "DELETE",
+      body: JSON.stringify(realmRoles),
+    });
+  }
 }
 
-const serviceAccount = await admin(`/clients/${client.id}/service-account-user`);
-const [realmManagement] = await admin("/clients?clientId=realm-management");
-const viewUsers = await admin(`/clients/${realmManagement.id}/roles/view-users`);
-const granted = await admin(`/users/${serviceAccount.id}/role-mappings/clients/${realmManagement.id}`);
-if (!granted.some((role) => role.id === viewUsers.id)) {
-  await admin(`/users/${serviceAccount.id}/role-mappings/clients/${realmManagement.id}`, {
-    method: "POST",
-    body: JSON.stringify([viewUsers]),
-  });
-}
-
-// Keycloak 26.8.2's Admin API audience check requires the kc-admin-api client scope (ADR-0016).
-const scopes = await admin("/client-scopes");
-const adminScope = scopes.find((scope) => scope.name === "kc-admin-api");
-const assignedScopes = await admin(`/clients/${client.id}/default-client-scopes`);
-if (!assignedScopes.some((scope) => scope.id === adminScope.id)) {
-  await admin(`/clients/${client.id}/default-client-scopes/${adminScope.id}`, { method: "PUT" });
-}
-
-const realmRoles = await admin(`/users/${serviceAccount.id}/role-mappings/realm`);
-if (realmRoles.length > 0) {
-  await admin(`/users/${serviceAccount.id}/role-mappings/realm`, {
-    method: "DELETE",
-    body: JSON.stringify(realmRoles),
-  });
-}
+const realmFile = JSON.parse(readFileSync(
+  new URL("../../docker/keycloak/egx-genesis-realm.json", import.meta.url), "utf8"))
+await ensureServiceClient("egx-directory", clientSecret, ["view-users"]);
+// #218: the Admin area registers each Application's redirect URI through this client.
+const keycloakAdmin = realmFile.clients.find((client) => client.clientId === "egx-keycloak-admin");
+await ensureServiceClient(keycloakAdmin.clientId, keycloakAdmin.secret,
+  realmFile.users.find((user) => user.serviceAccountClientId === keycloakAdmin.clientId)
+    .clientRoles["realm-management"]);
 
 const managerSpec = {
   username: "ahmed.mahmoud",
@@ -104,8 +118,6 @@ if (!manager) {
 // An already-imported realm keeps Amira's users array from before the manager claim existed,
 // so #166's "requester's manager" would never resolve. Converge the attribute from the
 // checked-in realm, the same source the first boot imports.
-const realmFile = JSON.parse(readFileSync(
-  new URL("../../docker/keycloak/egx-genesis-realm.json", import.meta.url), "utf8"))
 const managerDn = realmFile.users.find((user) => user.username === "amira.hassan")?.attributes
   ?.manager?.[0]
 if (managerDn) {

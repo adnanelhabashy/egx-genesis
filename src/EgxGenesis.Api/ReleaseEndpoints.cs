@@ -50,10 +50,14 @@ public static class ReleaseEndpoints
                         membership => membership.Creator || membership.Reviewer))
                     continue;
                 var membership = await access.GetMembershipAsync(application.Id, actorId, context.RequestAborted);
-                string[] roles = membership is null
-                    ? ["admin"]
-                    : new[] { membership.Creator ? "creator" : null, membership.Reviewer ? "reviewer" : null }
-                        .OfType<string>().ToArray();
+                // An Admin who also holds a plain Membership is still an Admin (checkpoint 3 C3).
+                var isAdmin = membership is null || DesignTimeAuthorization.IsAdmin(context.User);
+                string[] roles = new[]
+                    {
+                        membership?.Creator == true ? "creator" : null,
+                        membership?.Reviewer == true ? "reviewer" : null,
+                        isAdmin ? "admin" : null,
+                    }.OfType<string>().ToArray();
                 visible.Add(new { id = application.Id, slug = application.Slug, name = application.Name, roles });
             }
             return Results.Ok(new { applications = visible });

@@ -161,7 +161,7 @@ app.Use(async (context, next) =>
 // readRoute handles are rewritten: /studio[/{slug}[/{kind}[/{key...}]]] and /review.
 // GET only, and not a catch-all: the API surface and unknown paths keep their normal answers.
 var studioShellRoute = new Regex(
-    @"^/(studio(\.html)?|studio/[^/]+(/[^/]+)?(/.*)?|review(\.html)?)$",
+    @"^/(studio(/|\.html)?|studio/[^/]+(/[^/]+)?(/.*)?|review(\.html)?)$",
     RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
@@ -170,6 +170,22 @@ app.Use(async (context, next) =>
         context.Request.Path = "/studio.html";
     await next(context);
 });
+
+// #214: the Studio shell links a Workflow to /workflows/... on the Elsa Studio host. Dev and test
+// run that host on its own port of the same Application host name; deployments leave this unset.
+var elsaStudioPort = builder.Configuration["Platform:ElsaStudioPort"];
+if (int.TryParse(elsaStudioPort, out var studioPort))
+    app.Use(async (context, next) =>
+    {
+        // Before authentication: the Studio host signs the Creator in itself.
+        if (HttpMethods.IsGet(context.Request.Method) && context.Request.Path.StartsWithSegments("/workflows"))
+        {
+            context.Response.Redirect(
+                $"https://{context.Request.Host.Host}:{studioPort}{context.Request.Path}{context.Request.QueryString}");
+            return;
+        }
+        await next(context);
+    });
 
 // Dev only: serve the built Studio and Runtime bundles (web/dist) on the BFF's own origin, so
 // their cookie and CSRF calls work. Deployments serve the bundles from the edge (ADR-0025).

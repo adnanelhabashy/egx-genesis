@@ -110,3 +110,40 @@ test('Reviewer_read_only', async () => {
   expect(screen.queryByRole('button', { name: 'Save Draft' })).toBeNull()
   expect((screen.getByLabelText('Field 1 name') as HTMLInputElement).value).toBe('amount')
 })
+
+test('Save_keeps_date_decimal_and_hidden_properties', async () => {
+  // Checkpoint 3 A4: a Draft with date and decimal fields must not turn them into strings.
+  const fields = [
+    { name: 'incidentDate', type: 'date' },
+    { name: 'amount', type: 'decimal', precision: 18, scale: 2 },
+    { name: 'email', type: 'string', format: 'email' },
+  ]
+  const send = vi.fn(async (url: string, _options?: RequestInit) =>
+    url === '/bff/csrf'
+      ? respond(200, { token: 't' })
+      : respond(200, { content: JSON.stringify({ fields }), revision: 1, canEdit: true }))
+  vi.stubGlobal('fetch', send)
+  render(<DataModelDesigner application="hr" entity="Disclosure" />)
+  fireEvent.click(await waitForSave())
+  await waitFor(() => expect(send).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: 'PUT' })))
+  const saved = JSON.parse(JSON.parse(String(send.mock.calls.at(-1)![1]!.body)).content).fields
+  expect(saved).toEqual(fields.map((field) => ({ required: false, ...field })))
+})
+
+test('Discard_restores_the_active_version', async () => {
+  const draft = JSON.stringify({ fields: [{ name: 'changed', type: 'string' }] })
+  const active = JSON.stringify({ fields: [{ name: 'original', type: 'date' }] })
+  const send = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/bff/csrf') return respond(200, { token: 't' })
+    if (url.endsWith('/active')) return respond(200, { content: active, version: 1 })
+    if (options?.method === 'PUT') return respond(200, { revision: 3 })
+    return respond(200, { content: draft, revision: 2, canEdit: true })
+  })
+  vi.stubGlobal('fetch', send)
+  render(<DataModelDesigner application="hr" entity="Disclosure" />)
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Discard' }) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  await waitFor(() => expect((screen.getByLabelText('Field 1 name') as HTMLInputElement).value).toBe('original'))
+  const put = send.mock.calls.find(([, options]) => options?.method === 'PUT')!
+  expect(JSON.parse(String(put[1]!.body))).toEqual({ content: active, expectedRevision: 2 })
+})

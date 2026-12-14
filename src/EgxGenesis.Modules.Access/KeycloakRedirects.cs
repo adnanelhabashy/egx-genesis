@@ -50,12 +50,20 @@ public sealed class KeycloakRedirects : IKeycloakRedirects, IDisposable
         clientId = Required(configuration, "Auth:ClientId");
         adminClientId = Required(configuration, "Auth:AdminClientId");
         adminClientSecret = Required(configuration, "Auth:AdminClientSecret");
-        domain = Required(configuration, "Platform:Domain").TrimEnd('.');
+        domain = PublicHost(configuration);
+    }
+
+    /// <summary>The Application hosts' shared domain, with Platform:PublicPort when the hosts
+    /// listen on a non-default port (dev runs on 5235).</summary>
+    public static string PublicHost(IConfiguration configuration)
+    {
+        var domain = Required(configuration, "Platform:Domain").TrimEnd('.');
+        return int.TryParse(configuration["Platform:PublicPort"], out var port) ? $"{domain}:{port}" : domain;
     }
 
     /// <summary>The exact callback URI. A DNS label is case-insensitive, so the slug is lower case.</summary>
     public static string RedirectUri(string slug, string domain) =>
-        $"https://{slug.ToLowerInvariant()}.{domain.TrimEnd('.')}/signin-oidc";
+        $"https://{slug.ToLowerInvariant()}.{domain}/signin-oidc";
 
     public Task EnsureAsync(string slug, CancellationToken cancellationToken = default) =>
         MutateAsync(slug, (uris, uri) =>

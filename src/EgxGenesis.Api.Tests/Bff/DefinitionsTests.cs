@@ -62,14 +62,16 @@ public sealed class DefinitionsTests(BffLoginFixture fixture) : IClassFixture<Bf
         Assert.Equal("Zulu Picker", applications[1].GetProperty("name").GetString());
         Assert.Equal("creator", Assert.Single(applications[1].GetProperty("roles").EnumerateArray()).GetString());
 
-        // Platform Admin sees every Application as admin.
+        // Platform Admin sees every Application as admin, also one where they hold a plain
+        // Membership (checkpoint 3: the Releases screen hid Rollback from such an Admin).
+        await GrantMembershipAsync(admin, alpha, await SubOfAsync(AdminUsername), creator: false, reviewer: false);
         using var all = await SendAsync(admin, HttpMethod.Get, new Uri(PlatformOrigin, "/api/design/applications"));
         Assert.Equal(HttpStatusCode.OK, all.StatusCode);
         var adminApps = JsonDocument.Parse(await all.Content.ReadAsStringAsync())
             .RootElement.GetProperty("applications").EnumerateArray().ToList();
         Assert.True(adminApps.Count >= 4);
-        Assert.All(adminApps, app =>
-            Assert.Equal("admin", Assert.Single(app.GetProperty("roles").EnumerateArray()).GetString()));
+        Assert.All(adminApps, app => Assert.Contains("admin",
+            app.GetProperty("roles").EnumerateArray().Select(role => role.GetString())));
 
         // Anonymous callers are refused.
         using var anonymous = fixture.CreateBrowser();
