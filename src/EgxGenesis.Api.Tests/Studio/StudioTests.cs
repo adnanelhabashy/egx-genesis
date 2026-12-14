@@ -364,7 +364,8 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
         Assert.Contains(await WorkflowPinsAsync(fixture.ApplicationA.Id, 2),
             pin => pin.DefinitionId == definitionA && pin.Version == 2 && pin.VersionId == versionA2);
 
-        using var rolledBack = await SendBffAsync(reviewer, host, fixture.ApplicationA, "rollback", new { releaseNo = 1 });
+        using var rolledBack = await SendBffAsync(reviewer, host, fixture.ApplicationA, "rollback",
+            new { releaseNo = 1, reason = "the Workflow pins the wrong Version" });
         Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);
         var activePin = await ScalarAsync<string>(
             """

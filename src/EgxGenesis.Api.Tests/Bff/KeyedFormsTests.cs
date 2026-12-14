@@ -120,7 +120,7 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
 
         // Rollback makes Version 1 live again, though 2 is still the newest stored row.
         using var rolledBack = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "rollback"),
-            new { releaseNo = 1 });
+            new { releaseNo = 1, reason = "back to the earlier Release" });
         Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);
         using var underV1 = await SendAsync(clerk, HttpMethod.Post, recordUrl, new { amount = 50 });
         Assert.Equal(HttpStatusCode.Created, underV1.StatusCode);
@@ -194,7 +194,7 @@ public sealed class KeyedFormsTests(BffLoginFixture fixture) : IClassFixture<Bff
 
         // Rollback re-pins Version 1: the newer Version's field is unknown to that Release.
         using var rolledBack = await SendAsync(admin, HttpMethod.Post, DesignUrl(slug, "rollback"),
-            new { releaseNo = 1 });
+            new { releaseNo = 1, reason = "back to the earlier Release" });
         Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);
         using var reread = await clerk.GetAsync(recordUrl);
         var rereadRecords = JsonDocument.Parse(await reread.Content.ReadAsStringAsync())
