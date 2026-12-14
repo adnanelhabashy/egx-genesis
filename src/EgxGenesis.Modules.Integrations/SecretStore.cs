@@ -14,8 +14,8 @@ public interface ISecretStore
 
 /// <summary>The store answered nothing: an outage fails the caller closed, never with a
 /// configuration fallback or an empty credential.</summary>
-public sealed class SecretStoreUnavailableException(string reference)
-    : Exception($"The secret store is unavailable for reference {reference}.");
+public sealed class SecretStoreUnavailableException(string reference, Exception? inner = null)
+    : Exception($"The secret store is unavailable for reference {reference}.", inner);
 
 /// <summary>OpenBao KV v2 at <c>bao://secret/data/applications/{applicationId}/{key}</c>
 /// (#246, #230). A successful resolution is cached for <paramref name="cacheSeconds"/>, so an
@@ -48,13 +48,20 @@ public sealed class OpenBaoSecretStore : ISecretStore
             return cached.Value;
 
         using var response = await SendAsync(HttpMethod.Get, reference, payload: null, cancellationToken);
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        var secret = document.RootElement.GetProperty("data").GetProperty("data")
-            .GetProperty("value").GetString()
-            ?? throw new SecretStoreUnavailableException(reference);
-        if (cacheSeconds > 0)
-            cache[reference] = (secret, time.GetUtcNow().AddSeconds(cacheSeconds));
-        return secret;
+        try
+        {
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            var secret = document.RootElement.GetProperty("data").GetProperty("data")
+                .GetProperty("value").GetString()
+                ?? throw new SecretStoreUnavailableException(reference);
+            if (cacheSeconds > 0)
+                cache[reference] = (secret, time.GetUtcNow().AddSeconds(cacheSeconds));
+            return secret;
+        }
+        catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new SecretStoreUnavailableException(reference, exception);
+        }
     }
 
     public async Task<string> WriteAsync(Guid applicationId, string key, string secret,
@@ -79,7 +86,24 @@ public sealed class OpenBaoSecretStore : ISecretStore
         using var request = new HttpRequestMessage(method, "/v1/" + path);
         request.Headers.TryAddWithoutValidation("X-Vault-Token", token);
         if (payload is not null) request.Content = JsonContent.Create(payload);
-        var response = await http.SendAsync(request, cancellationToken);
+        HttpResponseMessage response;
+        try
+        {
+            response = await http.SendAsync(request, cancellationToken);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new SecretStoreUnavailableException(reference, exception);
+        }
+        catch (TaskCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // HttpClient's 5 s timeout, not the caller giving up.
+            throw new SecretStoreUnavailableException(reference, exception);
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new SecretStoreUnavailableException(reference, exception);
+        }
         if (!response.IsSuccessStatusCode)
         {
             response.Dispose();
