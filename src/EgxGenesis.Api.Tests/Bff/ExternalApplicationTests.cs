@@ -127,6 +127,46 @@ public sealed class ExternalApplicationTests(BffLoginFixture fixture) : IClassFi
     }
 
     [Fact]
+    public async Task Host_gating_uses_the_tcp_peer_not_the_forwarded_client()
+    {
+        // The gateway is also a trusted proxy, as it must be for the https scheme and the OIDC
+        // redirect URIs: UseForwardedHeaders rewrites RemoteIpAddress to the internet client
+        // before the host middleware runs. Judging that rewritten address failed open (#76).
+        var internalApp = NewSlug();
+        var externalApp = NewSlug();
+        await ExecuteAsync("INSERT INTO applications.applications (slug, name) VALUES ($1, 'Internal'), ($2, 'External')",
+            internalApp, externalApp);
+        await ExecuteAsync("UPDATE applications.applications SET external = true WHERE slug = $1", externalApp);
+
+        using var gateway = GatewayHost(
+            remote: "127.0.0.1", sources: "127.0.0.1/32", knownProxies: "127.0.0.1");
+        using var browser = fixture.CreateBrowser(gateway);
+        var forwarded = new Dictionary<string, string>
+        {
+            ["X-Forwarded-For"] = "203.0.113.7",
+            ["X-Forwarded-Proto"] = "https",
+        };
+
+        using (var platform = await SendAsync(browser, HttpMethod.Get, new Uri(PlatformOrigin, "/bff/user"),
+                   body: null, edge: true, headers: forwarded))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, platform.StatusCode);
+            Assert.Equal("external_application_only", await ErrorAsync(platform));
+        }
+        using (var internalHost = await SendAsync(browser, HttpMethod.Get,
+                   new Uri($"https://{internalApp}.{BffLoginFixture.PlatformDomain}/bff/user"),
+                   body: null, edge: true, headers: forwarded))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, internalHost.StatusCode);
+            Assert.Equal("external_application_only", await ErrorAsync(internalHost));
+        }
+        using (var externalHost = await SendAsync(browser, HttpMethod.Get,
+                   new Uri($"https://{externalApp}.{BffLoginFixture.PlatformDomain}/bff/user"),
+                   body: null, edge: true, headers: forwarded))
+            Assert.Equal(HttpStatusCode.Unauthorized, externalHost.StatusCode);
+    }
+
+    [Fact]
     public async Task Step_up_required_for_production_publish()
     {
         // Without waiting five minutes, the reachable stale state is a session whose principal
@@ -222,7 +262,7 @@ public sealed class ExternalApplicationTests(BffLoginFixture fixture) : IClassFi
     }
 
     private static async Task<HttpResponseMessage> SendAsync(HttpClient browser, HttpMethod method, Uri url,
-        object? body, bool? edge = null)
+        object? body, bool? edge = null, IReadOnlyDictionary<string, string>? headers = null)
     {
         using var csrf = await browser.GetAsync(new Uri(url, "/bff/csrf"));
         using var request = new HttpRequestMessage(method, url);
@@ -236,14 +276,20 @@ public sealed class ExternalApplicationTests(BffLoginFixture fixture) : IClassFi
         }
         if (edge is not null)
             request.Headers.Add("X-Egx-Edge", edge.Value ? "gateway" : "forged");
+        foreach (var (name, value) in headers ?? new Dictionary<string, string>())
+            request.Headers.TryAddWithoutValidation(name, value);
         return await browser.SendAsync(request);
     }
 
     private static async Task<string?> ErrorAsync(HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<Dictionary<string, string>>())?["error"];
 
-    private WebApplicationFactory<Program> GatewayHost(string remote, string sources) =>
-        fixture.CreateHost(new Dictionary<string, string?> { ["Edge:GatewaySources"] = sources })
+    private WebApplicationFactory<Program> GatewayHost(string remote, string sources, string? knownProxies = null) =>
+        fixture.CreateHost(new Dictionary<string, string?>
+        {
+            ["Edge:GatewaySources"] = sources,
+            ["Edge:KnownProxies"] = knownProxies,
+        })
             .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
                 services.AddTransient<IStartupFilter>(_ => new RemoteAddressStartupFilter(IPAddress.Parse(remote)))));
 

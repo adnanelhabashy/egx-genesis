@@ -23,7 +23,7 @@ This partially reverses ADR-0019 and ADR-0010: a disclosure system must be reach
 ## Implementation (2026-12-14, #76)
 
 - `deploy/gateway/` is the first gateway: nginx with ModSecurity and OWASP CRS v4, TLS terminated there, deny-by-default. It routes only `/signin-oidc`, `/signout-callback-oidc`, `/bff/*`, `/runtime/*`, `/assets/*`, `/healthz`, the Runtime client routes and the Runtime API prefixes; the platform domain has no server block, and Keycloak is served on its own host with only `/realms/egx-genesis/*` and `/resources/*`.
-- The gateway marks its requests `X-Egx-Edge: gateway`. The API reads that header only from `Edge:GatewaySources` (comma-separated CIDRs) and answers 404 `external_application_only` for the platform domain and for any Application whose `external` flag is false.
+- The gateway marks its requests `X-Egx-Edge: gateway`. The API reads that header only from `Edge:GatewaySources` (comma-separated CIDRs) checked against the address the connection arrived from, captured before `X-Forwarded-*` is honoured; it answers 404 `external_application_only` for the platform domain and for any Application whose `external` flag is false.
 - The realm's browser flow `browser-partner-mfa` requires OTP when the user has a `partner_id` attribute and refuses the staff role `egx-admins`, which the directory sync maps from the `/egx-admins` group (#222). The dev realm assigns the role to nobody, so the same realm still serves internal sign-in.
 - Provisioning, HA and hardening remain in #110 and #222; Partner scoping is #77 and the Partner flow is #85.
 

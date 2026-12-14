@@ -143,6 +143,13 @@ builder.Services.AddRazorPages(options => options.Conventions.AuthorizePage("/In
 
 var app = builder.Build();
 
+// ADR-0027 / #76: the internet gateway is recognised by the address the connection arrived from.
+// Captured here, before UseForwardedHeaders replaces RemoteIpAddress with the forwarded client.
+app.Use((context, next) =>
+{
+    EdgeGatewayPolicy.CapturePeer(context);
+    return next(context);
+});
 // Before anything reads the scheme or the client address (the CSRF origin check, the audit).
 app.UseForwardedHeaders();
 app.UseMiddleware<SecurityHeaders>();

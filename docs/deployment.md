@@ -100,6 +100,15 @@ stay exempt. The Admin marks an Application External with
 `PUT /api/admin/applications/{slug}/external` `{"external": true}`; the flag and its
 `application.external_changed` audit row commit together.
 
+`EDGE_GATEWAY_SOURCES` names the hop the API actually sees, checked against the address the
+connection arrived from before any `X-Forwarded-*` rewrite: the client's forwarded address is
+never what the decision uses. Point `EGX_GATEWAY_UPSTREAM` at the Application hosts' API
+addresses when the gateway proxies them directly, or at the load balancer when one is in
+between — then `EDGE_GATEWAY_SOURCES` is the load balancer's address and the load balancer's own
+`EGX_GATEWAY_SOURCES` must trust the gateway, so HAProxy forwards the gateway's
+`X-Forwarded-For`. A source that names the internet client instead of the last internal hop
+disables the gate for every request.
+
 `node --test scripts/tests/gateway-allowlist.test.mjs` renders this gateway with a throwaway
 certificate and local upstreams, and checks the allowlist, the Keycloak routing, the CRS block
 and the 404s.
