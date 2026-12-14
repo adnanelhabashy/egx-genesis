@@ -77,7 +77,7 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
             -- #83: the timer worker claims and silences Human Task timers.
             grant select, insert, update, delete on workflows.human_task_timers to {runtimeRole};
             grant select, insert on workflows.human_task_events to {runtimeRole};
-            grant select, insert, update on workflows.workflow_starts, workflows.workflow_instances to {runtimeRole};
+            grant select, insert, update on workflows.workflow_starts, workflows.workflow_instances, workflows.instance_restarts to {runtimeRole};
             grant usage, select on all sequences in schema workflows to {runtimeRole};
             grant select on access.application_memberships, access.application_roles, access.role_grants, access.group_memberships, access.delegations to {runtimeRole};
             -- #82: OpenTask writes its notification in the task transaction.
