@@ -65,10 +65,11 @@ public sealed class ExternalApplicationTests(BffLoginFixture fixture) : IClassFi
         // A non-Admin cannot change the flag; an anonymous caller gets 401 before validation.
         using (var member = fixture.CreateBrowser())
         {
-            await LoginAsync(member, BffLoginFixture.HrOrigin, KeycloakRealm.Username,
+            // #358: the platform Admin API lives on the platform domain.
+            await LoginAsync(member, PlatformOrigin, KeycloakRealm.Username,
                 KeycloakRealm.UserPassword);
             using var denied = await SendAsync(member, HttpMethod.Put,
-                new Uri(BffLoginFixture.HrOrigin, $"/api/admin/applications/{slug}/external"),
+                new Uri(PlatformOrigin, $"/api/admin/applications/{slug}/external"),
                 new { external = true });
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         }

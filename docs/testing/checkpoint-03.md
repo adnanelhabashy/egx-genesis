@@ -4,13 +4,13 @@ About 45 minutes. First do "Start the system" in the [README](README.md). This c
 
 **Users:** Amira (Creator in HR), Sara (Platform Admin), Ahmed (no Admin role, Amira's manager).
 
-**Addresses:** the Runtime is https://hr.dev.localhost:5235/runtime.html (the bare `/` is the login profile page). The Studio is https://hr.dev.localhost:5235/studio/. Run the sections in order: later steps use what earlier steps made.
+**Addresses:** the Runtime is https://hr.dev.localhost:5235/runtime.html (the bare `/` is the login profile page). The Studio, Review and Admin area are on the platform domain: https://dev.localhost:5235/studio/, https://dev.localhost:5235/review?application=hr and https://dev.localhost:5235/admin; opening them on the HR host redirects you there (ADR-0020). Run the sections in order: later steps use what earlier steps made.
 
 ## A. Studio shell and Drafts (#214, #175)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| A1 | As Amira, open https://hr.dev.localhost:5235/studio/ | A list of your Applications | ☐ |
+| A1 | As Amira, open https://dev.localhost:5235/studio/ | A list of your Applications | ☐ |
 | A2 | Pick HR | Its Definitions with kind, key, Draft, active Version and status. Before the first Release the status is "Not published yet" | ☐ |
 | A3 | Open **Form · disclosure**, **DataModel · Disclosure** and the Workflow **disclosure**, using only links | Each editor opens. The Workflow opens in Elsa Studio (port 5237). You never type an address | ☐ |
 | A4 | In **DataModel · Disclosure**, press **Add field**, name it `urgent`, type `boolean`, and press **Save Draft** | "Draft saved." The `incidentDate` (date) and `amount` (decimal, precision 18, scale 2) fields keep their types. No JSON needed | ☐ |
@@ -23,7 +23,7 @@ About 45 minutes. First do "Start the system" in the [README](README.md). This c
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
 | B1 | As Amira, press **Review** in the Studio menu, then **Submit for review** | "Draft submitted for review." Amira has no **Publish** button here or in the Form editor | ☐ |
-| B2 | As Sara, open the Review screen (https://hr.dev.localhost:5235/review?application=hr) | "Waiting for review", and the changed paths per Definition (for example `fields.urgent`) | ☐ |
+| B2 | As Sara, open the Review screen (https://dev.localhost:5235/review?application=hr) | "Waiting for review", and the changed paths per Definition (for example `fields.urgent`) | ☐ |
 | B3 | Write a note under one Definition and press **Return to Creator** | "Draft returned with the note." Amira's Review screen shows "Reviewer note: …" | ☐ |
 | B4 | Amira submits again; Sara presses **Publish** | "Release N published." | ☐ |
 | B5 | As Amira, in **Form · disclosure** add a Text Field with the key `extra` (not a field of the Data Model), **Save Draft**, submit; Sara presses **Publish** | The error `component key "extra" is not a field of Entity "Disclosure"` under **Form · disclosure**; nothing publishes. Remove the field again and save | ☐ |
@@ -43,12 +43,12 @@ About 45 minutes. First do "Start the system" in the [README](README.md). This c
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| D1 | As Sara, open https://hr.dev.localhost:5235/admin | The Admin area: Applications, **Offboard a leaver**, **Audit** | ☐ |
+| D1 | As Sara, open https://dev.localhost:5235/admin | The Admin area: Applications, **Offboard a leaver**, **Audit** | ☐ |
 | D2 | Create an Application with slug `demo` and a name | Created and in the list | ☐ |
 | D3 | In a private window, open https://demo.dev.localhost:5235/runtime.html and log in as Amira | Login works, with no Keycloak console change | ☐ |
 | D4 | Press **Open** on demo. In the search box type `am`, pick Amira, tick **Creator** and press **Grant** | Matching users and groups; the grant is listed. **Audit** shows `membership.granted` | ☐ |
 | D5 | Press **Revoke**, then grant Amira **Reviewer** only | Both in **Audit**. As Amira, a demo Draft (for example a Data Model) opens read-only: "Read-only: a Reviewer cannot save.", no **Save Draft** | ☐ |
-| D6 | As Ahmed, open https://hr.dev.localhost:5235/admin | "You do not have the Admin role." and no **Administration** link in the menu | ☐ |
+| D6 | As Ahmed, open https://dev.localhost:5235/admin | "You do not have the Admin role." and no **Administration** link in the menu | ☐ |
 | D7 | As Sara, open **Offboard a leaver**, search `ah` and pick Ahmed | His open tasks, Membership and roles. Pick a user under **Reassign to**, write a reason, press **Reassign open tasks**: "Offboarding actions applied." The button stays greyed out without a target and a reason | ☐ |
 
 ## E. Language and production build (#180, #219)

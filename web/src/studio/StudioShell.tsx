@@ -57,8 +57,21 @@ function readRoute(pathname: string, initialSlug?: string): Route {
   return slug ? { slug, kind: kind ? normalizeKind(kind) : undefined, key: rest.join('/') } : { slug: initialSlug }
 }
 
-function definitionHref(slug: string, kind: string, key: string): string {
-  if (kind === 'Workflow') return `/workflows/definitions/${encodeURIComponent(key)}/edit`
+/** The Elsa Studio host facts the BFF exposes (#358): one Elsa tenant per Application host. */
+export interface ElsaStudioHost {
+  platformDomain: string
+  port: number
+}
+
+// #358 / #214: Elsa Studio runs on the Application's own host and its own port, never on the
+// platform domain, which has no Elsa tenant and no Keycloak redirect URI.
+export function definitionHref(slug: string, kind: string, key: string, elsa?: ElsaStudioHost | null): string {
+  if (kind === 'Workflow') {
+    const path = `/workflows/definitions/${encodeURIComponent(key)}/edit`
+    return elsa
+      ? `https://${encodeURIComponent(slug)}.${elsa.platformDomain}:${elsa.port}${path}`
+      : path
+  }
   const segment = kind === 'Form' ? 'form' : kind
   return `/studio/${encodeURIComponent(slug)}/${segment}/${encodeURIComponent(key)}`
 }
@@ -89,6 +102,23 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
   const [loadedList, setLoadedList] = useState<{ slug: string; items: DefinitionEntry[] } | null>(null)
   const [listVersion, setListVersion] = useState(0)
   const [notice, setNotice] = useState<Notice | null>(null)
+  const [elsa, setElsa] = useState<ElsaStudioHost | null>(null)
+
+  // #358: the Workflow link's Elsa host comes from the BFF, never a hard-coded domain or port.
+  useEffect(() => {
+    let active = true
+    void fetch('/bff/user', { credentials: 'same-origin' })
+      .then(async (response) => {
+        if (!active || !response.ok) return
+        const body: unknown = await response.json()
+        if (typeof body !== 'object' || body === null) return
+        const host = body as { platformDomain?: unknown; elsaStudioPort?: unknown }
+        if (typeof host.platformDomain === 'string' && typeof host.elsaStudioPort === 'number')
+          setElsa({ platformDomain: host.platformDomain, port: host.elsaStudioPort })
+      })
+      .catch(() => { /* signed out: the relative /workflows fallback stays */ })
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     const onPopState = () => setRoute(readRoute(location.pathname, initialSlug))
@@ -208,7 +238,7 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
                       <td>{definition.kind}</td>
                       <td>
                         {definition.kind === 'Workflow' ? (
-                          <a href={definitionHref(slug, definition.kind, definition.key)}>{definition.key}</a>
+                          <a href={definitionHref(slug, definition.kind, definition.key, elsa)}>{definition.key}</a>
                         ) : (
                           <ShellLink href={definitionHref(slug, definition.kind, definition.key)} onNavigate={navigate}>
                             {definition.kind} · {definition.key}

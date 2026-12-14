@@ -319,10 +319,11 @@ public sealed class DefinitionsTests(BffLoginFixture fixture) : IClassFixture<Bf
         var applicationId = await ApplicationIdAsync(slug);
 
         using var reviewer = fixture.CreateBrowser();
-        await LoginAsync(reviewer, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        // #358: the design API is on the platform domain, never the Application host.
+        await LoginAsync(reviewer, PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         await GrantMembershipAsync(admin, slug, await SubOfAsync(KeycloakRealm.Username),
             creator: false, reviewer: true);
-        var url = DefinitionUrl(BffLoginFixture.HrOrigin, slug, "Form", "disclosure.submit");
+        var url = DefinitionUrl(PlatformOrigin, slug, "Form", "disclosure.submit");
 
         // A Reviewer may read but never save or discard a Draft (ADR-0015).
         using var denied = await SendAsync(reviewer, HttpMethod.Put, url,
@@ -340,7 +341,7 @@ public sealed class DefinitionsTests(BffLoginFixture fixture) : IClassFixture<Bf
         // A member of nothing is denied on another Application (deny by default).
         var otherSlug = await CreateApplicationAsync(admin);
         using var notMember = await SendAsync(reviewer, HttpMethod.Put,
-            DefinitionUrl(BffLoginFixture.HrOrigin, otherSlug, "Form", "disclosure.submit"),
+            DefinitionUrl(PlatformOrigin, otherSlug, "Form", "disclosure.submit"),
             new { content = Content, expectedRevision = 0 });
         Assert.Equal(HttpStatusCode.Forbidden, notMember.StatusCode);
 
@@ -386,11 +387,11 @@ public sealed class DefinitionsTests(BffLoginFixture fixture) : IClassFixture<Bf
         using var admin = fixture.CreateBrowser();
         await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
         var slug = await CreateApplicationAsync(admin);
-        var url = DefinitionUrl(BffLoginFixture.HrOrigin, slug, "DataModel", "Disclosure");
+        var url = DefinitionUrl(PlatformOrigin, slug, "DataModel", "Disclosure");
 
         // Authenticated, but a Business User is neither Creator nor Reviewer (deny by default).
         using var businessUser = fixture.CreateBrowser();
-        await LoginAsync(businessUser, BffLoginFixture.HrOrigin,
+        await LoginAsync(businessUser, PlatformOrigin,
             KeycloakRealm.Username, KeycloakRealm.UserPassword);
         using var read = await SendAsync(businessUser, HttpMethod.Get, url);
         Assert.Equal(HttpStatusCode.Forbidden, read.StatusCode);

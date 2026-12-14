@@ -185,8 +185,12 @@ app.Use((context, next) =>
 app.UseForwardedHeaders();
 app.UseMiddleware<SecurityHeaders>();
 
-app.UseApplicationHost(builder.Configuration["Platform:Domain"]
-    ?? throw new InvalidOperationException("Platform:Domain is required (ADR-0020)."));
+var platformDomain = builder.Configuration["Platform:Domain"]
+    ?? throw new InvalidOperationException("Platform:Domain is required (ADR-0020).");
+app.UseApplicationHost(platformDomain);
+// ADR-0020 / #358: the Studio, Review and platform Admin live only on the platform domain; an
+// Application host redirects their pages and answers their APIs 404, before authentication.
+app.UsePlatformOnly(platformDomain);
 
 app.UseRequestLocalization("en", "ar");
 

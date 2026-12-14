@@ -85,12 +85,13 @@ public sealed class ApplicationsAdminTests(BffLoginFixture fixture) : IClassFixt
 
         // Authenticated but without the platform-wide Admin role: 403, even with a valid CSRF token.
         using var browser = fixture.CreateBrowser();
-        await LoginAsync(browser, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        // #358: the platform Admin lives on the platform domain; an Application host answers 404.
+        await LoginAsync(browser, PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         using (var denied = await SendAdminAsync(browser, HttpMethod.Post,
-            new Uri(BffLoginFixture.HrOrigin, "/api/admin/applications"), new { slug, name = "Denied" }))
+            new Uri(PlatformOrigin, "/api/admin/applications"), new { slug, name = "Denied" }))
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         using (var denied = await SendAdminAsync(browser, HttpMethod.Put,
-            new Uri(BffLoginFixture.HrOrigin, $"/api/admin/applications/hr/memberships/{target}"),
+            new Uri(PlatformOrigin, $"/api/admin/applications/hr/memberships/{target}"),
             new { creator = true, reviewer = false }))
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
 

@@ -116,7 +116,7 @@ cat <<TEXT
 
 Ready.
   Application:  https://hr.dev.localhost:5235/
-  Form Studio:  https://hr.dev.localhost:5235/studio.html?application=hr
+  Form Studio:  https://dev.localhost:5235/studio.html?application=hr
   Elsa Studio:  https://hr.dev.localhost:5237/workflows/definitions
   Logs:         $logs
 Press Ctrl+C to stop.

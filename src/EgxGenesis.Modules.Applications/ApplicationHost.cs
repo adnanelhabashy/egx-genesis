@@ -109,9 +109,58 @@ public sealed class ApplicationHostMiddleware(
     }
 }
 
+/// <summary>
+/// ADR-0020: an Application's origin carries only that Application's Runtime. A platform page
+/// (<see cref="PlatformPageRoute"/>) answers 308 to the same path and query on the platform
+/// domain; a platform API answers 404 before authentication runs, so no session on an
+/// Application host can reach the Studio, Review or platform Admin surface.
+/// <c>/api/admin/tasks</c> stays: it also serves an Application's own reassign holders (#177).
+/// </summary>
+public sealed partial class PlatformOnlyMiddleware(RequestDelegate next, string platformDomain)
+{
+    public async Task InvokeAsync(HttpContext context)
+    {
+        if (ApplicationHost.ApplicationOf(context) is null)
+        {
+            await next(context);
+            return;
+        }
+
+        var path = context.Request.Path;
+        if (path.StartsWithSegments("/api/design")
+            || (path.StartsWithSegments("/api/admin") && !path.StartsWithSegments("/api/admin/tasks")))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            await context.Response.WriteAsJsonAsync(new { error = "platform_only" });
+            return;
+        }
+
+        if (HttpMethods.IsGet(context.Request.Method) && PlatformPageRoute().IsMatch(path.Value ?? ""))
+        {
+            var request = context.Request;
+            var port = request.Host.Port is null ? "" : $":{request.Host.Port}";
+            context.Response.StatusCode = StatusCodes.Status308PermanentRedirect;
+            context.Response.Headers.Location = $"{request.Scheme}://{platformDomain}{port}{path}{request.QueryString}";
+            return;
+        }
+
+        await next(context);
+    }
+
+    // The Studio shell's routes and the Runtime shell's Admin routes: the paths studioShellRoute
+    // and runtimeShellRoute in Program.cs match, minus the ones that belong to the Runtime.
+    [GeneratedRegex(
+        @"^/(studio(/|\.html)?|studio/[^/]+(/[^/]+)?(/.*)?|review(\.html)?|admin|admin/offboard|admin/audit|admin/partners|admin/applications/[^/]+(/.*)?)$",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex PlatformPageRoute();
+}
+
 public static class ApplicationHostMiddlewareRegistration
 {
     public static IApplicationBuilder UseApplicationHost(this IApplicationBuilder app, string platformDomain) =>
         app.UseMiddleware<ApplicationHostMiddleware>(platformDomain,
             new EdgeGatewayPolicy(app.ApplicationServices.GetRequiredService<IConfiguration>()));
+
+    public static IApplicationBuilder UsePlatformOnly(this IApplicationBuilder app, string platformDomain) =>
+        app.UseMiddleware<PlatformOnlyMiddleware>(platformDomain);
 }

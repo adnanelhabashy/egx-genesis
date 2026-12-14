@@ -400,17 +400,24 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
     [Fact]
     public async Task Entry_point_publish_is_validated()
     {
-        using var browser = await LoginAsync();
+        // #358: Publish is a platform-only API, so this browser holds a platform-domain session.
+        using var browser = fixture.Bff.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginAsync(browser,
+            new Uri(BffLoginFixture.PlatformOrigin, "/bff/login"),
+            KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        login.Callback?.Dispose();
+        Assert.True(login.LoggedIn);
         var access = fixture.Bff.Factory.Services.GetRequiredService<IAccess>();
         await access.GrantMembershipAsync(fixture.Application.Id, fixture.ActorId, creator: false, reviewer: true);
         var before = await fixture.ActiveReleaseNoAsync();
         await fixture.SaveDraftAsync(DefinitionKind.EntryPoint, "broken", """{"formKey":"disclosure"}""");
 
-        using var csrf = await browser.GetAsync(new Uri(HrOrigin, "/bff/csrf"));
+        using var csrf = await browser.GetAsync(new Uri(BffLoginFixture.PlatformOrigin, "/bff/csrf"));
         var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
             .RootElement.GetProperty("token").GetString()!;
         using var request = new HttpRequestMessage(HttpMethod.Post,
-            new Uri(HrOrigin, $"/api/design/applications/{fixture.Application.Slug}/publish"))
+            new Uri(BffLoginFixture.PlatformOrigin,
+                $"/api/design/applications/{fixture.Application.Slug}/publish"))
         {
             Content = JsonContent.Create(new { }),
         };

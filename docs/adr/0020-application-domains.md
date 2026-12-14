@@ -16,3 +16,5 @@ Separate origins make the browser isolate each Application's cookies and storage
 ## Consequences
 
 Each custom domain needs a certificate, renewal, DNS and a registered Keycloak redirect URI, managed by the Admin. Session cookies must be host-only (never set on the parent domain), and cross-origin calls from Applications to platform APIs need an explicit CORS policy.
+
+An Application's origin carries only that Application's Runtime: the Studio, Review and platform Admin pages redirect (308) to the platform domain, and their APIs answer 404 `platform_only` there, before authentication (#358).

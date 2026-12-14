@@ -6,6 +6,8 @@ About 45 minutes. First do "Start the system" with `scripts/try-it.sh --reset`, 
 
 **Users:** one person per role: Creator, Reviewer, Preparer, Company Approver, Examiner L1, Examiner L2. Sara (Admin) grants the roles in the Admin area. The README table lists the users the realm has for this.
 
+**Addresses:** the Studio, Review and Admin area are https://dev.localhost:5235/studio/, https://dev.localhost:5235/review?application=hr and https://dev.localhost:5235/admin (ADR-0020). The Runtime is https://hr.dev.localhost:5235/runtime.html.
+
 ## A. Build the Disclosure Application (Studio, as the Creator)
 
 | # | Do this | You should see | Pass? |

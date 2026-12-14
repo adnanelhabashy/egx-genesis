@@ -230,7 +230,8 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
 
         // A Creator-only member cannot Publish a Data Model Version (ADR-0015).
         using var creator = fixture.CreateBrowser();
-        await LoginAsync(creator, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        // #358: the design API is on the platform domain, never the Application host.
+        await LoginAsync(creator, PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         var creatorSub = await SubOfAsync(KeycloakRealm.Username);
         var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
         var access = fixture.Factory.Services.GetRequiredService<IAccess>();
@@ -239,7 +240,7 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         // An invalid Data Model is rejected when the Draft is saved, and nothing is stored.
         var entity = "Disc" + Guid.NewGuid().ToString("N")[..8];
         using var invalid = await SendAsync(creator, HttpMethod.Put,
-            new Uri(BffLoginFixture.HrOrigin, $"/api/design/applications/hr/definitions/DataModel/{entity}"),
+            new Uri(PlatformOrigin, $"/api/design/applications/hr/definitions/DataModel/{entity}"),
             new { content = """{"fields": [{"name": "x"}]}""", expectedRevision = 0 });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         Assert.Equal(0L, await AdminScalarAsync<long>(
@@ -249,11 +250,11 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
 
         // The Draft saves, but its Publish is a Reviewer's act.
         using var saved = await SendAsync(creator, HttpMethod.Put,
-            new Uri(BffLoginFixture.HrOrigin, $"/api/design/applications/hr/definitions/DataModel/{entity}"),
+            new Uri(PlatformOrigin, $"/api/design/applications/hr/definitions/DataModel/{entity}"),
             new { content = DisclosureModel, expectedRevision = 0 });
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         using var denied = await SendAsync(creator, HttpMethod.Post,
-            new Uri(BffLoginFixture.HrOrigin, "/api/design/applications/hr/publish"));
+            new Uri(PlatformOrigin, "/api/design/applications/hr/publish"));
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal(0L, await AdminScalarAsync<long>(
             $"SELECT count(*) FROM records.data_model_versions WHERE entity = '{entity}'"));
