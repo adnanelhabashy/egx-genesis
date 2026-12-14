@@ -10,7 +10,7 @@ You test the running system every few issues, so nothing waits until the end.
 | Checkpoint | After | You can test | Guide |
 |---|---|---|---|
 | [1](checkpoint-01.md) | #190 | Login, Form Studio, Publish, Elsa Studio, no access without login | Run and checked |
-| [2](checkpoint-02.md) | #177, #178 | Start a Form, the Human Task in the Task Inbox, complete it, the Business Record changes | Draft, not yet run |
+| [2](checkpoint-02.md) | #177, #178 | Start a Form, the Human Task in the Task Inbox, complete it, the Business Record changes | Run and checked |
 | [3](checkpoint-03.md) | #214, #215, #216, #217 | Studio shell and Drafts, Admin area, Review screen, Releases and Rollback | Draft, not yet run |
 | [4](checkpoint-04.md) | #75 | Phase 2 end: the Internal Disclosure flow end to end in the browser | Draft, not yet run |
 | [5](checkpoint-05.md) | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | Draft, not yet run |
