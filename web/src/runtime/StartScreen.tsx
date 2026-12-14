@@ -7,7 +7,7 @@ import FormRenderer, { type FormRendererHandle } from '../forms/FormRenderer'
 import { formFields, isFormSchema, type FormSchema } from '../forms/schema'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
-import { dataModelValues } from '../forms/formValues'
+import { submissionValues } from '../forms/formValues'
 import { StartRefusedError, type StartFieldError } from './startError'
 
 export type EntryPoint = { key: string; formKey: string; workflowKey: string; recordEntity: string }
@@ -57,7 +57,7 @@ export function StartScreen({ entryPoints, onStart }: StartScreenProps) {
     setMessage(null)
     setFieldErrors([])
     try {
-      const outcome = await onStart(chosen.key, dataModelValues(form, values.current?.data() ?? {}))
+      const outcome = await onStart(chosen.key, submissionValues(form, values.current?.data() ?? {}))
       setMessage({ key: 'runtime.started', detail: outcome.recordId })
       setChosen(null)
       setForm(null)

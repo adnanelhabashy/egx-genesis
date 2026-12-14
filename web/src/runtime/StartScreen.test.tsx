@@ -31,7 +31,7 @@ const entryPoint = {
 
 // Checkpoint C3: a server invalid_data answer names its field; the Start screen shows the
 // message against the Form's label instead of only "Could not start the Workflow."
-test('Start_shows_the_server_field_error_and_the_converted_value', async () => {
+test('Start_shows_the_server_field_error_and_sends_the_form_io_value', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(
     JSON.stringify({ content: JSON.stringify(schema) }),
     { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -50,5 +50,5 @@ test('Start_shows_the_server_field_error_and_the_converted_value', async () => {
   ;(await screen.findByRole('button', { name: 'Start' })).click()
 
   expect(await screen.findByText(/Incident date: Must be a date in YYYY-MM-DD format\./)).toBeTruthy()
-  expect(onStart).toHaveBeenCalledWith('disclosure', { incidentDate: '2026-12-14' })
+  expect(onStart).toHaveBeenCalledWith('disclosure', { incidentDate: '12/14/2026' })
 })

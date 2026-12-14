@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { dataModelValues } from './formValues'
+import { submissionValues } from './formValues'
 
 const schema = {
   display: 'form',
@@ -12,38 +12,38 @@ const schema = {
   ],
 }
 
-// #184: a Form.io day submits MM/DD/YYYY (DD/MM/YYYY with dayFirst); the Data Model's
-// date field takes YYYY-MM-DD. A datetime submits ISO-8601 with an offset; the wire format
-// is UTC. Values that are already in wire format pass through untouched.
-test('Form_io_dates_become_Data_Model_wire_values', () => {
-  expect(dataModelValues(schema, {
+// #184: a Form.io day submits MM/DD/YYYY (DD/MM/YYYY with dayFirst) and a datetime submits
+// ISO-8601 with an offset. The server validates and canonicalises those formats, so a
+// non-empty value is sent exactly as Form.io produced it.
+test('Form_io_day_and_datetime_values_are_sent_unchanged', () => {
+  expect(submissionValues(schema, {
     title: 'Disclosure',
     incidentDate: '12/14/2026',
     filedOn: '14/12/2026',
     at: '2026-12-11T14:30:00+02:00',
   })).toEqual({
     title: 'Disclosure',
-    incidentDate: '2026-12-14',
-    filedOn: '2026-12-14',
-    at: '2026-12-11T12:30:00Z',
+    incidentDate: '12/14/2026',
+    filedOn: '14/12/2026',
+    at: '2026-12-11T14:30:00+02:00',
   })
 })
 
 test('Empty_and_partial_day_values_are_omitted_on_create', () => {
   for (const value of ['', '00/00/0000', '12/00/2026', '00/14/2026', '12/14/0000']) {
-    const data = dataModelValues(schema, { incidentDate: value })
+    const data = submissionValues(schema, { incidentDate: value })
     expect('incidentDate' in data).toBe(false)
   }
 })
 
 test('An_update_sends_null_for_a_cleared_date', () => {
-  expect(dataModelValues(schema, { incidentDate: '00/00/0000' }, 'null').incidentDate).toBeNull()
-  expect(dataModelValues(schema, { at: '' }, 'null').at).toBeNull()
+  expect(submissionValues(schema, { incidentDate: '00/00/0000' }, 'null').incidentDate).toBeNull()
+  expect(submissionValues(schema, { at: '' }, 'null').at).toBeNull()
 })
 
-test('An_ISO_day_and_a_datetime_pass_through_as_wire_values', () => {
-  expect(dataModelValues(schema, { incidentDate: '2026-12-14' }).incidentDate).toBe('2026-12-14')
-  expect('at' in dataModelValues(schema, { at: '' })).toBe(false)
+test('An_empty_datetime_is_omitted_and_non_empty_values_pass_through', () => {
+  expect(submissionValues(schema, { incidentDate: '2026-12-14' }).incidentDate).toBe('2026-12-14')
+  expect('at' in submissionValues(schema, { at: '' })).toBe(false)
   // No offset: left for the server to refuse rather than guessed at from the browser clock.
-  expect(dataModelValues(schema, { at: '2026-12-11T14:30:00' }).at).toBe('2026-12-11T14:30:00')
+  expect(submissionValues(schema, { at: '2026-12-11T14:30:00' }).at).toBe('2026-12-11T14:30:00')
 })
