@@ -8,7 +8,7 @@ import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import { t, type Locale } from '../i18n/strings'
 import { readRuleSet } from '../rules/definition'
-import { submissionValues } from './formValues'
+import { displayValues, submissionValues } from './formValues'
 import { registerAttachmentComponent } from './attachment'
 import { registerLocalisedTextComponent } from './localisedText'
 import { enableNoEval, formioOptions } from './options'
@@ -138,7 +138,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
       startId,
       entity,
       lang: lang ?? localeRef.current,
-      submission: { data: initialDataRef.current ?? {} },
+      submission: { data: displayValues(schema, initialDataRef.current ?? {}) },
       hooks: {
         customValidation: (submission: unknown, done: (errors?: unknown) => void) => {
           savedId = undefined

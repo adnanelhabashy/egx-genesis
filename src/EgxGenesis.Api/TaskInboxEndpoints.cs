@@ -43,7 +43,7 @@ public static class TaskInboxEndpoints
 
         // The Runtime shell's header (#177): the Application it is served for, or a 404 on the
         // platform host. Partner scoping arrives with #77; internal until then.
-        app.MapGet("/api/runtime/context", async (HttpContext context, IPartnerScope partnerScope) =>
+        app.MapGet("/api/runtime/context", async (HttpContext context, IPartnerScope partnerScope, IAccess access) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -53,6 +53,8 @@ public static class TaskInboxEndpoints
             // ADR-0022 / #77: the Partner scope is resolved server-side on every request.
             var partner = await partnerScope.ResolveAsync(application.Id, actorId, Groups(context),
                 context.RequestAborted);
+            // The shell shows Studio only to people who can design here (Creator or Reviewer, ADR-0015).
+            var membership = await access.GetMembershipAsync(application.Id, actorId, context.RequestAborted);
             return Results.Ok(new
             {
                 applicationId = application.Id,
@@ -60,6 +62,7 @@ public static class TaskInboxEndpoints
                 slug = application.Slug,
                 name = application.Name,
                 partnerMode = partner.Mode,
+                canDesign = membership is { Creator: true } or { Reviewer: true },
             });
         }).RequireAuthorization(sessionRequired);
 

@@ -43,12 +43,14 @@ test('TaskInbox_component_renders', async () => {
   expect(screen.getByRole('cell', { name: 'Queued' })).toBeTruthy()
   expect(calls[0]).toContain('/api/tasks?take=50&skip=0')
 
-  screen.getByRole('link', { name: 'Review disclosure' }).click()
-  expect(opened).toEqual([task.id])
+  // A Queued task is not readable until claimed, so its name is not a link.
+  expect(screen.queryByRole('link', { name: 'Review disclosure' })).toBeNull()
 
   screen.getByRole('button', { name: 'Claim' }).click()
   await waitFor(() => expect(calls.filter((url) => url.includes('/claim')).length).toBe(1))
   expect(calls.filter((url) => url.startsWith('/api/tasks?')).length).toBeGreaterThan(1)
+  // Claiming takes the claimant straight to the task.
+  await waitFor(() => expect(opened).toEqual([task.id]))
 })
 
 test('Badge_renders', async () => {

@@ -379,8 +379,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                     foreach (var holder in await RoleHolderIdsAsync(conn, applicationId, assignmentRole,
                                  excluded, cancellationToken))
                         // One dedup key per holder: a replayed Activity still notifies each once.
+                        // A queued task is not readable until claimed, so its link opens My tasks.
                         await outbox.Enqueue(NotificationTemplates.TaskQueued,
-                            new { userId = holder, applicationName, link, language = "en", escalated = false },
+                            new { userId = holder, applicationName, link = "/tasks", language = "en", escalated = false },
                             $"task:{taskId}:queued:{holder}");
             }
             return taskId;

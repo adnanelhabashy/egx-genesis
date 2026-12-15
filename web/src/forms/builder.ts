@@ -14,6 +14,7 @@
 //   `builder.<group> = false`); a flat `builder.<type>: false` is silently ignored.
 import { Components } from '@formio/js'
 import type { FormioOptions } from './options'
+import { paletteText, setPaletteLocale, type PaletteLocale } from './paletteLocale'
 
 /**
  * Edit-form entries removed from every component: Description/Tooltip and the input and
@@ -94,19 +95,22 @@ export const builderEditFormLockdown: Record<string, unknown> = Object.fromEntri
 
 /** Only the explicit palette is registered in the builder sidebar (premium File excluded,
  * ADR-0050; layout containers for the supported subset included). */
-export const builderPalette: FormioOptions = {
-  basic: false,
-  advanced: false,
-  layout: false,
-  data: false,
-  premium: false,
-  resource: false,
-  supported: {
-    title: 'مكوّنات النموذج',
-    weight: 0,
-    default: true,
-    components: Object.fromEntries(SUPPORTED_TYPES.map((type) => [type, true])),
-  },
+export function builderPaletteFor(locale: PaletteLocale): FormioOptions {
+  setPaletteLocale(locale)
+  return {
+    basic: false,
+    advanced: false,
+    layout: false,
+    data: false,
+    premium: false,
+    resource: false,
+    supported: {
+      title: paletteText({ ar: 'مكوّنات النموذج', en: 'Form components' }),
+      weight: 0,
+      default: true,
+      components: Object.fromEntries(SUPPORTED_TYPES.map((type) => [type, true])),
+    },
+  }
 }
 
 /** Every setting key the locked-down edit modal offers for a component type. */
