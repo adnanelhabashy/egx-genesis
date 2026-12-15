@@ -232,37 +232,17 @@ public sealed class KeycloakRealm
         return client["redirectUris"]?.AsArray().Select(uri => uri!.GetValue<string>()).ToArray() ?? [];
     }
 
-    /// <summary>The BFF client's post-logout redirect URIs (the sign-out callbacks).</summary>
-    public async Task<IReadOnlyList<string>> PostLogoutUrisAsync()
+    /// <summary>Removes the URIs a test added, so the shared BFF client does not grow every run.</summary>
+    public async Task RemoveRedirectUrisAsync(params string[] uris)
     {
         using var http = new HttpClient();
         var adminToken = await AdminTokenAsync(http);
         var client = await FindClientAsync(http, adminToken, ClientId);
-        return (client["attributes"]?["post.logout.redirect.uris"]?.GetValue<string>() ?? "")
-            .Split("##", StringSplitOptions.RemoveEmptyEntries);
-    }
-
-    /// <summary>Removes the URIs a test added, so the shared BFF client does not grow every run.</summary>
-    public Task RemoveRedirectUrisAsync(params string[] uris) => RemoveClientRedirectUrisAsync(ClientId, uris);
-
-    public async Task RemoveClientRedirectUrisAsync(string clientId, params string[] uris)
-    {
-        using var http = new HttpClient();
-        var adminToken = await AdminTokenAsync(http);
-        var client = await FindClientAsync(http, adminToken, clientId);
         var remaining = client["redirectUris"]?.AsArray()
             .Select(uri => uri!.GetValue<string>())
             .Where(uri => !uris.Contains(uri))
             .Select(uri => JsonValue.Create(uri)).ToArray() ?? [];
         client["redirectUris"] = new JsonArray(remaining);
-        if (clientId == ClientId && client["attributes"] is JsonObject attributes)
-        {
-            var logout = (attributes["post.logout.redirect.uris"]?.GetValue<string>() ?? "")
-                .Split("##", StringSplitOptions.RemoveEmptyEntries)
-                .Where(uri => !uris.Select(added => added.Replace("/signin-oidc", "/signout-callback-oidc"))
-                    .Contains(uri));
-            attributes["post.logout.redirect.uris"] = string.Join("##", logout);
-        }
         await SendAsync(http, HttpMethod.Put,
             $"{BaseUrl}/admin/realms/{RealmName}/clients/{client["id"]!.GetValue<string>()}", adminToken,
             content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
@@ -525,6 +505,72 @@ public sealed class KeycloakRealm
         response.EnsureSuccessStatusCode();
         return Guid.Parse((response.Headers.Location
             ?? throw new HttpRequestException($"Keycloak created {email} without a Location header."))
+            .Segments[^1]);
+    }
+
+    /// <summary>Creates a user who must enrol a TOTP authenticator at the next login (#244).
+    /// The realm's browser flow runs the OTP form only for users with a <c>partner_id</c>
+    /// attribute (ADR-0027). Keycloak 26 has no Admin API to write a TOTP secret directly, so
+    /// the enrolment page issues it and <see cref="KeycloakBrowser.TryLoginWithTotpAsync"/> answers it.</summary>
+    public async Task<Guid> CreateMfaUserAsync(string username, string password, string totpSecret)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        // Expose the user's amr attribute in the ID token on the disposable realm's BFF client,
+        // so a user provisioned with amr=["otp"] exercises the MFA claim gate after TOTP login.
+        var bff = await FindClientAsync(http, adminToken, ClientId);
+        var bffId = bff["id"]!.GetValue<string>();
+        using var mappers = await http.SendAsync(new HttpRequestMessage(HttpMethod.Get,
+            $"{BaseUrl}/admin/realms/{RealmName}/clients/{bffId}/protocol-mappers/models")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        mappers.EnsureSuccessStatusCode();
+        var existing = JsonNode.Parse(await mappers.Content.ReadAsStringAsync())!.AsArray();
+        if (!existing.Any(mapper => mapper!["name"]?.GetValue<string>() == "amr"))
+        {
+            await SendAsync(http, HttpMethod.Post,
+                $"{BaseUrl}/admin/realms/{RealmName}/clients/{bffId}/protocol-mappers/models",
+                adminToken, content: JsonContent.Create(new
+                {
+                    name = "amr",
+                    protocol = "openid-connect",
+                    protocolMapper = "oidc-usermodel-attribute-mapper",
+                    consentRequired = false,
+                    config = new Dictionary<string, string>
+                    {
+                        ["user.attribute"] = "amr",
+                        ["claim.name"] = "amr",
+                        ["jsonType.label"] = "String",
+                        ["multivalued"] = "true",
+                        ["id.token.claim"] = "true",
+                    },
+                }));
+        }
+
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Post, $"{BaseUrl}/admin/realms/{RealmName}/users")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+            Content = JsonContent.Create(new
+            {
+                username,
+                enabled = true,
+                email = $"{username}@egx.test",
+                firstName = username,
+                lastName = "Mfa",
+                attributes = new Dictionary<string, string[]>
+                {
+                    ["partner_id"] = ["partner-mfa"],
+                    ["amr"] = ["otp"],
+                },
+                credentials = new[] { new { type = "password", value = password, temporary = false } },
+                requiredActions = new[] { "CONFIGURE_TOTP" },
+            }),
+        });
+        response.EnsureSuccessStatusCode();
+        return Guid.Parse((response.Headers.Location
+            ?? throw new HttpRequestException($"Keycloak created {username} without a Location header."))
             .Segments[^1]);
     }
 

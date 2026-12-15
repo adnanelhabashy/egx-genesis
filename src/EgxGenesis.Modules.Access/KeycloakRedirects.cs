@@ -7,10 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 namespace EgxGenesis.Modules.Access;
 
 /// <summary>
-/// Keeps an Application's OIDC callback registered on the BFF's Keycloak client (#218), and on
-/// the Elsa Studio client when <c>Auth:ElsaStudioClientId</c> is set (#363): creating an
-/// Application adds <c>https://{slug}.{domain}/signin-oidc</c>, renaming replaces it and
-/// archiving removes it. Exact URIs only, never a wildcard (ADR-0020).
+/// Keeps an Application's OIDC callback registered on the BFF's Keycloak client (#218):
+/// creating an Application adds <c>https://{slug}.{domain}/signin-oidc</c>, renaming replaces
+/// it and archiving removes it. Exact URIs only, never a wildcard (ADR-0020).
 /// </summary>
 public interface IKeycloakRedirects
 {
@@ -39,11 +38,6 @@ public sealed class KeycloakRedirects : IKeycloakRedirects, IDisposable
     private readonly string adminClientId;
     private readonly string adminClientSecret;
     private readonly string domain;
-    private const string LogoutAttribute = "post.logout.redirect.uris";
-    // The Elsa Studio host answers on every Application subdomain too, behind its own Keycloak
-    // client and port (#358, #363); without its callback registered the designer login fails.
-    private readonly string? elsaClientId;
-    private readonly string? elsaDomain;
 
     public KeycloakRedirects(IConfiguration configuration)
     {
@@ -57,19 +51,7 @@ public sealed class KeycloakRedirects : IKeycloakRedirects, IDisposable
         adminClientId = Required(configuration, "Auth:AdminClientId");
         adminClientSecret = Required(configuration, "Auth:AdminClientSecret");
         domain = PublicHost(configuration);
-        // #363: only dev and test run Elsa Studio; production leaves Auth:ElsaStudioClientId unset.
-        elsaDomain = ElsaStudioHost(configuration);
-        if (elsaDomain is not null)
-            elsaClientId = configuration["Auth:ElsaStudioClientId"];
     }
-
-    /// <summary>Elsa Studio's host suffix (<c>{domain}:{ElsaStudioPort}</c>), or null when the
-    /// Elsa Studio client is not configured (production, ADR-0035).</summary>
-    public static string? ElsaStudioHost(IConfiguration configuration) =>
-        !string.IsNullOrWhiteSpace(configuration["Auth:ElsaStudioClientId"])
-        && int.TryParse(configuration["Platform:ElsaStudioPort"], out var port)
-            ? $"{Required(configuration, "Platform:Domain").TrimEnd('.')}:{port}"
-            : null;
 
     /// <summary>The Application hosts' shared domain, with Platform:PublicPort when the hosts
     /// listen on a non-default port (dev runs on 5235).</summary>
@@ -84,98 +66,44 @@ public sealed class KeycloakRedirects : IKeycloakRedirects, IDisposable
         $"https://{slug.ToLowerInvariant()}.{domain}/signin-oidc";
 
     public Task EnsureAsync(string slug, CancellationToken cancellationToken = default) =>
-        MutateAsync((uris, uriFor) =>
+        MutateAsync(slug, (uris, uri) =>
         {
-            var uri = uriFor(slug);
             if (!uris.Contains(uri))
                 uris.Add(uri);
         }, cancellationToken);
 
     public Task ReplaceAsync(string oldSlug, string newSlug, CancellationToken cancellationToken = default) =>
-        MutateAsync((uris, uriFor) =>
+        MutateAsync(oldSlug, (uris, oldUri) =>
         {
-            var oldUri = uriFor(oldSlug);
-            var newUri = uriFor(newSlug);
+            var newUri = RedirectUri(newSlug, domain);
             uris.RemoveAll(candidate => candidate == oldUri);
             if (!uris.Contains(newUri))
                 uris.Add(newUri);
         }, cancellationToken);
 
     public Task RemoveAsync(string slug, CancellationToken cancellationToken = default) =>
-        MutateAsync((uris, uriFor) =>
-        {
-            var uri = uriFor(slug);
-            uris.RemoveAll(candidate => candidate == uri);
-        }, cancellationToken);
+        MutateAsync(slug, (uris, uri) => uris.RemoveAll(candidate => candidate == uri), cancellationToken);
 
-    private async Task MutateAsync(Action<List<string>, Func<string, string>> mutate,
+    private async Task MutateAsync(string slug, Action<List<string>, string> mutate,
         CancellationToken cancellationToken)
     {
         var token = await TokenAsync(cancellationToken);
-        var bffBefore = await MutateClientAsync(token, clientId, mutate, domain, cancellationToken);
-        if (elsaClientId is null || elsaDomain is null)
-            return;
-        try
-        {
-            await MutateClientAsync(token, elsaClientId, mutate, elsaDomain, cancellationToken);
-        }
-        catch (KeycloakAdminException) when (bffBefore is not null)
-        {
-            // No half state: the two clients never disagree, so undo the BFF change before the 502.
-            await PutClientAsync(token, bffBefore, CancellationToken.None);
-            throw;
-        }
-    }
-
-    /// <summary>Applies the change to one client; returns its representation before the write,
-    /// or null when nothing changed.</summary>
-    private async Task<JsonObject?> MutateClientAsync(string token, string targetClientId,
-        Action<List<string>, Func<string, string>> mutate, string targetDomain,
-        CancellationToken cancellationToken)
-    {
-        var client = await ReadClientAsync(token, targetClientId, cancellationToken);
-        var original = client.DeepClone().AsObject();
+        var client = await ReadClientAsync(token, cancellationToken);
         var uris = client["redirectUris"]?.AsArray()
             .Select(uri => uri!.GetValue<string>()).ToList() ?? [];
         var before = uris.ToList();
-        mutate(uris, slug => RedirectUri(slug, targetDomain));
-
-        // The BFF client also lists the sign-out callbacks (a '##'-separated attribute); without
-        // the Application's own, Keycloak answers "Invalid redirect uri" when the user signs out.
-        var logoutChanged = false;
-        if (targetClientId == clientId)
-        {
-            var attributes = client["attributes"]?.AsObject() ?? [];
-            var logout = (attributes[LogoutAttribute]?.GetValue<string>() ?? "")
-                .Split("##", StringSplitOptions.RemoveEmptyEntries).ToList();
-            var logoutBefore = logout.ToList();
-            mutate(logout, slug => RedirectUri(slug, targetDomain)
-                .Replace("/signin-oidc", "/signout-callback-oidc", StringComparison.Ordinal));
-            if (!logout.SequenceEqual(logoutBefore))
-            {
-                attributes[LogoutAttribute] = string.Join("##", logout);
-                client["attributes"] = attributes;
-                logoutChanged = true;
-            }
-        }
-
+        mutate(uris, RedirectUri(slug, domain));
         // Idempotent: an unchanged list is not written back, so a concurrent reader is not disturbed.
-        if (uris.SequenceEqual(before) && !logoutChanged)
-            return null;
+        if (uris.SequenceEqual(before))
+            return;
 
         client["redirectUris"] = new JsonArray([.. uris.Select(uri => JsonValue.Create(uri))]);
-        await PutClientAsync(token, client, cancellationToken);
-        return original;
-    }
-
-    private async Task PutClientAsync(string token, JsonObject client, CancellationToken cancellationToken)
-    {
         using var content = new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json");
         using var response = await SendAsync(HttpMethod.Put,
             $"{adminBase}/clients/{client["id"]!.GetValue<string>()}", token, content, cancellationToken);
     }
 
-    private async Task<JsonObject> ReadClientAsync(string token, string clientId, CancellationToken cancellationToken)
+    private async Task<JsonObject> ReadClientAsync(string token, CancellationToken cancellationToken)
     {
         try
         {

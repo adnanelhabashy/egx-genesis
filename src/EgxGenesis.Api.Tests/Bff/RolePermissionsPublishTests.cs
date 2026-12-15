@@ -64,8 +64,9 @@ public sealed class RolePermissionsPublishTests(BffLoginFixture fixture) : IClas
 
         // A reserved runtime Resource needs no Data Model field; the corrected Draft publishes.
         // #178: a start permission names the Workflow key as its field, not a Data Model entity.
+        // #244: manage on PersonalToken is likewise reserved.
         await apps.SaveDraftAsync(applicationId, adminSub, DefinitionKind.RolePermissions, "examiner",
-            """{"permissions":[{"action":"view","entity":"Form"},{"action":"start","entity":"Workflow","field":"disclosure"}]}""",
+            """{"permissions":[{"action":"view","entity":"Form"},{"action":"start","entity":"Workflow","field":"disclosure"},{"action":"manage","entity":"PersonalToken"}]}""",
             2);
         using var published = await SendAsync(admin, HttpMethod.Post,
             new Uri(PlatformOrigin, $"/api/design/applications/{slug}/publish"));
@@ -75,6 +76,9 @@ public sealed class RolePermissionsPublishTests(BffLoginFixture fixture) : IClas
             applicationId));
         Assert.Equal(1L, await AdminScalarAsync<long>(
             "SELECT count(*) FROM access.role_permissions WHERE application_id = $1 AND role_name = 'examiner' AND action = 'start' AND entity = 'Workflow' AND field = 'disclosure'",
+            applicationId));
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM access.role_permissions WHERE application_id = $1 AND role_name = 'examiner' AND action = 'manage' AND entity = 'PersonalToken'",
             applicationId));
     }
 

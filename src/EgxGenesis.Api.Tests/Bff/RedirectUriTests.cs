@@ -33,156 +33,11 @@ public sealed class RedirectUriTests(BffLoginFixture fixture) : IClassFixture<Bf
                 new Uri(PlatformOrigin, "/api/admin/applications"), new { slug, name = "Redirect URI" });
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
             Assert.Contains(UriFor(slug), await fixture.Realm.RedirectUrisAsync(KeycloakRealm.ClientId));
-            // Signing out of the new host needs its own post-logout callback.
-            Assert.Contains(UriFor(slug).Replace("/signin-oidc", "/signout-callback-oidc"),
-                await fixture.Realm.PostLogoutUrisAsync());
         }
         finally
         {
             await fixture.Realm.RemoveRedirectUrisAsync(UriFor(slug));
         }
-    }
-
-    [Fact]
-    public async Task Creating_an_application_registers_its_elsa_studio_uri()
-    {
-        // #363: the Workflow designer logs in through the elsa-studio client on its own port.
-        using var host = fixture.CreateHost(ElsaStudio());
-        using var browser = fixture.CreateBrowser(host);
-        await LoginAsync(browser);
-        var slug = NewSlug();
-        try
-        {
-            using var created = await SendAdminAsync(browser, HttpMethod.Post,
-                new Uri(PlatformOrigin, "/api/admin/applications"), new { slug, name = "Elsa URI" });
-            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-            Assert.Contains(ElsaUriFor(slug), await fixture.Realm.RedirectUrisAsync(ElsaClientId));
-            Assert.Contains(UriFor(slug), await fixture.Realm.RedirectUrisAsync(KeycloakRealm.ClientId));
-        }
-        finally
-        {
-            await CleanUpAsync(slug);
-        }
-    }
-
-    [Fact]
-    public async Task Slug_change_replaces_both_uris()
-    {
-        using var host = fixture.CreateHost(ElsaStudio());
-        using var browser = fixture.CreateBrowser(host);
-        await LoginAsync(browser);
-        var slug = NewSlug();
-        var renamed = NewSlug();
-        try
-        {
-            using var created = await SendAdminAsync(browser, HttpMethod.Post,
-                new Uri(PlatformOrigin, "/api/admin/applications"), new { slug, name = "Rename both" });
-            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-            var marker = await ScalarAsync<long>("SELECT coalesce(max(seq), 0) FROM audit.audit_records");
-
-            using var patched = await SendAdminAsync(browser, HttpMethod.Patch,
-                new Uri(PlatformOrigin, $"/api/admin/applications/{slug}"), new { slug = renamed });
-            Assert.Equal(HttpStatusCode.OK, patched.StatusCode);
-
-            var elsa = await fixture.Realm.RedirectUrisAsync(ElsaClientId);
-            Assert.Contains(ElsaUriFor(renamed), elsa);
-            Assert.DoesNotContain(ElsaUriFor(slug), elsa);
-            var bff = await fixture.Realm.RedirectUrisAsync(KeycloakRealm.ClientId);
-            Assert.Contains(UriFor(renamed), bff);
-            Assert.DoesNotContain(UriFor(slug), bff);
-
-            // The audit entry names both URIs.
-            var registered = Assert.Single(await AuditAsync(marker, "application.redirect_uri_registered"));
-            Assert.Equal(UriFor(renamed), registered.Uri);
-            Assert.Equal(ElsaUriFor(renamed), registered.ElsaStudioUri);
-        }
-        finally
-        {
-            await CleanUpAsync(slug, renamed);
-        }
-    }
-
-    [Fact]
-    public async Task Archive_removes_both_uris()
-    {
-        // No archive route yet (#188); the archive path calls RemoveAsync, so drive it directly.
-        using var host = fixture.CreateHost(ElsaStudio());
-        var redirects = host.Services.GetRequiredService<IKeycloakRedirects>();
-        var slug = NewSlug();
-        try
-        {
-            await redirects.EnsureAsync(slug);
-            Assert.Contains(ElsaUriFor(slug), await fixture.Realm.RedirectUrisAsync(ElsaClientId));
-
-            await redirects.RemoveAsync(slug);
-            Assert.DoesNotContain(ElsaUriFor(slug), await fixture.Realm.RedirectUrisAsync(ElsaClientId));
-            Assert.DoesNotContain(UriFor(slug), await fixture.Realm.RedirectUrisAsync(KeycloakRealm.ClientId));
-        }
-        finally
-        {
-            await CleanUpAsync(slug);
-        }
-    }
-
-    [Fact]
-    public async Task No_elsa_studio_client_in_production()
-    {
-        // Auth:ElsaStudioClientId unset (production, ADR-0035): only the BFF client changes.
-        using var host = fixture.CreateHost();
-        var redirects = host.Services.GetRequiredService<IKeycloakRedirects>();
-        var slug = NewSlug();
-        try
-        {
-            await redirects.EnsureAsync(slug);
-            Assert.Contains(UriFor(slug), await fixture.Realm.RedirectUrisAsync(KeycloakRealm.ClientId));
-            Assert.DoesNotContain(ElsaUriFor(slug), await fixture.Realm.RedirectUrisAsync(ElsaClientId));
-        }
-        finally
-        {
-            await CleanUpAsync(slug);
-        }
-    }
-
-    [Fact]
-    public async Task Elsa_studio_client_failure_fails_closed_and_undoes_the_bff_change()
-    {
-        // The second client is missing, so its write fails after the BFF client changed.
-        using var host = fixture.CreateHost(ElsaStudio("no-such-client"));
-        using var browser = fixture.CreateBrowser(host);
-        await LoginAsync(browser);
-        var slug = NewSlug();
-        try
-        {
-            using var created = await SendAdminAsync(browser, HttpMethod.Post,
-                new Uri(PlatformOrigin, "/api/admin/applications"), new { slug, name = "Half state" });
-            Assert.Equal(HttpStatusCode.BadGateway, created.StatusCode);
-            Assert.Equal(0L, await ScalarAsync<long>(
-                "SELECT count(*) FROM applications.applications WHERE slug = $1", slug));
-            Assert.DoesNotContain(UriFor(slug), await fixture.Realm.RedirectUrisAsync(KeycloakRealm.ClientId));
-            Assert.DoesNotContain(UriFor(slug).Replace("/signin-oidc", "/signout-callback-oidc"),
-                await fixture.Realm.PostLogoutUrisAsync());
-        }
-        finally
-        {
-            await CleanUpAsync(slug);
-        }
-    }
-
-    private const string ElsaClientId = "elsa-studio";
-
-    private static Dictionary<string, string?> ElsaStudio(string clientId = ElsaClientId) => new()
-    {
-        ["Auth:ElsaStudioClientId"] = clientId,
-        ["Platform:ElsaStudioPort"] = "5237",
-    };
-
-    private static string ElsaUriFor(string slug) =>
-        $"https://{slug}.{BffLoginFixture.PlatformDomain}:5237/signin-oidc";
-
-    private async Task CleanUpAsync(params string[] slugs)
-    {
-        await fixture.Realm.RemoveRedirectUrisAsync([.. slugs.Select(UriFor)]);
-        await fixture.Realm.RemoveClientRedirectUrisAsync(ElsaClientId, [.. slugs.Select(ElsaUriFor)]);
     }
 
     [Fact]
@@ -307,7 +162,7 @@ public sealed class RedirectUriTests(BffLoginFixture fixture) : IClassFixture<Bf
         return (T)(await cmd.ExecuteScalarAsync())!;
     }
 
-    private sealed record AuditRow(string? Application, string? ApplicationSlug, string? Uri, string? ElsaStudioUri);
+    private sealed record AuditRow(string? Application, string? ApplicationSlug, string? Uri);
 
     private static async Task<List<AuditRow>> AuditAsync(long marker, string eventType)
     {
@@ -315,7 +170,7 @@ public sealed class RedirectUriTests(BffLoginFixture fixture) : IClassFixture<Bf
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand(
             """
-            SELECT details->>'application', details->>'application_slug', details->>'uri', details->>'elsa_studio_uri'
+            SELECT details->>'application', details->>'application_slug', details->>'uri'
             FROM audit.audit_records WHERE seq > $1 AND event_type = $2 ORDER BY seq
             """,
             conn);
@@ -327,8 +182,7 @@ public sealed class RedirectUriTests(BffLoginFixture fixture) : IClassFixture<Bf
             rows.Add(new AuditRow(
                 reader.IsDBNull(0) ? null : reader.GetString(0),
                 reader.IsDBNull(1) ? null : reader.GetString(1),
-                reader.IsDBNull(2) ? null : reader.GetString(2),
-                reader.IsDBNull(3) ? null : reader.GetString(3)));
+                reader.IsDBNull(2) ? null : reader.GetString(2)));
         return rows;
     }
 

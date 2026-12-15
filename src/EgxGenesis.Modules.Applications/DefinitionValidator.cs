@@ -669,9 +669,9 @@ public static class DefinitionValidator
 
     // Reserved runtime Resources do not come from a Data Model (issue #174). A start
     // permission names the Workflow key as its field (#178), so "Workflow" itself is
-    // reserved exactly as Form and HumanTask are.
+    // reserved exactly as Form and HumanTask are; PersonalToken is managed by Admins (#244).
     private static bool IsReservedResource(string entity) =>
-        entity is "Form" or "HumanTask" or "Workflow"
+        entity is "Form" or "HumanTask" or "Workflow" or "PersonalToken"
         || entity.StartsWith("Workflow.", StringComparison.Ordinal);
 
     private static async Task ValidateRoleReferencesAsync(string content,

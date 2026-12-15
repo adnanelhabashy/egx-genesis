@@ -578,19 +578,13 @@ public static class AdminEndpoints
 
     // #218: the audit names the Application by id with the slug and exact URI alongside.
     private static Dictionary<string, string?> RedirectDetails(HttpContext context,
-        ApplicationInfo application, string slug)
+        ApplicationInfo application, string slug) => new()
     {
-        var configuration = context.RequestServices.GetRequiredService<IConfiguration>();
-        var details = new Dictionary<string, string?>
-        {
-            ["application"] = application.Id.ToString(),
-            ["application_slug"] = slug,
-            ["uri"] = KeycloakRedirects.RedirectUri(slug, KeycloakRedirects.PublicHost(configuration)),
-        };
-        if (KeycloakRedirects.ElsaStudioHost(configuration) is { } elsaHost)
-            details["elsa_studio_uri"] = KeycloakRedirects.RedirectUri(slug, elsaHost);
-        return details;
-    }
+        ["application"] = application.Id.ToString(),
+        ["application_slug"] = slug,
+        ["uri"] = KeycloakRedirects.RedirectUri(slug,
+            KeycloakRedirects.PublicHost(context.RequestServices.GetRequiredService<IConfiguration>())),
+    };
 
     // PUT and DELETE share one handler: a grant or revocation on an undefined role is 404.
     private static async Task<IResult> ChangeRoleGrantAsync(string slug, string roleName,

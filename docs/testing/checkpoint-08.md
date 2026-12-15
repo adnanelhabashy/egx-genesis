@@ -70,7 +70,6 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 | F4 | Block the internet and reload | Still renders | ☐ |
 | F5 | As Mona, open the same Page | The Grid without the status column; a Report her role may not run gives 404 | ☐ |
 | F6 | As Amira, add an optional field, publish Release 2, then roll back to Release 1 | Old records still show; only Releases 1 and 2 exist | ☐ |
-| F7 | As Sara (Admin) create Application `demo`; open the Studio on https://dev.localhost:5235, open a Workflow link for `demo` and log in to Elsa Studio (#363) | Elsa Studio opens on https://demo.dev.localhost:5237 after the Keycloak login; no "Invalid parameter: redirect_uri" | ☐ |
 
 ## Known limits: do not report these
 

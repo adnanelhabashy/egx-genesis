@@ -65,6 +65,25 @@ public sealed class BffLoginFixture : IAsyncLifetime
     public HttpClient CreateBrowser(HttpMessageHandler app) => new(
         new BrowserSession(new Uri(Realm.Authority), app));
 
+    /// <summary>The antiforgery request token the SPA echoes in <c>X-CSRF-Token</c> (#244).</summary>
+    public static async Task<string> CsrfTokenAsync(HttpClient browser, Uri? origin = null)
+    {
+        using var response = await browser.GetAsync(new Uri(origin ?? HrOrigin, "/bff/csrf"));
+        response.EnsureSuccessStatusCode();
+        return System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("token").GetString()
+            ?? throw new InvalidOperationException("No CSRF token issued.");
+    }
+
+    /// <summary>#244: clears Personal API Tokens without touching other suites' shared rows.</summary>
+    public static async Task ResetPersonalTokensAsync()
+    {
+        await using var conn = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new Npgsql.NpgsqlCommand("TRUNCATE access.personal_tokens", conn);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     /// <summary>
     /// A second, independent host process against the same database and realm (ADR-0045):
     /// its start-up reload and its own <c>ActiveReleaseCache</c> are observable through its
@@ -183,8 +202,6 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Platform:Domain"] = PlatformDomain,
                     ["Platform:StudioUrl"] = "",
                     ["Platform:PublicPort"] = "", // the test hosts use the default port
-                    // #363: tests opt in to the Elsa Studio client, so the shared one stays clean.
-                    ["Auth:ElsaStudioClientId"] = "",
                     ["Access:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("access"),
                     ["Applications:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("applications"),
                     ["Applications:AppConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("app"),
