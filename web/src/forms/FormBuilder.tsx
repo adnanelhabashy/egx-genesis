@@ -5,7 +5,7 @@ import { Formio } from '@formio/js'
 import { useLocale } from '../i18n/LocaleProvider'
 import { dir as localeDir } from '../i18n/strings'
 import { registerAttachmentComponent } from './attachment'
-import { builderEditFormLockdown, builderPalette } from './builder'
+import { builderEditFormLockdown, builderPaletteFor } from './builder'
 import { registerLocalisedTextComponent } from './localisedText'
 import { enableNoEval, formioOptions } from './options'
 import { isFormSchema, type FormSchema } from './schema'
@@ -35,6 +35,8 @@ export default function FormBuilder({ schema, onChange, theme = defaultTheme }: 
   const change = useRef(onChange)
   const { locale, dir } = useLocale()
   const localeRef = useRef(locale)
+  // The latest edit, so a language switch rebuilds the palette without losing unsaved work.
+  const edited = useRef<{ from: FormSchema; value: FormSchema } | null>(null)
   useEffect(() => { change.current = onChange }, [onChange])
   useEffect(() => { localeRef.current = locale }, [locale])
 
@@ -48,11 +50,12 @@ export default function FormBuilder({ schema, onChange, theme = defaultTheme }: 
     const dialogStyle = Object.entries(themeVariables(theme))
       .map(([property, value]) => `${property}:${value}`)
       .join(';')
-    void Formio.builder(host.current!, schema, formioOptions({
+    const initial = edited.current?.from === schema ? edited.current.value : schema
+    void Formio.builder(host.current!, initial, formioOptions({
       language: localeRef.current,
-      builder: builderPalette,
+      builder: builderPaletteFor(localeRef.current),
       editForm: builderEditFormLockdown,
-      dialogAttr: { class: 'egx-form-dialog', dir: localeDir(localeRef.current), lang: localeRef.current, style: `${dialogStyle};font-family:${theme.font}` },
+      dialogAttr: { class: 'egx-form-dialog form-area', dir: localeDir(localeRef.current), lang: localeRef.current, style: `${dialogStyle};font-family:${theme.font}` },
     })).then((created: unknown) => {
       if (cancelled) {
         const late = created as BuilderInstance // library-typed `any`
@@ -61,14 +64,16 @@ export default function FormBuilder({ schema, onChange, theme = defaultTheme }: 
       }
       builder = created as BuilderInstance // library-typed `any`
       builder.on?.('change', (changed) => {
-        if (isFormSchema(changed)) change.current?.(changed)
+        if (!isFormSchema(changed)) return
+        edited.current = { from: schema, value: changed }
+        change.current?.(changed)
       })
     })
     return () => {
       cancelled = true
       builder?.destroy?.()
     }
-  }, [schema, theme])
+  }, [schema, theme, locale])
 
   return (
     <section className="form-area" dir={dir} lang={locale} style={themeVariables(theme)}>

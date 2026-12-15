@@ -5,6 +5,7 @@
 import { Components, Formio } from '@formio/js/form'
 import { csrfToken } from '../csrf'
 import { languageInfo, t, type Locale, type StringKey } from '../i18n/strings'
+import { paletteText } from './paletteLocale'
 
 // @formio/js ships `any`-typed declarations, so the base class comes from the runtime
 // registry under the members this component uses. Same unchecked cast as localisedText.ts.
@@ -82,7 +83,7 @@ class AttachmentComponent extends TextFieldBase {
 
   static get builderInfo() {
     return {
-      title: 'مرفق (Attachment)',
+      title: paletteText({ ar: 'مرفق', en: 'Attachment' }),
       icon: 'bi-paperclip',
       group: 'basic',
       weight: 70,
@@ -95,7 +96,7 @@ class AttachmentComponent extends TextFieldBase {
       type: 'attachment',
       input: true,
       key: 'attachment',
-      label: 'مرفق (Attachment)',
+      label: paletteText({ ar: 'مرفق', en: 'Attachment' }),
       defaultValue: '',
     }
   }

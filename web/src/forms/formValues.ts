@@ -33,3 +33,20 @@ function isEmptyValue(type: 'day' | 'datetime', value: unknown): boolean {
   const parts = value.split('/')
   return parts.length === 3 && parts.some((part) => part === '' || EMPTY_PART.test(part))
 }
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/
+
+/** Records returns a day as an ISO date; a Form.io `day` shows only MM/DD/YYYY (DD/MM/YYYY
+ * with `dayFirst`), so a stored date reads as empty without this. */
+export function displayValues(schema: FormSchema, data: Record<string, unknown>): Record<string, unknown> {
+  const values = { ...data }
+  for (const field of formFields(schema.components)) {
+    if (field.type !== 'day') continue
+    const value = values[field.key]
+    const match = typeof value === 'string' ? ISO_DATE.exec(value) : null
+    if (!match) continue
+    const [, year, month, day] = match
+    values[field.key] = field.dayFirst ? `${day}/${month}/${year}` : `${month}/${day}/${year}`
+  }
+  return values
+}

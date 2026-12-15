@@ -152,14 +152,12 @@ test("Runtime_shell_navigates_and_completes_task", { timeout: 90_000 }, async ()
       await expect(first.getByRole("heading", { name: "HR" })).toBeVisible();
       await first.getByRole("link", { name: "مهامي" }).click();
       await expect(first).toHaveURL(`${origin}/tasks`);
-      await first.getByRole("link", { name: "Review disclosure" }).waitFor();
-
-      // The queued task is claimed; the row now shows the claim.
+      // A queued task has no link until it is claimed; claiming opens it.
+      await expect(first.getByRole("cell", { name: "Review disclosure" })).toBeVisible();
+      await expect(first.getByRole("link", { name: "Review disclosure" })).toHaveCount(0);
       await first.getByRole("button", { name: "خذ المهمة" }).click();
-      await expect(first.getByRole("cell", { name: "مُستلمة" })).toBeVisible();
 
       // Open it: the read-only amount is disabled, the decision note is writable.
-      await first.getByRole("link", { name: "Review disclosure" }).click();
       await expect(first).toHaveURL(new RegExp(`/tasks/${taskId}`));
       const inputs = first.locator(".egx-renderer input, .egx-renderer textarea");
       await expect(inputs).toHaveCount(3);

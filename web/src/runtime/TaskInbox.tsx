@@ -100,6 +100,8 @@ export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord, now
         setMessage('runtime.tasksLoadFailed')
       } else {
         await load()
+        // A claimed task is readable by its claimant, so take them straight to it.
+        onOpenTask(task.id)
       }
     } catch {
       setMessage('runtime.tasksLoadFailed')
@@ -166,14 +168,19 @@ export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord, now
                 return (
                   <TableRow key={task.id}>
                     <TableCell>
-                      <a
-                        className="font-medium text-primary underline-offset-4 hover:underline"
-                        href={href}
-                        onClick={(event) => {
-                          event.preventDefault()
-                          onOpenTask(task.id)
-                        }}
-                      >{task.name}</a>
+                      {task.state === 'Queued' ? (
+                        // Not readable until claimed (the server answers 404), so no link yet.
+                        <span className="font-medium">{task.name}</span>
+                      ) : (
+                        <a
+                          className="font-medium text-primary underline-offset-4 hover:underline"
+                          href={href}
+                          onClick={(event) => {
+                            event.preventDefault()
+                            onOpenTask(task.id)
+                          }}
+                        >{task.name}</a>
+                      )}
                       {task.onBehalfOf && (
                         <span className="text-muted-foreground"> · {t('runtime.onBehalfOf')} {task.onBehalfOf}</span>
                       )}

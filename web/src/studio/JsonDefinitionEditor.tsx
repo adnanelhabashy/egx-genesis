@@ -14,6 +14,15 @@ export interface JsonDefinitionEditorProps {
   onSaved?: () => void
 }
 
+const templates: Record<string, string> = {
+  RolePermissions: JSON.stringify({ permissions: [{ action: 'read', entity: '', field: '' }] }, null, 2),
+  Endpoint: JSON.stringify({
+    method: 'GET', path: '/items', mode: 'records',
+    target: { entity: '', operation: 'list' }, async: false,
+  }, null, 2),
+  EntryPoint: JSON.stringify({ formKey: '', workflowKey: '', recordEntity: '' }, null, 2),
+}
+
 function problemMessages(body: unknown): string[] {
   if (typeof body !== 'object' || body === null || !('errors' in body)) return []
   const raw = body.errors
@@ -45,6 +54,14 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
       try {
         const response = await fetch(url, { credentials: 'same-origin' })
         if (!active) return
+        if (response.status === 404) {
+          // A new Definition has no Draft yet: start from a template; the server still checks the Creator on save.
+          setContent(templates[kind] ?? '{}')
+          setRevision(0)
+          setCanEdit(true)
+          setLoaded(true)
+          return
+        }
         if (!response.ok) {
           setLoadError({ key: 'studio.loadFailed', detail: `${response.status}` })
           return

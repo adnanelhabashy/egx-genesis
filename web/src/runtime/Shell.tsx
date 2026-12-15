@@ -13,7 +13,7 @@ export interface MenuItem {
 export interface ShellProps {
   template: LayoutTemplate
   appName: string
-  logo: { contentType: string; base64: string }
+  logo?: { contentType: string; base64: string }
   mode: 'light' | 'dark'
   menu: MenuItem[]
   children: ReactNode
@@ -60,7 +60,7 @@ export default function Shell({
       <AppShell
         layout={template}
         title={appName}
-        logo={(
+        logo={logo && (
           <img
             src={`data:${logo.contentType};base64,${logo.base64}`}
             alt=""

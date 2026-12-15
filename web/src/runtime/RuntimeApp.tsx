@@ -38,6 +38,7 @@ interface RuntimeContext {
   slug: string
   name: string
   partnerMode: string
+  canDesign?: boolean
 }
 
 type RuntimeAppProps = { formKey?: string }
@@ -180,7 +181,10 @@ function StartSection({ formKey, theme, entryPointKey }: {
         setSignIn(true)
         return
       }
-      if (response.status === 403) { setMessage({ key: 'runtime.noMembership' }); return }
+      // Membership is checked by /api/runtime/context; here a 403 only means nothing to start.
+      if (response.status === 403) { setMessage({ key: 'runtime.nothingToStart' }); return }
+      // 400 no_application: the platform host has no Application to start anything in.
+      if (response.status === 400) { setMessage({ key: 'runtime.platformHome' }); return }
       if (response.status === 404) { setMessage({ key: 'runtime.noForm' }); return }
       if (!response.ok) { setMessage({ key: 'runtime.loadFailed', detail: `${response.status}` }); return }
       const content = readContent(await response.json())
@@ -488,8 +492,9 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
   return (
     <Shell
       template={navigation.theme.layoutTemplate}
-      appName={context?.name ?? (locale === 'ar' ? navigation.theme.nameArabic : navigation.theme.nameEnglish)}
-      logo={navigation.theme.logo}
+      // The platform domain has no Application: show the platform's name, not the fallback Theme's.
+      appName={context ? context.name : 'EGX Genesis'}
+      logo={context ? navigation.theme.logo : undefined}
       mode={navigation.theme.mode}
       menu={navigation.menu}
       mainLandmark={!pageKey}
@@ -521,6 +526,9 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           onNavigate: navigate('/account/tokens'),
         },
         // #358: a top-level navigation to the platform domain, not a client route on this host.
+        // Links follow the role: Studio for admins and for Creators/Reviewers, Administration for admins only.
+        ...(isAdmin || context?.canDesign
+          ? [{ href: `${platformUrl ?? ''}/studio`, label: t('studio.shellTitle') }] : []),
         ...(isAdmin ? [{ href: `${platformUrl ?? ''}/admin`, label: t('admin.title') }] : []),
       ]}
       actions={(

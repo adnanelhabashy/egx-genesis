@@ -17,6 +17,7 @@ import {
 import { cn } from '../ui/lib/utils'
 import DataModelDesigner from './DataModelDesigner'
 import JsonDefinitionEditor from './JsonDefinitionEditor'
+import NewDefinition from './NewDefinition'
 import { PageDefinitionEditor } from './PageEditor'
 import ReviewScreen from './ReviewScreen'
 import StudioApp from './StudioApp'
@@ -57,6 +58,11 @@ const definitionKinds = [
 
 function normalizeKind(kind: string): string {
   return definitionKinds.find((known) => known.toLowerCase() === kind.toLowerCase()) ?? kind
+}
+
+// A signed-out Studio has nothing to show: send the person to sign in, then back here.
+function signIn() {
+  location.href = `/bff/login?returnUrl=${encodeURIComponent(location.pathname + location.search)}`
 }
 
 function readRoute(pathname: string, initialSlug?: string): Route {
@@ -151,6 +157,7 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
     void fetch('/api/design/applications', { credentials: 'same-origin' })
       .then(async (response) => {
         if (!active) return
+        if (response.status === 401) { signIn(); return }
         if (!response.ok) {
           setNotice({ key: 'studio.loadFailed', detail: `${response.status}` })
           return
@@ -216,7 +223,19 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
       })}
       navEmpty={<p className="px-3 text-sm text-muted-foreground">{t('studio.noApplications')}</p>}
       navFooter={slug ? (
-        <div className="mt-4 border-t border-border pt-3">
+        <div className="mt-4 space-y-1 border-t border-border pt-3">
+          <ShellLink href={`/studio/${encodeURIComponent(slug)}`} onNavigate={navigate}
+            className={cn(navItemClass, 'text-sidebar-foreground hover:bg-accent/60 hover:text-accent-foreground')}>
+            {t('studio.definitions')}
+          </ShellLink>
+          <a href={elsa ? `https://${encodeURIComponent(slug)}.${elsa.platformDomain}:${elsa.port}/workflows/definitions` : '/workflows/definitions'}
+            className={cn(navItemClass, 'text-sidebar-foreground hover:bg-accent/60 hover:text-accent-foreground')}>
+            {t('studio.workflowDesigner')}
+          </a>
+          <a href="/admin"
+            className={cn(navItemClass, 'text-sidebar-foreground hover:bg-accent/60 hover:text-accent-foreground')}>
+            {t('studio.membersRoles')}
+          </a>
           <ShellLink
             href={`/review?application=${encodeURIComponent(slug)}`}
             onNavigate={navigate}
@@ -267,7 +286,14 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
                 <h2 className="text-xl font-semibold tracking-tight">{t('studio.definitions')}</h2>
               </CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-6">
+              <div className="rounded-lg border border-border bg-muted/40 p-4">
+                <h3 className="mb-3 text-sm font-semibold">{t('studio.newDefinition')}</h3>
+                <NewDefinition open={(kind, key) => {
+                  if (kind === 'Workflow') location.href = elsa ? `https://${encodeURIComponent(slug)}.${elsa.platformDomain}:${elsa.port}/workflows/definitions` : '/workflows/definitions'
+                  else navigate(definitionHref(slug, kind, key))
+                }} />
+              </div>
               {definitions === null ? (
                 <div role="status" aria-label={t('common.loading')} className="space-y-3">
                   <Skeleton className="h-10 w-full" />
@@ -275,7 +301,10 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
                   <Skeleton className="h-10 w-2/3" />
                 </div>
               ) : definitions.length === 0 ? (
-                <p className="py-6 text-center text-sm text-muted-foreground">{t('studio.noDefinitions')}</p>
+                <div className="py-8 text-center">
+                  <p className="text-base font-medium">{t('studio.noDefinitions')}</p>
+                  <p className="mx-auto mt-1 max-w-lg text-sm text-muted-foreground">{t('studio.emptyHint')}</p>
+                </div>
               ) : (
                 <Table>
                   <TableHeader>

@@ -3,6 +3,7 @@
 // English left-to-right. Registered like the Attachment component (Formio.use).
 import { Components, Formio } from '@formio/js/form'
 import { languageInfo, type Locale } from '../i18n/strings'
+import { paletteText } from './paletteLocale'
 
 // @formio/js ships `any`-typed declarations, so the base class comes from the runtime
 // registry under the members this component uses. Same unchecked cast as attachment.ts.
@@ -32,7 +33,7 @@ function escapeHtml(value: unknown): string {
 class LocalisedTextComponent extends TextFieldBase {
   static get builderInfo() {
     return {
-      title: 'نص ثنائي اللغة (Localised Text)',
+      title: paletteText({ ar: 'نص ثنائي اللغة', en: 'Localised text' }),
       icon: 'bi-translate',
       group: 'basic',
       weight: 60,
@@ -45,7 +46,7 @@ class LocalisedTextComponent extends TextFieldBase {
       type: 'localisedText',
       input: true,
       key: 'localisedText',
-      label: 'نص ثنائي اللغة (Localised Text)',
+      label: paletteText({ ar: 'نص ثنائي اللغة', en: 'Localised text' }),
       requiredLanguages: 'both',
       defaultValue: { ar: '', en: '' },
     }
