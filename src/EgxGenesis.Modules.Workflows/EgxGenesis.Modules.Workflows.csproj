@@ -27,6 +27,7 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Rules\EgxGenesis.Modules.Rules.csproj" />
     <!-- #82: the outbox write path for task.assigned and task.queued. -->
     <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Integrations\EgxGenesis.Modules.Integrations.csproj" />
   </ItemGroup>
 
 </Project>

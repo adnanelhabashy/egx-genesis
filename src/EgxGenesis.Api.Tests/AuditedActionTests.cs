@@ -210,7 +210,7 @@ public sealed class AuditActionFixture : IAsyncLifetime
                     ["Auth:RequireHttpsMetadata"] = "false",
                     ["Platform:Domain"] = "egx.test",
                     ["Platform:StudioUrl"] = "",
-                    ["Platform:InternalToken"] = "test-internal",
+                    ["Platform:RuntimeAudience"] = "egx-api",
                     ["Access:ConnectionString"] = ConnectionStringFor(database, "access"),
                     ["Applications:ConnectionString"] = ConnectionStringFor(database, "applications"),
                     ["Applications:AppConnectionString"] = ConnectionStringFor(database, "app"),

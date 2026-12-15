@@ -194,7 +194,9 @@ AUTH_MANAGE_USERS_CLIENT_ID=egx-manage-users
 AUTH_MANAGE_USERS_CLIENT_SECRET=throwaway-proof-only
 AUTH_KEYRING_DIR=${keyring_dir:-$work/keyring}
 AUTH_KEYRING_CERTIFICATE_PASSWORD=throwaway
-PLATFORM_INTERNAL_TOKEN=throwaway-proof-only
+PLATFORM_INTERNAL_CLIENT_ID=platform-internal
+PLATFORM_INTERNAL_CLIENT_SECRET=platform-internal-dev-only
+PLATFORM_RUNTIME_AUDIENCE=egx-api
 # Only this disposable stack trusts the entire test network. The load balancer must still
 # discard forwarding supplied by callers outside its configured gateway sources.
 EDGE_KNOWN_NETWORKS=0.0.0.0/0

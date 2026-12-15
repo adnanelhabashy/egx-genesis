@@ -448,7 +448,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
     [Fact]
     public async Task Publish_refreshes_Elsa_on_both_hosts_before_confirming()
     {
-        await using var cluster = new TwoHostElsaCluster(ModuleSchemaFixture.ConnectionStringFor("applications"));
+        await using var cluster = new TwoHostElsaCluster(ModuleSchemaFixture.ConnectionStringFor("applications"), realm: fixture.Realm);
         await cluster.StartAsync();
 
         const string definition = nameof(P3WaitingWorkflow);
@@ -463,13 +463,11 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
         await using var peer = fixture.CreateHost(new Dictionary<string, string?>
         {
-            ["Platform:InternalToken"] = cluster.InternalToken,
             ["Platform:WorkerUrl"] = workers[1].Address.ToString(),
         });
         var peerUrl = new Uri("http://peer.test");
         await using var host = fixture.CreateHost(new Dictionary<string, string?>
         {
-            ["Platform:InternalToken"] = cluster.InternalToken,
             ["Platform:WorkerUrl"] = workers[0].Address.ToString(),
             ["Platform:Hosts"] = peerUrl.ToString(),
         }).WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
@@ -522,11 +520,10 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
     [Fact]
     public async Task Instance_keeps_release()
     {
-        await using var cluster = new TwoHostElsaCluster(ModuleSchemaFixture.ConnectionStringFor("applications"));
+        await using var cluster = new TwoHostElsaCluster(ModuleSchemaFixture.ConnectionStringFor("applications"), realm: fixture.Realm);
         await cluster.StartAsync();
         await using var host = fixture.CreateHost(new Dictionary<string, string?>
         {
-            ["Platform:InternalToken"] = cluster.InternalToken,
             ["Platform:WorkerUrl"] = cluster.HostA.Address.ToString(),
         });
 
@@ -576,7 +573,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.Form, "main", FormSchema("v1"), 0);
         Assert.Equal(1, await PublishAsync(applications, application.Id));
 
-        await using var cluster = new TwoHostElsaCluster(ModuleSchemaFixture.ConnectionStringFor("applications"));
+        await using var cluster = new TwoHostElsaCluster(ModuleSchemaFixture.ConnectionStringFor("applications"), realm: fixture.Realm);
         await cluster.StartAsync();
         const string definition = nameof(P3WaitingWorkflow);
 
@@ -650,7 +647,7 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
     }
 
     [Fact]
-    public async Task The_internal_refresh_endpoint_requires_the_internal_token()
+    public async Task Internal_refresh_requires_the_platform_internal_service_identity()
     {
         using var browser = fixture.CreateBrowser();
         var applicationId = Guid.NewGuid();
@@ -668,27 +665,20 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Null(CacheOf(fixture.Factory).Get(applicationId));
 
         // Peers call by private address, not by subdomain: the host middleware exempts
-        // /internal, and the token is the guard.
-        var token = fixture.Factory.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()
-            ["Platform:InternalToken"];
+        // /internal, and the platform-internal Service Identity is the guard.
+        var token = await fixture.Realm.ClientCredentialsTokenAsync(
+            KeycloakRealm.PlatformInternalClientId, KeycloakRealm.PlatformInternalClientSecret);
         using var refresh = new HttpRequestMessage(HttpMethod.Post,
             new Uri("http://10.10.0.5:8080/internal/releases/refresh"))
         {
             Content = JsonContent.Create(new { applicationId, releaseNo = 7 }),
         };
-        refresh.Headers.TryAddWithoutValidation("X-Internal-Token", token);
+        refresh.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
         using var confirmed = await browser.SendAsync(refresh);
         Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
         // #152: the database, not the request body, says which Release is active; an
         // Application with no active Release stays unset whatever number the body claims.
         Assert.Null(CacheOf(fixture.Factory).Get(applicationId));
-
-        // A host whose token is configured empty fails closed: a missing header is "" too.
-        await using var misconfigured = fixture.CreateHost(new Dictionary<string, string?> { ["Platform:InternalToken"] = "" });
-        using var anyone = fixture.CreateBrowser(misconfigured);
-        using var open = await anyone.PostAsJsonAsync(url, new { applicationId, releaseNo = 9 });
-        Assert.Equal(HttpStatusCode.Unauthorized, open.StatusCode);
-        Assert.Null(CacheOf(misconfigured).Get(applicationId));
     }
 
     [Fact]
@@ -722,14 +712,14 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
 
         // #152: Release 2's Publish refresh arriving late, after the Rollback, cannot put the
         // host back on Release 2, and neither can a sync pass that read before the Rollback.
-        var token = fixture.Factory.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()
-            ["Platform:InternalToken"];
+        var token = await fixture.Realm.ClientCredentialsTokenAsync(
+            KeycloakRealm.PlatformInternalClientId, KeycloakRealm.PlatformInternalClientSecret);
         using (var late = new HttpRequestMessage(HttpMethod.Post, new Uri("http://10.10.0.5:8080/internal/releases/refresh"))
         {
             Content = JsonContent.Create(new { applicationId, releaseNo = 2 }),
         })
         {
-            late.Headers.TryAddWithoutValidation("X-Internal-Token", token);
+            late.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
             using var lateRefresh = await admin.SendAsync(late);
             Assert.Equal(HttpStatusCode.NoContent, lateRefresh.StatusCode);
         }

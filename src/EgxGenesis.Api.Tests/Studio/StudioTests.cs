@@ -185,7 +185,7 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
         var address = new Uri(invalidStudio.Services.GetRequiredService<IServer>()
             .Features.Get<IServerAddressesFeature>()!.Addresses.Single());
 
-        using var direct = await fixture.PublishInternalAsync(fixture.ApplicationA, "studio-test-internal", address.Port);
+        using var direct = await fixture.PublishInternalAsync(fixture.ApplicationA, await fixture.InternalTokenAsync(), address.Port);
         Assert.Equal(HttpStatusCode.BadRequest, direct.StatusCode);
         using var directBody = JsonDocument.Parse(await direct.Content.ReadAsStringAsync());
         Assert.Equal("invalid_workflow", directBody.RootElement.GetProperty("error").GetString());
@@ -237,7 +237,7 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
 
         try
         {
-            using var published = await fixture.PublishInternalAsync(fixture.ApplicationA, "studio-test-internal");
+            using var published = await fixture.PublishInternalAsync(fixture.ApplicationA, await fixture.InternalTokenAsync());
             Assert.Equal(HttpStatusCode.BadRequest, published.StatusCode);
             using var body = JsonDocument.Parse(await published.Content.ReadAsStringAsync());
             Assert.Equal("workflow_timer_trigger_not_allowed", body.RootElement.GetProperty("error").GetString());
@@ -449,7 +449,7 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
         using var readDocument = JsonDocument.Parse(readBody);
         Assert.False(StudioFixture.Definition(readDocument).GetProperty("isPublished").GetBoolean());
 
-        using var published = await fixture.PublishInternalAsync(fixture.ApplicationA, "studio-test-internal");
+        using var published = await fixture.PublishInternalAsync(fixture.ApplicationA, await fixture.InternalTokenAsync());
         Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
     }
 

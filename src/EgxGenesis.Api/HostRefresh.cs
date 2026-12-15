@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Endpoints;
@@ -93,8 +94,8 @@ public sealed class ActiveReleaseSync(
 /// this list is empty. The Release is active either way; a host that missed the refresh
 /// catches up on start-up or at the next safety-net pass.
 /// </summary>
-public sealed class ReleaseRefreshClient(HttpClient http, IReadOnlyList<Uri> hosts, string internalToken,
-    Uri? workerUrl = null)
+public sealed class ReleaseRefreshClient(HttpClient http, IReadOnlyList<Uri> hosts,
+    Func<CancellationToken, Task<string>> internalToken, Uri? workerUrl = null)
 {
     /// <summary>The peer APIs this host asks (#217's host status route walks them).</summary>
     public IReadOnlyList<Uri> Hosts => hosts;
@@ -120,7 +121,8 @@ public sealed class ReleaseRefreshClient(HttpClient http, IReadOnlyList<Uri> hos
         {
             using var request = new HttpRequestMessage(HttpMethod.Get,
                 new Uri(host, $"/internal/releases/status?application={applicationId}"));
-            request.Headers.TryAddWithoutValidation("X-Internal-Token", internalToken);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+                await internalToken(cancellationToken));
             using var response = await http.SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode)
                 return null;
@@ -143,7 +145,8 @@ public sealed class ReleaseRefreshClient(HttpClient http, IReadOnlyList<Uri> hos
             {
                 Content = JsonContent.Create(new { applicationId, releaseNo }),
             };
-            request.Headers.TryAddWithoutValidation("X-Internal-Token", internalToken);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+                await internalToken(cancellationToken));
             using var response = await http.SendAsync(request, cancellationToken);
             return response.IsSuccessStatusCode ? null : $"{host} ({(int)response.StatusCode})";
         }

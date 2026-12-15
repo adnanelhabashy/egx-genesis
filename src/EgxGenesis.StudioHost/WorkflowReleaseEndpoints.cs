@@ -1,5 +1,4 @@
-using System.Security.Cryptography;
-using System.Text;
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Workflows;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -10,16 +9,12 @@ internal static class WorkflowReleaseEndpoints
 {
     internal sealed record PublishRequest(Guid ApplicationId);
 
-    internal static void MapWorkflowReleaseEndpoints(this WebApplication app, string internalToken) =>
+    internal static void MapWorkflowReleaseEndpoints(this WebApplication app) =>
         app.MapPost("/internal/workflows/publish", async (PublishRequest body, HttpContext context,
             IWorkflowReleasePublisher workflows) =>
         {
-            var expected = internalToken;
-            if (string.IsNullOrEmpty(expected) || !CryptographicOperations.FixedTimeEquals(
-                    Encoding.UTF8.GetBytes(context.Request.Headers["X-Internal-Token"].ToString()),
-                    Encoding.UTF8.GetBytes(expected)))
-                return Results.Unauthorized();
-
+            if (ServiceIdentityAuthenticationExtensions.RefuseNonInternal(context) is { } refused)
+                return refused;
             try
             {
                 return Results.Ok(await workflows.PublishAsync(body.ApplicationId, context.RequestAborted));
@@ -32,5 +27,5 @@ internal static class WorkflowReleaseEndpoints
             {
                 return Results.BadRequest(new { error = "invalid_workflow", errors = new[] { exception.Message } });
             }
-        }).AllowAnonymous(); // #190 allowlist: the X-Internal-Token check above is the guard (ADR-0045).
+        }).RequireAuthorization(ServiceIdentityAuthentication.Policy);
 }

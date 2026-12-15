@@ -3,6 +3,8 @@ using Microsoft.Extensions.Configuration;
 using System.Net;
 using Microsoft.AspNetCore.Mvc.Testing;
 using EgxGenesis.Api.Tests.Attachments;
+using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Worker;
 using Microsoft.AspNetCore.TestHost;
@@ -44,6 +46,13 @@ public sealed class BffLoginFixture : IAsyncLifetime
         await conn.OpenAsync();
         await using var seed = new Npgsql.NpgsqlCommand(await File.ReadAllTextAsync("dev-seeds.sql"), conn);
         await seed.ExecuteNonQueryAsync();
+        await using var platformIdentity = new Npgsql.NpgsqlCommand(
+            """
+            INSERT INTO access.service_identities (key, name, client_id, internal)
+            VALUES ('platform-internal', 'Platform internal', 'platform-internal', true)
+            ON CONFLICT (key) DO NOTHING
+            """, conn);
+        await platformIdentity.ExecuteNonQueryAsync();
 
         await Realm.InitializeAsync();
     }
@@ -92,6 +101,138 @@ public sealed class BffLoginFixture : IAsyncLifetime
     public WebApplicationFactory<Program> CreateHost(
         IReadOnlyDictionary<string, string?>? overrides = null, KeycloakRealm? realm = null)
         => new BffApiFactory((realm ?? Realm).Authority, Scanner, Store, overrides);
+
+    /// <summary>
+    /// #89: seeds the "claims" Application with its records-mode Endpoint "get-order", one
+    /// order row and Service Identity "svc-claims" with no grant; returns the ids the
+    /// Service Identity tests need. Idempotent across the tests sharing this fixture.
+    /// </summary>
+    public async Task<(Guid ApplicationId, Guid OrderId, Guid ServiceId, Guid AdminId)>
+        SeedClaimsRecordsEndpointAsync(Guid? partnerId = null)
+    {
+        var applications = Factory.Services.GetRequiredService<IApplications>();
+        var identities = Factory.Services.GetRequiredService<IServiceIdentities>();
+        var keycloak = Factory.Services.GetRequiredService<IKeycloakServiceClients>();
+        var adminId = await Realm.GetUserIdAsync("sara.adel");
+
+        var application = await applications.FindBySlugAsync("claims")
+            ?? await applications.CreateAsync("claims", "Claims")
+            ?? throw new InvalidOperationException("Could not create the claims Application.");
+        var activeRelease = await applications.GetActiveReleaseAsync(application.Id);
+        var hasEndpoint = activeRelease is not null
+            && await applications.GetReleaseDefinitionAsync(application.Id, activeRelease.ReleaseNo,
+                DefinitionKind.Endpoint, "get-order") is not null;
+        if (!hasEndpoint)
+        {
+            // Reset a claims Application left half-truncated by a shared-database test reset.
+            await using (var connection = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString))
+            {
+                await connection.OpenAsync();
+                foreach (var sql in new[]
+                         {
+                             "UPDATE applications.applications SET active_release = NULL WHERE id = $1",
+                             "DELETE FROM applications.definitions WHERE application_id = $1",
+                             "DELETE FROM applications.definition_versions WHERE application_id = $1",
+                             "DELETE FROM applications.releases WHERE application_id = $1",
+                         })
+                {
+                    await using var clear = new Npgsql.NpgsqlCommand(sql, connection);
+                    clear.Parameters.AddWithValue(application.Id);
+                    await clear.ExecuteNonQueryAsync();
+                }
+            }
+            const string model = """{"fields":[{"name":"amount","type":"number","required":true}]}""";
+            const string endpoint =
+                """{"method":"GET","path":"orders/{id:guid}","mode":"records","target":{"entity":"orders","operation":"get"},"async":false}""";
+            await applications.SaveDraftAsync(application.Id, adminId, DefinitionKind.DataModel,
+                "orders", model, 0);
+            await applications.SaveDraftAsync(application.Id, adminId, DefinitionKind.Endpoint,
+                "get-order", endpoint, 0);
+            var drafts = await applications.GetChangedDraftsAsync(application.Id);
+            if (await applications.PublishAsync(application.Id, adminId, "seed", drafts, []) is null)
+                throw new InvalidOperationException("Could not publish the claims Release.");
+        }
+
+        // A Service Identity is bound to one Partner (ADR-0032 amendment): bind the seed to a
+        // Partner and own its order row by that Partner unless the caller chose one.
+        var boundPartnerId = partnerId ?? await SeedPartnerAsync("Claims Partner");
+        await keycloak.EnsureAsync("svc-claims");
+        var service = await identities.FindByClientIdAsync("svc-claims")
+            ?? await identities.CreateAsync("svc-claims", "Claims Service", "svc-claims", boundPartnerId);
+        if (service.PartnerId != boundPartnerId)
+        {
+            await using var connection = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+            await connection.OpenAsync();
+            await using var update = new Npgsql.NpgsqlCommand(
+                "UPDATE access.service_identities SET partner_id = $1 WHERE id = $2", connection);
+            update.Parameters.AddWithValue(boundPartnerId);
+            update.Parameters.AddWithValue(service.Id);
+            await update.ExecuteNonQueryAsync();
+        }
+        await using (var connection = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var clear = new Npgsql.NpgsqlCommand(
+                "DELETE FROM access.service_grants WHERE service_id = $1", connection);
+            clear.Parameters.AddWithValue(service.Id);
+            await clear.ExecuteNonQueryAsync();
+        }
+
+        var orderId = await SeedOrderAsync(application.Id, boundPartnerId);
+        return (application.Id, orderId, service.Id, adminId);
+    }
+
+    /// <summary>#89: inserts one order row, optionally owned by a Partner, and returns its id.</summary>
+    public async Task<Guid> SeedOrderAsync(Guid applicationId, Guid? partnerOwnerId = null)
+    {
+        var orderId = Guid.NewGuid();
+        await using var connection = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await connection.OpenAsync();
+        await using var insert = new Npgsql.NpgsqlCommand(
+            """
+            INSERT INTO records.business_records
+                (id, application_id, entity, data, data_model_version, revision, partner_owner_id)
+            VALUES ($1, $2, 'orders', '{"amount":100}', 1, 1, $3)
+            """, connection);
+        insert.Parameters.AddWithValue(orderId);
+        insert.Parameters.AddWithValue(applicationId);
+        insert.Parameters.AddWithValue(partnerOwnerId is { } owner ? owner : DBNull.Value);
+        await insert.ExecuteNonQueryAsync();
+        return orderId;
+    }
+
+    /// <summary>#89: creates a linked row owned by a Partner for cross-Partner RLS tests.</summary>
+    public async Task<Guid> SeedPartnerAsync(string name)
+    {
+        var partnerId = Guid.NewGuid();
+        await using var connection = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await connection.OpenAsync();
+        await using var insert = new Npgsql.NpgsqlCommand(
+            "INSERT INTO access.partners (id, key, name) VALUES ($1, $2, $3)", connection);
+        insert.Parameters.AddWithValue(partnerId);
+        insert.Parameters.AddWithValue(Guid.NewGuid().ToString("N"));
+        insert.Parameters.AddWithValue(name);
+        await insert.ExecuteNonQueryAsync();
+        return partnerId;
+    }
+
+    /// <summary>#89: mints a client-credentials token for a Service Identity and returns a
+    /// client bound to the platform origin, ready for relative runtime paths.</summary>
+    public async Task<(HttpClient Client, string Token)> ServiceClientAsync(string keyOrClientId)
+    {
+        await using var connection = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await connection.OpenAsync();
+        await using var lookup = new Npgsql.NpgsqlCommand(
+            "SELECT client_id FROM access.service_identities WHERE key = $1 OR client_id = $1 LIMIT 1",
+            connection);
+        lookup.Parameters.AddWithValue(keyOrClientId);
+        var clientId = (string?)await lookup.ExecuteScalarAsync()
+            ?? throw new InvalidOperationException($"No Service Identity {keyOrClientId}.");
+        var secret = await Realm.ClientSecretAsync(clientId);
+        var token = await Realm.ClientCredentialsTokenAsync(clientId, secret);
+        var client = Factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = PlatformOrigin });
+        return (client, token);
+    }
 
     /// <summary>Polls an Attachment download until it answers the expected status (#79).</summary>
     public static async Task WaitUntilDownloadStatusAsync(HttpClient client, Guid attachmentId,
@@ -200,6 +341,9 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Auth:ManageUsersClientSecret"] = KeycloakRealm.ManageUsersClientSecret,
                     ["Auth:RequireHttpsMetadata"] = "false", // throwaway dev realm over http
                     ["Platform:Domain"] = PlatformDomain,
+                    ["Platform:RuntimeAudience"] = "egx-api",
+                    ["Platform:InternalClient:ClientId"] = KeycloakRealm.PlatformInternalClientId,
+                    ["Platform:InternalClient:ClientSecret"] = KeycloakRealm.PlatformInternalClientSecret,
                     ["Platform:StudioUrl"] = "",
                     ["Platform:PublicPort"] = "", // the test hosts use the default port
                     // #363: tests opt in to the Elsa Studio client, so the shared one stays clean.

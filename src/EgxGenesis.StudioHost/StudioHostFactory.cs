@@ -34,6 +34,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace EgxGenesis.StudioHost;
 
@@ -46,7 +47,7 @@ public sealed record StudioHostOptions(
     string AccessConnectionString,
     string RecordsConnectionString,
     string WorkflowsConnectionString,
-    string InternalToken,
+    string RuntimeAudience,
     X509Certificate2? TlsCertificate,
     string? ListenUrl = null)
 {
@@ -57,7 +58,8 @@ public sealed record StudioHostOptions(
         return new StudioHostOptions(Required("Auth:Authority"), Required("Auth:ClientId"),
             Required("Auth:ClientSecret"), Required("Platform:Domain"),
             Required("Applications:ConnectionString"), Required("Access:ConnectionString"),
-            Required("Records:ConnectionString"), Required("Workflows:ConnectionString"), Required("Platform:InternalToken"),
+            Required("Records:ConnectionString"), Required("Workflows:ConnectionString"),
+            configuration["Platform:RuntimeAudience"] ?? "egx-api",
             TlsCertificate: null, configuration["Studio:ListenUrl"]);
     }
 }
@@ -110,6 +112,9 @@ public static class StudioHostFactory
             ApplicationName = typeof(StudioHostFactory).Assembly.GetName().Name,
             Args = args,
         });
+        // Same as the Api and worker hosts: Elsa's timers can log after shutdown, which
+        // crashed the test process on Windows when the Event Log provider was disposed.
+        builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);
         builder.WebHost.UseUrls(options.ListenUrl ?? "https://127.0.0.1:0");
         if (options.TlsCertificate is { } certificate)
             builder.WebHost.UseKestrel(kestrel => kestrel.ConfigureHttpsDefaults(https => https.ServerCertificate = certificate));
@@ -138,9 +143,11 @@ public static class StudioHostFactory
             })
             .AddPolicyScheme(AuthenticationPolicyScheme, "Studio cookie or Elsa API bearer", policy =>
                 policy.ForwardDefaultSelector = context =>
-                    context.Request.Path.StartsWithSegments("/elsa/api")
-                        ? JwtBearerDefaults.AuthenticationScheme
-                        : CookieAuthenticationDefaults.AuthenticationScheme)
+                    context.Request.Path.StartsWithSegments("/internal")
+                        ? ServiceIdentityAuthentication.Scheme
+                        : context.Request.Path.StartsWithSegments("/elsa/api")
+                            ? JwtBearerDefaults.AuthenticationScheme
+                            : CookieAuthenticationDefaults.AuthenticationScheme)
             .AddJwtBearer(jwt =>
             {
                 jwt.Authority = options.RealmUrl;
@@ -149,6 +156,8 @@ public static class StudioHostFactory
                 jwt.TokenValidationParameters = new() { ValidAudience = options.ClientId };
             });
 
+        builder.Services.AddServiceIdentityAuthentication(options.RealmUrl, options.RuntimeAudience,
+            requireHttps: false);
         builder.Services.PostConfigureApplicationCookie();
         builder.Services.AddSingleton<IClaimsTransformation, StudioPermissionClaims>();
         // Deny by default (#190), before the DesignRoles policy below: an endpoint that forgets
@@ -230,7 +239,7 @@ public static class StudioHostFactory
         app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }))
             .AllowAnonymous(); // #190 allowlist: health probes carry no credentials.
         app.MapControllers();
-        app.MapWorkflowReleaseEndpoints(options.InternalToken);
+        app.MapWorkflowReleaseEndpoints();
 
         app.Services.GetRequiredService<Config>().Endpoints.Configurator = endpoint =>
         {

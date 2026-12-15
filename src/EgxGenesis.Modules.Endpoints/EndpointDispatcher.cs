@@ -4,6 +4,7 @@ using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Audit;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Persistence;
@@ -14,7 +15,7 @@ namespace EgxGenesis.Modules.Endpoints;
 public enum RuntimeCallerKind { User, Service }
 
 public sealed record RuntimeCaller(Guid ApplicationId, RuntimeCallerKind Kind, Guid CallerId,
-    string[] Groups, Guid? PartnerId = null);
+    string[] Groups, Guid? PartnerId = null, bool CrossPartner = false, PartnerScope? PartnerScope = null);
 
 public interface IEndpointTargets
 {
@@ -46,6 +47,7 @@ public static class EndpointProblems
             ["status"] = status,
             ["detail"] = detail,
             ["code"] = code,
+            ["error"] = code,
             ["correlationId"] = context.TraceIdentifier,
         };
         if (errors is not null)
@@ -59,7 +61,9 @@ public sealed class EndpointDispatcher(
     IPartnerScope partnerScope,
     IEndpointIdempotency idempotency,
     IEndpointTargets targets,
-    Func<string> connectionString) : IEndpointDispatcher
+    Func<string> connectionString,
+    IServiceIdentities? identityServices = null,
+    IAudit? identityAudit = null) : IEndpointDispatcher
 {
     public async Task<IResult> DispatchAsync(HttpContext context, RouteTable table, CancellationToken ct)
     {
@@ -92,6 +96,13 @@ public sealed class EndpointDispatcher(
             }
         }
 
+        var values = match.Values.ToDictionary(pair => pair.Key,
+            pair => Convert.ToString(pair.Value, CultureInfo.InvariantCulture) ?? "",
+            StringComparer.Ordinal);
+
+        if (ServiceIdentityAuthentication.IdentityOf(context.User) is { } service)
+            return await DispatchServiceAsync(context, table, match.Entry, values, body, service, ct);
+
         if (DesignTimeAuthorization.ActorId(context.User) is not { } actorId)
             return EndpointProblems.Write(context, StatusCodes.Status401Unauthorized,
                 "unauthorized", "Unauthorized", "A valid bearer token is required.");
@@ -102,9 +113,6 @@ public sealed class EndpointDispatcher(
 
         var partner = await partnerScope.ResolveAsync(table.ApplicationId, actorId, groups, ct);
         var caller = new RuntimeCaller(table.ApplicationId, RuntimeCallerKind.User, actorId, groups, partner.PartnerId);
-        var values = match.Values.ToDictionary(pair => pair.Key,
-            pair => Convert.ToString(pair.Value, CultureInfo.InvariantCulture) ?? "",
-            StringComparer.Ordinal);
 
         string? idempotencyKey = null;
         if (match.Entry.Idempotent)
@@ -134,40 +142,8 @@ public sealed class EndpointDispatcher(
                 };
                 request = new IdempotencyRequest(table.ApplicationId, "user", actorId.ToString(),
                     match.Entry.EndpointKey, idempotencyKey, bodyText, partner.PartnerId, fingerprintValues);
-                var claim = await idempotency.ClaimAsync(transaction, request, ct);
-                switch (claim.Outcome)
-                {
-                    case IdempotencyOutcome.Claimed:
-                        break;
-                    case IdempotencyOutcome.Replayed:
-                        return new CapturedResult(claim.StatusCode!.Value, claim.ContentType,
-                            Encoding.UTF8.GetBytes(claim.Body!));
-                    case IdempotencyOutcome.KeyReused:
-                        return EndpointProblems.Write(context, StatusCodes.Status422UnprocessableEntity,
-                            "idempotency_key_reused", "Unprocessable Content",
-                            "The Idempotency-Key was reused with a different payload.");
-                    case IdempotencyOutcome.InProgress:
-                        return EndpointProblems.Write(context, StatusCodes.Status409Conflict,
-                            "request_in_progress", "Conflict",
-                            "A request with this Idempotency-Key is still in progress.");
-                    case IdempotencyOutcome.InvalidKey:
-                        return EndpointProblems.Write(context, StatusCodes.Status400BadRequest,
-                            "invalid_idempotency_key", "Bad request",
-                            "Idempotency-Key must be 1 to 128 letters, digits, underscores or hyphens.");
-                    case IdempotencyOutcome.BodyTooLarge:
-                        return EndpointProblems.Write(context, StatusCodes.Status413PayloadTooLarge,
-                            "body_too_large", "Payload too large",
-                            "The request body exceeds 1 MiB of UTF-8.");
-                    case IdempotencyOutcome.InvalidPayload:
-                        return EndpointProblems.Write(context, StatusCodes.Status400BadRequest,
-                            "body_invalid", "Invalid JSON",
-                            "The request body is not a valid idempotency payload.");
-                    case IdempotencyOutcome.Denied:
-                        return EndpointProblems.Write(context, StatusCodes.Status403Forbidden,
-                            "forbidden", "Forbidden", "The caller is not permitted.");
-                    default:
-                        throw new InvalidOperationException($"Unknown idempotency outcome {claim.Outcome}.");
-                }
+                if (await ClaimAsync(context, transaction, request, ct) is { } claimed)
+                    return claimed;
             }
 
             var result = await targets.ExecuteAsync(match.Entry, values, body, caller, transaction, ct);
@@ -194,6 +170,142 @@ public sealed class EndpointDispatcher(
             return EndpointProblems.Write(context, exception.Error.Status, exception.Error.Code,
                 exception.Error.Title, exception.Error.Detail, exception.Error.Errors);
         }
+    }
+
+    // ADR-0032 / #89: a Service caller is authorized from access.service_grants, never
+    // IAccess.CanAsync; every granted call runs in one transaction with its audit row.
+    private async Task<IResult> DispatchServiceAsync(HttpContext context, RouteTable table,
+        RouteEntry route, IReadOnlyDictionary<string, string> values, JsonElement body,
+        ServiceIdentity service, CancellationToken ct)
+    {
+        var services = identityServices
+            ?? throw new InvalidOperationException("Service Identity support is not registered (#89).");
+        if (!await services.IsGrantedAsync(service.Id, table.ApplicationId, route.EndpointKey, ct))
+            return EndpointProblems.Write(context, StatusCodes.Status403Forbidden,
+                "endpoint_not_granted", "Forbidden", "The Service Identity holds no grant on this Endpoint.");
+
+        var crossPartner = await services.IsCrossPartnerAsync(service.Id, table.ApplicationId,
+            route.EndpointKey, ct);
+        var partner = crossPartner
+            ? PartnerScope.Internal
+            : service.PartnerId is { } partnerId
+                ? PartnerScope.ForPartner(partnerId)
+                : new PartnerScope("deny", null);
+        var caller = new RuntimeCaller(table.ApplicationId, RuntimeCallerKind.Service, service.Id, [],
+            service.PartnerId, crossPartner, partner);
+
+        string? idempotencyKey = null;
+        if (route.Idempotent)
+        {
+            idempotencyKey = context.Request.Headers["Idempotency-Key"].ToString();
+            if (string.IsNullOrEmpty(idempotencyKey))
+                return EndpointProblems.Write(context, StatusCodes.Status400BadRequest,
+                    "missing_idempotency_key", "Bad request",
+                    "An Idempotency-Key header is required for this Endpoint.");
+        }
+
+        await using var transaction = await ApplicationScope.BeginAsync(connectionString(), "egx_endpoints",
+            table.ApplicationId, service.Id, partner, ct, groups: []);
+        IdempotencyRequest? request = null;
+        if (idempotencyKey is not null)
+        {
+            var bodyText = body.ValueKind == JsonValueKind.Undefined ? "null" : body.GetRawText();
+            var fingerprintValues = new Dictionary<string, string>(values, StringComparer.Ordinal)
+            {
+                ["\u0000method"] = route.Method.Method,
+                ["\u0000route"] = route.PathTemplate,
+            };
+            request = new IdempotencyRequest(table.ApplicationId, "service", service.Id.ToString(),
+                route.EndpointKey, idempotencyKey, bodyText, service.PartnerId, fingerprintValues);
+            if (await ClaimAsync(context, transaction, request, ct) is { } claimed)
+                return claimed;
+        }
+
+        IResult result;
+        try
+        {
+            result = await targets.ExecuteAsync(route, values, body, caller, transaction, ct);
+        }
+        catch (EndpointExecutionException exception)
+        {
+            result = EndpointProblems.Write(context, exception.Error.Status, exception.Error.Code,
+                exception.Error.Title, exception.Error.Detail, exception.Error.Errors);
+        }
+
+        (int Status, string? ContentType, byte[] Body)? captured = null;
+        if (request is not null)
+        {
+            captured = await CaptureAsync(context, result, ct);
+            result = new CapturedResult(captured.Value.Status, captured.Value.ContentType, captured.Value.Body);
+        }
+        var statusCode = captured?.Status
+            ?? (result is IStatusCodeHttpResult { StatusCode: { } status } ? status : 200);
+
+        transaction.SetRole("egx_endpoints");
+        var audit = identityAudit
+            ?? throw new InvalidOperationException("Audit support is not registered (#89).");
+        if (crossPartner)
+            await audit.RecordAsync(transaction.Connection, transaction.Transaction, new AuditEvent(
+                "partner.cross_access", service.Id.ToString(),
+                new Dictionary<string, string?>
+                {
+                    ["application"] = table.ApplicationId.ToString(),
+                    ["endpointKey"] = route.EndpointKey,
+                    ["partner"] = service.PartnerId?.ToString() ?? "",
+                }), ct);
+        await audit.RecordAsync(transaction.Connection, transaction.Transaction, new AuditEvent(
+            "service.endpoint_called", service.Id.ToString(),
+            new Dictionary<string, string?>
+            {
+                ["applicationId"] = table.ApplicationId.ToString(),
+                ["endpointKey"] = route.EndpointKey,
+                ["statusCode"] = statusCode.ToString(CultureInfo.InvariantCulture),
+                ["crossPartner"] = crossPartner.ToString().ToLowerInvariant(),
+            }), ct);
+
+        if (request is not null && captured is { } saved)
+        {
+            if (saved.Status >= 400)
+            {
+                await transaction.Transaction.RollbackAsync(ct);
+                return result;
+            }
+            await idempotency.CompleteAsync(transaction, request, saved.Status,
+                Encoding.UTF8.GetString(saved.Body), saved.ContentType ?? "", ct);
+        }
+        await transaction.Transaction.CommitAsync(ct);
+        return result;
+    }
+
+    // Returns a response for a refused/replayed claim, or null when this request owns the key.
+    private async Task<IResult?> ClaimAsync(HttpContext context, ApplicationTransaction transaction,
+        IdempotencyRequest request, CancellationToken ct)
+    {
+        var claim = await idempotency.ClaimAsync(transaction, request, ct);
+        return claim.Outcome switch
+        {
+            IdempotencyOutcome.Claimed => null,
+            IdempotencyOutcome.Replayed => new CapturedResult(claim.StatusCode!.Value, claim.ContentType,
+                Encoding.UTF8.GetBytes(claim.Body!)),
+            IdempotencyOutcome.KeyReused => EndpointProblems.Write(context, StatusCodes.Status422UnprocessableEntity,
+                "idempotency_key_reused", "Unprocessable Content",
+                "The Idempotency-Key was reused with a different payload."),
+            IdempotencyOutcome.InProgress => EndpointProblems.Write(context, StatusCodes.Status409Conflict,
+                "request_in_progress", "Conflict",
+                "A request with this Idempotency-Key is still in progress."),
+            IdempotencyOutcome.InvalidKey => EndpointProblems.Write(context, StatusCodes.Status400BadRequest,
+                "invalid_idempotency_key", "Bad request",
+                "Idempotency-Key must be 1 to 128 letters, digits, underscores or hyphens."),
+            IdempotencyOutcome.BodyTooLarge => EndpointProblems.Write(context, StatusCodes.Status413PayloadTooLarge,
+                "body_too_large", "Payload too large",
+                "The request body exceeds 1 MiB of UTF-8."),
+            IdempotencyOutcome.InvalidPayload => EndpointProblems.Write(context, StatusCodes.Status400BadRequest,
+                "body_invalid", "Invalid JSON",
+                "The request body is not a valid idempotency payload."),
+            IdempotencyOutcome.Denied => EndpointProblems.Write(context, StatusCodes.Status403Forbidden,
+                "forbidden", "Forbidden", "The caller is not permitted."),
+            _ => throw new InvalidOperationException($"Unknown idempotency outcome {claim.Outcome}."),
+        };
     }
 
     private static async Task<(int Status, string? ContentType, byte[] Body)> CaptureAsync(
@@ -245,20 +357,25 @@ public sealed class WorkflowEndpointTarget(IEntryPointStarts starts) : IEndpoint
         try
         {
             var outcome = await starts.ReserveAsync(route.ApplicationId, caller.CallerId, caller.Groups,
-                route.Target["workflow"], startId, data, transaction, ct);
+                route.Target["workflow"], startId, data, transaction, ct, caller.PartnerScope);
             return Results.Json(new { startId = outcome.StartId, recordId = outcome.RecordId },
                 statusCode: StatusCodes.Status202Accepted);
         }
         catch (EntryPointStartRefusedException refused)
         {
-            throw new EndpointExecutionException(refused.Reason switch
-            {
-                StartRefusal.Denied => new EndpointError(StatusCodes.Status403Forbidden, "forbidden", "Forbidden", refused.Message),
-                StartRefusal.NotFound => new EndpointError(StatusCodes.Status404NotFound, "route_not_found", "Not found", refused.Message),
-                _ => new EndpointError(StatusCodes.Status422UnprocessableEntity, "body_invalid", "Invalid body", refused.Message, refused.Errors),
-            });
+            throw new EndpointExecutionException(refused.ErrorFor());
         }
     }
+}
+
+internal static class EntryPointStartRefusalExtensions
+{
+    public static EndpointError ErrorFor(this EntryPointStartRefusedException refused) => refused.Reason switch
+    {
+        StartRefusal.Denied => new EndpointError(StatusCodes.Status403Forbidden, "forbidden", "Forbidden", refused.Message),
+        StartRefusal.NotFound => new EndpointError(StatusCodes.Status404NotFound, "route_not_found", "Not found", refused.Message),
+        _ => new EndpointError(StatusCodes.Status422UnprocessableEntity, "body_invalid", "Invalid body", refused.Message, refused.Errors),
+    };
 }
 
 public sealed class RecordsEndpointTarget(IApplications applications, IRecords records, IWorkflows workflows) : IEndpointTargets
@@ -272,7 +389,7 @@ public sealed class RecordsEndpointTarget(IApplications applications, IRecords r
             case "get":
             {
                 var id = RecordId(route, values);
-                var result = await records.GetAsync(route.ApplicationId, caller.CallerId, caller.Groups, entity, id, ct);
+                var result = await records.GetAsync(route.ApplicationId, caller.CallerId, caller.Groups, entity, id, ct, transaction);
                 return result.Outcome switch
                 {
                     RecordOutcome.Ok when result.Record is { } record => Results.Ok(new
@@ -287,7 +404,7 @@ public sealed class RecordsEndpointTarget(IApplications applications, IRecords r
             case "list":
             {
                 var model = await ModelAsync(route.ApplicationId, entity, ct);
-                var result = await records.QueryAsync(route.ApplicationId, caller.CallerId, caller.Groups, entity, model.Version, ct);
+                var result = await records.QueryAsync(route.ApplicationId, caller.CallerId, caller.Groups, entity, model.Version, ct, transaction);
                 if (result.Outcome != RecordOutcome.Ok)
                     throw Forbidden();
                 return Results.Ok(result.Records!.Select(record => new
@@ -301,7 +418,8 @@ public sealed class RecordsEndpointTarget(IApplications applications, IRecords r
                     throw InvalidBody("The request body must be a JSON object.");
                 var model = await ModelAsync(route.ApplicationId, entity, ct);
                 var written = await records.CreateAsync(route.ApplicationId, caller.CallerId, caller.Groups,
-                    entity, model.Version, body.GetRawText(), cancellationToken: ct, tx: transaction);
+                    entity, model.Version, body.GetRawText(), cancellationToken: ct, tx: transaction,
+                    partnerOverride: caller.PartnerScope);
                 return WriteResult(entity, written, StatusCodes.Status201Created);
             }
             case "update":

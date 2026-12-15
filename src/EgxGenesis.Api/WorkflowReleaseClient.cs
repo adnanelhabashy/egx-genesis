@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Modules.Applications;
@@ -6,7 +7,8 @@ using EgxGenesis.Modules.Applications;
 namespace EgxGenesis.Api;
 
 /// <summary>Calls the dev/test Studio host as the platform Release Service Identity.</summary>
-public sealed class WorkflowReleaseClient(HttpClient http, string? studioUrl, string? internalToken)
+public sealed class WorkflowReleaseClient(HttpClient http, string? studioUrl,
+    Func<CancellationToken, Task<string>> internalToken)
 {
     public const string HttpClientName = "EgxGenesis.WorkflowReleases";
 
@@ -15,15 +17,13 @@ public sealed class WorkflowReleaseClient(HttpClient http, string? studioUrl, st
     {
         if (string.IsNullOrWhiteSpace(studioUrl))
             return [];
-        if (string.IsNullOrEmpty(internalToken))
-            throw new InvalidOperationException("Platform:StudioInternalToken is required when Platform:StudioUrl is configured.");
-
         using var request = new HttpRequestMessage(HttpMethod.Post,
             new Uri(new Uri(studioUrl), "/internal/workflows/publish"))
         {
             Content = JsonContent.Create(new { applicationId }),
         };
-        request.Headers.TryAddWithoutValidation("X-Internal-Token", internalToken);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+            await internalToken(cancellationToken));
         using var response = await http.SendAsync(request, cancellationToken);
         if (response.StatusCode == HttpStatusCode.BadRequest)
         {

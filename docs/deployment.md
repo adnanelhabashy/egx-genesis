@@ -69,7 +69,8 @@ deployment's secret provider and never committed (ADR-0039).
 | `OUTBOX_RELAY_HOST`, `OUTBOX_RELAY_PORT` | EGX's mail relay, the only outbound email path (ADR-0037). Port defaults to 587. Empty host disables the relay worker; nothing is sent |
 | `OUTBOX_FROM_ADDRESS` | the `From` address on every notification email; plain text only, no attachments or HTML |
 | `OUTBOX_RELAY_USERNAME`, `OUTBOX_RELAY_PASSWORD_SECRET` | optional SMTP username, and the **secret reference** whose value is the relay password (ADR-0046). The password is resolved from `Secrets:<reference>` at send time and never stored, logged or written to the outbox |
-| `PLATFORM_HOSTS`, `PLATFORM_INTERNAL_TOKEN` | the private API addresses for Release refresh and the shared internal credential (ADR-0045) |
+| `PLATFORM_HOSTS`, `PLATFORM_INTERNAL_CLIENT_ID`, `PLATFORM_INTERNAL_CLIENT_SECRET` | the private API addresses for Release refresh and the platform-internal Service Identity's Keycloak client (ADR-0045, ADR-0032). The worker validates those tokens against `AUTH_AUTHORITY`; a token with the wrong audience, an ordinary Service Identity, or no token gets 401/403 |
+| `PLATFORM_RUNTIME_AUDIENCE` | the audience the platform-internal and Service Identity clients carry (default `egx-api`) |
 | `AUTH_AUTHORITY`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` | the Keycloak realm and the BFF's confidential client (ADR-0014) |
 | `AUTH_ADMIN_CLIENT_ID`, `AUTH_ADMIN_CLIENT_SECRET` | a dedicated confidential client with only `realm-management` `view-clients` and `manage-clients`, used to register each Application's redirect URI (#218). The BFF client needs no realm role |
 | `AUTH_MANAGE_USERS_CLIENT_ID`, `AUTH_MANAGE_USERS_CLIENT_SECRET` | a separate confidential client with only `realm-management` `view-users` and `manage-users`, used by the API and the worker's access review job to invite, disable and end Partner users' sessions (#242). It never registers redirect URIs |

@@ -31,6 +31,9 @@ public sealed class KeycloakRealm
     /// manage-users only.</summary>
     public const string ManageUsersClientId = "egx-manage-users";
     public const string ManageUsersClientSecret = "egx-manage-users-dev-only";
+    /// <summary>#89: the reserved platform-internal Service Identity client in the dev realm.</summary>
+    public const string PlatformInternalClientId = "platform-internal";
+    public const string PlatformInternalClientSecret = "platform-internal-dev-only";
 
     /// <summary>The secret <see cref="EnsureDirectoryClientAsync"/> gave the disposable
     /// realm's directory client, for a <c>ConfigurationSecretStore</c> in tests.</summary>
@@ -279,6 +282,38 @@ public sealed class KeycloakRealm
         await SendAsync(http, HttpMethod.Put,
             $"{BaseUrl}/admin/realms/{RealmName}/clients/{client["id"]!.GetValue<string>()}", adminToken,
             content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
+    }
+
+    /// <summary>The generated client secret a Service Identity's Keycloak client holds (#89).</summary>
+    public async Task<string> ClientSecretAsync(string clientId)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var client = await FindClientAsync(http, adminToken, clientId);
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/clients/{client["id"]}/client-secret")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.GetProperty("value").GetString()
+            ?? throw new InvalidOperationException($"Client {clientId} has no secret.");
+    }
+
+    /// <summary>Mints a client-credentials token for a Service Identity's Keycloak client (#89).</summary>
+    public async Task<string> ClientCredentialsTokenAsync(string clientId, string clientSecret)
+    {
+        using var http = new HttpClient();
+        using var response = await http.PostAsync($"{Authority}/protocol/openid-connect/token",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["grant_type"] = "client_credentials",
+                ["client_id"] = clientId,
+                ["client_secret"] = clientSecret,
+            }));
+        using var document = JsonDocument.Parse(await response.EnsureSuccessStatusCode().Content.ReadAsStringAsync());
+        return document.RootElement.GetProperty("access_token").GetString()!;
     }
 
     public async Task<string> UserTokenAsync(string username, string password, string clientId, string clientSecret)

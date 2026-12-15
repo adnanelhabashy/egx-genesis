@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using EgxGenesis.Api.Tests.Bff;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
@@ -16,9 +17,9 @@ using Npgsql;
 
 namespace EgxGenesis.Api.Tests.Workflows;
 
-internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, bool emptyPeerToken = false,
+internal sealed class TwoHostElsaCluster(string? applicationsConnection = null,
     string? resumePollInterval = null, int lockAcquisitionTimeoutSeconds = 10,
-    string? applicationsRole = null)
+    string? applicationsRole = null, KeycloakRealm? realm = null)
     : IAsyncDisposable
 {
     private readonly string databaseName = $"egx_p3_{Guid.NewGuid():N}";
@@ -29,14 +30,27 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
     private bool databaseCreated;
     private ClusterHost? hostA;
     private ClusterHost? hostB;
+    private KeycloakRealm? keycloak = realm;
+    private bool ownsRealm;
 
-    public string InternalToken { get; } = Guid.NewGuid().ToString("N");
+    public string InternalClientId => KeycloakRealm.PlatformInternalClientId;
+    public string InternalClientSecret => KeycloakRealm.PlatformInternalClientSecret;
+
+    public Task<string> InternalTokenAsync() =>
+        (keycloak ?? throw new InvalidOperationException("The cluster has not started."))
+            .ClientCredentialsTokenAsync(InternalClientId, InternalClientSecret);
 
     public ClusterHost HostA => hostA ?? throw new InvalidOperationException("Host A is stopped.");
     public ClusterHost HostB => hostB ?? throw new InvalidOperationException("Host B is stopped.");
 
     public async Task StartAsync()
     {
+        if (keycloak is null)
+        {
+            keycloak = new KeycloakRealm();
+            await keycloak.InitializeAsync();
+            ownsRealm = true;
+        }
         connection = new NpgsqlConnectionStringBuilder(PostgresTestSettings.AdminConnectionString)
         {
             Database = databaseName,
@@ -107,11 +121,10 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
                 Password = $"egx-{applicationsRole.Replace('_', '-')}-dev-only",
             }.ConnectionString;
         // Start one at a time, as in a rolling deployment.
-        hostA = await ClusterHost.StartAsync("host-a", runtimeConnection, connection, InternalToken,
+        hostA = await ClusterHost.StartAsync("host-a", runtimeConnection, connection, keycloak!.Authority,
             registryConnection, resumePollInterval, lockAcquisitionTimeoutSeconds);
-        hostB = await ClusterHost.StartAsync("host-b", runtimeConnection, connection,
-            emptyPeerToken ? "" : InternalToken, registryConnection, resumePollInterval,
-            lockAcquisitionTimeoutSeconds);
+        hostB = await ClusterHost.StartAsync("host-b", runtimeConnection, connection, keycloak.Authority,
+            registryConnection, resumePollInterval, lockAcquisitionTimeoutSeconds);
         Assert.NotEqual(HostA.SchedulerId, HostB.SchedulerId);
         await Eventually.WaitAsync(async () =>
         {
@@ -177,6 +190,8 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null, 
                     await dropRole.ExecuteNonQueryAsync();
                 }
             }
+            if (ownsRealm && keycloak is not null)
+                await keycloak.DeleteAsync();
         }
     }
 
@@ -687,7 +702,7 @@ internal sealed class ClusterHost : IAsyncDisposable
     }
 
     public static async Task<ClusterHost> StartAsync(string name, string connection, string moduleConnection,
-        string internalToken, string? applicationsConnection, string? resumePollInterval = null,
+        string authority, string? applicationsConnection, string? resumePollInterval = null,
         int lockAcquisitionTimeoutSeconds = 10)
     {
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
@@ -705,7 +720,11 @@ internal sealed class ClusterHost : IAsyncDisposable
         if (resumePollInterval is not null)
             start.Environment["EGX_TEST_RESUME_INTERVAL"] = resumePollInterval;
 
-        start.Environment["Platform__InternalToken"] = internalToken;
+        start.Environment["Auth__Authority"] = authority;
+        start.Environment["Auth__RequireHttpsMetadata"] = "false";
+        start.Environment["Platform__RuntimeAudience"] = "egx-api";
+        start.Environment["Platform__InternalClient__ClientId"] = KeycloakRealm.PlatformInternalClientId;
+        start.Environment["Platform__InternalClient__ClientSecret"] = KeycloakRealm.PlatformInternalClientSecret;
         // Every schema lives in this throwaway database, so the module connections resolve
         // there too (a Human Task step reads its pinned Form and its record, #176).
         start.Environment["Access__ConnectionString"] = moduleConnection;
@@ -734,7 +753,7 @@ internal sealed class ClusterHost : IAsyncDisposable
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Address, "/internal/releases/refresh"));
         if (token is not null)
-            request.Headers.Add("X-Internal-Token", token);
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
         using var response = await client.SendAsync(request);
         return response.StatusCode;
     }

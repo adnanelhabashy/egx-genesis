@@ -1,3 +1,4 @@
+using EgxGenesis.Modules.Integrations.Activities;
 using Elsa.Extensions;
 using Elsa.Features.Services;
 using Elsa.Workflows;
@@ -10,7 +11,7 @@ public sealed record PlatformActivitiesRegistered(IReadOnlyList<Type> Activities
 {
     public static PlatformActivitiesRegistered Instance { get; } =
         new([typeof(HumanTaskActivity), typeof(EvaluateRuleActivity), typeof(GetRecordActivity),
-            typeof(UpdateRecordActivity)]);
+            typeof(UpdateRecordActivity), typeof(CallEndpointActivity)]);
 }
 
 public static partial class WorkflowsModuleRegistration
@@ -21,6 +22,7 @@ public static partial class WorkflowsModuleRegistration
         elsa.AddActivity<EvaluateRuleActivity>();
         elsa.AddActivity<GetRecordActivity>();
         elsa.AddActivity<UpdateRecordActivity>();
+        elsa.AddActivity<CallEndpointActivity>();
         elsa.Services.AddScoped<IPropertyUIHandler, RoleOptionsProvider>();
         elsa.Services.AddSingleton(PlatformActivitiesRegistered.Instance);
     }

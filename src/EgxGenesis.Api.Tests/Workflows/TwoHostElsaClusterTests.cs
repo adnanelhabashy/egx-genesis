@@ -154,9 +154,9 @@ public sealed class TwoHostElsaClusterTests(TwoHostElsaClusterFixture fixture)
 public sealed class WorkerRefreshAuthorizationTests
 {
     [Fact]
-    public async Task Invalid_credentials_and_an_empty_configured_token_cannot_refresh_a_worker()
+    public async Task Worker_host_rejects_unauthenticated_refresh()
     {
-        await using var cluster = new TwoHostElsaCluster(emptyPeerToken: true);
+        await using var cluster = new TwoHostElsaCluster();
         await cluster.StartAsync();
         const string definition = nameof(P3WaitingWorkflow);
         foreach (var worker in new[] { cluster.HostA, cluster.HostB })
@@ -166,8 +166,10 @@ public sealed class WorkerRefreshAuthorizationTests
         Assert.Equal(HttpStatusCode.Unauthorized, await cluster.HostA.RefreshAsync(null));
         Assert.Equal(HttpStatusCode.Unauthorized, await cluster.HostA.RefreshAsync("wrong-token"));
         Assert.Equal(HttpStatusCode.Unauthorized, await cluster.HostB.RefreshAsync(null));
-        Assert.Equal(HttpStatusCode.Unauthorized, await cluster.HostB.RefreshAsync(cluster.InternalToken));
+        Assert.Equal(HttpStatusCode.Unauthorized, await cluster.HostB.RefreshAsync("wrong-token"));
         foreach (var worker in new[] { cluster.HostA, cluster.HostB })
             Assert.Equal("P3 waiting", await worker.RunAsync("store-name", definition));
+        Assert.Equal(HttpStatusCode.NoContent,
+            await cluster.HostA.RefreshAsync(await cluster.InternalTokenAsync()));
     }
 }

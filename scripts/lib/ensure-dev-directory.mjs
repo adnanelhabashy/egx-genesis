@@ -105,6 +105,70 @@ await ensureServiceClient(manageUsers.clientId, manageUsers.secret,
   realmFile.users.find((user) => user.serviceAccountClientId === manageUsers.clientId)
     .clientRoles["realm-management"]);
 
+// #89: the platform-internal Service Identity client, with the Runtime audience mapper.
+// An already-imported realm skips startup import, so converge it here too.
+async function ensureAudienceClient(clientId, secret, audience) {
+  const mapper = {
+    name: "audience-egx-api",
+    protocol: "openid-connect",
+    protocolMapper: "oidc-audience-mapper",
+    consentRequired: false,
+    config: { "included.custom.audience": audience, "access.token.claim": "true" },
+  };
+  const spec = {
+    clientId,
+    secret,
+    publicClient: false,
+    serviceAccountsEnabled: true,
+    standardFlowEnabled: false,
+    implicitFlowEnabled: false,
+    directAccessGrantsEnabled: false,
+    protocol: "openid-connect",
+    fullScopeAllowed: false,
+    protocolMappers: [mapper],
+  };
+  const [client] = await admin(`/clients?clientId=${clientId}`);
+  if (!client) {
+    await admin("/clients", { method: "POST", body: JSON.stringify(spec) });
+    return;
+  }
+  const protocolMappers = [
+    ...(client.protocolMappers ?? []).filter((existing) => existing.name !== mapper.name),
+    mapper,
+  ];
+  await admin(`/clients/${client.id}`, {
+    method: "PUT",
+    body: JSON.stringify({ ...client, ...spec, protocolMappers }),
+  });
+}
+
+const platformInternalSpec = realmFile.clients.find((client) => client.clientId === "platform-internal");
+await ensureAudienceClient(platformInternalSpec.clientId,
+  process.env.PLATFORM_INTERNAL_CLIENT_SECRET ?? platformInternalSpec.secret,
+  process.env.PLATFORM_RUNTIME_AUDIENCE ?? "egx-api");
+
+// The realm-level audience client scope Admin API-created Service Identities are assigned.
+const apiScopeSpec = realmFile.clientScopes.find((scope) => scope.name === "egx-api");
+const scopes = await admin("/client-scopes");
+const existingScope = scopes.find((scope) => scope.name === apiScopeSpec.name);
+if (!existingScope) {
+  await admin("/client-scopes", {
+    method: "POST",
+    body: JSON.stringify({
+      name: apiScopeSpec.name,
+      description: apiScopeSpec.description,
+      protocol: apiScopeSpec.protocol,
+      attributes: apiScopeSpec.attributes,
+      protocolMappers: apiScopeSpec.protocolMappers,
+    }),
+  });
+} else {
+  await admin(`/client-scopes/${existingScope.id}`, {
+    method: "PUT",
+    body: JSON.stringify({ ...existingScope, ...apiScopeSpec, id: existingScope.id }),
+  });
+}
+
 const managerSpec = {
   username: "ahmed.mahmoud",
   firstName: "Ahmed",

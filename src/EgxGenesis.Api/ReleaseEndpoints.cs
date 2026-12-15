@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -464,29 +462,29 @@ public static class ReleaseEndpoints
             return Results.Ok(new { releases = await applications.ListReleasesAsync(application.Id, context.RequestAborted) });
         });
 
-        // ADR-0045 / ADR-0032: hosts refresh each other through this internal Endpoint,
-        // authenticated with the platform's internal token (Service Identity skeleton). It
-        // sits outside the Application host middleware — peers call it by private address,
-        // not by an Application subdomain.
+        // ADR-0045 / ADR-0032 / #89: hosts refresh each other through this internal Endpoint,
+        // authenticated as the platform-internal Service Identity. It sits outside the
+        // Application host middleware — peers call it by private address, not by an
+        // Application subdomain.
         app.MapPost("/internal/releases/refresh", async (
             RefreshRequest body, HttpContext context, ActiveReleaseCache cache, ActiveRouteCache routes,
             IConfiguration configuration, ReleaseRefreshClient refresh, IApplications applications) =>
         {
-            if (!InternalTokenMatches(context, configuration))
-                return Results.Unauthorized();
+            if (ServiceIdentityAuthenticationExtensions.RefuseNonInternal(context) is { } refused)
+                return refused;
             var failure = await ConfirmLocalAsync(body.ApplicationId, body.ReleaseNo, applications, cache, routes,
                 refresh, configuration, context.RequestAborted);
             return failure is null ? Results.NoContent() : Results.StatusCode(StatusCodes.Status502BadGateway);
-        }).AllowAnonymous(); // #190 allowlist: the X-Internal-Token check above is the guard (ADR-0045).
+        }).RequireAuthorization(ServiceIdentityAuthentication.Policy);
 
         // #217: a peer asks this host what it has confirmed, so the Admin's host table shows a
         // host that missed a refresh before the safety net catches it up.
         app.MapGet("/internal/releases/status", (Guid application, HttpContext context,
             ActiveReleaseCache cache, IConfiguration configuration) =>
-            !InternalTokenMatches(context, configuration)
-                ? Results.Unauthorized()
+            ServiceIdentityAuthenticationExtensions.RefuseNonInternal(context) is { } refused
+                ? refused
                 : Results.Ok(new { hosts = cache.GetHostStatuses(application) }))
-            .AllowAnonymous(); // #190 allowlist: the X-Internal-Token check above is the guard (ADR-0045).
+            .RequireAuthorization(ServiceIdentityAuthentication.Policy);
 
         return app;
     }
@@ -529,15 +527,6 @@ public static class ReleaseEndpoints
         cache.RecordHostStatus(applicationId, HostAuthority.Name(configuration), cache.Get(applicationId),
             failure is null, DateTimeOffset.UtcNow);
         return failure;
-    }
-
-    // Fail closed on an empty configured token: a missing header reads as "" too.
-    private static bool InternalTokenMatches(HttpContext context, IConfiguration configuration)
-    {
-        var expected = configuration["Platform:InternalToken"];
-        return !string.IsNullOrEmpty(expected) && CryptographicOperations.FixedTimeEquals(
-            Encoding.UTF8.GetBytes(context.Request.Headers["X-Internal-Token"].ToString()),
-            Encoding.UTF8.GetBytes(expected));
     }
 
     private static readonly Regex DefinitionKeyPattern =
