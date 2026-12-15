@@ -168,6 +168,9 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
                 (await fixture.InstancesAsync($"{first.RecordId}:{startId}")).Count == 1,
             "the start's Workflow Instance");
         Assert.Single(await fixture.InstancesAsync($"{first.RecordId}:{startId}"));
+        // The start row records its instance id after the instance commits.
+        await Eventually.WaitAsync(async () => await fixture.StartInstanceIdAsync(startId) is not null,
+            "the start's instance id");
         Assert.Equal(1L, await fixture.ScalarAsync<long>(
             "SELECT count(*) FROM workflows.workflow_instances WHERE instance_id = $1",
             await fixture.StartInstanceIdAsync(startId) ?? ""));

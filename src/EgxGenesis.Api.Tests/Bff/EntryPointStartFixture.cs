@@ -161,7 +161,8 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(sql, connection);
         foreach (var arg in args) command.Parameters.AddWithValue(arg);
-        return (T)(await command.ExecuteScalarAsync())!;
+        var result = await command.ExecuteScalarAsync();
+        return result is DBNull ? default! : (T)result!;
     }
 
     public async Task ExecuteAsync(string sql, params object[] args)
