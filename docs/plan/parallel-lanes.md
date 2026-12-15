@@ -16,7 +16,7 @@ Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It 
 | Lane | First | Also free |
 |---|---|---|
 | A (Adnan) | #363, then #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #87, #244, #89. Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 030 (#205 and #105 needed none) |
-| B (Hossam) | #80 (Phase 3) | #186, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340 |
+| B (Hossam) | Checkpoint 5 is due (#79, #82, #243 merged); its section D also needs #80 and Lane A's #241 | #80, #247, #186, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 030 (shared numbering) |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -42,7 +42,7 @@ The owner tests the running system every few issues, so nothing waits until the 
 | 2 | #177, #178 | Start a Form, the Human Task in the Task Inbox, complete it, the Business Record changes | [draft](../testing/checkpoint-02.md) |
 | 3 | #214, #215, #216, #217 | Studio shell and Drafts, Admin area, Review screen, Releases and Rollback | [run and checked](../testing/checkpoint-03.md) |
 | 4 | #75 | Phase 2 end: the Internal Disclosure flow end to end in the browser | [draft](../testing/checkpoint-04.md) |
-| 5 | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | [draft](../testing/checkpoint-05.md) |
+| 5 | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | [draft, due now](../testing/checkpoint-05.md) |
 | 6 | #85 | Phase 3 end: the Partner Disclosure flow | [draft](../testing/checkpoint-06.md) |
 | 7 | #97 | Phase 4 end: Endpoints, tokens, Data Operations, Incidents (API and integration demo) | [draft](../testing/checkpoint-07.md) |
 | 8 | #107 | Phase 5 end: Managed Tables, Grids, Pages, Dashboards, Themes, reports (builders demo) | [draft](../testing/checkpoint-08.md) |
