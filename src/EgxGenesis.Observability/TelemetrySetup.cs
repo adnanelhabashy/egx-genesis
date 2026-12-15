@@ -3,6 +3,7 @@ using EgxGenesis.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using OpenTelemetry;
 using OpenTelemetry.Exporter;
@@ -77,11 +78,24 @@ public static class TelemetrySetup
 
 internal sealed class PlatformLoggerFactory(LoggerFactory inner) : ILoggerFactory
 {
-    public ILogger CreateLogger(string categoryName) => new PlatformLogger(inner.CreateLogger(categoryName));
+    private volatile bool disposed;
 
-    public void AddProvider(ILoggerProvider provider) => inner.AddProvider(provider);
+    // Quartz keeps its LogProvider statically across hosts in one process; a disposed
+    // host's stale reference must not throw when a later host starts.
+    public ILogger CreateLogger(string categoryName) =>
+        disposed ? NullLogger.Instance : new PlatformLogger(inner.CreateLogger(categoryName));
 
-    public void Dispose() => inner.Dispose();
+    public void AddProvider(ILoggerProvider provider)
+    {
+        if (!disposed)
+            inner.AddProvider(provider);
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        inner.Dispose();
+    }
 }
 
 internal sealed class PlatformLogger(ILogger inner) : ILogger
