@@ -36,13 +36,13 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
         var outcome = await ReadAsync<StartBody>(response);
         Assert.Equal(startId, outcome.StartId);
         Assert.NotEqual(Guid.Empty, outcome.RecordId);
-        // The API only reserved the start; nothing has run yet.
-        Assert.Equal("Reserved", await StartStateAsync(startId));
-        Assert.Empty(await fixture.InstancesAsync($"{outcome.RecordId}:{startId}"));
+        // The API only reserved the start. The worker's 0.2s poll may already hold the
+        // claim, so Reserved and Starting are both fine; Started is not (we have not run it).
+        Assert.Contains(await StartStateAsync(startId), new[] { "Reserved", "Starting" });
 
-        Assert.True(await fixture.Processor.ProcessAsync(fixture.Application.Id, fixture.ActorId, startId));
-
-        Assert.Equal("Started", await StartStateAsync(startId));
+        // Either this call or the worker's poll starts it; wait for the commit.
+        await fixture.Processor.ProcessAsync(fixture.Application.Id, fixture.ActorId, startId);
+        await Eventually.WaitAsync(async () => await StartStateAsync(startId) == "Started", "the start to finish");
         var instance = await fixture.StartInstanceIdAsync(startId);
         Assert.NotNull(instance);
         // The record and the instance are linked by CorrelationId, and the row names them.
