@@ -36,9 +36,6 @@ public sealed class EndpointAuthorizationTests : IClassFixture<WebApplicationFac
         ("GET", "bff/login"),                  // API: starts the OIDC challenge; the challenge itself is the login
         ("GET", "bff/user"),                   // API: the handler answers its own 401 JSON contract
         ("POST", "bff/backchannel-logout"),    // API: Keycloak posts a signed RS256 logout token (#192)
-        ("POST", "internal/releases/refresh"), // API + worker: guarded by the X-Internal-Token check
-        ("GET", "internal/releases/status"),   // API: same guard; a peer reads this host's own status (#217)
-        ("POST", "internal/workflows/publish"),// Studio: guarded by the X-Internal-Token check
         ("GET", "_framework/blazor.web.js"),   // Studio: the Blazor script loads before the cookie exists
         ("GET", "denied"),                     // Studio: the 403 landing page must render anonymously
         ("GET", "authentication/login"),       // Studio: Elsa's challenge entry point; without it the fallback
@@ -91,7 +88,6 @@ public sealed class EndpointAuthorizationTests : IClassFixture<WebApplicationFac
             $"--Access:ConnectionString={configuration["Access:ConnectionString"]}",
             $"--Records:ConnectionString={configuration["Records:ConnectionString"]}",
             $"--Workflows:ConnectionString={configuration["Workflows:ConnectionString"]}",
-            "--Platform:InternalToken=internal-dev-only-token",
         ]);
         await using (worker)
             AssertEndpoints(((IEndpointRouteBuilder)worker).DataSources, worker.Services, expectFallbackPolicy: false,
@@ -127,7 +123,7 @@ public sealed class EndpointAuthorizationTests : IClassFixture<WebApplicationFac
             AccessConnectionString: "Host=127.0.0.1;Port=5432;Database=egx_genesis",
             RecordsConnectionString: "Host=127.0.0.1;Port=5432;Database=egx_genesis",
             WorkflowsConnectionString: "Host=127.0.0.1;Port=5432;Database=egx_genesis",
-            InternalToken: "internal-dev-only-token",
+            RuntimeAudience: "egx-api",
             TlsCertificate: null,
             ListenUrl: "http://127.0.0.1:0");
 
@@ -161,135 +157,6 @@ public sealed class EndpointAuthorizationTests : IClassFixture<WebApplicationFac
                 endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Count > 0 || fallback is not null,
                 $"Endpoint {string.Join(',', methods)} {route} has no authorization and the host has no fallback policy.");
         }
-    }
-}
-
-/// <summary>
-/// Issue #190: the three /internal/* routes keep their own X-Internal-Token check — anonymous
-/// gets 401 from the handler itself, a valid Platform:InternalToken passes (never a 302), and
-/// the endpoint is explicitly allowlisted because the token, not the session, guards it.
-/// </summary>
-[Collection("Postgres")]
-public sealed class EndpointAuthorizationInternalRoutesTests : IAsyncLifetime
-{
-    private const string InternalToken = "internal-dev-only-token";
-    private const string ApiInternalToken = "internal-dev-only-token"; // appsettings.Development of the API host
-
-    private WebApplicationFactory<Program> api = null!;
-    private WebApplication studio = null!;
-    private WebApplication worker = null!;
-
-    public static TheoryData<string, string> InternalRoutes() =>
-        new()
-        {
-            { "api", "/internal/releases/refresh" },
-            { "studio", "/internal/workflows/publish" },
-            { "worker", "/internal/releases/refresh" },
-        };
-
-    public async Task InitializeAsync()
-    {
-        await EgxGenesis.Worker.MigrationRunner.ApplyAsync(PostgresTestSettings.DeployConnectionString);
-        await WorkerHost.MigrateWorkflowsAsync(
-            [$"--Workflows:ConnectionString={PostgresTestSettings.AdminConnectionString}", "--Workflows:RuntimeRole=egx_workflows"]);
-
-        api = new WebApplicationFactory<Program>();
-
-        studio = StudioHostFactory.Create(
-            new StudioHostOptions(
-                RealmUrl: "http://127.0.0.1:9/realms/test", // never contacted: sign-in is not exercised here
-                ClientId: "studio-test",
-                ClientSecret: "elsa-studio-dev-only",
-                PlatformDomain: "egx.test",
-                ApplicationsConnectionString: ModuleSchemaFixture.ConnectionStringFor("applications"),
-                AccessConnectionString: ModuleSchemaFixture.ConnectionStringFor("access"),
-                RecordsConnectionString: ModuleSchemaFixture.ConnectionStringFor("records"),
-                WorkflowsConnectionString: ModuleSchemaFixture.ConnectionStringFor("workflows"),
-                InternalToken: InternalToken,
-                TlsCertificate: null,
-                ListenUrl: "http://127.0.0.1:0"),
-            ["--environment=Development"],
-            // The publisher is stubbed: this test proves the token gate, not workflow publishing.
-            services => services.AddSingleton<IWorkflowReleasePublisher>(new StubPublisher()));
-        await studio.StartAsync();
-
-        worker = WorkerHost.Build(
-        [
-            $"--Applications:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("applications")}",
-            $"--Access:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("access")}",
-            $"--Records:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("records")}",
-            $"--Workflows:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("workflows")}",
-            $"--Platform:InternalToken={InternalToken}",
-        ], services => services.RemoveAll<Microsoft.Extensions.Hosting.IHostedService>());
-        await worker.StartAsync();
-    }
-
-    public async Task DisposeAsync()
-    {
-        await worker.DisposeAsync();
-        await studio.DisposeAsync();
-        await api.DisposeAsync();
-    }
-
-    [Theory]
-    [MemberData(nameof(InternalRoutes))]
-    public async Task Internal_routes_keep_their_token_check(string host, string path)
-    {
-        var token = host == "api" ? ApiInternalToken : InternalToken;
-
-        using (var withoutToken = await PostInternalAsync(host, path, token: null))
-            Assert.Equal(HttpStatusCode.Unauthorized, withoutToken.StatusCode);
-
-        using var withToken = await PostInternalAsync(host, path, token);
-        Assert.NotEqual(HttpStatusCode.Unauthorized, withToken.StatusCode);
-        Assert.NotEqual(HttpStatusCode.Redirect, withToken.StatusCode);
-
-        AssertAllowAnonymous(EndpointsOf(host), path);
-    }
-
-    private async Task<HttpResponseMessage> PostInternalAsync(string host, string path, string? token)
-    {
-        using var content = JsonContent.Create(new { applicationId = Guid.NewGuid(), releaseNo = 1 });
-        var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = content };
-        if (token is not null)
-            request.Headers.TryAddWithoutValidation("X-Internal-Token", token);
-        return host switch
-        {
-            "api" => await api.CreateClient().SendAsync(request),
-            "studio" => await new HttpClient().SendAsync(WithBase(request, AddressOf(studio))),
-            _ => await new HttpClient().SendAsync(WithBase(request, AddressOf(worker))),
-        };
-    }
-
-    private static HttpRequestMessage WithBase(HttpRequestMessage request, Uri address)
-    {
-        request.RequestUri = new Uri(address, request.RequestUri!);
-        return request;
-    }
-
-    private static Uri AddressOf(WebApplication host) =>
-        new(host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
-
-    private IServiceProvider EndpointsOf(string host) => host switch
-    {
-        "api" => api.Services,
-        "studio" => studio.Services,
-        _ => worker.Services,
-    };
-
-    private void AssertAllowAnonymous(IServiceProvider services, string path)
-    {
-        var endpoint = services.GetRequiredService<IEnumerable<EndpointDataSource>>()
-            .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
-            .Single(e => e.RoutePattern.RawText == path
-                && e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("POST") == true);
-        Assert.NotNull(endpoint.Metadata.GetMetadata<IAllowAnonymous>());
-    }
-
-    private sealed class StubPublisher : IWorkflowReleasePublisher
-    {
-        public Task<IReadOnlyList<WorkflowReleasePin>> PublishAsync(Guid applicationId,
-            CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<WorkflowReleasePin>>([]);
     }
 }
 

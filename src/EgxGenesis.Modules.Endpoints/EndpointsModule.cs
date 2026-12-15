@@ -1,4 +1,5 @@
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Integrations.Activities;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -29,6 +30,18 @@ public static class EndpointsModuleRegistration
                 sp.GetRequiredService<EgxGenesis.Modules.Access.IPartnerScope>(),
                 sp.GetRequiredService<IEndpointIdempotency>(),
                 sp.GetRequiredService<IEndpointTargets>(),
+                connectionString is null
+                    ? () => throw new InvalidOperationException("Endpoints:ConnectionString is required (ADR-0053).")
+                    : () => connectionString(sp),
+                sp.GetService<EgxGenesis.Modules.Access.IServiceIdentities>(),
+                sp.GetService<EgxGenesis.Modules.Audit.IAudit>()))
+            .AddSingleton<IEndpointCaller>(sp => new EndpointCaller(
+                sp.GetRequiredService<EgxGenesis.Modules.Access.IServiceIdentities>(),
+                sp.GetRequiredService<IApplications>(),
+                sp.GetRequiredService<ActiveRouteCache>(),
+                sp.GetRequiredService<IEndpointTargets>(),
+                sp.GetRequiredService<EgxGenesis.Modules.Audit.IAudit>(),
+                sp,
                 connectionString is null
                     ? () => throw new InvalidOperationException("Endpoints:ConnectionString is required (ADR-0053).")
                     : () => connectionString(sp)))

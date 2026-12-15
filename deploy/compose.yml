@@ -59,10 +59,12 @@ services:
       # X-Egx-Edge is read only from the internet gateway (#76, ADR-0027); empty ignores it.
       Edge__GatewaySources: ${EDGE_GATEWAY_SOURCES:-}
       # ADR-0045: Publish refreshes every host directly and reports success only when all
-      # confirm. Hosts is every host's private API address; the internal token authenticates
-      # the host-to-host refresh calls (ADR-0032).
+      # confirm. Hosts is every host's private API address; the platform-internal Service
+      # Identity authenticates the host-to-host refresh calls (#89, ADR-0032).
       Platform__Hosts: ${PLATFORM_HOSTS:-}
-      Platform__InternalToken: ${PLATFORM_INTERNAL_TOKEN:?PLATFORM_INTERNAL_TOKEN is required}
+      Platform__RuntimeAudience: ${PLATFORM_RUNTIME_AUDIENCE:-egx-api}
+      Platform__InternalClient__ClientId: ${PLATFORM_INTERNAL_CLIENT_ID:-platform-internal}
+      Platform__InternalClient__ClientSecret: ${PLATFORM_INTERNAL_CLIENT_SECRET:?PLATFORM_INTERNAL_CLIENT_SECRET is required}
       # #79/ADR-0028: the private Attachment object store on this host.
       Attachments__Endpoint: ${ATTACHMENTS_ENDPOINT:-http://seaweedfs:8333}
       Attachments__Bucket: ${ATTACHMENTS_BUCKET:-egx-attachments}
@@ -110,7 +112,8 @@ services:
       DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       Workflows__ListenUrl: http://0.0.0.0:8080
       Endpoints__RetentionConnectionString: ${ENDPOINTS_RETENTION_CONNECTION_STRING:?ENDPOINTS_RETENTION_CONNECTION_STRING is required}
-      Platform__InternalToken: ${PLATFORM_INTERNAL_TOKEN:?PLATFORM_INTERNAL_TOKEN is required}
+      # #89: the worker validates the platform-internal Service Identity bearer on refresh.
+      Platform__RuntimeAudience: ${PLATFORM_RUNTIME_AUDIENCE:-egx-api}
       # #242: the access review job invites and suspends Partner users; it never registers
       # redirect URIs, so the worker gets no redirect-URI client (#218).
       Auth__Authority: ${AUTH_AUTHORITY:?AUTH_AUTHORITY is required}

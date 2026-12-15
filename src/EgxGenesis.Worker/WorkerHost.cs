@@ -63,6 +63,8 @@ public static class WorkerHost
                 ?? throw new InvalidOperationException("Endpoints:ConnectionString is required (Endpoint idempotency, #87)."))
             .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
                 ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
+        // #89: /internal/releases/refresh accepts only the platform-internal Service Identity.
+        builder.Services.AddServiceIdentityAuthentication(builder.Configuration);
         // #166: resolve "the requester's manager" during a Human Task. Secrets by reference.
         builder.Services.AddSingleton<PersistenceSecretStore, ConfigurationSecretStore>();
         builder.Services.AddDirectory(builder.Configuration);
@@ -142,6 +144,8 @@ public static class WorkerHost
         configureServices?.Invoke(builder.Services);
 
         var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
         if (!string.IsNullOrWhiteSpace(connection))
         {
             app.MapWorkflowRefresh();

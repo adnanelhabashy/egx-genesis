@@ -750,8 +750,8 @@
       },
       "Microsoft.AspNetCore.Authentication.JwtBearer": {
         "type": "Transitive",
-        "resolved": "10.0.1",
-        "contentHash": "lvyUEBVv7V1/UvGxfOV3a0kyaQatPAU+ZHru7xha6WVOpa+7aJtKehbiu9VpAt/G50FR+hUwL4nTY33ijsCXwA==",
+        "resolved": "10.0.3",
+        "contentHash": "TBDs8e9y2vJHp14EwNfnIZUNrm6siw8PAAU5laOrYFuGgRxx8oCdxZyfTgp1Oy/icUk9h/XtpYBHPnXIG0f2/g==",
         "dependencies": {
           "Microsoft.IdentityModel.Protocols.OpenIdConnect": "8.0.1"
         }
@@ -1251,6 +1251,7 @@
         "dependencies": {
           "EgxGenesis.Modules.Audit": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
+          "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.3, )",
           "Npgsql": "[10.0.3, )"
         }
       },
@@ -1271,6 +1272,15 @@
         "type": "Project",
         "dependencies": {
           "EgxGenesis.Persistence": "[1.0.0, )",
+          "Npgsql": "[10.0.3, )"
+        }
+      },
+      "egxgenesis.modules.integrations": {
+        "type": "Project",
+        "dependencies": {
+          "EgxGenesis.Modules.Access": "[1.0.0, )",
+          "EgxGenesis.Persistence": "[1.0.0, )",
+          "Elsa": "[3.7.1, )",
           "Npgsql": "[10.0.3, )"
         }
       },
@@ -1297,6 +1307,7 @@
           "EgxGenesis.Modules.Access": "[1.0.0, )",
           "EgxGenesis.Modules.Applications": "[1.0.0, )",
           "EgxGenesis.Modules.Audit": "[1.0.0, )",
+          "EgxGenesis.Modules.Integrations": "[1.0.0, )",
           "EgxGenesis.Modules.Rules": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "Elsa": "[3.7.1, )",

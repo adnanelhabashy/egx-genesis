@@ -1,5 +1,4 @@
-using System.Security.Cryptography;
-using System.Text;
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Workflows;
 
@@ -14,19 +13,15 @@ internal static class WorkflowRefresh
         app.MapPost("/internal/releases/refresh", async (HttpContext context, IConfiguration configuration,
             WorkflowRefreshRequest? body) =>
         {
-            var expected = configuration["Platform:InternalToken"];
-            if (string.IsNullOrEmpty(expected) || !CryptographicOperations.FixedTimeEquals(
-                    Encoding.UTF8.GetBytes(context.Request.Headers["X-Internal-Token"].ToString()),
-                    Encoding.UTF8.GetBytes(expected)))
-                return Results.Unauthorized();
-
+            if (ServiceIdentityAuthenticationExtensions.RefuseNonInternal(context) is { } refused)
+                return refused;
             var engine = context.RequestServices.GetRequiredService<IWorkflowEngine>();
             if (body is null)
                 await engine.RefreshDefinitionsAsync(context.RequestAborted);
             else
                 await engine.RefreshDefinitionsAsync(body.ApplicationId, context.RequestAborted);
             return Results.NoContent();
-        }).AllowAnonymous(); // #190 allowlist: the X-Internal-Token check above is the guard (ADR-0045).
+        }).RequireAuthorization(ServiceIdentityAuthentication.Policy);
     }
 }
 

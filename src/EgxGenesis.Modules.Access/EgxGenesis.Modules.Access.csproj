@@ -7,6 +7,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15" />
   </ItemGroup>
 
@@ -14,6 +18,8 @@
     <!-- BFF session store (issue #57) and Membership (issue #59) in the module's own schema;
          Npgsql is allowlisted for this module in ModuleRules. -->
     <PackageReference Include="Npgsql" Version="10.0.3" />
+    <!-- Service Identity bearer validation (#89): Keycloak client-credentials JWTs. -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.3" />
     <!-- Directory lookup (#166) reads Directory:* settings at registration. -->
     <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.15" />
   </ItemGroup>

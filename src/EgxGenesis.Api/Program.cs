@@ -116,9 +116,11 @@ builder.Services.AddHttpClient(nameof(ReleaseRefreshClient), http => http.Timeou
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 builder.Services.AddHttpClient(WorkflowReleaseClient.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(30))
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddHttpClient(nameof(PlatformInternalTokens), http => http.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddSingleton<PlatformInternalTokens>();
 builder.Services.AddSingleton(sp => new WorkflowReleaseClient(
     sp.GetRequiredService<IHttpClientFactory>().CreateClient(WorkflowReleaseClient.HttpClientName),
-    builder.Configuration["Platform:StudioUrl"], builder.Configuration["Platform:StudioInternalToken"]));
+    builder.Configuration["Platform:StudioUrl"], sp.GetRequiredService<PlatformInternalTokens>().GetAsync));
 builder.Services.AddSingleton(sp =>
 {
     var configuration = sp.GetRequiredService<IConfiguration>();
@@ -129,8 +131,7 @@ builder.Services.AddSingleton(sp =>
     var workerUrl = configuration["Platform:WorkerUrl"];
     return new ReleaseRefreshClient(
         sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(ReleaseRefreshClient)), hosts,
-        configuration["Platform:InternalToken"]
-        ?? throw new InvalidOperationException("Platform:InternalToken is required (host refresh, ADR-0045)."),
+        sp.GetRequiredService<PlatformInternalTokens>().GetAsync,
         string.IsNullOrWhiteSpace(workerUrl) ? null : new Uri(workerUrl));
 });
 
@@ -138,6 +139,7 @@ builder.Services.AddSingleton(sp =>
 // Access module's server-side store, so the browser holds only a host-only session cookie.
 builder.Services.AddBffAuthentication(builder.Configuration);
 builder.Services.AddPersonalTokenAuthentication();
+builder.Services.AddServiceIdentityAuthentication(builder.Configuration);
 // #86: bearer-only dispatcher; cookie sessions are never forwarded to it.
 builder.Services.AddRuntimeBearer();
 builder.Services.AddRateLimiter(options =>
@@ -292,6 +294,7 @@ app.UseMiddleware<CsrfMiddleware>();
 app.MapBffEndpoints();
 app.MapPersonalTokenEndpoints();
 app.MapAdminEndpoints();
+app.MapAdminServiceIdentities();
 app.MapDataSourcesEndpoints();
 app.MapPartnerEndpoints();
 app.MapReleaseEndpoints();

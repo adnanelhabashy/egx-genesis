@@ -45,6 +45,15 @@ test("dev realm import defines the directory client and Amira's manager", () => 
   assert.equal(directory.secret, clientSecret);
   assert.notEqual(directory.fullScopeAllowed, false);
   assert.ok(directory.defaultClientScopes.includes("kc-admin-api"));
+  const platformInternal = realm.clients.find((client) => client.clientId === "platform-internal");
+  assert.ok(platformInternal, "egx-genesis-realm.json is missing the platform-internal client");
+  assert.equal(platformInternal.serviceAccountsEnabled, true);
+  assert.equal(platformInternal.standardFlowEnabled, false);
+  assert.ok(platformInternal.defaultClientScopes.includes("egx-api"));
+  const apiScope = realm.clientScopes.find((scope) => scope.name === "egx-api");
+  assert.ok(apiScope, "egx-genesis-realm.json is missing the egx-api client scope");
+  assert.equal(apiScope.protocolMappers.find((mapper) => mapper.name === "audience-egx-api")
+    ?.config["included.custom.audience"], "egx-api");
 
   const amira = realm.users.find((user) => user.username === "amira.hassan");
   const manager = realm.users.find((user) => user.username === "ahmed.mahmoud");
@@ -136,7 +145,23 @@ test("service clients get only their realm-management roles and provisioning is 
       return;
     }
     if (url.pathname === "/admin/realms/egx-genesis/client-scopes") {
-      res.end(JSON.stringify([{ id: "kc-admin-api-id", name: "kc-admin-api" }]));
+      if (req.method === "POST") {
+        state.scopes = [...(state.scopes ?? []), { id: "egx-api-id", ...body }];
+        res.statusCode = 201;
+        res.end("{}");
+        return;
+      }
+      res.end(JSON.stringify([
+        { id: "kc-admin-api-id", name: "kc-admin-api" },
+        ...(state.scopes ?? []),
+      ]));
+      return;
+    }
+    if (url.pathname === "/admin/realms/egx-genesis/client-scopes/egx-api-id" && req.method === "PUT") {
+      const index = (state.scopes ?? []).findIndex((scope) => scope.name === "egx-api");
+      state.scopes[index] = { ...state.scopes[index], ...body, id: "egx-api-id" };
+      res.statusCode = 204;
+      res.end("{}");
       return;
     }
     if (url.pathname === "/admin/realms/egx-genesis/users" && url.searchParams.get("username") === "ahmed.mahmoud") {
@@ -195,7 +220,8 @@ test("service clients get only their realm-management roles and provisioning is 
     const directory = state.clients.find((client) => client.clientId === "egx-directory");
     const keycloakAdmin = state.clients.find((client) => client.clientId === "egx-keycloak-admin");
     const manageUsers = state.clients.find((client) => client.clientId === "egx-manage-users");
-    assert.equal(state.clients.length, 4);
+    const platformInternal = state.clients.find((client) => client.clientId === "platform-internal");
+    assert.equal(state.clients.length, 5);
     assert.equal(directory.publicClient, false);
     assert.equal(directory.serviceAccountsEnabled, true);
     assert.equal(directory.standardFlowEnabled, false);
@@ -204,6 +230,9 @@ test("service clients get only their realm-management roles and provisioning is 
     assert.equal(keycloakAdmin.serviceAccountsEnabled, true);
     assert.equal(manageUsers.secret, "egx-manage-users-dev-only");
     assert.equal(manageUsers.serviceAccountsEnabled, true);
+    assert.equal(platformInternal.secret, "platform-internal-dev-only");
+    assert.equal(platformInternal.serviceAccountsEnabled, true);
+    assert.equal(platformInternal.protocolMappers[0].config["included.custom.audience"], "egx-api");
     assert.deepEqual(state.serviceAccountRoles["sa-egx-directory"], ["view-users"]);
     // #218: redirect URIs only. #242: Partner users and their sessions, on their own client.
     assert.deepEqual(state.serviceAccountRoles["sa-egx-keycloak-admin"], ["view-clients", "manage-clients"]);
@@ -215,7 +244,7 @@ test("service clients get only their realm-management roles and provisioning is 
     assert.equal(state.users.length, 1);
     assert.equal(state.users[0].firstName, "Ahmed");
     assert.equal(state.users[0].lastName, "Mahmoud");
-    assert.equal(state.posts, 3);
+    assert.equal(state.posts, 4);
     assert.deepEqual(state.amira.attributes.manager,
       ["CN=Ahmed Mahmoud,OU=Disclosure,DC=egx,DC=local"]);
     assert.ok(state.profile.attributes.some((attribute) => attribute.name === "manager"));

@@ -38,6 +38,15 @@ internal sealed class MappedEndpointFallbackHandler : IAuthorizationMiddlewareRe
             await next(context);
             return;
         }
+        // #89: a Partner Member or other non-Admin calling /api/admin answers the named error.
+        if (authorizeResult.Forbidden
+            && context.GetEndpoint()?.Metadata.GetOrderedMetadata<IAuthorizeData>()
+                .Any(data => data.Policy == "PlatformAdmin") == true)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(new { error = "platform_admin_required" });
+            return;
+        }
         await defaultHandler.HandleAsync(next, context, policy, authorizeResult);
     }
 }

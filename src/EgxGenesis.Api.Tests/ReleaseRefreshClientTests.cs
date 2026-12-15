@@ -17,7 +17,7 @@ public sealed class ReleaseRefreshClientTests
     public async Task Every_host_is_called_and_all_confirmations_mean_success()
     {
         var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
-        var client = new ReleaseRefreshClient(new HttpClient(handler), Hosts, "internal-token");
+        var client = new ReleaseRefreshClient(new HttpClient(handler), Hosts, _ => Task.FromResult("internal-token"));
 
         var failures = await client.RefreshAllAsync(App, 3);
 
@@ -27,7 +27,7 @@ public sealed class ReleaseRefreshClientTests
             handler.Calls.Select(c => c.Url).Order().ToArray());
         Assert.All(handler.Calls, call =>
         {
-            Assert.Equal("internal-token", call.Token);
+            Assert.Equal("Bearer internal-token", call.Token);
             Assert.Contains($"\"applicationId\":\"{App}\"", call.Body);
             Assert.Contains("\"releaseNo\":3", call.Body);
         });
@@ -39,7 +39,7 @@ public sealed class ReleaseRefreshClientTests
         var handler = new StubHandler(request => request.RequestUri!.Host == "h1"
             ? throw new HttpRequestException("connection refused")
             : new HttpResponseMessage(HttpStatusCode.NoContent));
-        var client = new ReleaseRefreshClient(new HttpClient(handler), Hosts, "internal-token");
+        var client = new ReleaseRefreshClient(new HttpClient(handler), Hosts, _ => Task.FromResult("internal-token"));
 
         var failures = await client.RefreshAllAsync(App, 3);
 
@@ -53,7 +53,7 @@ public sealed class ReleaseRefreshClientTests
     {
         var handler = new StubHandler(request => new HttpResponseMessage(
             request.RequestUri!.Host == "h2" ? HttpStatusCode.InternalServerError : HttpStatusCode.NoContent));
-        var client = new ReleaseRefreshClient(new HttpClient(handler), Hosts, "internal-token");
+        var client = new ReleaseRefreshClient(new HttpClient(handler), Hosts, _ => Task.FromResult("internal-token"));
 
         var failures = await client.RefreshAllAsync(App, 3);
 
@@ -69,7 +69,8 @@ public sealed class ReleaseRefreshClientTests
             ? null // never answers
             : new HttpResponseMessage(HttpStatusCode.NoContent));
         var client = new ReleaseRefreshClient(
-            new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(200) }, Hosts, "internal-token");
+            new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(200) }, Hosts,
+            _ => Task.FromResult("internal-token"));
 
         var failures = await client.RefreshAllAsync(App, 3);
 
@@ -90,7 +91,7 @@ public sealed class ReleaseRefreshClientTests
         {
             calls.Enqueue(new Call(
                 request.RequestUri!.ToString(),
-                request.Headers.TryGetValues("X-Internal-Token", out var values) ? values.Single() : null,
+                request.Headers.Authorization?.ToString(),
                 request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken)));
             var response = respond(request);
             if (response is null)

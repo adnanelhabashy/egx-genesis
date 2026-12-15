@@ -183,7 +183,7 @@ public sealed class ExternalApplicationTests(BffLoginFixture fixture) : IClassFi
                     // is pointed at the throwaway HTTP realm once that check has passed (#219).
                     ["Auth:Authority"] = fixture.Realm.Authority.Replace("http://", "https://"),
                     ["Auth:RequireHttpsMetadata"] = "true",
-                    ["Platform:InternalToken"] = "step-up-test-token",
+                    ["Platform:RuntimeAudience"] = "egx-api",
                 }));
             builder.ConfigureServices(services => services.AddSingleton<IClaimsTransformation>(dropAuthTime));
             builder.ConfigureTestServices(services =>

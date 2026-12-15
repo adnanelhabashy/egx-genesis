@@ -26,12 +26,21 @@ public sealed class SharedTablesFixture : IAsyncLifetime
             "workflows.workflow_starts, workflows.workflow_instances, workflows.instance_cancel_requests, " +
             "workflows.instance_restarts, workflows.record_write_outcomes, access.application_memberships, " +
             "access.group_memberships, access.role_grants, access.role_permissions, access.application_roles, " +
-            "access.delegations, access.partner_users, access.partners, access.personal_tokens, " +
+            "access.delegations, access.service_grants, access.service_identities, access.partner_users, access.partners, access.personal_tokens, " +
             "applications.drafts, applications.releases, applications.definitions, applications.definition_versions, " +
             "applications.review_notes, applications.review_submissions, " +
             "audit.notifications, audit.outbox_messages, " +
             "integrations.data_sources, endpoints.idempotency CASCADE", conn);
         await cmd.ExecuteNonQueryAsync();
+        // The reserved platform-internal Service Identity (#89) is a migration seed, not test
+        // data: restoring it keeps host-to-host tests independent of reset order.
+        await using var seed = new NpgsqlCommand(
+            """
+            INSERT INTO access.service_identities (key, name, client_id, internal)
+            VALUES ('platform-internal', 'Platform internal', 'platform-internal', true)
+            ON CONFLICT (key) DO NOTHING
+            """, conn);
+        await seed.ExecuteNonQueryAsync();
     }
 
     public async Task<IReadOnlyList<T>> AdminQueryAsync<T>(string sql, Func<NpgsqlDataReader, T> read)

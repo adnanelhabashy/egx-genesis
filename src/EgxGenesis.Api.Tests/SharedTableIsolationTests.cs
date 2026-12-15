@@ -82,6 +82,16 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             VALUES (gen_random_uuid(), $1, gen_random_uuid(), gen_random_uuid(), 'examiner',
                     '2026-01-05', '2026-01-09')
             """],
+        ["access.service_grants", "access",
+            """
+            WITH s AS (
+                INSERT INTO access.service_identities (key, name, client_id)
+                VALUES ('isolation-seed', 'Isolation seed', 'isolation-seed')
+                ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name
+                RETURNING id)
+            INSERT INTO access.service_grants (service_id, application_id, endpoint_key)
+            SELECT id, $1, 'get-order' FROM s
+            """],
         ["applications.drafts", "applications",
             "INSERT INTO applications.drafts (application_id, content, updated_by) VALUES ($1, 'draft', gen_random_uuid())"],
         ["applications.releases", "applications", ReleaseSeed],
@@ -322,6 +332,7 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         covered.Add("access.access_reviews");
         // Owner-scoped (and Admin via app.token_admin); covered by PersonalTokenTests (#244).
         covered.Add("access.personal_tokens");
+        covered.Add("access.service_identities");
         Assert.Equal(covered.Order(), rows.Select(r => r.Table).Order());
     }
 

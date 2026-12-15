@@ -210,7 +210,8 @@ public sealed class AuditActionFixture : IAsyncLifetime
                     ["Auth:RequireHttpsMetadata"] = "false",
                     ["Platform:Domain"] = "egx.test",
                     ["Platform:StudioUrl"] = "",
-                    ["Platform:InternalToken"] = "test-internal",
+                    ["Platform:RuntimeAudience"] = "egx-api",
+                    ["Platform:InternalClient:ClientSecret"] = "test-internal",
                     ["Access:ConnectionString"] = ConnectionStringFor(database, "access"),
                     ["Applications:ConnectionString"] = ConnectionStringFor(database, "applications"),
                     ["Applications:AppConnectionString"] = ConnectionStringFor(database, "app"),
@@ -228,8 +229,13 @@ public sealed class AuditActionFixture : IAsyncLifetime
                     options.SchemeMap[CookieAuthenticationDefaults.AuthenticationScheme].HandlerType =
                         typeof(TestAuthHandler));
                 if (refreshHandler is not null)
+                {
                     services.AddHttpClient(nameof(ReleaseRefreshClient))
                         .ConfigurePrimaryHttpMessageHandler(() => refreshHandler);
+                    // #89: the client mints a platform-internal token before refreshing.
+                    services.AddHttpClient(nameof(PlatformInternalTokens))
+                        .ConfigurePrimaryHttpMessageHandler(() => new AuditedActionTests.PlatformTokenHandler());
+                }
             });
         }
     }
@@ -401,6 +407,15 @@ public sealed class AuditedActionTests(AuditActionFixture db) : IClassFixture<Au
     private static Task<HttpResponseMessage> SendActionAsync(
         HttpClient client, string action, string slug, Guid userId, int releaseNo = 1) =>
         AuditActionFixture.SendActionAsync(client, action, slug, userId, releaseNo);
+
+    internal sealed class PlatformTokenHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new { access_token = "test-internal", expires_in = 300 }),
+        });
+    }
 
     private sealed class DelegateHandler(Func<Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {

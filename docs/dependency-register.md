@@ -64,7 +64,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | Elsa.Resilience / Elsa.Resilience.Core | 3.7.1 | MIT | nuget.org | P3 scheduling resilience (transitive) |
 | Polly.Extensions | 8.6.5 | BSD-3-Clause | nuget.org | P3 Elsa resilience (transitive) |
 | Open.Linq.AsyncExtensions | 1.2.0 | MIT | nuget.org | P3 distributed runtime (transitive) |
-| Microsoft.AspNetCore.Authentication.OpenIdConnect, Authorization, Components (base, Analyzers, Authorization, CustomElements, Forms, Web), Http.Connections (Client, Common), Metadata, SignalR (Client, Client.Core, Protocols.Json) | 10.0.3 | MIT | nuget.org | P2 Studio authentication, Blazor and SignalR client; OpenIdConnect also the Api's BFF login (#57, ADR-0025) |
+| Microsoft.AspNetCore.Authentication.OpenIdConnect, Authorization, Components (base, Analyzers, Authorization, CustomElements, Forms, Web), Http.Connections (Client, Common), Metadata, SignalR (Client, Client.Core, Protocols.Json) | 10.0.3 | MIT | nuget.org | P2 Studio authentication, Blazor and SignalR client; OpenIdConnect also the Api's BFF login (#57, ADR-0025); JwtBearer validates Service Identity tokens (#89, ADR-0032) |
 | Microsoft.Extensions.Http, Http.Polly, Validation, Microsoft.JSInterop | 10.0.3 | MIT | nuget.org | P2 Studio HTTP clients, validation and interop |
 | Microsoft.Extensions.Localization, Localization.Abstractions | 10.0.1 | MIT | nuget.org | P2 Studio localization |
 | Microsoft.AspNetCore.SignalR.Common, WebUtilities, Connections.Abstractions, Microsoft.Extensions.Features, Microsoft.Net.Http.Headers | 10.0.15 | MIT | nuget.org | P2 Studio host. SignalR.Common and WebUtilities pinned past GHSA-334f-vvp4-7g6p and GHSA-x33c-w48q-qrgc |

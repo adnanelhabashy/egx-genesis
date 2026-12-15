@@ -158,15 +158,20 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
                       ON p.application_id = g.application_id AND p.role_name = g.role_name
                     WHERE p.action = $1 AND p.entity = $2 AND p.field = $3
                       AND ((g.grantee_type = 'user' AND g.grantee = $4)
-                        OR (g.grantee_type = 'group' AND g.grantee = ANY($5))))
-                -- GLOSSARY: Membership is a prerequisite for any role in an Application. A
-                -- user Membership or a group Membership (issue #174) admits the actor.
-                AND (EXISTS (
-                        SELECT 1 FROM access.application_memberships m
-                        WHERE m.application_id = $6 AND m.user_id = $7)
-                     OR EXISTS (
-                        SELECT 1 FROM access.group_memberships gm
-                        WHERE gm.application_id = $6 AND gm.group_name = ANY($5)))
+                        OR (g.grantee_type = 'group' AND g.grantee = ANY($5)))
+                    -- GLOSSARY: Membership is a prerequisite for any role in an Application.
+                    AND (EXISTS (
+                            SELECT 1 FROM access.application_memberships m
+                            WHERE m.application_id = $6 AND m.user_id = $7)
+                         OR EXISTS (
+                            SELECT 1 FROM access.group_memberships gm
+                            WHERE gm.application_id = $6 AND gm.group_name = ANY($5))))
+                -- #89: a non-internal Service Identity acts through its granted Endpoints;
+                -- Records and its callers see that identity as permitted for the granted work.
+                OR EXISTS (
+                    SELECT 1 FROM access.service_identities s
+                    JOIN access.service_grants sg ON sg.service_id = s.id
+                    WHERE s.id = $7 AND NOT s.internal AND sg.application_id = $6)
                 """,
                 conn);
             cmd.Parameters.AddWithValue(action);
@@ -514,7 +519,9 @@ public static class AccessModuleRegistration
                 () => connectionString(sp), sp.GetRequiredService<IAudit>(), sp.GetRequiredService<TimeProvider>()))
             .AddSingleton<IPartnerScope>(sp => new PartnerScopeResolver(() => connectionString(sp)))
             .AddSingleton<IDelegations>(sp => new DelegationModule(() => connectionString(sp)))
+            .AddServiceIdentities(connectionString)
             .AddKeycloakUsers()
+            .AddKeycloakServiceClients()
             .AddSingleton<IPartnerAdministration>(sp => new PartnerAdministration(
                 () => connectionString(sp), sp.GetRequiredService<IKeycloakUsers>(),
                 sp.GetRequiredService<IAudit>(), sp.GetRequiredService<IOutbox>()));

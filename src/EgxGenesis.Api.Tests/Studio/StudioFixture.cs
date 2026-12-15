@@ -58,7 +58,7 @@ public sealed class StudioFixture : IAsyncLifetime
             ModuleSchemaFixture.ConnectionStringFor("access"),
             ModuleSchemaFixture.ConnectionStringFor("records"),
             ModuleSchemaFixture.ConnectionStringFor("workflows"),
-            "studio-test-internal",
+            "egx-api",
             certificate);
         studio = StudioHostFactory.Create(Options, ["--environment=Development"], services =>
             services.ConfigureAll<HttpClientFactoryOptions>(options =>
@@ -162,14 +162,17 @@ public sealed class StudioFixture : IAsyncLifetime
             Content = JsonContent.Create(new { applicationId = application.Id }),
         };
         if (token is not null)
-            request.Headers.TryAddWithoutValidation("X-Internal-Token", token);
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
         return await client.SendAsync(request);
     }
+
+    public Task<string> InternalTokenAsync() =>
+        Bff.Realm.ClientCredentialsTokenAsync(KeycloakRealm.PlatformInternalClientId,
+            KeycloakRealm.PlatformInternalClientSecret);
 
     public WebApplicationFactory<Program> CreateBffHost(int? studioPort = null) => Bff.CreateHost(new Dictionary<string, string?>
     {
         ["Platform:StudioUrl"] = $"https://127.0.0.1:{studioPort ?? StudioPort}",
-        ["Platform:StudioInternalToken"] = "studio-test-internal",
     }).WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         services.AddHttpClient(WorkflowReleaseClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() =>
             new HttpClientHandler

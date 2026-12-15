@@ -24,10 +24,18 @@ public static class EndpointRouting
             {
                 options.ForwardDefaultSelector = context =>
                 {
-                    if (!context.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.Ordinal))
+                    var authorization = context.Request.Headers.Authorization.ToString();
+                    if (!authorization.StartsWith("Bearer ", StringComparison.Ordinal))
                         return RuntimeBearerFallbackScheme;
-                    return context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>()
-                        .GetSchemeAsync(PersonalTokenScheme).GetAwaiter().GetResult() is not null
+                    var provider = context.RequestServices
+                        .GetRequiredService<IAuthenticationSchemeProvider>();
+                    var token = authorization["Bearer ".Length..].Trim();
+                    // #89: a Service Identity token is a JWT; #244's Personal API Token is opaque.
+                    if (token.Count(character => character == '.') == 2
+                        && provider.GetSchemeAsync(ServiceIdentityAuthentication.Scheme)
+                            .GetAwaiter().GetResult() is not null)
+                        return ServiceIdentityAuthentication.Scheme;
+                    return provider.GetSchemeAsync(PersonalTokenScheme).GetAwaiter().GetResult() is not null
                         ? PersonalTokenScheme
                         : RuntimeBearerFallbackScheme;
                 };
