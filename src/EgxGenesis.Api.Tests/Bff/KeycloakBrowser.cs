@@ -90,6 +90,122 @@ public static partial class KeycloakBrowser
         throw new HttpRequestException("Keycloak did not complete the login redirect chain.");
     }
 
+    /// <summary>Completes a login that lands on Keycloak's TOTP enrolment (or OTP entry) page
+    /// (#244), answering with a real RFC 6238 code. On enrolment the page carries the secret
+    /// Keycloak generated; otherwise <paramref name="totpSecret"/> supplies it.</summary>
+    public static async Task<LoginAttempt> TryLoginWithTotpAsync(
+        HttpClient client, Uri loginUrl, string username, string password, string totpSecret)
+    {
+        using var challenge = await GetAsync(client, loginUrl);
+        var url = Resolve(challenge.RequestMessage!.RequestUri!, RedirectOf(challenge));
+
+        for (var hop = 0; hop < 15; hop++)
+        {
+            var response = await GetAsync(client, url);
+            if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.RedirectKeepVerb)
+            {
+                url = Resolve(url, RedirectOf(response));
+                if (url.Host == loginUrl.Host)
+                {
+                    response.Dispose();
+                    return new(true, UsedCredentials: true, await GetAsync(client, url));
+                }
+                response.Dispose();
+                continue;
+            }
+
+            var html = await response.Content.ReadAsStringAsync();
+            if (!html.Contains("<form", StringComparison.OrdinalIgnoreCase))
+                return new(false, UsedCredentials: false, response);
+
+            response.Dispose();
+            var form = ParseForm(html);
+            if (!html.Contains("name=\"username\"", StringComparison.Ordinal)
+                && !html.Contains("name=\"totp\"", StringComparison.Ordinal))
+            {
+                var delivered = await PostFormAsync(client, Resolve(url, form.Action), form.Fields);
+                return new(true, UsedCredentials: false, delivered);
+            }
+
+            var fields = new Dictionary<string, string>(form.Fields);
+            if (html.Contains("name=\"username\"", StringComparison.Ordinal))
+            {
+                fields["username"] = username;
+                fields["password"] = password;
+            }
+            var key = fields.TryGetValue("totpSecret", out var enrolled) && enrolled.Length > 0
+                ? System.Text.Encoding.UTF8.GetBytes(enrolled.Replace(" ", ""))
+                : Base32Decode(totpSecret);
+            if (html.Contains("name=\"totp\"", StringComparison.Ordinal))
+                fields["totp"] = TotpCode(key);
+
+            using var submitted = await PostFormAsync(client, Resolve(url, form.Action), fields);
+            if (submitted.Headers.Location is { } location)
+            {
+                url = Resolve(url, location.ToString());
+                if (url.Host == loginUrl.Host)
+                    return new(true, UsedCredentials: true, await GetAsync(client, url));
+                continue;
+            }
+
+            var nextHtml = await submitted.Content.ReadAsStringAsync();
+            if (nextHtml.Contains("<form", StringComparison.OrdinalIgnoreCase))
+            {
+                var next = ParseForm(nextHtml);
+                if (nextHtml.Contains("name=\"totp\"", StringComparison.Ordinal)
+                    && !next.Fields.ContainsKey("username"))
+                {
+                    url = Resolve(url, next.Action);
+                    continue;
+                }
+                var posted = await PostFormAsync(client, Resolve(url, next.Action), next.Fields);
+                return new(true, UsedCredentials: true, posted);
+            }
+            return new(false, UsedCredentials: true, submitted);
+        }
+        throw new HttpRequestException("Keycloak did not complete the MFA login redirect chain.");
+    }
+
+    /// <summary>RFC 6238 TOTP (HMAC-SHA1, 6 digits, 30-second step) for Keycloak's default policy.</summary>
+    public static string TotpCode(string base32Secret, DateTimeOffset? at = null) =>
+        TotpCode(Base32Decode(base32Secret), at);
+
+    private static string TotpCode(byte[] key, DateTimeOffset? at = null)
+    {
+        var counter = (ulong)((at ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds() / 30);
+        Span<byte> message = stackalloc byte[8];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(message, counter);
+        var hash = System.Security.Cryptography.HMACSHA1.HashData(key, message);
+        var offset = hash[^1] & 0x0F;
+        var binary = ((hash[offset] & 0x7F) << 24) | (hash[offset + 1] << 16)
+            | (hash[offset + 2] << 8) | hash[offset + 3];
+        return (binary % 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static byte[] Base32Decode(string value)
+    {
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var bits = 0;
+        var buffer = 0;
+        var output = new List<byte>();
+        foreach (var ch in value.TrimEnd('=').ToUpperInvariant())
+        {
+            if (char.IsWhiteSpace(ch))
+                continue;
+            var index = alphabet.IndexOf(ch);
+            if (index < 0)
+                throw new FormatException($"Invalid base32 secret character U+{(int)ch:X4} in '{value}'.");
+            buffer = (buffer << 5) | index;
+            bits += 5;
+            if (bits >= 8)
+            {
+                bits -= 8;
+                output.Add((byte)(buffer >> bits));
+            }
+        }
+        return output.ToArray();
+    }
+
     public readonly record struct LoginAttempt(bool LoggedIn, bool UsedCredentials, HttpResponseMessage? Callback);
 
     public static async Task<HttpResponseMessage> GetAsync(HttpClient client, Uri url)

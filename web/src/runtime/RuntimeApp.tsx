@@ -15,6 +15,7 @@ import AdminApp, { AdminPartnerUsers, AdminPartners, AdminReleases } from './adm
 import { DataSourcesScreen } from './admin/DataSourcesScreen'
 import AuditScreen from './admin/AuditScreen'
 import { AdminOffboard } from './admin/OffboardScreen'
+import TokensScreen from './account/TokensScreen'
 import Delegation from './Delegation'
 import { NotificationsBell, type NotificationItem } from './Notifications'
 import { PrivacyPage } from './PrivacyPage'
@@ -468,6 +469,8 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           currentUserId={context?.userId ?? ''}
         />
       )
+    if (path === '/account/tokens')
+      return <TokensScreen canAdminister={isAdmin} />
     if (taskId)
       return (
         <TaskScreen
@@ -510,6 +513,12 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           label: t('runtime.delegations'),
           current: path === '/delegations',
           onNavigate: navigate('/delegations'),
+        },
+        {
+          href: '/account/tokens',
+          label: t('tokens.title'),
+          current: path === '/account/tokens',
+          onNavigate: navigate('/account/tokens'),
         },
         // #358: a top-level navigation to the platform domain, not a client route on this host.
         ...(isAdmin ? [{ href: `${platformUrl ?? ''}/admin`, label: t('admin.title') }] : []),

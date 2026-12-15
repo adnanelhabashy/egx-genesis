@@ -320,6 +320,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         covered.Add("access.partner_users");
         covered.Add("access.partner_administrators");
         covered.Add("access.access_reviews");
+        // Owner-scoped (and Admin via app.token_admin); covered by PersonalTokenTests (#244).
+        covered.Add("access.personal_tokens");
         Assert.Equal(covered.Order(), rows.Select(r => r.Table).Order());
     }
 

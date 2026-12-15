@@ -44,6 +44,10 @@ public sealed class CsrfMiddleware(RequestDelegate next)
           || HttpMethods.IsOptions(request.Method) || HttpMethods.IsTrace(request.Method))
         && request.Path != "/api/csp-report"
         && !IsVersionedDispatcher(request.Path)
+        // #244: a bearer call to the token endpoints is not cookie-authenticated; it reaches
+        // the handler, which answers 403 token_cannot_manage_tokens. Other cookie routes stay protected.
+        && !(request.Path.StartsWithSegments("/api/account/tokens")
+             && request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.Ordinal))
         && (request.Path.StartsWithSegments("/api") || request.Path.StartsWithSegments("/bff/logout")
             || request.Path.StartsWithSegments("/bff/preferences"));
 

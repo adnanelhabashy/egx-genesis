@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
 using EgxGenesis.Api;
+using EgxGenesis.Api.Account;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
@@ -136,6 +137,7 @@ builder.Services.AddSingleton(sp =>
 // The Api is the BFF (ADR-0025): OIDC to Keycloak (ADR-0014), cookie session backed by the
 // Access module's server-side store, so the browser holds only a host-only session cookie.
 builder.Services.AddBffAuthentication(builder.Configuration);
+builder.Services.AddPersonalTokenAuthentication();
 // #86: bearer-only dispatcher; cookie sessions are never forwarded to it.
 builder.Services.AddRuntimeBearer();
 builder.Services.AddRateLimiter(options =>
@@ -201,7 +203,7 @@ app.UseRequestLocalization("en", "ar");
 // answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
 // its normal headers.
 var runtimeShellRoute = new Regex(
-    @"^/(tasks(/[^/]+)?|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources))?|delegations|records/[^/]+/[^/]+)$",
+    @"^/(tasks(/[^/]+)?|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources))?|delegations|account/tokens|records/[^/]+/[^/]+)$",
     RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
@@ -288,6 +290,7 @@ app.UseRateLimiter();
 app.UseMiddleware<CsrfMiddleware>();
 
 app.MapBffEndpoints();
+app.MapPersonalTokenEndpoints();
 app.MapAdminEndpoints();
 app.MapDataSourcesEndpoints();
 app.MapPartnerEndpoints();

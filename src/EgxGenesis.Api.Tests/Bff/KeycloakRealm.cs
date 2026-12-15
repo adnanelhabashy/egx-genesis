@@ -528,6 +528,72 @@ public sealed class KeycloakRealm
             .Segments[^1]);
     }
 
+    /// <summary>Creates a user who must enrol a TOTP authenticator at the next login (#244).
+    /// The realm's browser flow runs the OTP form only for users with a <c>partner_id</c>
+    /// attribute (ADR-0027). Keycloak 26 has no Admin API to write a TOTP secret directly, so
+    /// the enrolment page issues it and <see cref="KeycloakBrowser.TryLoginWithTotpAsync"/> answers it.</summary>
+    public async Task<Guid> CreateMfaUserAsync(string username, string password, string totpSecret)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        // Expose the user's amr attribute in the ID token on the disposable realm's BFF client,
+        // so a user provisioned with amr=["otp"] exercises the MFA claim gate after TOTP login.
+        var bff = await FindClientAsync(http, adminToken, ClientId);
+        var bffId = bff["id"]!.GetValue<string>();
+        using var mappers = await http.SendAsync(new HttpRequestMessage(HttpMethod.Get,
+            $"{BaseUrl}/admin/realms/{RealmName}/clients/{bffId}/protocol-mappers/models")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        mappers.EnsureSuccessStatusCode();
+        var existing = JsonNode.Parse(await mappers.Content.ReadAsStringAsync())!.AsArray();
+        if (!existing.Any(mapper => mapper!["name"]?.GetValue<string>() == "amr"))
+        {
+            await SendAsync(http, HttpMethod.Post,
+                $"{BaseUrl}/admin/realms/{RealmName}/clients/{bffId}/protocol-mappers/models",
+                adminToken, content: JsonContent.Create(new
+                {
+                    name = "amr",
+                    protocol = "openid-connect",
+                    protocolMapper = "oidc-usermodel-attribute-mapper",
+                    consentRequired = false,
+                    config = new Dictionary<string, string>
+                    {
+                        ["user.attribute"] = "amr",
+                        ["claim.name"] = "amr",
+                        ["jsonType.label"] = "String",
+                        ["multivalued"] = "true",
+                        ["id.token.claim"] = "true",
+                    },
+                }));
+        }
+
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Post, $"{BaseUrl}/admin/realms/{RealmName}/users")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+            Content = JsonContent.Create(new
+            {
+                username,
+                enabled = true,
+                email = $"{username}@egx.test",
+                firstName = username,
+                lastName = "Mfa",
+                attributes = new Dictionary<string, string[]>
+                {
+                    ["partner_id"] = ["partner-mfa"],
+                    ["amr"] = ["otp"],
+                },
+                credentials = new[] { new { type = "password", value = password, temporary = false } },
+                requiredActions = new[] { "CONFIGURE_TOTP" },
+            }),
+        });
+        response.EnsureSuccessStatusCode();
+        return Guid.Parse((response.Headers.Location
+            ?? throw new HttpRequestException($"Keycloak created {username} without a Location header."))
+            .Segments[^1]);
+    }
+
     public async Task<Guid> GetUserIdAsync(string username)
     {
         using var http = new HttpClient();
