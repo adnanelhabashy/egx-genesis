@@ -33,8 +33,8 @@ public static class EndpointsModuleRegistration
                 connectionString is null
                     ? () => throw new InvalidOperationException("Endpoints:ConnectionString is required (ADR-0053).")
                     : () => connectionString(sp),
-                sp.GetRequiredService<EgxGenesis.Modules.Access.IServiceIdentities>(),
-                sp.GetRequiredService<EgxGenesis.Modules.Audit.IAudit>()))
+                sp.GetService<EgxGenesis.Modules.Access.IServiceIdentities>(),
+                sp.GetService<EgxGenesis.Modules.Audit.IAudit>()))
             .AddSingleton<IEndpointCaller>(sp => new EndpointCaller(
                 sp.GetRequiredService<EgxGenesis.Modules.Access.IServiceIdentities>(),
                 sp.GetRequiredService<IApplications>(),
