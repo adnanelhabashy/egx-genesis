@@ -24,3 +24,7 @@ EGX Genesis needs a translator from the supported Form.io validation subset to .
 ## Research
 
 - [form-engines](../research/form-engines.md)
+
+## Amendment (2026-12-15)
+
+The Form.io `datagrid` component joins the supported subset as the **Data Grid**, bound to a Detail List field; the "stricter, never looser" check applies per sub-field. `editgrid`, `multiple` and nested grids stay unsupported ([ADR-0057](0057-detail-lists-master-detail.md)).

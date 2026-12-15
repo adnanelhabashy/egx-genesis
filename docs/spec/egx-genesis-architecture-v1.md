@@ -126,7 +126,7 @@ Every capability is **MVP** unless marked **Future**.
 - Elsa executes; Creators design in Elsa Studio (drafts only); EGX Genesis publishes through Releases (ADR-0002, ADR-0026).
 - Platform-owned Human Tasks.
   - **Completion transaction:** the Human Task completion and resume request commit together in the platform outbox transaction. Elsa resumes from the bookmark in the worker after commit, as verified by P1 (ADR-0013).
-  - **Task model:** Task Queues, Return, the Distinct-Actor Rule (ADR-0049), optional Due Time / Reminders / Escalation (ADR-0034), and limited Delegation (ADR-0048).
+  - **Task model:** Task Queues, Return, Outcome Comments required per outcome, the Distinct-Actor Rule (ADR-0049), optional Due Time / Reminders / Escalation (ADR-0034), and limited Delegation (ADR-0048).
 - Custom Elsa Activities: **Run Data Operation**, **Evaluate Rule**.
 - Routing uses Elsa expressions; values shared by Forms and Workflows are Rules (ADR-0007).
 - Retry by operation type; Incidents with Retry / Cancel / Resolve manually (ADR-0040).
@@ -137,6 +137,7 @@ Every capability is **MVP** unless marked **Future**.
 - Visual drag-and-drop building per step; validations set in the builder are translated to server-side validators; Forms may only be stricter than the Data Model (ADR-0017).
 - Custom JS is blocked in three layers: `noeval`, builder overrides and a Publish allowlist.
 - All assets are bundled locally, no CDN (ADR-0010); Bootstrap RTL; theme tokens map to Bootstrap variables (ADR-0003, ADR-0021).
+- Data Grid component for master-detail lines, bound to a Detail List field (ADR-0057).
 - Localised Text component (ADR-0038); our own Attachment component (Form.io's premium File component is not used) through the scan pipeline (ADR-0028, ADR-0050).
 - Submission points create immutable Form Submissions with Submission Receipts (ADR-0029).
 - **Future:** a shadcn-based Form.io template pack.
@@ -160,6 +161,7 @@ Every capability is **MVP** unless marked **Future**.
 - Every migration step has a lock timeout; constraints are added `NOT VALID` and validated afterwards; indexes are built concurrently (ADR-0018).
 - Our own small migration planner; a restricted migration role owns the tables.
 - Localised Text field type (ADR-0038); Partner Owner field (ADR-0022).
+- Detail List field type for master-detail lines, stored inside the header record; a child table in Managed Table mode (ADR-0057). Reference fields (many-to-one) link independent records (ADR-0009).
 - **Future:** a reverse Storage Mode switch (if ever needed); reporting projections.
 
 ### 3.6 Pages, dashboards and grids
@@ -334,6 +336,7 @@ Each phase builds on the previous one. The Disclosure pilot goes live at the end
   4. Page and Dashboard builder: Puck behind our own Page schema, ECharts, KPI cards, breakpoints, accessibility checks (ADR-0036, 0043).
   5. Themes, Layout Templates, Form theming through Bootstrap variables; custom domains (ADR-0020, 0021).
   6. Reporting Views and Telerik Reporting: report designer in the Studio, report viewer Component in the Runtime (ADR-0051).
+  7. Master-detail: Detail List fields, the Data Grid Form component, row aggregates in Rules, Detail Lists on the record page, Endpoints and Managed Tables (ADR-0057); Outcome Comments on Human Task steps.
 - **Depends on:** Phase 4; Phase 0 gates P7 and P9.
 - **Exit:** a new Application with a Grid and a Dashboard is built and published with no software release (AC-01 Managed Tables, AC-14, AC-08 Data Model rollback, AC-20).
 
@@ -520,3 +523,4 @@ These are prioritised from pilot feedback (§9) and become new phases.
 | 0049 | Distinct-Actor Rule per step |
 | 0050 | Free and open source only; paid traps replaced |
 | 0051 | Reporting Views + Telerik Reporting |
+| 0057 | Detail Lists (master-detail) inside the header Business Record |

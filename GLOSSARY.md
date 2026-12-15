@@ -108,6 +108,10 @@ _Avoid_: Pool, group task
 An outcome that sends work back to an earlier step for correction, as opposed to Reject, which ends it.
 _Avoid_: Send back, reopen
 
+**Outcome Comment**:
+The text a person gives when completing a Human Task with an outcome; a step can require it for chosen outcomes (usually Return and Reject). It is kept in the task history and shown to the next person and on the record page.
+_Avoid_: Note (that is a Data Model field), remark
+
 **Due Time**:
 The optional moment by which a Human Task should be completed; drives Reminders and Escalation.
 _Avoid_: SLA (for the single value), deadline (reserved for regulatory deadlines)
@@ -235,6 +239,18 @@ A durable record of an accepted asynchronous Endpoint request, its state and its
 **Data Model**:
 A Definition of business Entities, fields and relationships, stored in either Storage Mode.
 _Avoid_: Schema (unqualified), form table
+
+**Detail List**:
+A field of type `list` that holds the lines of a master-detail Business Record (invoice lines, request items), each line typed by the list's own sub-fields; the lines are stored inside the header record and saved with it (ADR-0057).
+_Avoid_: Child table, sub-form, repeater
+
+**Detail Row**:
+One line of a Detail List, named across edits by its server-generated `_rowId`.
+_Avoid_: Child record (that is a separate Entity with a Reference)
+
+**Data Grid**:
+The Form component that edits a Detail List as a table: add, edit and remove rows (Form.io `datagrid`, ADR-0057).
+_Avoid_: Grid (that is the Runtime list of records), editgrid
 
 **Entity**:
 A business concept within a Data Model (e.g. PurchaseRequest).
