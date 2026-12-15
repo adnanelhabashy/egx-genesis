@@ -16,6 +16,7 @@ x-module-databases: &module-databases
   Records__ConnectionString: ${RECORDS_CONNECTION_STRING:?RECORDS_CONNECTION_STRING is required}
   Integrations__ConnectionString: ${INTEGRATIONS_CONNECTION_STRING:?INTEGRATIONS_CONNECTION_STRING is required}
   Workflows__ConnectionString: ${WORKFLOWS_CONNECTION_STRING:?WORKFLOWS_CONNECTION_STRING is required}
+  Endpoints__ConnectionString: ${ENDPOINTS_CONNECTION_STRING:?ENDPOINTS_CONNECTION_STRING is required}
 
 x-bundle-assets: &bundle-assets
   type: bind
@@ -108,6 +109,7 @@ services:
       Migrations__Directory: /app/migrations
       DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       Workflows__ListenUrl: http://0.0.0.0:8080
+      Endpoints__RetentionConnectionString: ${ENDPOINTS_RETENTION_CONNECTION_STRING:?ENDPOINTS_RETENTION_CONNECTION_STRING is required}
       Platform__InternalToken: ${PLATFORM_INTERNAL_TOKEN:?PLATFORM_INTERNAL_TOKEN is required}
       # #242: the access review job invites and suspends Partner users; it never registers
       # redirect URIs, so the worker gets no redirect-URI client (#218).

@@ -100,6 +100,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             """],
         ["integrations.data_sources", "integrations",
             "INSERT INTO integrations.data_sources (application_id, key, name, kind, mode, is_production, secret_reference, allowed_hosts, settings, created_by) VALUES ($1, 'erp', 'ERP', 'postgres', 'read_only', false, 'bao://secret/data/applications/' || $1::text || '/erp', '{}', '{}'::jsonb, gen_random_uuid())"],
+        ["endpoints.idempotency", "endpoints",
+            "INSERT INTO endpoints.idempotency (application_id, caller_kind, caller_id, endpoint_key, idempotency_key, payload_hash) VALUES ($1, 'user', gen_random_uuid()::text, 'disclosures/approve', 'key-1', decode('00', 'hex'))"],
     ];
 
     // applications.releases, applications.definition_versions, records.data_model_versions and

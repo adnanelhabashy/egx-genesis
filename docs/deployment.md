@@ -57,6 +57,8 @@ deployment's secret provider and never committed (ADR-0039).
 | `AUDIT_READER_CONNECTION_STRING` | the SELECT-only `egx_audit_reader` login: the Admin audit search and chain verification (#240), the Task Inbox's cross-Application read and the worker's audit job. The writer role never reads |
 | `APPLICATIONS_APP_CONNECTION_STRING` | the `egx_app` login for the one Publish transaction across modules (ADR-0053) |
 | `WORKFLOWS_CONNECTION_STRING` | the Workflows runtime role on the shared PostgreSQL database, using the same database on every host |
+| `ENDPOINTS_CONNECTION_STRING` | the `egx_app` login the dispatcher uses for its cross-module transaction (#87); it switches to each module role |
+| `ENDPOINTS_RETENTION_CONNECTION_STRING` | the dedicated `egx_retention` login that deletes expired idempotency rows across Applications (#87) |
 | `INTEGRATIONS_CONNECTION_STRING` | the integrations module role: Data Sources and their Secret References (#246). Never a superuser |
 | `OPENBAO_URL`, `OPENBAO_TOKEN` | the OpenBao endpoint Data Sources resolve from, and its token. Empty fails resolution closed. Dev-mode only until #230 supplies custody |
 | `MIGRATIONS_CONNECTION_STRING` | the `egx_deploy` login used only by `scripts/deploy.sh`'s one-shot `worker migrate` run (`SET ROLE egx_migrator`) |
@@ -200,6 +202,7 @@ psql -h 127.0.0.1 -U egx_admin -d egx_genesis -v ON_ERROR_STOP=1 \
   -v ddl_verifier="$EGX_DDL_VERIFIER" \
   -v reporting_verifier="$EGX_REPORTING_VERIFIER" \
   -v audit_reader_verifier="$EGX_AUDIT_READER_VERIFIER" \
+  -v retention_verifier="$EGX_RETENTION_VERIFIER" \
   -f docker/postgres/bootstrap.sql
 ```
 
@@ -211,6 +214,7 @@ psql -h 127.0.0.1 -U egx_admin -d egx_genesis -v ON_ERROR_STOP=1 \
 | `egx_app` | `LOGIN NOINHERIT`, member of the seven appending module roles with `INHERIT FALSE, SET TRUE` (#220); never a member of `egx_audit` or `egx_migrator` |
 | `egx_ddl` | `LOGIN NOINHERIT NOBYPASSRLS`, owns `reports` (and later `app_*` schemas), has `CREATE` on the database and `USAGE` on `records` |
 | `egx_reporting`, `egx_audit_reader` | read-only reporting login and audit-chain verifier/forwarder login |
+| `egx_retention` | `LOGIN NOINHERIT NOBYPASSRLS`; deletes expired idempotency rows across Applications (#87) |
 
 **2. Versioned migrations on every deploy.** `scripts/deploy.sh` runs
 `docker compose run --rm --no-deps worker migrate` once on the first host before draining any

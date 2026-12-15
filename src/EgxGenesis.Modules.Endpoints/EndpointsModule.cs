@@ -17,12 +17,24 @@ internal sealed class EndpointsModule : IEndpoints
 
 public static class EndpointsModuleRegistration
 {
-    public static IServiceCollection AddEndpointsModule(this IServiceCollection services)
-        => services.AddSingleton<IEndpoints, EndpointsModule>()
+    public static IServiceCollection AddEndpointsModule(
+        this IServiceCollection services, Func<IServiceProvider, string>? connectionString = null)
+    {
+        services.AddSingleton<IEndpoints, EndpointsModule>()
             .AddSingleton<ActiveRouteCache>(sp => new ActiveRouteCache(
                 sp.GetRequiredService<IApplications>(), sp.GetService<IInlineConstraintResolver>()))
-            .AddSingleton<IEndpointDispatcher, EndpointDispatcher>()
+            .AddSingleton<IEndpointIdempotency, EndpointIdempotency>()
+            .AddSingleton<IEndpointDispatcher>(sp => new EndpointDispatcher(
+                sp.GetRequiredService<EgxGenesis.Modules.Access.IAccess>(),
+                sp.GetRequiredService<EgxGenesis.Modules.Access.IPartnerScope>(),
+                sp.GetRequiredService<IEndpointIdempotency>(),
+                sp.GetRequiredService<IEndpointTargets>(),
+                connectionString is null
+                    ? () => throw new InvalidOperationException("Endpoints:ConnectionString is required (ADR-0053).")
+                    : () => connectionString(sp)))
             .AddSingleton<WorkflowEndpointTarget>()
             .AddSingleton<RecordsEndpointTarget>()
             .AddSingleton<IEndpointTargets, CompositeEndpointTargets>();
+        return services;
+    }
 }

@@ -15,6 +15,7 @@ public sealed class MigrationsTests
         await MigrationRunner.ApplyAsync(db.DeployConnectionString);
         Assert.Equal(first, await db.ScalarAsync<DateTime>("SELECT min(applied_at) FROM platform.schema_migrations"));
         Assert.Equal("audit.audit_records", await db.ScalarAsync<string>("SELECT to_regclass('audit.audit_records')::text"));
+        Assert.Equal("endpoints.idempotency", await db.ScalarAsync<string>("SELECT to_regclass('endpoints.idempotency')::text"));
     }
 
     [Fact]

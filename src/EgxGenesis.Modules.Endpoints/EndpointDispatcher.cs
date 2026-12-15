@@ -1,9 +1,12 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Persistence;
 using Microsoft.AspNetCore.Http;
 
 namespace EgxGenesis.Modules.Endpoints;
@@ -16,7 +19,8 @@ public sealed record RuntimeCaller(Guid ApplicationId, RuntimeCallerKind Kind, G
 public interface IEndpointTargets
 {
     Task<IResult> ExecuteAsync(RouteEntry route, IReadOnlyDictionary<string, string> values,
-        JsonElement body, RuntimeCaller caller, CancellationToken ct);
+        JsonElement body, RuntimeCaller caller, ApplicationTransaction transaction,
+        CancellationToken ct);
 }
 
 public interface IEndpointDispatcher
@@ -50,7 +54,12 @@ public static class EndpointProblems
     }
 }
 
-public sealed class EndpointDispatcher(IAccess access, IEndpointTargets targets) : IEndpointDispatcher
+public sealed class EndpointDispatcher(
+    IAccess access,
+    IPartnerScope partnerScope,
+    IEndpointIdempotency idempotency,
+    IEndpointTargets targets,
+    Func<string> connectionString) : IEndpointDispatcher
 {
     public async Task<IResult> DispatchAsync(HttpContext context, RouteTable table, CancellationToken ct)
     {
@@ -91,13 +100,94 @@ public sealed class EndpointDispatcher(IAccess access, IEndpointTargets targets)
             return EndpointProblems.Write(context, StatusCodes.Status403Forbidden,
                 "forbidden", "Forbidden", "The caller holds no invoke grant on this Endpoint.");
 
-        var caller = new RuntimeCaller(table.ApplicationId, RuntimeCallerKind.User, actorId, groups);
+        var partner = await partnerScope.ResolveAsync(table.ApplicationId, actorId, groups, ct);
+        var caller = new RuntimeCaller(table.ApplicationId, RuntimeCallerKind.User, actorId, groups, partner.PartnerId);
+        var values = match.Values.ToDictionary(pair => pair.Key,
+            pair => Convert.ToString(pair.Value, CultureInfo.InvariantCulture) ?? "",
+            StringComparer.Ordinal);
+
+        string? idempotencyKey = null;
+        if (match.Entry.Idempotent)
+        {
+            idempotencyKey = context.Request.Headers["Idempotency-Key"].ToString();
+            if (string.IsNullOrEmpty(idempotencyKey))
+                return EndpointProblems.Write(context, StatusCodes.Status400BadRequest,
+                    "missing_idempotency_key", "Bad request",
+                    "An Idempotency-Key header is required for this Endpoint.");
+        }
+
         try
         {
-            var values = match.Values.ToDictionary(pair => pair.Key,
-                pair => Convert.ToString(pair.Value, System.Globalization.CultureInfo.InvariantCulture) ?? "",
-                StringComparer.Ordinal);
-            return await targets.ExecuteAsync(match.Entry, values, body, caller, ct);
+            await using var transaction = await ApplicationScope.BeginAsync(connectionString(), "egx_endpoints",
+                table.ApplicationId, actorId, partner, ct, groups);
+
+            IdempotencyRequest? request = null;
+            if (idempotencyKey is not null)
+            {
+                var bodyText = body.ValueKind == JsonValueKind.Undefined ? "null" : body.GetRawText();
+                // Scope the hash to the concrete method, route and matched values as well as
+                // the Definition key, so a Release that moves the route cannot replay an old row.
+                var fingerprintValues = new Dictionary<string, string>(values, StringComparer.Ordinal)
+                {
+                    ["\u0000method"] = match.Entry.Method.Method,
+                    ["\u0000route"] = match.Entry.PathTemplate,
+                };
+                request = new IdempotencyRequest(table.ApplicationId, "user", actorId.ToString(),
+                    match.Entry.EndpointKey, idempotencyKey, bodyText, partner.PartnerId, fingerprintValues);
+                var claim = await idempotency.ClaimAsync(transaction, request, ct);
+                switch (claim.Outcome)
+                {
+                    case IdempotencyOutcome.Claimed:
+                        break;
+                    case IdempotencyOutcome.Replayed:
+                        return new CapturedResult(claim.StatusCode!.Value, claim.ContentType,
+                            Encoding.UTF8.GetBytes(claim.Body!));
+                    case IdempotencyOutcome.KeyReused:
+                        return EndpointProblems.Write(context, StatusCodes.Status422UnprocessableEntity,
+                            "idempotency_key_reused", "Unprocessable Content",
+                            "The Idempotency-Key was reused with a different payload.");
+                    case IdempotencyOutcome.InProgress:
+                        return EndpointProblems.Write(context, StatusCodes.Status409Conflict,
+                            "request_in_progress", "Conflict",
+                            "A request with this Idempotency-Key is still in progress.");
+                    case IdempotencyOutcome.InvalidKey:
+                        return EndpointProblems.Write(context, StatusCodes.Status400BadRequest,
+                            "invalid_idempotency_key", "Bad request",
+                            "Idempotency-Key must be 1 to 128 letters, digits, underscores or hyphens.");
+                    case IdempotencyOutcome.BodyTooLarge:
+                        return EndpointProblems.Write(context, StatusCodes.Status413PayloadTooLarge,
+                            "body_too_large", "Payload too large",
+                            "The request body exceeds 1 MiB of UTF-8.");
+                    case IdempotencyOutcome.InvalidPayload:
+                        return EndpointProblems.Write(context, StatusCodes.Status400BadRequest,
+                            "body_invalid", "Invalid JSON",
+                            "The request body is not a valid idempotency payload.");
+                    case IdempotencyOutcome.Denied:
+                        return EndpointProblems.Write(context, StatusCodes.Status403Forbidden,
+                            "forbidden", "Forbidden", "The caller is not permitted.");
+                    default:
+                        throw new InvalidOperationException($"Unknown idempotency outcome {claim.Outcome}.");
+                }
+            }
+
+            var result = await targets.ExecuteAsync(match.Entry, values, body, caller, transaction, ct);
+            if (request is null)
+            {
+                await transaction.Transaction.CommitAsync(ct);
+                return result;
+            }
+
+            var captured = await CaptureAsync(context, result, ct);
+            if (captured.Status >= 400)
+            {
+                await transaction.Transaction.RollbackAsync(ct);
+                return new CapturedResult(captured.Status, captured.ContentType, captured.Body);
+            }
+
+            await idempotency.CompleteAsync(transaction, request, captured.Status,
+                Encoding.UTF8.GetString(captured.Body), captured.ContentType ?? "", ct);
+            await transaction.Transaction.CommitAsync(ct);
+            return new CapturedResult(captured.Status, captured.ContentType, captured.Body);
         }
         catch (EndpointExecutionException exception)
         {
@@ -105,12 +195,43 @@ public sealed class EndpointDispatcher(IAccess access, IEndpointTargets targets)
                 exception.Error.Title, exception.Error.Detail, exception.Error.Errors);
         }
     }
+
+    private static async Task<(int Status, string? ContentType, byte[] Body)> CaptureAsync(
+        HttpContext context, IResult result, CancellationToken ct)
+    {
+        var capture = new DefaultHttpContext
+        {
+            RequestServices = context.RequestServices,
+            User = context.User,
+            TraceIdentifier = context.TraceIdentifier,
+        };
+        capture.Request.Method = context.Request.Method;
+        capture.Request.Path = context.Request.Path;
+        capture.Request.Scheme = context.Request.Scheme;
+        capture.Request.Host = context.Request.Host;
+        using var stream = new MemoryStream();
+        capture.Response.Body = stream;
+        await result.ExecuteAsync(capture);
+        return (capture.Response.StatusCode, capture.Response.ContentType, stream.ToArray());
+    }
+
+    private sealed class CapturedResult(int statusCode, string? contentType, byte[] body) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext httpContext)
+        {
+            httpContext.Response.StatusCode = statusCode;
+            if (!string.IsNullOrEmpty(contentType))
+                httpContext.Response.ContentType = contentType;
+            httpContext.Response.ContentLength = body.Length;
+            await httpContext.Response.Body.WriteAsync(body, httpContext.RequestAborted);
+        }
+    }
 }
 
 public sealed class WorkflowEndpointTarget(IEntryPointStarts starts) : IEndpointTargets
 {
     public async Task<IResult> ExecuteAsync(RouteEntry route, IReadOnlyDictionary<string, string> values,
-        JsonElement body, RuntimeCaller caller, CancellationToken ct)
+        JsonElement body, RuntimeCaller caller, ApplicationTransaction transaction, CancellationToken ct)
     {
         if (body.ValueKind != JsonValueKind.Object
             || !body.TryGetProperty("startId", out var startElement)
@@ -124,7 +245,7 @@ public sealed class WorkflowEndpointTarget(IEntryPointStarts starts) : IEndpoint
         try
         {
             var outcome = await starts.ReserveAsync(route.ApplicationId, caller.CallerId, caller.Groups,
-                route.Target["workflow"], startId, data, ct);
+                route.Target["workflow"], startId, data, transaction, ct);
             return Results.Json(new { startId = outcome.StartId, recordId = outcome.RecordId },
                 statusCode: StatusCodes.Status202Accepted);
         }
@@ -143,7 +264,7 @@ public sealed class WorkflowEndpointTarget(IEntryPointStarts starts) : IEndpoint
 public sealed class RecordsEndpointTarget(IApplications applications, IRecords records, IWorkflows workflows) : IEndpointTargets
 {
     public async Task<IResult> ExecuteAsync(RouteEntry route, IReadOnlyDictionary<string, string> values,
-        JsonElement body, RuntimeCaller caller, CancellationToken ct)
+        JsonElement body, RuntimeCaller caller, ApplicationTransaction transaction, CancellationToken ct)
     {
         var entity = route.Target["entity"];
         switch (route.Target["operation"])
@@ -180,7 +301,7 @@ public sealed class RecordsEndpointTarget(IApplications applications, IRecords r
                     throw InvalidBody("The request body must be a JSON object.");
                 var model = await ModelAsync(route.ApplicationId, entity, ct);
                 var written = await records.CreateAsync(route.ApplicationId, caller.CallerId, caller.Groups,
-                    entity, model.Version, body.GetRawText(), cancellationToken: ct);
+                    entity, model.Version, body.GetRawText(), cancellationToken: ct, tx: transaction);
                 return WriteResult(entity, written, StatusCodes.Status201Created);
             }
             case "update":
@@ -198,7 +319,7 @@ public sealed class RecordsEndpointTarget(IApplications applications, IRecords r
                 var model = await ModelAsync(route.ApplicationId, entity, ct);
                 var written = await records.UpdateAsync(route.ApplicationId, caller.CallerId, caller.Groups,
                     entity, id, revision, data.GetRawText(), model.Version,
-                    cancellationToken: ct, auditPath: "endpoint");
+                    cancellationToken: ct, auditPath: "endpoint", tx: transaction);
                 return WriteResult(entity, written, StatusCodes.Status200OK);
             }
             default:
@@ -259,8 +380,8 @@ public sealed class RecordsEndpointTarget(IApplications applications, IRecords r
 public sealed class CompositeEndpointTargets(WorkflowEndpointTarget workflows, RecordsEndpointTarget records) : IEndpointTargets
 {
     public Task<IResult> ExecuteAsync(RouteEntry route, IReadOnlyDictionary<string, string> values,
-        JsonElement body, RuntimeCaller caller, CancellationToken ct) =>
+        JsonElement body, RuntimeCaller caller, ApplicationTransaction transaction, CancellationToken ct) =>
         route.Mode == EndpointMode.Workflow
-            ? workflows.ExecuteAsync(route, values, body, caller, ct)
-            : records.ExecuteAsync(route, values, body, caller, ct);
+            ? workflows.ExecuteAsync(route, values, body, caller, transaction, ct)
+            : records.ExecuteAsync(route, values, body, caller, transaction, ct);
 }
