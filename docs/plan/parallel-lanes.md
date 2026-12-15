@@ -9,14 +9,14 @@ Two developers work in parallel. GitHub labels `lane:a` and `lane:b` are the sou
 
 Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is balanced, so neither lane waits long at a phase boundary.
 
-## Start now (2026-12-14)
+## Start now (2026-12-15)
 
-Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It starts after the owner runs checkpoints 2 and 3. **Checkpoint 5 is reached** (#79, #82, #243 merged): start no new issue until it passes (rule 8). By the owner's choice (2026-12-14), #204, #358, #360, #205 and #105 ran before that walk (all merged). All coding issues are `ready-for-agent`. Free now:
+Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It starts after the owner runs checkpoints 2 and 3. **Checkpoint 5 is reached** (#79, #82, #243 merged): start no new issue until it passes (rule 8). By the owner's choice (2026-12-14), #204, #358, #360, #205 and #105 ran before that walk (all merged), and on 2026-12-15 Lane A's #363, #87, #244 and #89 (all merged). All coding issues are `ready-for-agent`. Free now:
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #363, then #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #87, #244, #89. Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 030 (#205 and #105 needed none) |
-| B (Hossam) | Checkpoint 5 is due (#79, #82, #243 merged); its section D also needs #80 and Lane A's #241 | #80, #247, #186, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 030 (shared numbering) |
+| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #245, #91, #90. Phase 5 free: #98 (unblocks Lane B's #101). Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 033 (030 #87, 031 #244, 032 #89) |
+| B (Hossam) | Checkpoint 5 is due (#79, #82, #243 merged); its section D also needs #80 and Lane A's #241 | #80, #247, #186, #206. Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 033 (shared numbering) |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -85,7 +85,7 @@ Dependency decisions from the review:
 
 ## Phase 2: Core workflow (A 7 · B 7) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #76, #77, #79, #81, #82, #83, #84, #185, #192, #242, #243. Phase 4 done early: #86, #246. Phase 5 done early: #203, #204, #205, #105, #358, #360. Phase 6 done early: #227, #228. Phase 7 done early: #162.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #76, #77, #79, #81, #82, #83, #84, #185, #192, #242, #243. Phase 4 done early: #86, #87, #89, #244, #246. Phase 5 done early: #203, #204, #205, #105, #358, #360, #363. Phase 6 done early: #227, #228. Phase 7 done early: #162.
 
 **Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/~~#178~~ (after ~~#177~~) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
@@ -132,10 +132,10 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | Lane A | W | Lane B | W |
 |---|---|---|---|
 | ~~#86 First published Endpoint~~ | L | #186 Telemetry (can start any time) | M |
-| #87 Idempotency (needs #86) | M | ~~#246 Data Sources, Secret References and the first OpenBao~~ | M |
-| #244 Token store, creation, list and revoke (needs #86) | M | #247 Egress guard for every outbound call (needs #246) | M |
+| ~~#87 Idempotency (needs #86)~~ | M | ~~#246 Data Sources, Secret References and the first OpenBao~~ | M |
+| ~~#244 Token store, creation, list and revoke (needs #86)~~ | M | #247 Egress guard for every outbound call (needs #246) | M |
 | #245 Token status cache, Keycloak listener and the 5-minute bound (needs #244) | M | #93 Data Operations (Oracle, PostgreSQL) (needs #246, #247) | L |
-| #89 Service Identities (needs #86) | M | #94 REST, SQL Server, SMTP Connectors (needs #93, #246, #247) | M |
+| ~~#89 Service Identities (needs #86)~~ | M | #94 REST, SQL Server, SMTP Connectors (needs #93, #246, #247) | M |
 | #91 Asynchronous Endpoints (needs #86, #87, #244) | M | #95 Retries and Incidents (needs #93, #94) | L |
 | #90 Step Endpoints (needs #86, #87, #89, #244) | L | #96 Partner Endpoint gateway (needs #86, #89, #90, #244) | M |
 |  |  | #233 Lookup Definition and Publish rules (needs #93) | M |
@@ -152,7 +152,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #98 Managed Table Entities | L | ~~#203 Page schema and Component registry~~ | L |
 | #183 References between Entities (needs #98, #101) | L | #101 Grids (needs #98) | L |
 | #99 Migration planner (needs #98) | L | ~~#204 Page editor (Puck) (needs #203)~~ | L |
-| #363 Elsa Studio login for every new Application | S | ~~#360 Design system~~ | L |
+| ~~#363 Elsa Studio login for every new Application~~ | S | ~~#360 Design system~~ | L |
 | #117 Reporting Views (needs #98) | L | ~~#205 Published Pages in the Runtime~~ | L |
 | #106 Custom domains | M | #102 Grid grouping and export (needs #101) | M |
 | #100 Storage Mode switch (needs #98, #99) | L | ~~#105 Themes and Layout Templates~~ | M |
