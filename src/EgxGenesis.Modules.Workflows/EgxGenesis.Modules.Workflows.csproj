@@ -23,6 +23,8 @@
   <ItemGroup>
     <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
+    <!-- #80: completing a Submission Point freezes a Form Submission in the same transaction. -->
+    <ProjectReference Include="..\EgxGenesis.Modules.Records\EgxGenesis.Modules.Records.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Rules\EgxGenesis.Modules.Rules.csproj" />
     <!-- #82: the outbox write path for task.assigned and task.queued. -->
