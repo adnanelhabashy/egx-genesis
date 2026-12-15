@@ -71,7 +71,8 @@ builder.Services
             TimeProvider.System,
             int.TryParse(sp.GetRequiredService<IConfiguration>()["Integrations:SecretCacheSeconds"],
                 out var cacheSeconds) ? cacheSeconds : 30))
-    .AddEndpointsModule()
+    .AddEndpointsModule(sp => sp.GetRequiredService<IConfiguration>()["Endpoints:ConnectionString"]
+        ?? throw new InvalidOperationException("Endpoints:ConnectionString is required (Endpoint idempotency, #87)."))
     .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
         ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."))
     .AddAuditSearchModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ReaderConnectionString"]

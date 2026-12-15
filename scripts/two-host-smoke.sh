@@ -176,6 +176,8 @@ PLATFORM_DOMAIN=egx.test
 ACCESS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_access;Password=egx-access-dev-only;Database=egx_genesis
 APPLICATIONS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_applications;Password=egx-applications-dev-only;Database=egx_genesis
 APPLICATIONS_APP_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=egx_genesis
+ENDPOINTS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=egx_genesis
+ENDPOINTS_RETENTION_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_retention;Password=egx-retention-dev-only;Database=egx_genesis
 AUDIT_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_audit;Password=egx-audit-dev-only;Database=egx_genesis
 AUDIT_READER_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_audit_reader;Password=egx-audit-reader-dev-only;Database=egx_genesis
 RECORDS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_records;Password=egx-records-dev-only;Database=egx_genesis

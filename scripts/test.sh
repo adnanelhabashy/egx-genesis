@@ -22,7 +22,7 @@ fi
 # DBA bootstrap once per database with throwaway dev passwords (never committed as SQL literals).
 # An array, not "set -- $@": the script's own arguments (--all) must not reach psql.
 verifiers=()
-for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader; do
+for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader retention; do
   verifiers+=(-v "${role}_verifier=egx-$(printf '%s' "$role" | tr '_' '-')-dev-only")
 done
 docker compose exec -T postgres psql -U "${POSTGRES_USER:-egx}" -d "${POSTGRES_DB:-egx_genesis}" \

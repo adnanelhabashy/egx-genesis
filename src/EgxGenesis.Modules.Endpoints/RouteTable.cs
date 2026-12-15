@@ -9,7 +9,7 @@ namespace EgxGenesis.Modules.Endpoints;
 
 public sealed record RouteEntry(
     Guid ApplicationId, string EndpointKey, HttpMethod Method, string PathTemplate,
-    EndpointMode Mode, IReadOnlyDictionary<string, string> Target, bool Async);
+    EndpointMode Mode, IReadOnlyDictionary<string, string> Target, bool Async, bool Idempotent = false);
 
 public sealed record RouteMatch(RouteEntry Entry, RouteValueDictionary Values);
 
@@ -48,7 +48,7 @@ public sealed class RouteTable
                 .ToArray();
             compiled.Add(new CompiledRoute(
                 new RouteEntry(applicationId, definition.Key, definition.Method, definition.PathTemplate,
-                    definition.Mode, definition.Target, definition.Async),
+                    definition.Mode, definition.Target, definition.Async, definition.Idempotent),
                 new TemplateMatcher(template, new RouteValueDictionary()),
                 parameterConstraints));
         }

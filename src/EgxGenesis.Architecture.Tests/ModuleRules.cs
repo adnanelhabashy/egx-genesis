@@ -32,15 +32,16 @@ internal static class ModuleRules
     // the allowlist of modules that own tables — Records (Business Records), Access (the BFF's
     // server-side session store, issue #57, and Membership, issue #59), Audit (the
     // tamper-evident audit trail, issue #58), Applications (the Application registry,
-    // issue #59), Workflows (Human Tasks, issue #66) and Integrations (Data Sources and
-    // Secret References, issue #246). The database-level half is the per-module schema grants
+    // issue #59), Workflows (Human Tasks, issue #66), Integrations (Data Sources and
+    // Secret References, issue #246) and Endpoints (Idempotency, issue #87). The database-level
+    // half is the per-module schema grants
     // (docker/postgres/bootstrap.sql, ModuleSchemaGrantTests), which keep every module
     // out of the other modules' schemas entirely.
     public static IReadOnlyList<string> BusinessTableLeaks(
         Assembly assembly, string rootNamespace, IReadOnlyList<string> modules)
     {
         var leaks = new List<string>();
-        foreach (var module in modules.Where(m => m is not ("Records" or "Access" or "Audit" or "Applications" or "Workflows" or "Integrations")))
+        foreach (var module in modules.Where(m => m is not ("Records" or "Access" or "Audit" or "Applications" or "Workflows" or "Integrations" or "Endpoints")))
         {
             var result = Types.InAssembly(assembly)
                 .That().ResideInNamespaceStartingWith($"{rootNamespace}.{module}")

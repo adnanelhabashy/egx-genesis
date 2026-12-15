@@ -4,7 +4,7 @@
 # A subshell keeps set/options and positional parameters away from the entrypoint if sourced.
 (
     set -eu
-    for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader; do
+    for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader retention; do
         eval "verifier=\${EGX_${role}_PASSWORD:-egx-$(printf '%s' "$role" | tr '_' '-')-dev-only}"
         set -- "$@" -v "${role}_verifier=${verifier}"
     done

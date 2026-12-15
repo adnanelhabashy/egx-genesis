@@ -103,7 +103,7 @@ migrations in `docker/postgres/migrations/` with the same `MigrationRunner` the 
 For an existing local volume, converge it the same way (no reset needed):
 
 ```bash
-for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader; do
+for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader retention; do
   set -- "$@" -v "${role}_verifier=egx-$(printf '%s' "$role" | tr '_' '-')-dev-only"
 done
 docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 "$@" \
@@ -163,7 +163,7 @@ the Studio.
 docker compose up -d --wait postgres keycloak
 
 # Bootstrap and apply the versioned migrations, then seed the dev Applications when reusing an existing volume.
-for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader; do
+for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader retention; do
   set -- "$@" -v "${role}_verifier=egx-$(printf '%s' "$role" | tr '_' '-')-dev-only"
 done
 docker compose exec -T postgres psql -U egx -d egx_genesis -v ON_ERROR_STOP=1 "$@" \

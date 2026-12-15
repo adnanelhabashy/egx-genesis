@@ -28,6 +28,8 @@ SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOINHERIT NOBYPASSRLS', 'egx_rep
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'egx_reporting') \gexec
 SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOINHERIT NOBYPASSRLS', 'egx_audit_reader', :'audit_reader_verifier')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'egx_audit_reader') \gexec
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOINHERIT NOBYPASSRLS', 'egx_retention', :'retention_verifier')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'egx_retention') \gexec
 
 DO $$
 BEGIN
@@ -49,6 +51,7 @@ ALTER ROLE egx_app LOGIN NOINHERIT NOBYPASSRLS;
 ALTER ROLE egx_ddl LOGIN NOINHERIT NOBYPASSRLS;
 ALTER ROLE egx_reporting LOGIN NOINHERIT NOBYPASSRLS;
 ALTER ROLE egx_audit_reader LOGIN NOINHERIT NOBYPASSRLS;
+ALTER ROLE egx_retention LOGIN NOINHERIT NOBYPASSRLS;
 ALTER ROLE egx_migrator NOLOGIN INHERIT NOBYPASSRLS;
 
 GRANT egx_applications, egx_access, egx_records, egx_workflows, egx_rules,
@@ -78,6 +81,8 @@ ALTER SCHEMA audit OWNER TO egx_migrator;
 
 GRANT USAGE ON SCHEMA audit TO egx_audit, egx_audit_reader, egx_applications,
     egx_access, egx_records, egx_workflows, egx_rules, egx_integrations, egx_endpoints;
+-- The idempotency retention login deletes expired rows in every Application (#87).
+GRANT USAGE ON SCHEMA endpoints TO egx_retention;
 SELECT format('GRANT CREATE ON DATABASE %I TO egx_ddl', current_database()) \gexec
 GRANT USAGE ON SCHEMA records TO egx_ddl;
 
@@ -87,7 +92,7 @@ DECLARE
 BEGIN
     FOREACH login IN ARRAY ARRAY['applications', 'access', 'records', 'workflows', 'rules',
                                  'integrations', 'endpoints', 'audit', 'deploy', 'app', 'ddl',
-                                 'reporting', 'audit_reader']
+                                 'reporting', 'audit_reader', 'retention']
     LOOP
         EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), 'egx_' || login);
     END LOOP;

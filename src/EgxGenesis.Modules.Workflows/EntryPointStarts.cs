@@ -54,6 +54,9 @@ public interface IEntryPointStarts
     Task<StartOutcome> ReserveAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string key, Guid startId, JsonElement data,
         CancellationToken cancellationToken = default);
+    Task<StartOutcome> ReserveAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string key, Guid startId, JsonElement data,
+        ApplicationTransaction transaction, CancellationToken cancellationToken = default);
     Task ReconcileStartsAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<EntryPointInfo>> ListAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
@@ -116,9 +119,19 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
     /// Record created through Records (#172) and the record link commit together or not at
     /// all. A repeated startId returns the first result; another caller's startId is a
     /// different row keyed by that caller.</summary>
-    public async Task<StartOutcome> ReserveAsync(Guid applicationId, Guid actorId,
+    public Task<StartOutcome> ReserveAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string key, Guid startId, JsonElement data,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ReserveCoreAsync(applicationId, actorId, groups, key, startId, data, null, cancellationToken);
+
+    public Task<StartOutcome> ReserveAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string key, Guid startId, JsonElement data,
+        ApplicationTransaction transaction, CancellationToken cancellationToken = default) =>
+        ReserveCoreAsync(applicationId, actorId, groups, key, startId, data, transaction, cancellationToken);
+
+    private async Task<StartOutcome> ReserveCoreAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string key, Guid startId, JsonElement data,
+        ApplicationTransaction? transaction, CancellationToken cancellationToken)
     {
         groups ??= [];
         // One Release for every read: a Publish that lands mid-request must not mix an
@@ -134,7 +147,9 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
                 $"Workflow.{entryPoint!.WorkflowKey}", cancellationToken))
             throw new EntryPointStartRefusedException(StartRefusal.Denied);
 
-        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
+        var partner = transaction is null
+            ? await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken)
+            : null;
         var model = await Applications().GetReleaseDefinitionAsync(applicationId, releaseNo,
             DefinitionKind.DataModel, entryPoint.RecordEntity, cancellationToken);
         if (model is null)
@@ -143,8 +158,26 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
         var form = await Applications().GetReleaseDefinitionAsync(applicationId, releaseNo,
             DefinitionKind.Form, entryPoint.FormKey, cancellationToken);
 
-        await using var scope = await ApplicationScope.BeginAsync(AppConnectionString(),
-            "egx_workflows", applicationId, actorId, partner, cancellationToken, groups);
+        if (transaction is null)
+        {
+            await using var scope = await ApplicationScope.BeginAsync(AppConnectionString(),
+                "egx_workflows", applicationId, actorId, partner!, cancellationToken, groups);
+            var outcome = await ReserveInTransactionAsync(scope, applicationId, actorId, groups, key,
+                startId, data, releaseNo, entryPoint, model, form, cancellationToken);
+            await scope.Transaction.CommitAsync(cancellationToken);
+            return outcome;
+        }
+
+        transaction.SetRole("egx_workflows");
+        return await ReserveInTransactionAsync(transaction, applicationId, actorId, groups, key,
+            startId, data, releaseNo, entryPoint, model, form, cancellationToken);
+    }
+
+    private async Task<StartOutcome> ReserveInTransactionAsync(ApplicationTransaction scope,
+        Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups, string key, Guid startId,
+        JsonElement data, int releaseNo, EntryPointDefinition entryPoint,
+        ActiveDefinition model, ActiveDefinition? form, CancellationToken cancellationToken)
+    {
         var existing = await ClaimReservedRowAsync(scope, applicationId, actorId, startId, key,
             releaseNo, cancellationToken);
         if (existing is { } recorded)
@@ -178,7 +211,6 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
             link.Parameters.AddWithValue(recordId);
             await link.ExecuteNonQueryAsync(cancellationToken);
         }
-        await scope.Transaction.CommitAsync(cancellationToken);
         return new StartOutcome(startId, recordId);
     }
 

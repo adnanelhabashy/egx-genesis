@@ -350,7 +350,8 @@ public static class ReleaseEndpoints
                     (nextReleaseNo, endpoints) => OpenApiDocument.Build(application.Id, nextReleaseNo,
                         application.Slug, application.ApiMajor,
                         endpoints.Select(endpoint => new RouteEntry(application.Id, endpoint.Key,
-                            endpoint.Method, endpoint.PathTemplate, endpoint.Mode, endpoint.Target, endpoint.Async))
+                            endpoint.Method, endpoint.PathTemplate, endpoint.Mode, endpoint.Target, endpoint.Async,
+                            endpoint.Idempotent))
                             .ToArray()));
             }
             catch (WorkflowReleaseClient.InvalidWorkflowException exception)

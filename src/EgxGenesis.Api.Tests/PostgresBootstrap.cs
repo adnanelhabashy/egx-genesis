@@ -28,7 +28,7 @@ internal static class PostgresBootstrap
             start.ArgumentList.Add("-v");
             start.ArgumentList.Add($"{module}_verifier=egx-{module}-dev-only");
         }
-        foreach (var role in new[] { "deploy", "app", "ddl", "reporting", "audit_reader" })
+        foreach (var role in new[] { "deploy", "app", "ddl", "reporting", "audit_reader", "retention" })
         {
             start.ArgumentList.Add("-v");
             start.ArgumentList.Add($"{role}_verifier=egx-{role.Replace('_', '-')}-dev-only");

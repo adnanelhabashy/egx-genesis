@@ -59,7 +59,8 @@ public static class WorkerHost
                 sp => sp.GetRequiredService<IConfiguration>()["Applications:AppConnectionString"])
             .AddRulesModule()
             .AddIntegrationsModule()
-            .AddEndpointsModule()
+            .AddEndpointsModule(sp => sp.GetRequiredService<IConfiguration>()["Endpoints:ConnectionString"]
+                ?? throw new InvalidOperationException("Endpoints:ConnectionString is required (Endpoint idempotency, #87)."))
             .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
                 ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
         // #166: resolve "the requester's manager" during a Human Task. Secrets by reference.
@@ -79,6 +80,12 @@ public static class WorkerHost
         builder.Services.AddHostedService<Worker>();
         builder.Services.AddHostedService<AuditJobs>();
         builder.Services.AddHostedService<OutboxWorker>();
+        // #87: expired idempotency rows are deleted across Applications by egx_retention.
+        if (builder.Configuration["Endpoints:RetentionConnectionString"] is { Length: > 0 } retentionConnection)
+        {
+            builder.Services.AddSingleton<IIdempotencyRetention>(_ => new IdempotencyRetention(retentionConnection));
+            builder.Services.AddHostedService<IdempotencyRetentionJob>();
+        }
         // #79/ADR-0028: only a host configured with the object store and the scanner runs the
         // scan worker; the API reserves and serves, the worker scans.
         if (!string.IsNullOrWhiteSpace(builder.Configuration["Attachments:Endpoint"]))
@@ -145,5 +152,30 @@ public static class WorkerHost
                 .AllowAnonymous(); // #190 allowlist: health probes carry no credentials.
         }
         return app;
+    }
+}
+
+// #87: hourly idempotency retention; disabled until Endpoints:RetentionConnectionString is set.
+public sealed class IdempotencyRetentionJob(IIdempotencyRetention retention, ILogger<IdempotencyRetentionJob> logger)
+    : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
+        do
+        {
+            try
+            {
+                await retention.DeleteExpiredAsync(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Idempotency retention iteration failed; the next tick retries.");
+            }
+        } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 }

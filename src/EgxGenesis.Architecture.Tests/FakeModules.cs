@@ -20,3 +20,11 @@ namespace EgxGenesis.FakeModules.Endpoints
         private readonly Npgsql.NpgsqlConnection? _connection;
     }
 }
+
+namespace EgxGenesis.FakeModules.Rules
+{
+    internal sealed class Cheats
+    {
+        private readonly Npgsql.NpgsqlConnection? _connection;
+    }
+}

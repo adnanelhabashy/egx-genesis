@@ -62,8 +62,8 @@ public class ModuleSeamTests
     public void Database_rule_catches_a_non_records_module_using_the_driver()
     {
         var leaks = ModuleRules.BusinessTableLeaks(
-            typeof(ModuleSeamTests).Assembly, "EgxGenesis.FakeModules", ["Endpoints", "Records"]);
+            typeof(ModuleSeamTests).Assembly, "EgxGenesis.FakeModules", ["Rules", "Records"]);
 
-        Assert.Contains(leaks, leak => leak.StartsWith("Endpoints: EgxGenesis.FakeModules.Endpoints.Cheats"));
+        Assert.Contains(leaks, leak => leak.StartsWith("Rules: EgxGenesis.FakeModules.Rules.Cheats"));
     }
 }

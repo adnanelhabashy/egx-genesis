@@ -28,7 +28,7 @@ if [[ -z "$(psql -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname = '$d
   psql -d postgres -c "CREATE DATABASE $db"
 fi
 bootstrap_args=()
-for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader; do
+for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader retention; do
   bootstrap_args+=(-v "${role}_verifier=egx-$(printf '%s' "$role" | tr '_' '-')-dev-only")
 done
 psql -d "$db" "${bootstrap_args[@]}" -f - < docker/postgres/bootstrap.sql > /dev/null
@@ -44,6 +44,8 @@ for module in Access Applications Records Workflows Audit; do
   export "${module}__ConnectionString=Host=127.0.0.1;Port=5432;Username=egx_$low;Password=egx-$low-dev-only;Database=$db"
 done
 export Applications__AppConnectionString="Host=127.0.0.1;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=$db"
+export Endpoints__ConnectionString="Host=127.0.0.1;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=$db"
+export Endpoints__RetentionConnectionString="Host=127.0.0.1;Port=5432;Username=egx_retention;Password=egx-retention-dev-only;Database=$db"
 export Directory__KeycloakAdminUrl=http://127.0.0.1:8080 Directory__Realm=egx-genesis
 # .NET on Windows tries ::1 first for localhost and waits ~20 s, longer than the Keycloak admin client's 10 s.
 export Auth__Authority=http://127.0.0.1:8080/realms/egx-genesis

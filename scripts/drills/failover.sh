@@ -134,7 +134,7 @@ echo "patroni=ready"
 
 app_pw() { printf 'egx-%s-drill' "$(openssl rand -hex 8)"; }
 access_pw=$(app_pw) applications_pw=$(app_pw) app_login_pw=$(app_pw) audit_pw=$(app_pw)
-audit_reader_pw=$(app_pw) records_pw=$(app_pw) deploy_pw=$(app_pw) workflows_pw=$(app_pw)
+audit_reader_pw=$(app_pw) records_pw=$(app_pw) deploy_pw=$(app_pw) workflows_pw=$(app_pw) retention_pw=$(app_pw)
 client_secret=$(sed -n '/"clientId": "bff"/,/"secret":/s/.*"secret": "\([^"]*\)".*/\1/p' \
     docker/keycloak/egx-genesis-realm.json)
 admin_secret=$(sed -n '/"clientId": "egx-keycloak-admin"/,/"secret":/s/.*"secret": "\([^"]*\)".*/\1/p' \
@@ -164,10 +164,11 @@ psql_leader() {
 psql_leader postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'egx_genesis'" | grep -q 1 \
     || psql_leader postgres -c 'CREATE DATABASE egx_genesis' >/dev/null
 verifiers=()
-for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader; do
+for role in applications access records workflows rules integrations endpoints audit deploy app ddl reporting audit_reader retention; do
     var="${role}_pw"
     [[ $role == app ]] && var=app_login_pw
     [[ $role == audit_reader ]] && var=audit_reader_pw
+    [[ $role == retention ]] && var=retention_pw
     verifiers+=(-v "${role}_verifier=${!var:-$(app_pw)}")
 done
 psql_leader egx_genesis "${verifiers[@]}" -f - < docker/postgres/bootstrap.sql >/dev/null
@@ -203,6 +204,8 @@ PLATFORM_DOMAIN=egx.test
 ACCESS_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_access;Password=$access_pw;Database=egx_genesis;Target Session Attributes=read-write
 APPLICATIONS_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_applications;Password=$applications_pw;Database=egx_genesis;Target Session Attributes=read-write
 APPLICATIONS_APP_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_app;Password=$app_login_pw;Database=egx_genesis;Target Session Attributes=read-write
+ENDPOINTS_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_app;Password=$app_login_pw;Database=egx_genesis;Target Session Attributes=read-write
+ENDPOINTS_RETENTION_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_retention;Password=$retention_pw;Database=egx_genesis;Target Session Attributes=read-write
 AUDIT_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_audit;Password=$audit_pw;Database=egx_genesis;Target Session Attributes=read-write
 AUDIT_READER_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_audit_reader;Password=$audit_reader_pw;Database=egx_genesis;Target Session Attributes=read-write
 RECORDS_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_records;Password=$records_pw;Database=egx_genesis;Target Session Attributes=read-write
