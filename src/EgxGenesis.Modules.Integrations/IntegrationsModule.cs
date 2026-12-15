@@ -25,6 +25,8 @@ public static class IntegrationsModuleRegistration
         Func<IServiceProvider, IDataSourceProbe>? probe = null)
     {
         services.AddSingleton<IIntegrations, IntegrationsModule>();
+        services.AddSingleton<IDnsResolver, DnsResolver>();
+        services.AddSingleton<IEgressGuard, EgressGuard>();
         if (secretStore is not null) services.AddSingleton(secretStore);
         services.AddSingleton<IDataSourceProbe>(probe ?? (_ => new PostgresDataSourceProbe()));
         services.AddSingleton<IDataSources>(sp => new DataSourceModule(

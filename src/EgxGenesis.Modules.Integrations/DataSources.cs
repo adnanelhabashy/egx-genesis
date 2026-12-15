@@ -9,7 +9,7 @@ namespace EgxGenesis.Modules.Integrations;
 /// write, and the reference — never the value — of its credential.</summary>
 public sealed record DataSource(
     Guid Id, Guid ApplicationId, string Key, string Name, string Kind, string Mode,
-    bool IsProduction, string SecretReference, string[] AllowedHosts, string Settings);
+    bool IsProduction, string SecretReference, IReadOnlyList<string> AllowedHosts, string Settings);
 
 public sealed record CreateDataSourceRequest(
     string Key, string Name, string Kind, string Mode, bool IsProduction,
@@ -138,7 +138,7 @@ internal sealed class DataSourceModule(Func<string> connectionString, ISecretSto
             cmd.Parameters.AddWithValue(request.IsProduction ?? existing.IsProduction);
             cmd.Parameters.AddWithValue(reference);
             cmd.Parameters.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.Text,
-                request.AllowedHosts ?? existing.AllowedHosts);
+                request.AllowedHosts ?? existing.AllowedHosts.ToArray());
             await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
             {
                 await reader.ReadAsync(cancellationToken);
