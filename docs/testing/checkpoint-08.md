@@ -2,7 +2,7 @@
 
 > **Draft, not yet run.** Written from the issues before the screens exist. When #107 merges, we walk every step in a browser, correct the button names and messages, and remove this note.
 
-About 60 minutes. First do "Start the system" in the [README](README.md). Section F needs the Telerik package mirror and licence configured (#118 says how; never in the repository). This checkpoint covers #98 to #106, #117, #118, #183 and #203 to #205. The point: a new Application with a table, a Grid, a Dashboard and a Report, built and published **in the browser, with no software release**.
+About 60 minutes. First do "Start the system" in the [README](README.md). Section F needs the Telerik package mirror and licence configured (#118 says how; never in the repository). This checkpoint covers #98 to #106, #117, #118, #183, #203 to #205, and the master-detail work of #376 (#377 to #382). The point: a new Application with a table, a Grid, a Dashboard and a Report, built and published **in the browser, with no software release**.
 
 **Users:** Amira (Creator), Sara (Admin and Reviewer), a Reviewer, and Mona Said (a user with a smaller role).
 
@@ -71,6 +71,20 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 | F5 | As Mona, open the same Page | The Grid without the status column; a Report her role may not run gives 404 | ☐ |
 | F6 | As Amira, add an optional field, publish Release 2, then roll back to Release 1 | Old records still show; only Releases 1 and 2 exist | ☐ |
 | F7 | As Sara (Admin) create Application `demo`; open the Studio on https://dev.localhost:5235, open a Workflow link for `demo` and log in to Elsa Studio (#363) | Elsa Studio opens on https://demo.dev.localhost:5237 after the Keycloak login; no "Invalid parameter: redirect_uri" | ☐ |
+
+## G. Master-detail and Outcome Comments (#377 to #382)
+
+| # | Do this | You should see | Pass? |
+|---|---|---|---|
+| G1 | As Amira, add to an Entity `Invoice` a Detail List `lines` (sub-fields `item` text, `amount` decimal required; max rows 50) and a computed `total` = `sum(lines.amount)`; publish | Published; the designer shows the list and its sub-fields | ☐ |
+| G2 | Remove the `amount` sub-field and publish | Rejected, naming `lines.amount` | ☐ |
+| G3 | Build a Form with a Data Grid bound to `lines`; add three rows, leave one `amount` empty, submit | Error on that row's amount cell only; nothing saved | ☐ |
+| G4 | Fill the row, submit; open the record page | One record, three lines in a table, total correct; Arabic shows the table right to left | ☐ |
+| G5 | Edit one line and remove one; open History | One new revision: one row changed, one row removed | ☐ |
+| G6 | As Mona (no read on `lines.amount`) open the record and the records Endpoint | The amount column is absent in both | ☐ |
+| G7 | Use only the keyboard to add, move and remove a row | Works; a screen reader names each cell by column and row | ☐ |
+| G8 | In Elsa Studio set a Human Task's comment-required outcomes to Return and Reject; publish; as the assignee choose Reject with no comment | Refused: a comment is required; the task stays open | ☐ |
+| G9 | Choose Return with the comment "Wrong amount" | The task goes back to the earlier step; its assignee and the record page history show the comment | ☐ |
 
 ## Known limits: do not report these
 
