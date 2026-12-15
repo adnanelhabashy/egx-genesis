@@ -232,17 +232,37 @@ public sealed class KeycloakRealm
         return client["redirectUris"]?.AsArray().Select(uri => uri!.GetValue<string>()).ToArray() ?? [];
     }
 
-    /// <summary>Removes the URIs a test added, so the shared BFF client does not grow every run.</summary>
-    public async Task RemoveRedirectUrisAsync(params string[] uris)
+    /// <summary>The BFF client's post-logout redirect URIs (the sign-out callbacks).</summary>
+    public async Task<IReadOnlyList<string>> PostLogoutUrisAsync()
     {
         using var http = new HttpClient();
         var adminToken = await AdminTokenAsync(http);
         var client = await FindClientAsync(http, adminToken, ClientId);
+        return (client["attributes"]?["post.logout.redirect.uris"]?.GetValue<string>() ?? "")
+            .Split("##", StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>Removes the URIs a test added, so the shared BFF client does not grow every run.</summary>
+    public Task RemoveRedirectUrisAsync(params string[] uris) => RemoveClientRedirectUrisAsync(ClientId, uris);
+
+    public async Task RemoveClientRedirectUrisAsync(string clientId, params string[] uris)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var client = await FindClientAsync(http, adminToken, clientId);
         var remaining = client["redirectUris"]?.AsArray()
             .Select(uri => uri!.GetValue<string>())
             .Where(uri => !uris.Contains(uri))
             .Select(uri => JsonValue.Create(uri)).ToArray() ?? [];
         client["redirectUris"] = new JsonArray(remaining);
+        if (clientId == ClientId && client["attributes"] is JsonObject attributes)
+        {
+            var logout = (attributes["post.logout.redirect.uris"]?.GetValue<string>() ?? "")
+                .Split("##", StringSplitOptions.RemoveEmptyEntries)
+                .Where(uri => !uris.Select(added => added.Replace("/signin-oidc", "/signout-callback-oidc"))
+                    .Contains(uri));
+            attributes["post.logout.redirect.uris"] = string.Join("##", logout);
+        }
         await SendAsync(http, HttpMethod.Put,
             $"{BaseUrl}/admin/realms/{RealmName}/clients/{client["id"]!.GetValue<string>()}", adminToken,
             content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));

@@ -202,6 +202,8 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Platform:Domain"] = PlatformDomain,
                     ["Platform:StudioUrl"] = "",
                     ["Platform:PublicPort"] = "", // the test hosts use the default port
+                    // #363: tests opt in to the Elsa Studio client, so the shared one stays clean.
+                    ["Auth:ElsaStudioClientId"] = "",
                     ["Access:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("access"),
                     ["Applications:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("applications"),
                     ["Applications:AppConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("app"),

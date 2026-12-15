@@ -34,6 +34,8 @@ Wait for **Ready** (1 to 3 minutes). Press Ctrl+C to stop. `scripts/try-it.sh --
 
 The Studio, Review and the platform Admin area answer only on the platform domain, https://dev.localhost:5235 (ADR-0020). An Application's own screens answer on its subdomain, https://{slug}.dev.localhost:5235; opening a platform page there redirects you to the platform domain.
 
+Creating or renaming an Application registers its Elsa Studio login (https://{slug}.dev.localhost:5237) on the `elsa-studio` Keycloak client (#363). An Application created before that change gets it after a rename, or by re-running the realm import.
+
 The internet path of #76 is a deployment profile, not part of this dev loop: the gateway, its TLS
 certificates and its upstreams are in [deployment](../deployment.md#the-internet-gateway-adr-0027-76),
 and `node --test scripts/tests/gateway-allowlist.test.mjs` proves its allowlist on its own.
