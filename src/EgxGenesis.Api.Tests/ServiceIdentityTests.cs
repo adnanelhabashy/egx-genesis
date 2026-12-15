@@ -444,6 +444,7 @@ public sealed class ServiceIdentityTests(BffLoginFixture fixture) : IClassFixtur
                 $"--Applications:AppConnectionString={ModuleSchemaFixture.ConnectionStringFor("app")}",
                 $"--Access:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("access")}",
                 $"--Records:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("records")}",
+                $"--Endpoints:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("app")}",
                 $"--Workflows:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("workflows")}",
                 $"--Audit:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("audit")}",
                 $"--Auth:Authority={fixture.Realm.Authority}",
