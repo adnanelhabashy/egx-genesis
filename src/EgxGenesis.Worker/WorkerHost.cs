@@ -6,6 +6,7 @@ using EgxGenesis.Modules.Integrations;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Rules;
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Observability;
 using EgxGenesis.Pages;
 using EgxGenesis.Persistence;
 using PersistenceSecretStore = EgxGenesis.Persistence.ISecretStore;
@@ -41,6 +42,7 @@ public static class WorkerHost
     public static WebApplication Build(string[] args, Action<IServiceCollection>? configureServices = null)
     {
         var builder = WebApplication.CreateBuilder(args);
+        builder.Services.AddPlatformTelemetry(builder.Configuration, "egx-worker");
         // Same as the Api host: the Windows Event Log provider throws once disposed and Elsa's
         // timers can log after shutdown. Nothing reads that log.
         builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);

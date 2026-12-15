@@ -18,6 +18,7 @@ using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Observability;
 using EgxGenesis.Pages;
 using EgxGenesis.StudioHost.Components;
 using FastEndpoints;
@@ -115,6 +116,7 @@ public static class StudioHostFactory
         // Same as the Api and worker hosts: Elsa's timers can log after shutdown, which
         // crashed the test process on Windows when the Event Log provider was disposed.
         builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);
+        builder.Services.AddPlatformTelemetry(builder.Configuration, "egx-studio");
         builder.WebHost.UseUrls(options.ListenUrl ?? "https://127.0.0.1:0");
         if (options.TlsCertificate is { } certificate)
             builder.WebHost.UseKestrel(kestrel => kestrel.ConfigureHttpsDefaults(https => https.ServerCertificate = certificate));

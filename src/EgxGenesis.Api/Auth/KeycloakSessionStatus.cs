@@ -42,8 +42,8 @@ internal sealed class KeycloakSessionStatus(
         using var response = await httpClientFactory.CreateClient().SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            logger.LogInformation("Keycloak token refresh returned {StatusCode} for subject {Subject}; ending session.",
-                (int)response.StatusCode, sub);
+            logger.LogInformation("Keycloak token refresh returned {StatusCode}; ending session.",
+                (int)response.StatusCode);
             return null;
         }
 

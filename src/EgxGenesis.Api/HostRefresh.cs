@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Endpoints;
+using EgxGenesis.Observability;
 
 namespace EgxGenesis.Api;
 
@@ -83,6 +84,7 @@ public sealed class ActiveReleaseSync(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            PlatformMetrics.HostRefreshFailures.Add(1);
             logger.LogWarning(ex, "Active Release sync failed; the next pass retries (ADR-0045).");
         }
     }
@@ -148,11 +150,15 @@ public sealed class ReleaseRefreshClient(HttpClient http, IReadOnlyList<Uri> hos
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
                 await internalToken(cancellationToken));
             using var response = await http.SendAsync(request, cancellationToken);
-            return response.IsSuccessStatusCode ? null : $"{host} ({(int)response.StatusCode})";
+            if (response.IsSuccessStatusCode)
+                return null;
+            PlatformMetrics.HostRefreshFailures.Add(1);
+            return $"{host} ({(int)response.StatusCode})";
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested
             && ex is HttpRequestException or TaskCanceledException)
         {
+            PlatformMetrics.HostRefreshFailures.Add(1);
             return $"{host} (unreachable)";
         }
     }

@@ -68,7 +68,7 @@ public static class ApplicationScope
         {
             await DeclareGroupsAsync(conn, groups);
         }
-        var scope = new ApplicationTransaction(conn, tx);
+        var scope = new ApplicationTransaction(conn, tx, applicationId);
         var previous = Enter(scope);
         try
         {
@@ -144,7 +144,7 @@ public static class ApplicationScope
                     await DeclareAsync(conn, "app.user_id", userId.Value);
                 if (groups is not null)
                     await DeclareGroupsAsync(conn, groups);
-                var scope = new ApplicationTransaction(conn, tx) { AmbientPrevious = previous };
+                var scope = new ApplicationTransaction(conn, tx, applicationId) { AmbientPrevious = previous };
                 scope.SetRole(role);
                 slot.Scope = scope;
                 return scope;

@@ -274,13 +274,10 @@ public sealed class HumanTaskActivity : Activity
         catch (Exception exception) when (exception is not OperationCanceledException
             || !context.CancellationToken.IsCancellationRequested)
         {
-            // An outage must reach operators, not only an escalated task. Log the CN alone:
-            // the rest of the DN describes the directory's structure, and the secret never
-            // appears in the message.
-            var commonName = DirectoryProfile.CommonName(managerDn);
+            // An outage must reach operators, not only an escalated task, without logging
+            // the manager's name or DN (personal data, #186).
             context.GetService<ILogger<HumanTaskActivity>>()?.LogWarning(exception,
-                "The directory lookup for the requester's manager failed (CN '{CommonName}').",
-                string.Equals(commonName, managerDn, StringComparison.Ordinal) ? null : commonName);
+                "The directory lookup for the requester's manager failed; the task will escalate.");
             return null;
         }
         if (managerId is null || managerId == requesterId)

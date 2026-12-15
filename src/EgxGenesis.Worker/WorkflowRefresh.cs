@@ -1,6 +1,7 @@
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Observability;
 
 namespace EgxGenesis.Worker;
 
@@ -54,6 +55,7 @@ internal sealed class WorkflowReleaseSync(
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
+                PlatformMetrics.HostRefreshFailures.Add(1);
                 logger.LogWarning(exception, "Workflow Release sync failed; the next pass retries.");
             }
         } while (await timer.WaitForNextTickAsync(stoppingToken));

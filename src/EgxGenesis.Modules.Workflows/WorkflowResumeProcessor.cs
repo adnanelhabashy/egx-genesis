@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using ActivityKind = System.Diagnostics.ActivityKind;
+using EgxGenesis.Observability;
 using Elsa.Common.Multitenancy;
 using Elsa.Workflows;
 using Elsa.Workflows.Management;
@@ -23,12 +26,19 @@ public interface IWorkflowResumeProcessor
 internal sealed class WorkflowResumeProcessor(string connection, IServiceProvider services) : IWorkflowResumeProcessor
 {
     private const int BatchSize = 16;
+    private static readonly ActivitySource ActivitySource = new("EgxGenesis.Workflows");
 
     public async Task ReconcileAsync(CancellationToken cancellationToken = default)
     {
         await ReclaimStaleAsync(cancellationToken);
         foreach (var request in await ClaimPendingAsync(cancellationToken))
         {
+            ActivityContext parent = default;
+            var hasParent = request.TraceParent is { Length: > 0 } traceparent
+                && ActivityContext.TryParse(traceparent, traceState: null, isRemote: true, out parent);
+            using var activity = hasParent
+                ? ActivitySource.StartActivity("workflow.resume", ActivityKind.Consumer, parent)
+                : ActivitySource.StartActivity("workflow.resume", ActivityKind.Consumer);
             ITenantScope? tenant = null;
             try
             {
@@ -83,6 +93,7 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
             }
             catch (Exception error) when (error is not OperationCanceledException)
             {
+                PlatformMetrics.ResumeFailures.Add(1);
                 services.GetRequiredService<ILogger<WorkflowResumeProcessor>>().LogWarning(
                     "Elsa resume for Human Task {HumanTaskId} failed with {ErrorType}.",
                     request.HumanTaskId, error.GetType().Name);
@@ -165,7 +176,8 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
               AND task.id = outbox.human_task_id
               AND outbox.state = 'Pending'
             RETURNING outbox.application_id, outbox.human_task_id, task.workflow_instance_id,
-                      task.activity_instance_id, outbox.outcome, task.completed_by, task.completed_at
+                      task.activity_instance_id, outbox.outcome, task.completed_by, task.completed_at,
+                      outbox.traceparent
             """, database, transaction);
         command.Parameters.AddWithValue(BatchSize);
         var requests = new List<ResumeRequest>();
@@ -174,7 +186,8 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
             while (await rows.ReadAsync(cancellationToken))
                 requests.Add(new(rows.GetGuid(0), rows.GetGuid(1), rows.GetString(2), rows.GetString(3),
                     rows.GetString(4), rows.IsDBNull(5) ? null : rows.GetGuid(5),
-                    rows.IsDBNull(6) ? null : rows.GetFieldValue<DateTimeOffset>(6)));
+                    rows.IsDBNull(6) ? null : rows.GetFieldValue<DateTimeOffset>(6),
+                    rows.IsDBNull(7) ? null : rows.GetString(7)));
         }
         await transaction.CommitAsync(cancellationToken);
         return requests;
@@ -231,5 +244,5 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
 
     private sealed record ResumeRequest(Guid ApplicationId, Guid HumanTaskId,
         string WorkflowInstanceId, string ActivityInstanceId, string Outcome,
-        Guid? CompletedBy = null, DateTimeOffset? CompletedAt = null);
+        Guid? CompletedBy = null, DateTimeOffset? CompletedAt = null, string? TraceParent = null);
 }

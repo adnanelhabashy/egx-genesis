@@ -89,7 +89,7 @@ internal sealed class BffTicketStore(
                 }
                 catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
                 {
-                    logger.LogWarning(ex, "BFF session refresh failed for subject {Subject}; ending session.", session.Sub);
+                    logger.LogWarning(ex, "BFF session refresh failed; ending session.");
                 }
             }
             if (refreshed is null)

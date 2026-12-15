@@ -1,4 +1,5 @@
 using EgxGenesis.Modules.Audit;
+using EgxGenesis.Observability;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -26,17 +27,7 @@ internal sealed class AuditJobs(ILogger<AuditJobs> logger, IConfiguration config
         {
             try
             {
-                var breaks = await AuditChainVerifier.VerifyAsync(reader, stoppingToken);
-                foreach (var chainBreak in breaks)
-                {
-                    logger.LogCritical("Audit chain broken at seq {Seq}: {Reason} (ADR-0023)",
-                        chainBreak.Seq, chainBreak.Reason);
-                }
-
-                var forwarded = await AuditForwarder.ForwardAsync(reader, forwardPath, stoppingToken);
-                if (forwarded > 0)
-                    logger.LogInformation("Forwarded {Count} audit records to the external store", forwarded);
-
+                await RunOnceAsync(reader, forwardPath, stoppingToken);
                 await Task.Delay(interval, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -48,5 +39,23 @@ internal sealed class AuditJobs(ILogger<AuditJobs> logger, IConfiguration config
                 logger.LogError(ex, "Audit job iteration failed; retrying in {Interval}", interval);
             }
         }
+    }
+
+    /// <summary>One verify-and-forward pass; exposed so tests run it deterministically.</summary>
+    internal async Task RunOnceAsync(string reader, string forwardPath, CancellationToken cancellationToken)
+    {
+        var breaks = await AuditChainVerifier.VerifyAsync(reader, cancellationToken);
+        foreach (var chainBreak in breaks)
+        {
+            PlatformMetrics.AuditChainBreaks.Add(1);
+            logger.LogCritical("Audit chain broken at seq {Seq}: {Reason} (ADR-0023)",
+                chainBreak.Seq, chainBreak.Reason);
+        }
+
+        var forwarded = await AuditForwarder.ForwardAsync(reader, forwardPath, cancellationToken);
+        if (forwarded > 0)
+            logger.LogInformation("Forwarded {Count} audit records to the external store", forwarded);
+        if (await AuditForwarder.LastForwardedAtAsync(forwardPath, cancellationToken) is { } occurredAt)
+            PlatformMetrics.SetAuditForwardLag((DateTimeOffset.UtcNow - occurredAt).TotalSeconds);
     }
 }

@@ -18,6 +18,7 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Integrations\EgxGenesis.Modules.Integrations.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Endpoints\EgxGenesis.Modules.Endpoints.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Observability\EgxGenesis.Observability.csproj" />
   </ItemGroup>
 
   <ItemGroup>

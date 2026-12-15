@@ -72,6 +72,12 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | Playwright / Playwright Core | 1.65.1 | Apache-2.0 | nuget.org / npmjs | P2 browser integration tests |
 | Chromium headless shell | 159.0.8154.6 (Playwright revision 1255) | BSD-3-Clause and bundled third-party notices | npmjs + Playwright CDN → internal mirror | P2 test browser |
 | Shouldly | 4.3.0 | BSD-3-Clause | nuget.org | Test assertions (chosen over AwesomeAssertions, issue #52); package added at first use |
+| OpenTelemetry | 1.22.0 | Apache-2.0 | nuget.org | #186 traces and metrics SDK |
+| OpenTelemetry.Extensions.Hosting | 1.22.0 | Apache-2.0 | nuget.org | #186 host wiring for the OTel SDK |
+| OpenTelemetry.Exporter.OpenTelemetryProtocol | 1.22.0 | Apache-2.0 | nuget.org | #186 batched OTLP gRPC exporter (`OpenTelemetry:OtlpEndpoint`) |
+| OpenTelemetry.Instrumentation.AspNetCore | 1.21.0 | Apache-2.0 | nuget.org | #186 ASP.NET Core request spans |
+| OpenTelemetry.Instrumentation.Http | 1.21.0 | Apache-2.0 | nuget.org | #186 outbound HTTP client spans |
+| OpenTelemetry.Instrumentation.Runtime | 1.21.0 | Apache-2.0 | nuget.org | #186 runtime metrics |
 
 Third-party transitive packages, all verified on nuget.org 2026-12-07:
 FastEndpoints (MIT), FluentValidation (Apache-2.0), NJsonSchema + NSwag (MIT),
