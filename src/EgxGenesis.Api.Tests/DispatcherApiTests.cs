@@ -26,11 +26,14 @@ public sealed class DispatcherApiTests(BffLoginFixture fixture) : IClassFixture<
     public Task InitializeAsync()
     {
         bearerHost = fixture.CreateHost().WithWebHostBuilder(builder =>
-            builder.ConfigureTestServices(services =>
-                services.AddAuthentication()
-                    .AddScheme<AuthenticationSchemeOptions, TestBearerHandler>(EndpointRouting.PersonalTokenScheme, _ => { })));
+            builder.ConfigureTestServices(StubPersonalTokenScheme));
         return Task.CompletedTask;
     }
+
+    // Program.cs registers the real PersonalToken scheme (#244); swap its handler for the GUID stub.
+    private static void StubPersonalTokenScheme(IServiceCollection services) =>
+        services.PostConfigure<AuthenticationOptions>(options =>
+            options.SchemeMap[EndpointRouting.PersonalTokenScheme].HandlerType = typeof(TestBearerHandler));
 
     public async Task DisposeAsync()
     {
@@ -44,9 +47,7 @@ public sealed class DispatcherApiTests(BffLoginFixture fixture) : IClassFixture<
     {
         var peerUrl = new Uri("http://peer.test");
         await using var peer = fixture.CreateHost(new Dictionary<string, string?> { ["Platform:HostName"] = "peer" })
-            .WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-                services.AddAuthentication()
-                    .AddScheme<AuthenticationSchemeOptions, TestBearerHandler>(EndpointRouting.PersonalTokenScheme, _ => { })));
+            .WithWebHostBuilder(builder => builder.ConfigureTestServices(StubPersonalTokenScheme));
         var gate = new PeerTransport(peerUrl, peer.Server.CreateHandler());
         await using var host = fixture.CreateHost(new Dictionary<string, string?>
         {
@@ -55,8 +56,7 @@ public sealed class DispatcherApiTests(BffLoginFixture fixture) : IClassFixture<
         }).WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.AddHttpClient(nameof(ReleaseRefreshClient)).ConfigurePrimaryHttpMessageHandler(() => gate);
-            services.AddAuthentication()
-                .AddScheme<AuthenticationSchemeOptions, TestBearerHandler>(EndpointRouting.PersonalTokenScheme, _ => { });
+            StubPersonalTokenScheme(services);
         }));
 
         using var admin = fixture.CreateBrowser(host);
