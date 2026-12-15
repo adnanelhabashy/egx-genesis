@@ -167,10 +167,11 @@ public sealed class EgressGuard(IDnsResolver resolver) : IEgressGuard
         {
             var bytes = address.GetAddressBytes();
             if (bytes[0] == 127) return "loopback";
-            if (bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0) return "unspecified";
+            if (bytes[0] == 0) return "unspecified";
             if (bytes[0] == 169 && bytes[1] == 254) return "link_local";
             if (bytes[0] is >= 224 and <= 239) return "multicast";
             if (bytes[0] == 10
+                || (bytes[0] == 100 && (bytes[1] & 0xC0) == 0x40)
                 || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
                 || (bytes[0] == 192 && bytes[1] == 168))
                 return "private_range";
