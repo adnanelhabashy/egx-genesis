@@ -55,13 +55,13 @@ public class TelemetryTests(TelemetryHost host) : IClassFixture<TelemetryHost>
             "egx.host.refresh_failures",
             "egx.audit.chain_breaks",
             "egx.audit.forward_lag_seconds",
+            "egx.idempotency.conflicts",
         })
             Assert.Contains(metric, names);
 
-        // #95 and #87 are still open: those metric groups belong to their issues.
+        // #95 is still open: those metric groups belong to its issue.
         Assert.DoesNotContain("egx.incident.open", names);
         Assert.DoesNotContain("egx.incident.oldest_age_seconds", names);
-        Assert.DoesNotContain("egx.idempotency.conflicts", names);
     }
 
     [Fact]

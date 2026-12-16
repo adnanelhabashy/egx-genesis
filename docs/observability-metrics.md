@@ -12,6 +12,6 @@ OpenTelemetry (`OpenTelemetry:OtlpEndpoint`, see [deployment](deployment.md)). A
 | egx.host.refresh_failures | Counter | Failed host Release refresh attempts. |
 | egx.audit.chain_breaks | Counter | Audit hash-chain breaks found by the audit job. |
 | egx.audit.forward_lag_seconds | ObservableGauge | Seconds between now and the last forwarded audit record's `occurred_at`. |
+| egx.idempotency.conflicts | Counter | Idempotency-Key conflicts: key reused with a different payload or request still in progress. |
 
-The `egx.incident.*` series belong to #95 and `egx.idempotency.conflicts` to #87; they are
-published by those issues when they merge.
+The two `egx.incident.*` series belong to #95 and are published when it merges.

@@ -19,6 +19,9 @@ public static class PlatformMetrics
         Meter.CreateCounter<long>("egx.host.refresh_failures", "{failure}", "Failed host Release refresh attempts.");
     public static readonly Counter<long> AuditChainBreaks =
         Meter.CreateCounter<long>("egx.audit.chain_breaks", "{break}", "Audit hash-chain breaks found.");
+    public static readonly Counter<long> IdempotencyConflicts =
+        Meter.CreateCounter<long>("egx.idempotency.conflicts", "{conflict}",
+            "Idempotency-Key conflicts: key reused with a different payload or request still in progress.");
 
     private static readonly ObservableGauge<long> OutboxBacklog =
         Meter.CreateObservableGauge("egx.outbox.backlog", () => Volatile.Read(ref outboxBacklog),
@@ -39,6 +42,7 @@ public static class PlatformMetrics
         _ = ResumeFailures;
         _ = HostRefreshFailures;
         _ = AuditChainBreaks;
+        _ = IdempotencyConflicts;
         _ = OutboxBacklog;
         _ = OutboxOldestAge;
         _ = AuditForwardLag;
