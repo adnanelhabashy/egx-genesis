@@ -263,6 +263,7 @@ public static class StudioHostFactory
             if (endpoint.ReqDtoType == typeof(Elsa.Workflows.Management.Models.SaveWorkflowDefinitionRequest))
                 endpoint.PreProcessor<RequirePublishPermission>(Order.Before);
         };
+        app.UseMiddleware<PluginDescriptorFilter>();
         app.UseWorkflowsApi();
 
         using (var scope = app.Services.CreateScope())

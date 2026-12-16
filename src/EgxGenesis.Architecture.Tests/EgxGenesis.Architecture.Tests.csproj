@@ -32,6 +32,10 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Endpoints\EgxGenesis.Modules.Endpoints.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
     <ProjectReference Include="..\EgxGenesis.Worker\EgxGenesis.Worker.csproj" />
+    <!-- #163: the sample Code Plugin is checked by PluginSeamTests. -->
+    <ProjectReference Include="..\..\samples\EgxGenesis.SamplePlugin\EgxGenesis.SamplePlugin.csproj" />
   </ItemGroup>
+
+  <Import Project="..\..\samples\EgxGenesis.SamplePlugin\PluginOutput.targets" />
 
 </Project>

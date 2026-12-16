@@ -1,0 +1,21 @@
+<Project>
+  <!-- Copies the sample Code Plugin into every referencing host's output (#163):
+       plugins/egx.audit-note/EgxGenesis.SamplePlugin.dll and plugin.json. -->
+  <Target Name="CopySamplePluginToOutput" AfterTargets="Build">
+    <MakeDir Directories="$(OutDir)plugins/egx.audit-note" />
+    <Copy SourceFiles="$(OutDir)EgxGenesis.SamplePlugin.dll"
+          DestinationFolder="$(OutDir)plugins/egx.audit-note" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)plugin.json"
+          DestinationFolder="$(OutDir)plugins/egx.audit-note" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopySamplePluginToPublish" AfterTargets="Publish">
+    <PropertyGroup>
+      <SamplePluginPublishDir>$(PublishDir)plugins/egx.audit-note</SamplePluginPublishDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(SamplePluginPublishDir)" />
+    <Copy SourceFiles="$(TargetDir)EgxGenesis.SamplePlugin.dll"
+          DestinationFolder="$(SamplePluginPublishDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)plugin.json"
+          DestinationFolder="$(SamplePluginPublishDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

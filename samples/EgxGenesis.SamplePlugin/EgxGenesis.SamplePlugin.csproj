@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="plugin.json" LogicalName="plugin.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\EgxGenesis.Plugins\EgxGenesis.Plugins.csproj" />
+    <ProjectReference Include="..\..\src\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
+  </ItemGroup>
+
+  <Target Name="CopyPluginFiles" AfterTargets="Build">
+    <MakeDir Directories="$(OutDir)plugins/egx.audit-note" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(OutDir)plugins/egx.audit-note" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="plugin.json" DestinationFolder="$(OutDir)plugins/egx.audit-note" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

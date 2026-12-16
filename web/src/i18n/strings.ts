@@ -464,6 +464,17 @@ export const strings = {
   'admin.membership': { ar: 'العضوية', en: 'Membership' },
   'admin.revokeMembership': { ar: 'سحب العضوية', en: 'Revoke membership' },
   'admin.rolesHeld': { ar: 'الأدوار', en: 'Roles' },
+  // Code plugins (#163, ADR-0056).
+  'admin.plugins': { ar: 'الإضافات البرمجية', en: 'Code Plugins' },
+  'admin.noPlugins': { ar: 'لا توجد إضافات مثبتة.', en: 'No plugins installed.' },
+  'admin.pluginId': { ar: 'المعرّف', en: 'Plugin' },
+  'admin.pluginVersion': { ar: 'الإصدار', en: 'Version' },
+  'admin.pluginLicence': { ar: 'الترخيص', en: 'Licence' },
+  'admin.pluginStatus': { ar: 'الحالة', en: 'Status' },
+  'admin.pluginEnabled': { ar: 'مفعّلة', en: 'Enabled' },
+  'admin.pluginDisabled': { ar: 'معطّلة', en: 'Disabled' },
+  'admin.enable': { ar: 'تفعيل', en: 'Enable' },
+  'admin.disable': { ar: 'تعطيل', en: 'Disable' },
   // Audit search (#240).
   'admin.audit': { ar: 'سجل التدقيق', en: 'Audit' },
   'admin.auditApplication': { ar: 'التطبيق (المعرّف)', en: 'Application (id)' },

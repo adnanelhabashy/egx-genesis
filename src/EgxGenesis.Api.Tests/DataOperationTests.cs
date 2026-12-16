@@ -329,8 +329,13 @@ internal sealed class FakeApplications(string activeContent, (string Content, in
         CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<int?> IApplications.PublishAsync(Guid applicationId, Guid actorId, string actorName,
         IReadOnlyList<DraftDefinition> drafts, IReadOnlyList<WorkflowReleasePin> workflows,
-        CancellationToken cancellationToken, Func<int, IReadOnlyList<EndpointDefinition>, string>? openApiBuilder) =>
+        IReadOnlyList<PluginPin>? plugins, CancellationToken cancellationToken,
+        Func<int, IReadOnlyList<EndpointDefinition>, string>? openApiBuilder) =>
         throw new NotSupportedException();
+    Task<IReadOnlyList<EnabledPlugin>> IApplications.GetEnabledPluginsAsync(Guid applicationId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task IApplications.SetPluginEnabledAsync(Guid applicationId, Guid actorId, string pluginId, bool enabled,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<IReadOnlyList<WorkflowReleasePin>> IApplications.GetActiveReleaseWorkflowsAsync(Guid applicationId,
         CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<IReadOnlyList<WorkflowReleasePin>> IApplications.GetReleaseWorkflowsAsync(Guid applicationId, int releaseNo,

@@ -16,7 +16,11 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Endpoints\EgxGenesis.Modules.Endpoints.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
     <ProjectReference Include="..\EgxGenesis.Observability\EgxGenesis.Observability.csproj" />
+    <!-- #163: the sample Code Plugin ships in the platform image; each host copies it to plugins/. -->
+    <ProjectReference Include="..\..\samples\EgxGenesis.SamplePlugin\EgxGenesis.SamplePlugin.csproj" />
   </ItemGroup>
+
+  <Import Project="..\..\samples\EgxGenesis.SamplePlugin\PluginOutput.targets" />
   <ItemGroup>
     <!-- Built-in OIDC handler for the BFF (ADR-0025, ADR-0050; replaces Duende.BFF). -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.3" />

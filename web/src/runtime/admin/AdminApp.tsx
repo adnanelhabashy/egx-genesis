@@ -34,6 +34,7 @@ import {
 } from '../../ui/components/table'
 import { adminWrite } from './adminApi'
 import { InstancesScreen } from './InstancesScreen'
+import { PluginsPage, type PluginRow } from './plugins/PluginsPage'
 import { UserGroupPicker, type DirectoryItem } from './UserGroupPicker'
 import { useDirectorySearch } from './useDirectorySearch'
 import ReleasesScreen from './ReleasesScreen'
@@ -245,6 +246,7 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
   const [reviewer, setReviewer] = useState(false)
   const [memberships, setMemberships] = useState<MembershipList | null>(null)
   const [roles, setRoles] = useState<Role[] | null>(null)
+  const [plugins, setPlugins] = useState<PluginRow[] | null>(null)
   const [error, setError] = useState<StringKey | null>(null)
 
   const loadMemberships = useCallback(async () => {
@@ -270,11 +272,37 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
     }
   }, [slug])
 
+  const loadPlugins = useCallback(async () => {
+    try {
+      const response = await fetch(`/api/admin/applications/${encodeURIComponent(applicationId)}/plugins`,
+        { credentials: 'same-origin' })
+      if (!response.ok) { setError('admin.loadFailed'); return }
+      const body = await response.json() as { plugins: PluginRow[] }
+      setPlugins(body.plugins)
+    } catch {
+      setError('admin.loadFailed')
+    }
+  }, [applicationId])
+
   useEffect(() => {
     setError(null)
     void loadMemberships()
     void loadRoles()
-  }, [loadMemberships, loadRoles])
+    void loadPlugins()
+  }, [loadMemberships, loadRoles, loadPlugins])
+
+  const togglePlugin = async (pluginId: string, enabled: boolean) => {
+    setError(null)
+    try {
+      const response = await adminWrite('PUT',
+        `/api/admin/applications/${encodeURIComponent(applicationId)}/plugins/${encodeURIComponent(pluginId)}`,
+        { enabled })
+      if (!response.ok) { setError('admin.actionFailed'); return }
+      await loadPlugins()
+    } catch {
+      setError('admin.actionFailed')
+    }
+  }
 
   const grantMembership = async () => {
     if (!picked) return
@@ -457,6 +485,10 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
       </div>
 
       <InstancesScreen applicationId={applicationId} />
+
+      {plugins !== null && (
+        <PluginsPage applicationId={applicationId} plugins={plugins} onToggle={togglePlugin} />
+      )}
 
       <Card>
         <CardHeader className="border-b border-border pb-3">

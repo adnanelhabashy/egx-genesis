@@ -7,6 +7,7 @@ using Elsa.Workflows.Management.Entities;
 using Elsa.Workflows.Management.Filters;
 using Elsa.Workflows.Models;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Plugins;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EgxGenesis.Modules.Workflows;
@@ -20,7 +21,8 @@ public interface IWorkflowReleasePublisher
         CancellationToken cancellationToken = default);
 }
 
-internal sealed class WorkflowReleasePublisher(ITenantScopeFactory tenants)
+internal sealed class WorkflowReleasePublisher(ITenantScopeFactory tenants, IApplications applications,
+    PluginRegistry plugins)
     : IWorkflowReleasePublisher
 {
     public async Task<IReadOnlyList<WorkflowReleasePin>> PublishAsync(Guid applicationId,
@@ -45,6 +47,21 @@ internal sealed class WorkflowReleasePublisher(ITenantScopeFactory tenants)
         {
             if (await HasScheduledStartAsync(materializer, definition, cancellationToken))
                 throw new WorkflowTimerTriggerException(definition.Name ?? definition.DefinitionId);
+        }
+
+        // #163 / ADR-0056: a Workflow using a plugin Activity needs that plugin enabled for the
+        // Application before any Definition Version is published.
+        var enabledPlugins = (await applications.GetEnabledPluginsAsync(applicationId, cancellationToken))
+            .Select(enabled => enabled.PluginId)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var definition in definitions.OrderBy(definition => definition.DefinitionId, StringComparer.Ordinal))
+        {
+            foreach (var activityType in PluginActivities.TypesIn(definition.StringData))
+            {
+                if (plugins.TryGetPlugin(activityType, out var plugin)
+                    && !enabledPlugins.Contains(plugin.Manifest.Id))
+                    throw new InvalidOperationException($"plugin_disabled: {plugin.Manifest.Id}");
+            }
         }
 
         var pins = new List<WorkflowReleasePin>();

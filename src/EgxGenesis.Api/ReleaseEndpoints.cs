@@ -371,9 +371,12 @@ public static class ReleaseEndpoints
                 }
 
                 var workflows = await workflowReleases.PublishAsync(application.Id, context.RequestAborted);
+                var plugins = (await applications.GetEnabledPluginsAsync(application.Id, context.RequestAborted))
+                    .Select(plugin => new PluginPin(plugin.PluginId, plugin.PluginVersion))
+                    .ToArray();
                 var username = context.User.FindFirst("preferred_username")?.Value ?? "unknown";
                 releaseNo = await applications.PublishAsync(application.Id, actorId, username, drafts, workflows,
-                    context.RequestAborted,
+                    plugins, context.RequestAborted,
                     (nextReleaseNo, endpoints) => OpenApiDocument.Build(application.Id, nextReleaseNo,
                         application.Slug, application.ApiMajor,
                         endpoints.Select(endpoint => new RouteEntry(application.Id, endpoint.Key,

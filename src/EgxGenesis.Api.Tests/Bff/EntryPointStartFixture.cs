@@ -187,9 +187,9 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
         return rows;
     }
 
-    /// <summary>Publishes a no-op Workflow Definition into the Application's Elsa tenant and
-    /// returns its DefinitionId, the way the Studio publishes a Workflow.</summary>
-    private async Task<WorkflowReleasePin> PublishWorkflowAsync(Guid applicationId, Activity? root = null)
+    /// <summary>Publishes a Workflow Definition into the Application's Elsa tenant and
+    /// returns its pin, the way the Studio publishes a Workflow.</summary>
+    public async Task<WorkflowReleasePin> PublishWorkflowAsync(Guid applicationId, Activity? root = null)
     {
         await using var tenant = Worker.Services.GetRequiredService<ITenantScopeFactory>().CreateScope(new Tenant
         {

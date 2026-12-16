@@ -201,6 +201,16 @@ and CC0-1.0. Some upstream declarations need clarification from package text:
 | Grafana / Loki / Tempo | 13.3.2 / 3.7.8 / 3.1.0 | AGPLv3 — exception 1 in ADR-0046, unmodified, staff-only; legal sign-off = issue #36 | grafana.com → Harbor | Dashboards, logs, traces |
 | VictoriaMetrics / VictoriaLogs / Jaeger | pinned at fallback | Apache-2.0 | — | AGPL-refusal fallback stack (ADR-0050) |
 
+### Code Plugins
+
+Every Code Plugin's manifest licence must be on ADR-0050's allowlist
+(`scripts/check-plugin-licences.sh`), and every third-party package it depends on is
+listed above before the plugin is added.
+
+| Plugin | Version | Licence | Source (mirror) | Used for |
+|---|---|---|---|---|
+| egx.audit-note (`EgxGenesis.SamplePlugin`) | 1.0.0 | MIT | this repository | #163 sample Code Plugin proving the manifest, registry, per-Application enablement, Publish pins and Activity execution. Depends only on Elsa 3.7.1 and platform projects listed above; no extra package |
+
 ### Identity, reporting, documents, fonts
 
 | Dependency | Version | Licence | Source (mirror) | Used for |

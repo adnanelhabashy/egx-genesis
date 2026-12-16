@@ -15,8 +15,10 @@
   <Project Path="EgxGenesis.Observability/EgxGenesis.Observability.csproj" />
   <Project Path="EgxGenesis.Pages/EgxGenesis.Pages.csproj" />
   <Project Path="EgxGenesis.Persistence/EgxGenesis.Persistence.csproj" />
+  <Project Path="EgxGenesis.Plugins/EgxGenesis.Plugins.csproj" />
   <Project Path="EgxGenesis.Rules/EgxGenesis.Rules.csproj" />
   <Project Path="EgxGenesis.StudioHost/EgxGenesis.StudioHost.csproj" />
   <Project Path="EgxGenesis.Themes/EgxGenesis.Themes.csproj" />
   <Project Path="EgxGenesis.Worker/EgxGenesis.Worker.csproj" />
+  <Project Path="..\samples\EgxGenesis.SamplePlugin\EgxGenesis.SamplePlugin.csproj" />
 </Solution>

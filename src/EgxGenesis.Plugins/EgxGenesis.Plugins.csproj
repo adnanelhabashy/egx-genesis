@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The shared registration contract registers plugin Activities on Elsa's module (ADR-0056, #163). -->
+    <PackageReference Include="Elsa" Version="3.7.1" />
+  </ItemGroup>
+
+</Project>

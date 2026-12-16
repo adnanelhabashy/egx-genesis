@@ -31,6 +31,8 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
     <!-- AuditUnavailableException: an audit.append failure rolls back the action (#181). -->
     <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
+    <!-- IPluginRegistry and the installed Plugin Registry backing applications.enabled_plugins (#163). -->
+    <ProjectReference Include="..\EgxGenesis.Plugins\EgxGenesis.Plugins.csproj" />
     <!-- Publish validates Theme Definitions against the token and contrast rules (#105). -->
     <ProjectReference Include="..\EgxGenesis.Themes\EgxGenesis.Themes.csproj" />
   </ItemGroup>
