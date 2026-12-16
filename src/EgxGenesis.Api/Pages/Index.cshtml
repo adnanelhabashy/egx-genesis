@@ -3,6 +3,7 @@
 @using EgxGenesis.Modules.Access
 @using EgxGenesis.Modules.Applications
 @inject IApplications Applications
+@inject IAccess Access
 @{
     Response.Headers.CacheControl = "no-store";
     // #105: an Application host's root opens the Menu's default landing page; the platform
@@ -22,6 +23,21 @@
         }
         Response.Redirect($"/runtime{landingPage}");
         return;
+    }
+    // Studio is for Admins and for Creators or Reviewers of at least one Application (ADR-0015);
+    // everyone else only sees the Workspace.
+    var canDesign = DesignTimeAuthorization.IsAdmin(User);
+    if (!canDesign && DesignTimeAuthorization.ActorId(User) is { } actorId)
+    {
+        foreach (var candidate in await Applications.ListAsync(HttpContext.RequestAborted))
+        {
+            var membership = await Access.GetMembershipAsync(candidate.Id, actorId, HttpContext.RequestAborted);
+            if (membership is { Creator: true } or { Reviewer: true })
+            {
+                canDesign = true;
+                break;
+            }
+        }
     }
     var person = DirectoryProfile.From(User);
     var language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
@@ -608,6 +624,8 @@
                     </svg>
                 </a>
 
+                @if (canDesign)
+                {
                 <a class="action-card" href="/studio.html">
                     <span class="action-icon" aria-hidden="true">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" focusable="false">
@@ -624,6 +642,7 @@
                         <path d="m12 5 7 7-7 7" />
                     </svg>
                 </a>
+                }
             </nav>
         </main>
 

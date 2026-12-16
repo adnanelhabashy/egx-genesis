@@ -17,7 +17,14 @@ public interface IDelegations
 
     Task<IReadOnlyList<DelegationInfo>> ListAsync(Guid applicationId, Guid delegatorId,
         CancellationToken cancellationToken = default);
+
+    // What the caller may delegate: each Application Role they hold by direct grant, with the
+    // other members who hold it the same way (the exact preconditions CreateAsync enforces).
+    Task<IReadOnlyList<DelegationChoice>> ListChoicesAsync(Guid applicationId, Guid delegatorId,
+        CancellationToken cancellationToken = default);
 }
+
+public sealed record DelegationChoice(string RoleName, IReadOnlyList<Guid> Colleagues);
 
 public sealed record DelegationResult(int StatusCode, Guid? Id, string? Error);
 
@@ -182,6 +189,38 @@ internal sealed class DelegationModule(Func<string> connectionString) : IDelegat
                         reader.GetFieldValue<DateOnly>(3), reader.GetFieldValue<DateOnly>(4),
                         reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5)));
                 return rows;
+            });
+
+    public Task<IReadOnlyList<DelegationChoice>> ListChoicesAsync(Guid applicationId, Guid delegatorId,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.RunAsync<IReadOnlyList<DelegationChoice>>(ConnectionString(), applicationId,
+            delegatorId, PartnerScope.Internal, async conn =>
+            {
+                if (!await IsMemberAsync(conn, applicationId, delegatorId, cancellationToken))
+                    return [];
+                await using var cmd = new NpgsqlCommand(
+                    """
+                    SELECT g.role_name, g.grantee
+                    FROM access.role_grants g
+                    JOIN access.application_memberships m
+                      ON m.application_id = g.application_id AND m.user_id::text = g.grantee
+                    WHERE g.application_id = $1 AND g.grantee_type = 'user'
+                      AND g.role_name IN (SELECT role_name FROM access.role_grants
+                                          WHERE application_id = $1 AND grantee_type = 'user' AND grantee = $2)
+                    ORDER BY g.role_name
+                    """, conn);
+                cmd.Parameters.AddWithValue(applicationId);
+                cmd.Parameters.AddWithValue(delegatorId.ToString());
+                var byRole = new SortedDictionary<string, List<Guid>>(StringComparer.Ordinal);
+                await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    var role = reader.GetString(0);
+                    if (!byRole.TryGetValue(role, out var people)) byRole[role] = people = [];
+                    if (Guid.TryParse(reader.GetString(1), out var user) && user != delegatorId)
+                        people.Add(user);
+                }
+                return byRole.Select(pair => new DelegationChoice(pair.Key, pair.Value)).ToList();
             });
 
     private string ConnectionString() => resolved ??= connectionString();

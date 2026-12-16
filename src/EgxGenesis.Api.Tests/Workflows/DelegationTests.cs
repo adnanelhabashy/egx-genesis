@@ -288,6 +288,30 @@ public sealed class DelegationTests(SharedTablesFixture db) : IClassFixture<Shar
         db.AdminQuerySingleAsync<string>(
             $"SELECT assignee_id || ':' || assignment_rule FROM workflows.human_tasks WHERE id = '{taskId}'");
 
+    [Fact]
+    public async Task Choices_offer_only_held_roles_and_member_colleagues()
+    {
+        await db.ResetDataAsync();
+        await SeedExaminersAsync();
+        await access.DefineRoleAsync(AppA, "approver");
+        await access.GrantRoleToUserAsync(AppA, "approver", UserV); // U does not hold it
+
+        var forU = await Delegations().ListChoicesAsync(AppA, UserU);
+
+        var choice = Assert.Single(forU);
+        Assert.Equal("examiner", choice.RoleName);
+        Assert.Equal([UserV], choice.Colleagues);
+    }
+
+    [Fact]
+    public async Task Choices_are_empty_for_a_non_member()
+    {
+        await db.ResetDataAsync();
+        await SeedExaminersAsync();
+
+        Assert.Empty(await Delegations().ListChoicesAsync(AppB, UserU));
+    }
+
     private IDelegations Delegations() => new ServiceCollection()
         .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
         .BuildServiceProvider()

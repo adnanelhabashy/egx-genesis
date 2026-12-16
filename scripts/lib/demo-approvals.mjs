@@ -102,12 +102,14 @@ const reviewForm = {
 
 const perm = (action, field = "") => ({ action, entity, field });
 const readAll = [perm("read"), ...fields.map((f) => perm("read", f))];
+// Every role may view Forms (the Start card and task screens load them).
+const viewForms = { action: "view", entity: "Form" };
 const rolePermissions = {
-  submitter: [{ action: "start", entity: "Workflow", field: "approval" }, perm("create"),
+  submitter: [viewForms, { action: "start", entity: "Workflow", field: "approval" }, perm("create"),
     ...["title", "category", "amount", "justification", "resubmitNote"].map((f) => perm("write", f)), ...readAll],
-  rev1: [...readAll, perm("write", "rev1Note")],
-  rev2: [...readAll, perm("write", "rev2Note")],
-  decider: [...readAll, perm("write", "decisionNote")],
+  rev1: [viewForms, ...readAll, perm("write", "rev1Note")],
+  rev2: [viewForms, ...readAll, perm("write", "rev2Note")],
+  decider: [viewForms, ...readAll, perm("write", "decisionNote")],
 };
 
 // One approval Workflow with loops: every reviewer can approve, reject or send the request back.
@@ -160,12 +162,40 @@ const elsaActivities = [
   })),
   ...finishes.map(([id, name]) => ({ id, name, type: "Elsa.Finish", nodeId: null, version: 1, metadata: {}, customProperties: props })),
 ];
+// Every step has an inbound arrow (the send-back loops), so Elsa cannot infer where to start: name it.
 const elsaWorkflow = { id: "approval0flow0001", name: "Purchase approval", type: "Elsa.Flowchart", version: 1, metadata: {}, variables: [],
-  activities: elsaActivities, connections, customProperties: { ...props, notFoundConnections: [] } };
+  start: "rev1", activities: elsaActivities, connections, customProperties: { ...props, notFoundConnections: [] } };
 
 const definition = (kind, key, content) =>
   `INSERT INTO applications.definitions (application_id, kind, key, draft_content, updated_by)
-   VALUES (${q(appId)}, ${q(kind)}, ${q(key)}, ${json(content)}::jsonb, ${q(amira)}) ON CONFLICT (application_id, kind, key) DO NOTHING;`;
+   VALUES (${q(appId)}, ${q(kind)}, ${q(key)}, ${json(content)}::jsonb, ${q(amira)}) ON CONFLICT (application_id, kind, key) DO UPDATE
+     SET draft_content = EXCLUDED.draft_content, draft_revision = applications.definitions.draft_revision + 1
+     WHERE applications.definitions.draft_content IS DISTINCT FROM EXCLUDED.draft_content;`;
+
+// Without a Theme the Runtime shows the platform default ("Disclosure"); give the app its own name and logo.
+// A solid teal 64x64 PNG, built here so no binary file is checked in.
+import { deflateSync } from "node:zlib";
+function solidPng(size, [r, g, b]) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (buf) => { let c = 0xffffffff; for (const byte of buf) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(8 + data.length + 4);
+    out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc(body), 8 + data.length);
+    return out;
+  };
+  const header = Buffer.alloc(13); header.writeUInt32BE(size, 0); header.writeUInt32BE(size, 4); header[8] = 8; header[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: size }, () => [r, g, b]).flat())]);
+  const raw = Buffer.concat(Array.from({ length: size }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+const theme = {
+  nameArabic: "طلبات الشراء", nameEnglish: "Purchase approvals",
+  logo: { contentType: "image/png", base64: solidPng(64, [15, 118, 110]).toString("base64") },
+  primary: "#0f766e", secondary: "#b45309", background: "#ffffff", text: "#111827",
+  font: "Noto Sans Arabic", cornerRadius: "0.5rem", density: "regular", mode: "light", layoutTemplate: "sidebar",
+  accent: "#b8893b", surface: "#ffffff", elevation: "soft", headerStyle: "plain",
+};
 
 const lines = [
   `INSERT INTO applications.applications (id, slug, name) VALUES (${q(appId)}, ${q(slug)}, 'Purchase approvals') ON CONFLICT (slug) DO NOTHING;`,
@@ -180,6 +210,7 @@ const lines = [
   definition("Form", "request", startForm),
   definition("Form", "review", reviewForm),
   definition("Workflow", "approval", platformWorkflow),
+  definition("Theme", "theme", theme),
   definition("EntryPoint", "approval", { formKey: "request", workflowKey: "approval", recordEntity: entity }),
   ...Object.entries(rolePermissions).map(([role, permissions]) => definition("RolePermissions", role, { permissions })),
   `INSERT INTO "Elsa"."WorkflowDefinitions"

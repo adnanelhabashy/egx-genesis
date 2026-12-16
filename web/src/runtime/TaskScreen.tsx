@@ -60,6 +60,12 @@ export interface TaskScreenProps {
 const POLL_MS = 2_000
 const POLL_LIMIT_MS = 30_000
 
+/** "ReturnToSubmitter" reads as "Return to submitter"; one-word outcomes are unchanged. */
+function outcomeLabel(outcome: string): string {
+  const words = outcome.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(' ')
+  return [words[0], ...words.slice(1).map((word) => word.toLowerCase())].join(' ')
+}
+
 function problemMessages(body: unknown): string[] {
   if (typeof body !== 'object' || body === null || !('errors' in body)
     || typeof body.errors !== 'object' || body.errors === null)
@@ -346,7 +352,7 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
                 </Button>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-3">
               {step.allowedOutcomes.map((outcome, index) => (
                 <Button
                   key={outcome}
@@ -357,7 +363,7 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
                   className="max-md:min-h-11"
                 >
                   {index === 0 && <CheckCircle2Icon className="size-4" aria-hidden="true" />}
-                  <span>{outcome}</span>
+                  <span>{outcomeLabel(outcome)}</span>
                 </Button>
               ))}
             </div>

@@ -22,7 +22,29 @@ public static class DelegationEndpoints
             if (ApplicationHost.ApplicationOf(context) is not { } application)
                 return Results.NotFound(new { error = "not_an_application_host" });
             var items = await delegations.ListAsync(application.Id, actorId, context.RequestAborted);
-            return Results.Ok(new { items });
+            var named = await Task.WhenAll(items.Select(async item => new
+            {
+                item.Id, item.DelegateId, item.RoleName, item.FromDate, item.ToDate, item.RevokedAt,
+                DelegateName = (await ResolveAsync(context, item.DelegateId)).DisplayName,
+            }));
+            return Results.Ok(new { items = named });
+        }).RequireAuthorization(sessionRequired);
+
+        // The in-app pickers: roles the caller can delegate and the colleagues holding each.
+        app.MapGet("/api/delegations/choices", async (HttpContext context, IDelegations delegations) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            if (ApplicationHost.ApplicationOf(context) is not { } application)
+                return Results.NotFound(new { error = "not_an_application_host" });
+            var choices = await delegations.ListChoicesAsync(application.Id, actorId, context.RequestAborted);
+            var roles = await Task.WhenAll(choices.Select(async choice => new
+            {
+                role = choice.RoleName,
+                users = (await Task.WhenAll(choice.Colleagues.Take(200).Select(id => ResolveAsync(context, id))))
+                    .OrderBy(user => user.DisplayName, StringComparer.Ordinal).ToArray(),
+            }));
+            return Results.Ok(new { roles });
         }).RequireAuthorization(sessionRequired);
 
         app.MapPost("/api/delegations", async (CreateDelegationRequest request, HttpContext context,
@@ -54,7 +76,24 @@ public static class DelegationEndpoints
 
         return app;
     }
+
+    // Names are display sugar: an unconfigured or unreachable directory falls back to the id.
+    private static async Task<DelegateUser> ResolveAsync(HttpContext context, Guid userId)
+    {
+        DirectoryUser? user = null;
+        try
+        {
+            var directory = context.RequestServices.GetService<IDirectory>();
+            if (directory is not null)
+                user = await directory.FindUserByIdAsync(userId, context.RequestAborted);
+        }
+        catch (Exception) when (!context.RequestAborted.IsCancellationRequested) { }
+        return new DelegateUser(userId, user?.Name ?? user?.Username ?? userId.ToString(),
+            user?.Username ?? "", user?.Department);
+    }
 }
+
+public sealed record DelegateUser(Guid Id, string DisplayName, string Username, string? Department);
 
 public sealed record CreateDelegationRequest(Guid ApplicationId, Guid DelegateId, string RoleName,
     DateOnly FromDate, DateOnly ToDate);
