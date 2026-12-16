@@ -6,7 +6,8 @@ namespace EgxGenesis.Modules.Workflows;
 
 /// <summary>One completed step of a Business Record's life (#239): only completion events are
 /// steps — claim, release, reassignment, refusal and escalation are not.</summary>
-public sealed record RecordStep(DateTimeOffset At, string Step, Guid? ActorId, string? Outcome);
+public sealed record RecordStep(DateTimeOffset At, string Step, Guid? ActorId, string? Outcome,
+    string? Comment = null);
 
 public interface IWorkflowHistory
 {
@@ -33,7 +34,7 @@ internal sealed class WorkflowHistory(Func<string> connectionString, IPartnerSco
         {
             await using var cmd = new NpgsqlCommand(
                 """
-                SELECT e.occurred_at, t.name, e.actor_id, e.outcome
+                SELECT e.occurred_at, t.name, e.actor_id, e.outcome, e.comment
                 FROM workflows.human_task_events e
                 JOIN workflows.human_tasks t
                   ON t.application_id = e.application_id AND t.id = e.human_task_id
@@ -49,7 +50,8 @@ internal sealed class WorkflowHistory(Func<string> connectionString, IPartnerSco
             while (await reader.ReadAsync(cancellationToken))
                 steps.Add(new RecordStep(reader.GetFieldValue<DateTimeOffset>(0), reader.GetString(1),
                     reader.IsDBNull(2) ? null : reader.GetGuid(2),
-                    reader.IsDBNull(3) ? null : reader.GetString(3)));
+                    reader.IsDBNull(3) ? null : reader.GetString(3),
+                    reader.IsDBNull(4) ? null : reader.GetString(4)));
             return (IReadOnlyList<RecordStep>)steps;
         }, groups);
     }

@@ -41,6 +41,7 @@ export interface RecordHistoryEntry {
   step: string
   actor: string | null
   outcome: string | null
+  comment: string | null
 }
 
 // A Localised Text value is one object holding both languages (ADR-0038).
@@ -161,6 +162,7 @@ export default function RecordPage({ entity, id, lang }: RecordPageProps) {
                       <TableHead>{t('record.history.step')}</TableHead>
                       <TableHead>{t('record.history.actor')}</TableHead>
                       <TableHead>{t('record.history.outcome')}</TableHead>
+                      <TableHead>{t('record.history.comment')}</TableHead>
                       <TableHead>{t('record.history.at')}</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -171,6 +173,9 @@ export default function RecordPage({ entity, id, lang }: RecordPageProps) {
                         <TableCell dir="auto" className="font-mono text-xs text-muted-foreground">{entry.actor ?? '—'}</TableCell>
                         <TableCell>
                           {entry.outcome ? <StatusBadge tone="info">{entry.outcome}</StatusBadge> : '—'}
+                        </TableCell>
+                        <TableCell dir="auto" className="max-w-xs whitespace-pre-wrap break-words text-sm">
+                          {entry.comment ?? '—'}
                         </TableCell>
                         <TableCell className="egx-tabular text-xs text-muted-foreground">
                           <time dateTime={entry.at}>{formatDate(lang, entry.at)}</time>

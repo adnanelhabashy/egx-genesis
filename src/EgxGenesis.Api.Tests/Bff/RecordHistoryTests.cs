@@ -32,6 +32,8 @@ public sealed class RecordHistoryTests(BffLoginFixture fixture) : IClassFixture<
         Assert.Equal(new[] { "Preparer", "Examiner", "Preparer", "Registrar" },
             entries.Select(entry => entry.GetProperty("step").GetString()));
         Assert.Equal("Return", entries[1].GetProperty("outcome").GetString());
+        Assert.Equal("Fix the amount", entries[1].GetProperty("comment").GetString());
+        Assert.Equal(JsonValueKind.Null, entries[0].GetProperty("comment").ValueKind);
         Assert.Equal(actor.ToString(), entries[0].GetProperty("actor").GetString());
         Assert.Equal(TimeSpan.Zero, DateTimeOffset.Parse(entries[0].GetProperty("at").GetString()!).Offset);
         // The record's values never leave the History route.
@@ -107,12 +109,12 @@ public sealed class RecordHistoryTests(BffLoginFixture fixture) : IClassFixture<
             await access.GrantPermissionAsync(hr, role, "read", entity);
         await access.GrantRoleToUserAsync(hr, role, actor);
 
-        var steps = new[]
+        var steps = new (string Step, string Outcome, object Comment)[]
         {
-            ("Preparer", "Submit"),
-            ("Examiner", "Return"),
-            ("Preparer", "Resubmit"),
-            ("Registrar", "Register"),
+            ("Preparer", "Submit", DBNull.Value),
+            ("Examiner", "Return", "Fix the amount"),
+            ("Preparer", "Resubmit", DBNull.Value),
+            ("Registrar", "Register", DBNull.Value),
         };
         for (var index = 0; index < steps.Length; index++)
         {
@@ -123,14 +125,15 @@ public sealed class RecordHistoryTests(BffLoginFixture fixture) : IClassFixture<
                     (id, application_id, name, state, workflow_instance_id, activity_id,
                      form_key, form_version, record_id, partner_owner_id)
                 VALUES ($1, $2, $3, 'Completed', $4, 'activity-1', 'history-form', 1, $5, $6)
-                """, taskId, hr, steps[index].Item1, $"instance-{taskId:N}", recordId,
+                """, taskId, hr, steps[index].Step, $"instance-{taskId:N}", recordId,
                 partnerOwner is null ? DBNull.Value : partnerOwner.Value);
             await ExecuteAsync(
                 """
                 INSERT INTO workflows.human_task_events
-                    (application_id, human_task_id, event, actor_id, outcome, occurred_at)
-                VALUES ($1, $2, 'completed', $3, $4, now() - make_interval(mins => $5))
-                """, hr, taskId, actor, steps[index].Item2, steps.Length - index);
+                    (application_id, human_task_id, event, actor_id, outcome, comment, occurred_at)
+                VALUES ($1, $2, 'completed', $3, $4, $5, now() - make_interval(mins => $6))
+                """, hr, taskId, actor, steps[index].Outcome, steps[index].Comment,
+                steps.Length - index);
             if (index == 0)
                 await ExecuteAsync(
                     """

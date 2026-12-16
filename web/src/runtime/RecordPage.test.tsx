@@ -24,8 +24,8 @@ const record = {
 
 const history = {
   entries: [
-    { at: '2026-12-11T08:00:00Z', step: 'Preparer', actor: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', outcome: 'Submit' },
-    { at, step: 'Examiner', actor: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', outcome: 'Return' },
+    { at: '2026-12-11T08:00:00Z', step: 'Preparer', actor: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', outcome: 'Submit', comment: null },
+    { at, step: 'Examiner', actor: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', outcome: 'Return', comment: 'Fix the amount' },
   ],
 }
 
@@ -85,6 +85,9 @@ test('Record_page_renders', async () => {
   expect(rows.map((row) => within(row).getAllByRole('cell')[0].textContent))
     .toEqual(['Preparer', 'Examiner'])
   expect(within(rows[1]).getByText('Return')).toBeTruthy()
+  expect(within(rows[1]).getByText('Fix the amount')).toBeTruthy()
+  expect(within(rows[0]).getByText('—')).toBeTruthy()
+  expect(screen.getByRole('columnheader', { name: 'التعليق' })).toBeTruthy()
   expect(screen.getByRole('region', { name: 'السجل' }).getAttribute('dir')).toBe('rtl')
   expect(calls).toContain(`/api/records/${entity}/${recordId}`)
   expect(calls).toContain(`/api/records/${entity}/${recordId}/history`)

@@ -42,6 +42,7 @@ public static class HistoryEndpoints
                         step = step.Step,
                         actor = step.ActorId,
                         outcome = step.Outcome,
+                        comment = step.Comment,
                     }),
                 });
             })

@@ -96,8 +96,10 @@ public static class TaskInboxEndpoints
                     data = step.Record.Data,
                 },
                 allowedOutcomes = step.Task.AllowedOutcomes,
+                commentRequiredOutcomes = step.Task.CommentRequiredOutcomes,
                 writableFields = step.WritableFields,
                 completedFacts = step.CompletedFacts,
+                previousCompletion = step.PreviousCompletion,
                 processing = step.Processing,
             });
         }).RequireAuthorization(sessionRequired);
@@ -261,7 +263,8 @@ public static class TaskInboxEndpoints
             try
             {
                 completion = await workflows.CompleteTask(request.ApplicationId, id, actorId,
-                    Groups(context), request.Revision, request.Outcome, request.Data, context.RequestAborted);
+                    Groups(context), request.Revision, request.Outcome, request.Data, request.Comment,
+                    context.RequestAborted);
             }
             catch (ArgumentException error)
             {
@@ -282,6 +285,16 @@ public static class TaskInboxEndpoints
                     TaskCompletionStatus.OutcomeNotAllowed => Results.BadRequest(new
                     {
                         error = "outcome_not_allowed",
+                        outcome = completion.Outcome ?? request.Outcome,
+                    }),
+                    TaskCompletionStatus.CommentRequired => Results.BadRequest(new
+                    {
+                        error = "comment_required",
+                        outcome = completion.Outcome ?? request.Outcome,
+                    }),
+                    TaskCompletionStatus.CommentTooLong => Results.BadRequest(new
+                    {
+                        error = "comment_too_long",
                         outcome = completion.Outcome ?? request.Outcome,
                     }),
                     TaskCompletionStatus.FieldNotOnForm => Results.BadRequest(new
@@ -584,7 +597,7 @@ public static class TaskInboxEndpoints
 
 public sealed record TaskRevisionRequest(Guid ApplicationId, int Revision);
 public sealed record CompleteHumanTaskRequest(Guid ApplicationId, int Revision, string Outcome,
-    JsonElement? Data = null);
+    JsonElement? Data = null, string? Comment = null);
 public sealed record SaveHumanTaskProgressRequest(Guid ApplicationId, int Revision, JsonElement Data);
 public sealed record ReassignHumanTaskRequest(Guid ApplicationId, int Revision, Guid? AssigneeId,
     string? AssignmentRole, string? AssignmentRule = null, string? Reason = null);

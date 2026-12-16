@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
@@ -32,24 +33,33 @@ public sealed record AssignableRoleHolders(string? TaskRole, string? Role, IRead
 /// the outcomes it allows.</summary>
 public sealed record HumanTaskStepInfo(Guid Id, Guid ApplicationId, string Name, int Revision, string State,
     string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy,
-    string FormKey, int FormVersion, Guid RecordId, IReadOnlyList<string> AllowedOutcomes);
+    string FormKey, int FormVersion, Guid RecordId, IReadOnlyList<string> AllowedOutcomes,
+    IReadOnlyList<string> CommentRequiredOutcomes);
 
 /// <summary>Who completed a Human Task, with which outcome and when (#176): later steps read
 /// it, e.g. to assign the work back to the earlier actor.</summary>
 public sealed record HumanTaskCompletedFacts(Guid CompletedBy, string Outcome, DateTimeOffset CompletedAt);
+
+/// <summary>The previous completed step of this Workflow Instance (#382): a Returned task
+/// shows the outcome and Outcome Comment that sent it back.</summary>
+public sealed record HumanTaskPreviousCompletion(string Outcome, string? Comment);
 
 /// <summary>The step a person opens (#176): the pinned Form Version's schema, the Business
 /// Record with unreadable fields stripped, the caller's writable fields, and the completion
 /// facts once the task is done.</summary>
 public sealed record HumanTaskStep(HumanTaskStepInfo Task, string FormSchema, BusinessRecord Record,
     string Entity, IReadOnlyList<string> WritableFields, HumanTaskCompletedFacts? CompletedFacts,
-    bool Processing);
+    bool Processing, HumanTaskPreviousCompletion? PreviousCompletion = null);
 
 public enum TaskCompletionStatus
 {
     Completed, NotFound, Denied, StaleRevision, Excluded,
     /// <summary>The outcome is outside the step's allowed outcomes (#176).</summary>
     OutcomeNotAllowed,
+    /// <summary>The outcome requires an Outcome Comment and none was given (#382).</summary>
+    CommentRequired,
+    /// <summary>The Outcome Comment exceeds the 2000-character bound (#382).</summary>
+    CommentTooLong,
     /// <summary>A submitted field is not a bound component of the pinned Form Version (#176).</summary>
     FieldNotOnForm,
     /// <summary>The submitted data violates the Form, the Data Model or field permissions.</summary>
@@ -112,6 +122,7 @@ public interface IWorkflows
         DateTimeOffset? dueAt = null, IReadOnlyList<int>? reminderOffsetsMinutes = null,
         int? escalationAfterMinutes = null, IReadOnlyCollection<string>? distinctFromActivityIds = null,
         string? escalationRole = null, bool isSubmissionPoint = false,
+        IReadOnlyCollection<string>? commentRequiredOutcomes = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>Stores a Human Task whose Assignment could not be resolved — no manager, an
@@ -152,9 +163,13 @@ public interface IWorkflows
     /// the Business Record write commit in one PostgreSQL transaction (ADR-0013, ADR-0053).
     /// <paramref name="data"/> is validated against the pinned Form Version and the record's
     /// Data Model Version; a field that is not a bound component is refused (#176).</summary>
+    /// <paramref name="comment"/> is the Outcome Comment for this outcome; it is trimmed,
+    /// required when the step requires one for the outcome, and bounded to 2000 characters
+    /// (#382).</summary>
     Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
-        CancellationToken cancellationToken = default, ApplicationTransaction? transaction = null);
+        string? comment = null, CancellationToken cancellationToken = default,
+        ApplicationTransaction? transaction = null);
 
     /// <summary>Looks up the task for a Business Record and activity inside the caller's Partner
     /// scope (#90), returning null when no visible task exists for that record.</summary>
@@ -250,6 +265,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         IReadOnlyList<int>? reminderOffsetsMinutes = null, int? escalationAfterMinutes = null,
         IReadOnlyCollection<string>? distinctFromActivityIds = null,
         string? escalationRole = null, bool isSubmissionPoint = false,
+        IReadOnlyCollection<string>? commentRequiredOutcomes = null,
         CancellationToken cancellationToken = default)
     {
         assignmentRole = string.IsNullOrWhiteSpace(assignmentRole) ? null : assignmentRole;
@@ -273,6 +289,11 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (outcomes.Length == 0)
             throw new ArgumentException("A Human Task step needs at least one allowed outcome.",
                 nameof(allowedOutcomes));
+        var commentRequired = (commentRequiredOutcomes ?? [])
+            .Where(outcome => !string.IsNullOrWhiteSpace(outcome))
+            .Select(outcome => outcome.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
 
         var distinctFrom = (distinctFromActivityIds ?? [])
             .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -332,9 +353,10 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                          workflow_instance_id, activity_id, activity_instance_id, state,
                          excluded_actor_ids, escalation_role, form_key, form_version, record_id,
                          allowed_outcomes, partner_owner_id, on_behalf_of, due_at,
-                         reminder_offsets_minutes, escalation_after_minutes, submission_point)
+                         reminder_offsets_minutes, escalation_after_minutes, submission_point,
+                         comment_required_outcomes)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-                            $19, $20, $21, $22)
+                            $19, $20, $21, $22, $23)
                     ON CONFLICT (application_id, workflow_instance_id, activity_id)
                         WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
                     DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id,
@@ -385,6 +407,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 ? escalationDelay
                 : DBNull.Value);
             cmd.Parameters.AddWithValue(isSubmissionPoint);
+            cmd.Parameters.AddWithValue(commentRequired);
             var taskId = (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
             // #83: one timer per configured reminder and one for the escalation, in the same
             // transaction as the task. A replayed Activity inserts the same rows and no more.
@@ -644,10 +667,12 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
 
     public async Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
-        CancellationToken cancellationToken = default, ApplicationTransaction? transaction = null)
+        string? comment = null, CancellationToken cancellationToken = default,
+        ApplicationTransaction? transaction = null)
     {
         if (string.IsNullOrWhiteSpace(outcome))
             throw new ArgumentException("A completion outcome is required.", nameof(outcome));
+        var outcomeComment = string.IsNullOrWhiteSpace(comment) ? null : comment.Trim();
         groups ??= [];
         if (data is { ValueKind: not JsonValueKind.Object })
             return InvalidCompletion(revision, [new RecordError("$", "The step data is a JSON object.")]);
@@ -661,7 +686,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false, cancellationToken);
             failure = row is null
                 ? new HumanTaskCompletion(TaskCompletionStatus.NotFound, 0)
-                : await CheckCompletionAsync(conn, row, actorId, revision, outcome, cancellationToken);
+                : await CheckCompletionAsync(conn, row, actorId, revision, outcome, outcomeComment,
+                    cancellationToken);
             return 0;
         });
         if (failure is not null || row is null)
@@ -682,19 +708,20 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         {
             if (row.SubmissionPoint)
                 return await CompleteLockedAsync(applicationId, actorId, groups, partner, taskId,
-                    revision, outcome, updateRecord: null, cancellationToken, transaction);
+                    revision, outcome, updateRecord: null, comment: outcomeComment, cancellationToken,
+                    transaction);
             string? committed;
             if (transaction is not null)
             {
                 transaction.SetRole("egx_workflows");
                 committed = await CompleteRowAsync(transaction.Connection, transaction.Transaction, applicationId,
-                    taskId, actorId, revision, outcome, cancellationToken);
+                    taskId, actorId, revision, outcome, outcomeComment, cancellationToken);
             }
             else
             {
                 committed = await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
                     conn => CompleteRowAsync(conn, null, applicationId, taskId, actorId, revision, outcome,
-                        cancellationToken));
+                        outcomeComment, cancellationToken));
             }
             return committed is not null
                 ? new HumanTaskCompletion(TaskCompletionStatus.Completed, revision + 1, outcome)
@@ -727,7 +754,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                     cancellationToken);
                 return written.Outcome == RecordOutcome.Ok ? null : MapRecordFailure(written, locked.Revision);
             },
-            cancellationToken, transaction);
+            comment: outcomeComment, cancellationToken, transaction);
     }
 
     // Locks the task row, runs an optional record write, records completion + outbox and freezes
@@ -735,7 +762,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     private async Task<HumanTaskCompletion> CompleteLockedAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, PartnerScope partner, Guid taskId, int revision, string outcome,
         Func<ApplicationTransaction, StepRow, Task<HumanTaskCompletion?>>? updateRecord,
-        CancellationToken cancellationToken, ApplicationTransaction? transaction)
+        string? comment, CancellationToken cancellationToken, ApplicationTransaction? transaction)
     {
         var ownsTx = transaction is null;
         var tx = transaction ?? await ApplicationScope.BeginAsync(AppConnectionString(), "egx_workflows",
@@ -748,7 +775,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 true, cancellationToken);
             var recheck = locked is null
                 ? new HumanTaskCompletion(TaskCompletionStatus.NotFound, 0)
-                : await CheckCompletionAsync(tx.Connection, locked, actorId, revision, outcome,
+                : await CheckCompletionAsync(tx.Connection, locked, actorId, revision, outcome, comment,
                     cancellationToken, recordRefusal: false);
             if (recheck is not null)
             {
@@ -773,7 +800,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
 
             tx.SetRole("egx_workflows");
             var inserted = await CompleteRowAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId,
-                revision, outcome, cancellationToken);
+                revision, outcome, comment, cancellationToken);
             if (inserted is null)
             {
                 if (ownsTx)
@@ -852,6 +879,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
         StepRow? row = null;
         var processing = false;
+        HumanTaskPreviousCompletion? previous = null;
         await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
         {
             row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false, cancellationToken);
@@ -867,6 +895,38 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 outbox.Parameters.AddWithValue(applicationId);
                 outbox.Parameters.AddWithValue(taskId);
                 processing = (bool)(await outbox.ExecuteScalarAsync(cancellationToken))!;
+
+                // #382: the completion closest before this task's creation in the same
+                // Workflow Instance, so a Returned task shows why it came back.
+                await using var prior = new NpgsqlCommand(
+                    """
+                    WITH current AS (
+                        SELECT workflow_instance_id,
+                               (SELECT min(c.seq) FROM workflows.human_task_events c
+                                WHERE c.application_id = $1 AND c.human_task_id = $2
+                                  AND c.event = 'created') AS created_seq
+                        FROM workflows.human_tasks
+                        WHERE application_id = $1 AND id = $2
+                    )
+                    SELECT e.outcome, e.comment
+                    FROM workflows.human_task_events e
+                    JOIN workflows.human_tasks t
+                      ON t.application_id = e.application_id AND t.id = e.human_task_id
+                    CROSS JOIN current
+                    WHERE e.application_id = $1
+                      AND t.workflow_instance_id = current.workflow_instance_id
+                      AND t.id <> $2
+                      AND e.outcome IS NOT NULL
+                      AND (current.created_seq IS NULL OR e.seq < current.created_seq)
+                    ORDER BY e.seq DESC
+                    LIMIT 1
+                    """, conn);
+                prior.Parameters.AddWithValue(applicationId);
+                prior.Parameters.AddWithValue(taskId);
+                await using var reader = await prior.ExecuteReaderAsync(cancellationToken);
+                if (await reader.ReadAsync(cancellationToken))
+                    previous = new HumanTaskPreviousCompletion(reader.GetString(0),
+                        reader.IsDBNull(1) ? null : reader.GetString(1));
             }
             return 0;
         });
@@ -896,8 +956,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         return new HumanTaskStep(
             new HumanTaskStepInfo(row.Id, row.ApplicationId, row.Name, row.Revision, row.State,
                 row.AssignmentRule, row.AssigneeId, row.AssignmentRole, row.ClaimedBy, row.FormKey!,
-                row.FormVersion!.Value, row.RecordId.Value, row.AllowedOutcomes),
-            form.Content, read.Record, binding.Entity, writable, facts, processing);
+                row.FormVersion!.Value, row.RecordId.Value, row.AllowedOutcomes, row.CommentRequiredOutcomes),
+            form.Content, read.Record, binding.Entity, writable, facts, processing, previous);
     }
 
     public async Task<HumanTaskActionResult> SaveTaskProgress(Guid applicationId, Guid taskId, Guid actorId,
@@ -1009,7 +1069,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         });
 
     private static async Task<HumanTaskCompletion?> CheckCompletionAsync(NpgsqlConnection conn, StepRow row,
-        Guid actorId, int revision, string outcome, CancellationToken cancellationToken,
+        Guid actorId, int revision, string outcome, string? comment, CancellationToken cancellationToken,
         bool recordRefusal = true)
     {
         if (!row.Member)
@@ -1031,6 +1091,11 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (!row.AllowedOutcomes.Contains(outcome, StringComparer.Ordinal))
             return new HumanTaskCompletion(TaskCompletionStatus.OutcomeNotAllowed, row.Revision, outcome,
                 AllowedOutcomes: row.AllowedOutcomes);
+        // #382: the Outcome Comment rule is enforced server-side before any write.
+        if (row.CommentRequiredOutcomes.Contains(outcome, StringComparer.Ordinal) && comment is null)
+            return new HumanTaskCompletion(TaskCompletionStatus.CommentRequired, row.Revision, outcome);
+        if (comment is not null && comment.EnumerateRunes().Count() > 2000)
+            return new HumanTaskCompletion(TaskCompletionStatus.CommentTooLong, row.Revision, outcome);
         return null;
     }
 
@@ -1099,7 +1164,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     // The task's Completed state, its resume request and its history row (#67): one
     // statement on the caller's connection or transaction, so nothing half-applies.
     private static async Task<string?> CompleteRowAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
-        Guid applicationId, Guid taskId, Guid actorId, int revision, string outcome,
+        Guid applicationId, Guid taskId, Guid actorId, int revision, string outcome, string? comment,
         CancellationToken cancellationToken)
     {
         await using var complete = new NpgsqlCommand(
@@ -1122,13 +1187,13 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 RETURNING human_task_id
             ), logged AS (
                 INSERT INTO workflows.human_task_events
-                    (application_id, human_task_id, event, actor_id, outcome)
+                    (application_id, human_task_id, event, actor_id, outcome, comment)
                 SELECT application_id, id,
                        CASE outcome WHEN 'Accept' THEN 'accepted'
                                     WHEN 'Return' THEN 'returned'
                                     WHEN 'Reject' THEN 'rejected'
                                     ELSE 'completed' END,
-                       $2, outcome
+                       $2, outcome, $7
                 FROM completed
                 RETURNING 1
             ), on_behalf AS (
@@ -1159,6 +1224,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         complete.Parameters.AddWithValue(outcome);
         complete.Parameters.AddWithValue(revision);
         complete.Parameters.AddWithValue(Activity.Current?.Id ?? (object)DBNull.Value);
+        complete.Parameters.AddWithValue(comment is null ? DBNull.Value : comment);
         return (string?)await complete.ExecuteScalarAsync(cancellationToken);
     }
 
@@ -1192,7 +1258,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy, string? Outcome,
         Guid? CompletedBy, DateTimeOffset? CompletedAt, Guid[] Excluded, string? EscalationRole,
         string? FormKey, int? FormVersion, Guid? RecordId, string[] AllowedOutcomes, bool Member, bool RoleHolder,
-        bool SubmissionPoint);
+        bool SubmissionPoint, string[] CommentRequiredOutcomes);
 
     private static async Task<StepRow?> ReadStepAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
         Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups, bool lockRow,
@@ -1211,7 +1277,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                              AND g.role_name = task.assignment_role
                              AND ((g.grantee_type = 'user' AND g.grantee = $2::text)
                                OR (g.grantee_type = 'group' AND g.grantee = ANY($4)))),
-                   task.submission_point
+                   task.submission_point, task.comment_required_outcomes
             FROM workflows.human_tasks task
             WHERE task.application_id = $1 AND task.id = $3
             {(lockRow ? "FOR UPDATE" : "")}
@@ -1232,7 +1298,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             (Guid[])row.GetValue(12), row.IsDBNull(13) ? null : row.GetString(13),
             row.IsDBNull(14) ? null : row.GetString(14), row.IsDBNull(15) ? null : row.GetInt32(15),
             row.IsDBNull(16) ? null : row.GetGuid(16), (string[])row.GetValue(17),
-            row.GetBoolean(18), row.GetBoolean(19), row.GetBoolean(20));
+            row.GetBoolean(18), row.GetBoolean(19), row.GetBoolean(20), (string[])row.GetValue(21));
     }
 
     // The cross-Application Task Inbox: the actor's Memberships are read through the
