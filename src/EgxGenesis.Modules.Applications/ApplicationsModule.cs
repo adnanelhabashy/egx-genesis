@@ -76,6 +76,10 @@ public interface IApplications
     Task<IReadOnlyList<DraftDefinition>> GetChangedDraftsAsync(Guid applicationId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>The next Data Model Version number Publish will append (issue #98's DDL route).</summary>
+    Task<int> GetNextDataModelVersionAsync(Guid applicationId, string entity,
+        CancellationToken cancellationToken = default);
+
     /// <summary>The keys of the Application's RolePermissions Drafts: the Roles a Page may
     /// name at Publish (#203, #174).</summary>
     Task<IReadOnlyList<string>> GetRoleKeysAsync(Guid applicationId,
@@ -235,6 +239,20 @@ internal sealed class ApplicationsModule(
                     drafts.Add(new DraftDefinition(kind, reader.GetString(1), reader.GetString(2), reader.GetInt32(3)));
             }
             return (IReadOnlyList<DraftDefinition>)drafts;
+        });
+
+    public Task<int> GetNextDataModelVersionAsync(Guid applicationId, string entity,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT coalesce(max(version), 0) + 1 FROM applications.definition_versions
+                WHERE application_id = $1 AND kind = 'DataModel' AND key = $2
+                """, conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(entity);
+            return Convert.ToInt32(await cmd.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
         });
 
     public Task<IReadOnlyList<string>> GetRoleKeysAsync(Guid applicationId,

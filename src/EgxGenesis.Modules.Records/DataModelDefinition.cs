@@ -16,6 +16,7 @@ public static class DataModelDefinition
         ["string", "number", "integer", "boolean", "date", "datetime", "decimal", "localisedText", "attachment", "list"];
     private static readonly string[] SubFieldTypes =
         ["string", "number", "integer", "boolean", "date", "datetime", "decimal", "localisedText"];
+    private static readonly string[] StorageModes = ["record_store", "managed"];
     private static readonly string[] StringFormats = ["email", "date", "url"];
     private static readonly string[] RequiredLanguageValues = ["both", "ar", "en", "either"];
     // Any other key (e.g. "pattern") would be stored but never enforced.
@@ -53,6 +54,22 @@ public static class DataModelDefinition
             field.TryGetProperty("maxRows", out var maxRows) ? maxRows.GetInt32() : null,
             field.TryGetProperty("fields", out var subFields) ? ParseFields(subFields) : null))];
 
+    /// <summary>The root "storage" mode; omitted means record_store (ADR-0009, #98).</summary>
+    public static string StorageMode(string definition)
+    {
+        using var document = JsonDocument.Parse(definition);
+        var root = document.RootElement;
+        if (root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("storage", out var storage))
+        {
+            if (storage.ValueKind != JsonValueKind.String
+                || storage.GetString() is not { } mode || !StorageModes.Contains(mode))
+                throw new ArgumentException("""'storage' must be "record_store" or "managed".""");
+            return mode;
+        }
+        return "record_store";
+    }
+
     public static IReadOnlyList<DataModelValidationError> Validate(string definition)
     {
         JsonElement root;
@@ -75,6 +92,11 @@ public static class DataModelDefinition
             ];
 
         var errors = new List<DataModelValidationError>();
+        if (root.TryGetProperty("storage", out var storage)
+            && (storage.ValueKind != JsonValueKind.String
+                || storage.GetString() is not { } storageMode || !StorageModes.Contains(storageMode)))
+            errors.Add(new DataModelValidationError("storage",
+                $"""'storage' must be one of {string.Join(", ", StorageModes)}."""));
         ValidateFields(fields, "fields", isSubField: false, errors);
         return errors;
     }

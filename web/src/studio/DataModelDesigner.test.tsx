@@ -142,6 +142,25 @@ test('Detail_list_editor_is_keyboard_accessible_in_Arabic_RTL', async () => {
   expect(screen.getByLabelText(/الحقل الفرعي 1 الاسم/)).toBeTruthy()
 })
 
+test('Designer_saves_managed_mode', async () => {
+  const send = vi.fn(async (url: string, _options?: RequestInit) =>
+    url === '/bff/csrf'
+      ? respond(200, { token: 't' })
+      : respond(200, { content: null, revision: 0, canEdit: true }))
+  vi.stubGlobal('fetch', send)
+  render(<DataModelDesigner application="hr" entity="Disclosure" />)
+  await waitForSave()
+  fireEvent.change(screen.getByLabelText('Storage Mode'), { target: { value: 'managed' } })
+  addField('amount', 'number')
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(send).toHaveBeenCalledWith(
+    '/api/design/applications/hr/definitions/DataModel/Disclosure',
+    expect.objectContaining({ method: 'PUT' })))
+  const body = JSON.parse(String(send.mock.calls.at(-1)![1]!.body))
+  expect(JSON.parse(body.content).storage).toBe('managed')
+  expect(JSON.parse(body.content).fields[0].name).toBe('amount')
+})
+
 test('Stale_save_shows_conflict', async () => {
   const content = JSON.stringify({ fields: [{ name: 'amount', type: 'number', required: true }] })
   const send = vi.fn(async (url: string, options?: RequestInit) =>

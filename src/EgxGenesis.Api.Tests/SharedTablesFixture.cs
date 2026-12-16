@@ -21,17 +21,28 @@ public sealed class SharedTablesFixture : IAsyncLifetime
         await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand(
-            "TRUNCATE records.form_submissions, records.submission_counters, " +
-            "records.attachments, records.business_records, records.data_model_versions, " +
-            "workflows.human_task_timers, workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks, " +
-            "workflows.workflow_starts, workflows.workflow_instances, workflows.instance_cancel_requests, " +
-            "workflows.instance_restarts, workflows.record_write_outcomes, access.application_memberships, " +
-            "access.group_memberships, access.role_grants, access.role_permissions, access.application_roles, " +
-            "access.delegations, access.service_grants, access.service_identities, access.partner_users, access.partners, access.personal_tokens, " +
-            "applications.drafts, applications.releases, applications.definitions, applications.definition_versions, " +
-            "applications.review_notes, applications.review_submissions, " +
-            "audit.notifications, audit.outbox_messages, " +
-            "integrations.data_sources, endpoints.idempotency CASCADE", conn);
+            """
+            DO $$
+            DECLARE managed_schema text;
+            BEGIN
+              IF to_regclass('records.managed_tables') IS NOT NULL THEN
+                FOR managed_schema IN SELECT DISTINCT schema_name FROM records.managed_tables LOOP
+                  EXECUTE format('DROP SCHEMA IF EXISTS %I CASCADE', managed_schema);
+                END LOOP;
+              END IF;
+            END $$;
+            TRUNCATE records.form_submissions, records.submission_counters, records.managed_tables,
+                records.attachments, records.business_records, records.data_model_versions,
+                workflows.human_task_timers, workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks,
+                workflows.workflow_starts, workflows.workflow_instances, workflows.instance_cancel_requests,
+                workflows.instance_restarts, workflows.record_write_outcomes, access.application_memberships,
+                access.group_memberships, access.role_grants, access.role_permissions, access.application_roles,
+                access.delegations, access.service_grants, access.service_identities, access.partner_users, access.partners, access.personal_tokens,
+                applications.drafts, applications.releases, applications.definitions, applications.definition_versions,
+                applications.review_notes, applications.review_submissions,
+                audit.notifications, audit.outbox_messages,
+                integrations.data_sources, endpoints.idempotency CASCADE
+            """, conn);
         await cmd.ExecuteNonQueryAsync();
         // The reserved platform-internal Service Identity (#89) is a migration seed, not test
         // data: restoring it keeps host-to-host tests independent of reset order.

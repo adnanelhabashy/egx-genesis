@@ -112,6 +112,8 @@ services:
       DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       Workflows__ListenUrl: http://0.0.0.0:8080
       Endpoints__RetentionConnectionString: ${ENDPOINTS_RETENTION_CONNECTION_STRING:?ENDPOINTS_RETENTION_CONNECTION_STRING is required}
+      # #98: only the worker holds the Managed Table DDL login (egx_ddl); the API never does.
+      Platform__DdlConnectionString: ${PLATFORM_DDL_CONNECTION_STRING:?PLATFORM_DDL_CONNECTION_STRING is required}
       # #89: the worker validates the platform-internal Service Identity bearer on refresh.
       Platform__RuntimeAudience: ${PLATFORM_RUNTIME_AUDIENCE:-egx-api}
       # #242: the access review job invites and suspends Partner users; it never registers
