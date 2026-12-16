@@ -79,7 +79,7 @@ export default function SubmissionPanel({ entity, recordId }: SubmissionPanelPro
               </time>
             </p>
             <p dir="auto" className="text-xs text-muted-foreground">{submission.receipt.receiptRef}</p>
-            <code dir="ltr" className="block break-all text-xs text-muted-foreground">
+            <code dir="auto" className="block break-all text-xs text-muted-foreground">
               {submission.receipt.contentSha256}
             </code>
             <ul className="space-y-1">
