@@ -803,8 +803,8 @@
       },
       "Microsoft.Bcl.Cryptography": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "hJw6ERV3MBPjI/nhGPAUQMLBhc0xu2UPxcUuKPgrhsGiV0uKEcZknXICvo14PL+v37U9SdZFCUYo19qbkvLg3A=="
+        "resolved": "10.0.16",
+        "contentHash": "RwBTKBhOWE9vu8iX9RQPoEooRSaBwGdQMK+fRRjzan21cmjstnitC5d31xmxzdtXnpxXSFVhw1GZFOIo7NTHkA=="
       },
       "Microsoft.Data.SqlClient": {
         "type": "Transitive",
@@ -1474,6 +1474,7 @@
           "EgxGenesis.Persistence": "[1.0.0, )",
           "Elsa": "[3.7.1, )",
           "MailKit": "[5.1.1, )",
+          "Microsoft.Bcl.Cryptography": "[10.0.16, )",
           "Microsoft.Data.SqlClient": "[8.0.0, )",
           "MimeKit": "[5.1.1, )",
           "Npgsql": "[10.0.3, )",
