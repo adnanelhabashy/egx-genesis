@@ -158,14 +158,16 @@ try {
       }
 
       // Switch to English: drawer mirrors to the left, unsaved text survives.
-      await page.getByLabel("اللغة").selectOption("en");
+      await page.getByRole("button", { name: /اللغة/ }).click();
+      await page.getByRole("menuitemradio", { name: /English/ }).click();
       await page.waitForFunction(() => document.querySelector("[data-testid='page-editor']")?.getAttribute("dir") === "ltr");
       const ltrDrawer = await page.getByTestId("page-drawer").boundingBox();
       const ltrCanvas = await page.getByTestId("preview-canvas").boundingBox();
       if (!ltrDrawer || !ltrCanvas) throw new Error("LTR drawer or canvas missing");
       assert.equal(ltrDrawer.x < ltrCanvas.x, true, "LTR drawer must sit on the left of the canvas");
       assert.equal(await page.getByLabel("Text", { exact: true }).inputValue(), "إجمالي الأرباح المعدل");
-      await page.getByLabel("Language").selectOption("ar");
+      await page.getByRole("button", { name: /Language/ }).click();
+      await page.getByRole("menuitemradio", { name: /العربية/ }).click();
       await page.waitForFunction(() => document.querySelector("[data-testid='page-editor']")?.getAttribute("dir") === "rtl");
 
       // Save sends the loaded revision; Discard restores the active Version.
@@ -179,6 +181,7 @@ try {
       await page.getByTestId("canvas-t1").click();
       await page.getByLabel("النص", { exact: true }).fill("تغيير غير محفوظ");
       await page.getByRole("button", { name: "تجاهل التغييرات" }).click();
+      await page.getByRole("button", { name: "تأكيد التجاهل" }).click();
       await page.getByText("الإصدار النشط", { exact: true }).first().waitFor();
       assert.equal(puts.length, 2);
       assert.equal(puts[1].expectedRevision, 4);
