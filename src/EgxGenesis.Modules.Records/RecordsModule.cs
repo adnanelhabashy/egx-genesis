@@ -222,10 +222,19 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         // write grant, and one unwritable field rejects the whole record.
         var unwritable = new List<string>();
         foreach (var property in payload.EnumerateObject())
-            if (fields.Any(field => field.Name == property.Name)
-                && !await access.CanAsync(applicationId, actorId, groups, "write",
+        {
+            var field = fields.FirstOrDefault(candidate => candidate.Name == property.Name);
+            if (field is null) continue;
+            if (!await access.CanAsync(applicationId, actorId, groups, "write",
                     $"{entity}.{property.Name}", cancellationToken))
+            {
                 unwritable.Add(property.Name);
+                continue;
+            }
+            if (field.Type == "list" && property.Value.ValueKind == JsonValueKind.Array)
+                await CheckUnwritableSubsAsync(applicationId, actorId, groups, entity, field,
+                    property.Value, storedRows: null, unwritable, cancellationToken);
+        }
         if (unwritable.Count > 0)
             return new RecordWriteResult(RecordOutcome.Denied, UnwritableFields: unwritable);
 
@@ -295,10 +304,23 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         // shortcut: one permission round trip per model field; batch CanAsync when a
         // wide Entity makes it measurable.
         var visible = new HashSet<string>(StringComparer.Ordinal);
+        var visibleSubs = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var field in fields)
-            if (await access.CanAsync(applicationId, actorId, groups, "read",
+        {
+            if (!await access.CanAsync(applicationId, actorId, groups, "read",
                     $"{entity}.{field.Name}", cancellationToken))
-                visible.Add(field.Name);
+                continue;
+            visible.Add(field.Name);
+            if (field.Fields is { } subs)
+            {
+                var subsVisible = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var sub in subs)
+                    if (await access.CanAsync(applicationId, actorId, groups, "read",
+                            $"{entity}.{field.Name}.{sub.Name}", cancellationToken))
+                        subsVisible.Add(sub.Name);
+                visibleSubs[field.Name] = subsVisible;
+            }
+        }
 
         var records = new List<BusinessRecord>();
         // shortcut: unpaged; the Grid ticket adds paging and filter pushdown.
@@ -316,10 +338,31 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             var stripped = new JsonObject();
             foreach (var (key, value) in data.ToList())
                 if (visible.Contains(key))
-                    stripped[key] = value?.DeepClone();
+                    stripped[key] = StripSubs(value, visibleSubs.TryGetValue(key, out var subs) ? subs : null);
             records.Add(new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped, reader.GetInt32(3)));
         }
         return new RecordQueryResult(RecordOutcome.Ok, records);
+    }
+
+    private static JsonNode? StripSubs(JsonNode? value, HashSet<string>? readableSubs)
+    {
+        if (readableSubs is null || value is not JsonArray rows)
+            return value?.DeepClone();
+        var copy = new JsonArray();
+        foreach (var row in rows)
+        {
+            if (row is not JsonObject rowObj)
+            {
+                copy.Add(row?.DeepClone());
+                continue;
+            }
+            var clean = new JsonObject();
+            foreach (var (subKey, subValue) in rowObj.ToList())
+                if (subKey == "_rowId" || readableSubs.Contains(subKey))
+                    clean[subKey] = subValue?.DeepClone();
+            copy.Add(clean);
+        }
+        return copy;
     }
 
     public async Task<RecordReadResult> GetAsync(Guid applicationId, Guid actorId,
@@ -351,18 +394,47 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             """, conn, transaction);
         cmd.Parameters.AddWithValue(id);
         cmd.Parameters.AddWithValue(entity);
-        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
-            return new RecordReadResult(RecordOutcome.NotFound);
+        Guid recordId;
+        int dataModelVersion, revision;
+        string rawData;
+        await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken))
+                return new RecordReadResult(RecordOutcome.NotFound);
+            recordId = reader.GetGuid(0);
+            dataModelVersion = reader.GetInt32(1);
+            rawData = reader.GetString(2);
+            revision = reader.GetInt32(3);
+        }
 
-        var data = JsonNode.Parse(reader.GetString(2))!.AsObject();
+        var fields = await VersionFieldsAsync(conn, applicationId, entity, dataModelVersion,
+            cancellationToken, transaction);
+        var data = JsonNode.Parse(rawData)!.AsObject();
         var stripped = new JsonObject();
         foreach (var (key, value) in data.ToList())
-            if (await access.CanAsync(applicationId, actorId, groups, "read",
+        {
+            if (!await access.CanAsync(applicationId, actorId, groups, "read",
                     $"{entity}.{key}", cancellationToken))
-                stripped[key] = value?.DeepClone();
-        var record = new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped, reader.GetInt32(3));
+                continue;
+            var subs = fields?.FirstOrDefault(field => field.Name == key)?.Fields;
+            stripped[key] = await StripSubsAsync(subs, value, applicationId, actorId, groups,
+                $"{entity}.{key}", cancellationToken);
+        }
+        var record = new BusinessRecord(recordId, dataModelVersion, stripped, revision);
         return new RecordReadResult(RecordOutcome.Ok, record);
+    }
+
+    private async Task<JsonNode?> StripSubsAsync(IReadOnlyList<DataModelField>? subs, JsonNode? value,
+        Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups, string resource,
+        CancellationToken cancellationToken)
+    {
+        if (subs is null || value is not JsonArray rows)
+            return value?.DeepClone();
+        var readable = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var sub in subs)
+            if (await access.CanAsync(applicationId, actorId, groups, "read", $"{resource}.{sub.Name}", cancellationToken))
+                readable.Add(sub.Name);
+        return StripSubs(value, readable);
     }
 
     public async Task<RecordWriteResult> UpdateAsync(Guid applicationId, Guid actorId,
@@ -456,10 +528,22 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
         var unwritable = new List<string>();
         foreach (var property in payload.EnumerateObject())
-            if (model.Fields.Any(field => field.Name == property.Name)
-                && !await access.CanAsync(applicationId, actorId, groups, "write",
+        {
+            var field = model.Fields.FirstOrDefault(candidate => candidate.Name == property.Name);
+            if (field is null) continue;
+            // An unchanged value resent on update is not a write (ADR-0047).
+            if (JsonNode.DeepEquals(stored[property.Name], CanonicalValue(field, property.Value)))
+                continue;
+            if (!await access.CanAsync(applicationId, actorId, groups, "write",
                     $"{entity}.{property.Name}", cancellationToken))
+            {
                 unwritable.Add(property.Name);
+                continue;
+            }
+            if (field.Type == "list" && property.Value.ValueKind == JsonValueKind.Array)
+                await CheckUnwritableSubsAsync(applicationId, actorId, groups, entity, field,
+                    property.Value, stored[property.Name] as JsonArray, unwritable, cancellationToken);
+        }
         if (unwritable.Count > 0)
             return new RecordWriteResult(RecordOutcome.Denied, UnwritableFields: unwritable);
 
@@ -468,7 +552,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             merged[property.Name] = CanonicalValue(
                 model.Fields.FirstOrDefault(field => field.Name == property.Name), property.Value);
 
-        var errors = Validate(model.Fields, payload, merged);
+        var errors = Validate(model.Fields, payload, merged, stored);
         if (errors.Count > 0)
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
 
@@ -547,7 +631,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             IReadOnlyList<DataModelField>? definitions = model?.Fields.Select(field => new DataModelField(
                 field.Name, field.Type, field.Required,
                 field.Min, field.Max, field.MinLength, field.MaxLength, field.Format,
-                field.Precision, field.Scale, field.RequiredLanguages)).ToArray();
+                field.Precision, field.Scale, field.RequiredLanguages,
+                field.MinRows, field.MaxRows, field.Fields)).ToArray();
             return definitions;
         });
 
@@ -627,7 +712,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     }
 
     private static List<RecordError> Validate(
-        IReadOnlyList<DataModelField> model, JsonElement payload, JsonObject? merged = null)
+        IReadOnlyList<DataModelField> model, JsonElement payload, JsonObject? merged = null,
+        JsonObject? stored = null)
     {
         var errors = new List<RecordError>();
         foreach (var property in payload.EnumerateObject())
@@ -642,7 +728,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                     || !merged.TryGetPropertyValue(field.Name, out var existing) || existing is null;
                 if (!missing) continue;
                 if (field.Type == "localisedText")
-                    ValidateLocalised(errors, field, null);
+                    ValidateLocalised(errors, field, null, field.Name);
                 else if (field.Required)
                     errors.Add(new RecordError(field.Name, "Required."));
                 continue;
@@ -650,108 +736,213 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             if (value.ValueKind == JsonValueKind.Null)
             {
                 if (field.Type == "localisedText")
-                    ValidateLocalised(errors, field, null);
+                    ValidateLocalised(errors, field, null, field.Name);
                 else if (field.Required)
                     errors.Add(new RecordError(field.Name, "Required."));
                 continue;
             }
-            switch (field.Type)
-            {
-                case "string":
-                    if (value.ValueKind != JsonValueKind.String)
-                    {
-                        errors.Add(new RecordError(field.Name, "Must be a string."));
-                        break;
-                    }
-                    var text = value.GetString()!;
-                    if (field.MinLength is { } minLength && text.Length < minLength)
-                        errors.Add(new RecordError(field.Name, $"Must be at least {minLength} characters."));
-                    if (field.MaxLength is { } maxLength && text.Length > maxLength)
-                        errors.Add(new RecordError(field.Name, $"Must be at most {maxLength} characters."));
-                    if (field.Format is { } format && !FormioValidation.MatchesFormat(format, text))
-                        errors.Add(new RecordError(field.Name, $"invalid_{format}"));
-                    break;
-                case "number":
-                    // TryGetDecimal: 1e400 is valid JSON but no decimal; it must be a 400, not a 500.
-                    if (value.ValueKind != JsonValueKind.Number || !value.TryGetDecimal(out var number))
-                        errors.Add(new RecordError(field.Name, "Must be a number."));
-                    else
-                        CheckRange(errors, field, number);
-                    break;
-                case "integer":
-                    if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out var whole))
-                        errors.Add(new RecordError(field.Name, "Must be an integer."));
-                    else
-                        CheckRange(errors, field, whole);
-                    break;
-                case "boolean":
-                    if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                        errors.Add(new RecordError(field.Name, "Must be a boolean."));
-                    break;
-                case "date":
-                    if (value.ValueKind != JsonValueKind.String
-                        || value.GetString() is not { } date
-                        || !FormioValidation.MatchesFormat("date", date))
-                        errors.Add(new RecordError(field.Name, "Must be a date in YYYY-MM-DD format."));
-                    break;
-                case "datetime":
-                    if (value.ValueKind != JsonValueKind.String
-                        || value.GetString() is not { } timestamp
-                        || !FormioValidation.TryParseDateTime(timestamp, out _))
-                        errors.Add(new RecordError(field.Name, "Must be a date-time with a UTC offset."));
-                    break;
-                case "attachment":
-                    // The id of a Clean, bindable Attachment (records.attachments); the
-                    // write path checks that binding.
-                    if (value.ValueKind != JsonValueKind.String
-                        || !Guid.TryParse(value.GetString(), out _))
-                        errors.Add(new RecordError(field.Name, "invalid_attachment"));
-                    break;
-                case "localisedText":
-                    ValidateLocalised(errors, field, value);
-                    break;
-                case "decimal":
-                    // A string or a JSON number; both carry plain decimal text (never a double).
-                    var decimalText = value.ValueKind switch
-                    {
-                        JsonValueKind.String => value.GetString(),
-                        JsonValueKind.Number => value.GetRawText(),
-                        _ => null,
-                    };
-                    if (decimalText is null || !PlainDecimal.IsMatch(decimalText)
-                        || !decimal.TryParse(decimalText, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount))
-                    {
-                        errors.Add(new RecordError(field.Name, "Must be a plain decimal number."));
-                        break;
-                    }
-                    var dot = decimalText.IndexOf('.');
-                    var fraction = dot >= 0 ? decimalText.Length - dot - 1 : 0;
-                    var scale = field.Scale ?? 0;
-                    if (fraction > scale)
-                    {
-                        errors.Add(new RecordError(field.Name, $"Must have at most {scale} decimal places."));
-                        break;
-                    }
-                    var wholeDigits = (field.Precision ?? 28) - scale;
-                    var limit = 1m;
-                    for (var digit = 0; digit < wholeDigits; digit++)
-                        limit = limit > decimal.MaxValue / 10 ? decimal.MaxValue : limit * 10;
-                    if (wholeDigits <= 0 ? amount != 0 : amount >= limit || amount <= -limit)
-                    {
-                        errors.Add(new RecordError(field.Name, "Must be a plain decimal number."));
-                        break;
-                    }
-                    CheckRange(errors, field, amount);
-                    break;
-            }
+            if (field.Type == "list")
+                ValidateList(errors, field, value, field.Name, stored?[field.Name] as JsonArray);
+            else
+                ValidateValue(errors, field, value, field.Name);
         }
         return errors;
     }
 
+    private static void ValidateValue(List<RecordError> errors, DataModelField field, JsonElement value, string path)
+    {
+        switch (field.Type)
+        {
+            case "string":
+                if (value.ValueKind != JsonValueKind.String)
+                {
+                    errors.Add(new RecordError(path, "Must be a string."));
+                    break;
+                }
+                var text = value.GetString()!;
+                if (field.MinLength is { } minLength && text.Length < minLength)
+                    errors.Add(new RecordError(path, $"Must be at least {minLength} characters."));
+                if (field.MaxLength is { } maxLength && text.Length > maxLength)
+                    errors.Add(new RecordError(path, $"Must be at most {maxLength} characters."));
+                if (field.Format is { } format && !FormioValidation.MatchesFormat(format, text))
+                    errors.Add(new RecordError(path, $"invalid_{format}"));
+                break;
+            case "number":
+                // TryGetDecimal: 1e400 is valid JSON but no decimal; it must be a 400, not a 500.
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetDecimal(out var number))
+                    errors.Add(new RecordError(path, "Must be a number."));
+                else
+                    CheckRange(errors, field, number, path);
+                break;
+            case "integer":
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out var whole))
+                    errors.Add(new RecordError(path, "Must be an integer."));
+                else
+                    CheckRange(errors, field, whole, path);
+                break;
+            case "boolean":
+                if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    errors.Add(new RecordError(path, "Must be a boolean."));
+                break;
+            case "date":
+                if (value.ValueKind != JsonValueKind.String
+                    || value.GetString() is not { } date
+                    || !FormioValidation.MatchesFormat("date", date))
+                    errors.Add(new RecordError(path, "Must be a date in YYYY-MM-DD format."));
+                break;
+            case "datetime":
+                if (value.ValueKind != JsonValueKind.String
+                    || value.GetString() is not { } timestamp
+                    || !FormioValidation.TryParseDateTime(timestamp, out _))
+                    errors.Add(new RecordError(path, "Must be a date-time with a UTC offset."));
+                break;
+            case "attachment":
+                // The id of a Clean, bindable Attachment (records.attachments); the
+                // write path checks that binding.
+                if (value.ValueKind != JsonValueKind.String
+                    || !Guid.TryParse(value.GetString(), out _))
+                    errors.Add(new RecordError(path, "invalid_attachment"));
+                break;
+            case "localisedText":
+                ValidateLocalised(errors, field, value, path);
+                break;
+            case "decimal":
+                // A string or a JSON number; both carry plain decimal text (never a double).
+                var decimalText = value.ValueKind switch
+                {
+                    JsonValueKind.String => value.GetString(),
+                    JsonValueKind.Number => value.GetRawText(),
+                    _ => null,
+                };
+                if (decimalText is null || !PlainDecimal.IsMatch(decimalText)
+                    || !decimal.TryParse(decimalText, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount))
+                {
+                    errors.Add(new RecordError(path, "Must be a plain decimal number."));
+                    break;
+                }
+                var dot = decimalText.IndexOf('.');
+                var fraction = dot >= 0 ? decimalText.Length - dot - 1 : 0;
+                var scale = field.Scale ?? 0;
+                if (fraction > scale)
+                {
+                    errors.Add(new RecordError(path, $"Must have at most {scale} decimal places."));
+                    break;
+                }
+                var wholeDigits = (field.Precision ?? 28) - scale;
+                var limit = 1m;
+                for (var digit = 0; digit < wholeDigits; digit++)
+                    limit = limit > decimal.MaxValue / 10 ? decimal.MaxValue : limit * 10;
+                if (wholeDigits <= 0 ? amount != 0 : amount >= limit || amount <= -limit)
+                {
+                    errors.Add(new RecordError(path, "Must be a plain decimal number."));
+                    break;
+                }
+                CheckRange(errors, field, amount, path);
+                break;
+        }
+    }
+
+    private static void ValidateList(List<RecordError> errors, DataModelField field, JsonElement value,
+        string path, JsonArray? storedRows)
+    {
+        if (value.ValueKind != JsonValueKind.Array)
+        {
+            errors.Add(new RecordError(path, "Must be an array."));
+            return;
+        }
+        var count = value.GetArrayLength();
+        if (field.MinRows is { } minRows && count < minRows)
+            errors.Add(new RecordError(path, $"Must have at least {minRows} rows."));
+        if (field.MaxRows is { } maxRows && count > maxRows)
+            errors.Add(new RecordError(path, $"Must have at most {maxRows} rows."));
+
+        var storedIds = StoredRowIds(storedRows);
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        var subs = field.Fields ?? [];
+        for (var index = 0; index < count; index++)
+        {
+            var rowPath = $"{path}[{index}]";
+            var row = value[index];
+            if (row.ValueKind != JsonValueKind.Object)
+            {
+                errors.Add(new RecordError(rowPath, "Must be an object."));
+                continue;
+            }
+            foreach (var property in row.EnumerateObject())
+            {
+                if (property.Name == "_rowId")
+                {
+                    if (property.Value.ValueKind != JsonValueKind.String
+                        || !Guid.TryParse(property.Value.GetString(), out _)
+                        || !storedIds.Contains(property.Value.GetString()!)
+                        || !seenIds.Add(property.Value.GetString()!))
+                        errors.Add(new RecordError($"{rowPath}._rowId", "Unknown _rowId."));
+                }
+                else if (!subs.Any(sub => sub.Name == property.Name))
+                    errors.Add(new RecordError($"{rowPath}.{property.Name}", "Unknown sub-field."));
+            }
+            foreach (var sub in subs)
+            {
+                var subPath = $"{rowPath}.{sub.Name}";
+                if (!row.TryGetProperty(sub.Name, out var subValue) || subValue.ValueKind == JsonValueKind.Null)
+                {
+                    if (sub.Type == "localisedText")
+                        ValidateLocalised(errors, sub, null, subPath);
+                    else if (sub.Required)
+                        errors.Add(new RecordError(subPath, "Required."));
+                    continue;
+                }
+                ValidateValue(errors, sub, subValue, subPath);
+            }
+        }
+    }
+
+    private async Task CheckUnwritableSubsAsync(
+        Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups, string entity,
+        DataModelField field, JsonElement rows, JsonArray? storedRows,
+        List<string> unwritable, CancellationToken cancellationToken)
+    {
+        var subs = field.Fields ?? [];
+        var storedById = storedRows?.OfType<JsonObject>()
+            .Where(row => row["_rowId"]?.GetValueKind() == JsonValueKind.String)
+            .GroupBy(row => row["_rowId"]!.GetValue<string>(), StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal)
+            ?? new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var grants = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var row in rows.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Object) continue;
+            var storedRow = row.TryGetProperty("_rowId", out var id) && id.ValueKind == JsonValueKind.String
+                && storedById.TryGetValue(id.GetString()!, out var existing) ? existing : null;
+            foreach (var property in row.EnumerateObject())
+            {
+                var sub = subs.FirstOrDefault(candidate => candidate.Name == property.Name);
+                if (sub is null) continue;
+                if (storedRow is not null
+                    && JsonNode.DeepEquals(storedRow[property.Name], CanonicalValue(sub, property.Value)))
+                    continue;
+                if (!grants.TryGetValue(sub.Name, out var allowed))
+                {
+                    allowed = await access.CanAsync(applicationId, actorId, groups, "write",
+                        $"{entity}.{field.Name}.{sub.Name}", cancellationToken);
+                    grants[sub.Name] = allowed;
+                }
+                if (!allowed && !unwritable.Contains($"{field.Name}.{sub.Name}", StringComparer.Ordinal))
+                    unwritable.Add($"{field.Name}.{sub.Name}");
+            }
+        }
+    }
+
+    private static HashSet<string> StoredRowIds(JsonArray? storedRows) =>
+        [.. storedRows?.OfType<JsonObject>()
+            .Where(row => row["_rowId"]?.GetValueKind() == JsonValueKind.String)
+            .Select(row => row["_rowId"]!.GetValue<string>()) ?? []];
+
     // A Localised Text value is one object holding both languages (ADR-0038): every present
     // language is a string and obeys the field's lengths, and requiredLanguages decides which
     // languages must be non-empty.
-    private static void ValidateLocalised(List<RecordError> errors, DataModelField field, JsonElement? value)
+    private static void ValidateLocalised(List<RecordError> errors, DataModelField field,
+        JsonElement? value, string path)
     {
         string? ar = null, en = null;
         if (value is { ValueKind: JsonValueKind.Object } pair)
@@ -760,45 +951,44 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             {
                 if (language.Name is not ("ar" or "en"))
                 {
-                    errors.Add(new RecordError($"{field.Name}.{language.Name}", "Unknown language."));
+                    errors.Add(new RecordError($"{path}.{language.Name}", "Unknown language."));
                     continue;
                 }
                 if (language.Value.ValueKind != JsonValueKind.String)
                 {
-                    errors.Add(new RecordError($"{field.Name}.{language.Name}", "Must be a string."));
+                    errors.Add(new RecordError($"{path}.{language.Name}", "Must be a string."));
                     continue;
                 }
                 var text = language.Value.GetString() ?? "";
                 if (language.Name == "ar") ar = text;
                 else en = text;
-                CheckLanguageLength(errors, field, language.Name, text);
+                CheckLanguageLength(errors, field, $"{path}.{language.Name}", text);
             }
         }
         else if (value is not null)
         {
-            errors.Add(new RecordError(field.Name, "Must be an object with ar and en."));
+            errors.Add(new RecordError(path, "Must be an object with ar and en."));
             return;
         }
 
         if (field.RequiredLanguages is "both" or "ar" && string.IsNullOrEmpty(ar))
-            errors.Add(new RecordError($"{field.Name}.ar", "Required."));
+            errors.Add(new RecordError($"{path}.ar", "Required."));
         if (field.RequiredLanguages is "both" or "en" && string.IsNullOrEmpty(en))
-            errors.Add(new RecordError($"{field.Name}.en", "Required."));
+            errors.Add(new RecordError($"{path}.en", "Required."));
         if (field.RequiredLanguages == "either" && string.IsNullOrEmpty(ar) && string.IsNullOrEmpty(en))
-            errors.Add(new RecordError(field.Name, "At least one language is required."));
+            errors.Add(new RecordError(path, "At least one language is required."));
     }
 
     private static void CheckLanguageLength(List<RecordError> errors, DataModelField field,
-        string language, string text)
+        string path, string text)
     {
         // An empty string is the same as a missing language, so a minimum length never
         // contradicts an optional language.
         if (text.Length == 0) return;
-        var name = $"{field.Name}.{language}";
         if (field.MinLength is { } minLength && text.Length < minLength)
-            errors.Add(new RecordError(name, $"Must be at least {minLength} characters."));
+            errors.Add(new RecordError(path, $"Must be at least {minLength} characters."));
         if (field.MaxLength is { } maxLength && text.Length > maxLength)
-            errors.Add(new RecordError(name, $"Must be at most {maxLength} characters."));
+            errors.Add(new RecordError(path, $"Must be at most {maxLength} characters."));
     }
 
     // Plain decimal only: no exponent, no leading +, no bare decimal point.
@@ -826,8 +1016,27 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         "decimal" when DecimalText(value) is { } text
             && decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) =>
             JsonValue.Create(amount.ToString(CultureInfo.InvariantCulture)),
+        "list" when value.ValueKind == JsonValueKind.Array =>
+            CanonicalList(field.Fields ?? [], value),
         _ => JsonNode.Parse(value.GetRawText()),
     };
+
+    private static JsonArray CanonicalList(IReadOnlyList<DataModelField> subs, JsonElement rows)
+    {
+        var canonical = new JsonArray();
+        foreach (var row in rows.EnumerateArray())
+        {
+            var obj = new JsonObject
+            {
+                ["_rowId"] = row.TryGetProperty("_rowId", out var id) ? id.GetString() : Guid.NewGuid().ToString(),
+            };
+            foreach (var sub in subs)
+                if (row.TryGetProperty(sub.Name, out var subValue))
+                    obj[sub.Name] = CanonicalValue(sub, subValue);
+            canonical.Add(obj);
+        }
+        return canonical;
+    }
 
     private static string? DecimalText(JsonElement value) => value.ValueKind switch
     {
@@ -836,12 +1045,12 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         _ => null,
     };
 
-    private static void CheckRange(List<RecordError> errors, DataModelField field, decimal value)
+    private static void CheckRange(List<RecordError> errors, DataModelField field, decimal value, string path)
     {
         if (field.Min is { } min && value < min)
-            errors.Add(new RecordError(field.Name, $"Must be at least {min}."));
+            errors.Add(new RecordError(path, $"Must be at least {min}."));
         if (field.Max is { } max && value > max)
-            errors.Add(new RecordError(field.Name, $"Must be at most {max}."));
+            errors.Add(new RecordError(path, $"Must be at most {max}."));
     }
 }
 

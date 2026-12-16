@@ -216,7 +216,7 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
             return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
         });
 
-    // "Entity" or "Entity.Field"; anything else is denied, never an error.
+    // "Entity", "Entity.Field" or "Entity.List.SubField" (ADR-0057); anything else is denied.
     private static bool TryParseResource(string resource, out string entity, out string field)
     {
         entity = resource;
@@ -225,7 +225,11 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
         if (dot < 0) return resource.Length > 0;
         entity = resource[..dot];
         field = resource[(dot + 1)..];
-        return entity.Length > 0 && field.Length > 0 && !field.Contains('.');
+        var nested = field.IndexOf('.');
+        if (nested < 0)
+            return entity.Length > 0 && field.Length > 0;
+        return entity.Length > 0 && nested > 0 && nested == field.LastIndexOf('.')
+            && nested < field.Length - 1;
     }
 
     public async Task<IReadOnlyList<string>> ListRoleNamesAsync(Guid applicationId,
