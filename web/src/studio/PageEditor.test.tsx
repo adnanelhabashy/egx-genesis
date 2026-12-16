@@ -51,7 +51,7 @@ test('Editor_mirrors_palette_and_drawer', async () => {
   expect(await screen.findByRole('button', { name: 'Text' })).toBeTruthy()
   expect(await screen.findByRole('button', { name: 'Report Viewer' })).toBeTruthy()
 
-  fireEvent.keyDown(screen.getByRole('button', { name: 'اللغة' }), { key: 'Enter' })
+  fireEvent.keyDown(screen.getByRole('button', { name: /اللغة/ }), { key: 'Enter' })
   fireEvent.click(await screen.findByRole('menuitemradio', { name: /English/ }))
   await waitFor(() => expect(root.getAttribute('dir')).toBe('ltr'))
   expect(root.getAttribute('lang')).toBe('en')
