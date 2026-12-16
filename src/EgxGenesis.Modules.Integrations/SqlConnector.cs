@@ -307,6 +307,11 @@ internal static class DataOperationValues
         }
     }
 
+    /// <summary>Converts a declared input type to a CLR value, driver-agnostic (#94): the
+    /// SQL Server kind maps its own SqlDbType on top of the shared conversion.</summary>
+    public static bool TryConvert(string declaredType, object? raw, out object? value) =>
+        TryBind(declaredType, raw, out value, out _);
+
     private static object? Unwrap(object? raw)
     {
         if (raw is JsonElement element) return FromElement(element);

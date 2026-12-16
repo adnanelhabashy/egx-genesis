@@ -20,6 +20,7 @@ import {
   SparklesIcon,
   Trash2Icon,
   UsersIcon,
+  WebhookIcon,
   WorkflowIcon,
 } from 'lucide-react'
 import { csrfToken } from '../csrf'
@@ -93,7 +94,7 @@ type Notice = { key: StringKey; detail?: string; variant?: 'destructive' | 'succ
 
 const definitionKinds = [
   'Form', 'DataModel', 'Workflow', 'RolePermissions', 'Rule', 'EntryPoint', 'Endpoint',
-  'Grid', 'ReportingView', 'Page', 'Dashboard', 'Theme', 'Layout', 'Menu',
+  'Grid', 'ReportingView', 'Page', 'Dashboard', 'Theme', 'Layout', 'Menu', 'DataOperation',
 ]
 
 function normalizeKind(kind: string): string {
@@ -176,6 +177,8 @@ function kindIcon(kind: string): ReactNode {
       return <MenuIcon className="size-4 text-primary" aria-hidden="true" />
     case 'Rule':
       return <SparklesIcon className="size-4 text-primary" aria-hidden="true" />
+    case 'DataOperation':
+      return <WebhookIcon className="size-4 text-primary" aria-hidden="true" />
     default:
       return <FileCodeIcon className="size-4 text-primary" aria-hidden="true" />
   }

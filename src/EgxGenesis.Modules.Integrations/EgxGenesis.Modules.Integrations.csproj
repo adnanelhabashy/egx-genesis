@@ -21,6 +21,12 @@
     <PackageReference Include="Npgsql" Version="10.0.3" />
     <!-- Oracle Data Source (#93): ADR-0050 recorded exception, free of charge; row in dependency-register. -->
     <PackageReference Include="Oracle.ManagedDataAccess.Core" Version="23.26.401" />
+    <!-- REST/SQL Server/SMTP Connectors (#94): rows added to dependency-register before these references. -->
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+    <PackageReference Include="MailKit" Version="5.1.1" />
+    <PackageReference Include="MimeKit" Version="5.1.1" />
+    <!-- Transitive of MimeKit, pinned above the GHSA-jhxf-6qff-p2jg fix (10.0.16). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
@@ -28,6 +34,11 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
     <!-- IDataOperationValidator seam (#93) and the published Data Operation Definition. -->
     <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
+  </ItemGroup>
+
+  <!-- #94: Api.Tests substitutes ISqlServerConnectionFactory with a fake connection. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="EgxGenesis.Api.Tests" />
   </ItemGroup>
 
 </Project>

@@ -1,9 +1,19 @@
 import { useLocale } from '../i18n/LocaleProvider'
 
+export type DataOperationKind = 'sql' | 'oracle-sql' | 'rest' | 'sqlserver' | 'smtp'
+
 export interface DataOperation {
   dataSource: string
-  kind: 'sql' | 'oracle-sql'
+  kind: DataOperationKind
   sql: string
+  /** REST kind (#94): fixed method, path template and fixed query keys with literal or {input} values. */
+  method?: string
+  path?: string
+  query?: Record<string, string>
+  /** SMTP kind (#94): recipient, subject and body templates. */
+  to?: string
+  subject?: string
+  body?: string
   inputs: Array<{ name: string; type: string }>
   outputs: Array<{ name: string; type: string; column: string }>
   readOnly: boolean
@@ -20,6 +30,7 @@ export interface DataOperationSettingsPanelProps {
 
 export function DataOperationSettingsPanel({ definition, sources, onChange }: DataOperationSettingsPanelProps) {
   const { t } = useLocale()
+  const selectsSql = definition.kind === 'sql' || definition.kind === 'oracle-sql' || definition.kind === 'sqlserver'
   return (
     <fieldset aria-label={t('dataOperation.settings')} className="space-y-3">
       <label className="block space-y-1">
@@ -36,22 +47,114 @@ export function DataOperationSettingsPanel({ definition, sources, onChange }: Da
         </select>
       </label>
       <label className="block space-y-1">
-        <span>{t('dataOperation.sql')}</span>
-        <textarea
-          aria-label={t('dataOperation.sql')}
-          className="min-h-28 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] p-3 font-mono text-sm text-foreground"
-          value={definition.sql}
-          onChange={(event) => onChange({ ...definition, sql: event.target.value })}
-        />
+        <span>{t('dataOperation.kind')}</span>
+        <select
+          aria-label={t('dataOperation.kind')}
+          className="h-10 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] px-3 text-sm text-foreground"
+          value={definition.kind}
+          onChange={(event) => onChange({ ...definition, kind: event.target.value as DataOperation['kind'] })}
+        >
+          {(['sql', 'oracle-sql', 'rest', 'sqlserver', 'smtp'] as const).map((kind) => (
+            <option key={kind} value={kind}>{kind}</option>
+          ))}
+        </select>
       </label>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={definition.readOnly}
-          onChange={(event) => onChange({ ...definition, readOnly: event.target.checked })}
-        />
-        <span>{t('dataOperation.readOnly')}</span>
-      </label>
+      {definition.kind === 'rest' && (
+        <>
+          <label className="block space-y-1">
+            <span>{t('dataOperation.method')}</span>
+            <input
+              type="text"
+              aria-label={t('dataOperation.method')}
+              className="h-10 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] px-3 font-mono text-sm text-foreground"
+              value={definition.method ?? ''}
+              onChange={(event) => onChange({ ...definition, method: event.target.value })}
+            />
+          </label>
+          <label className="block space-y-1">
+            <span>{t('dataOperation.path')}</span>
+            <input
+              type="text"
+              aria-label={t('dataOperation.path')}
+              className="h-10 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] px-3 font-mono text-sm text-foreground"
+              value={definition.path ?? ''}
+              onChange={(event) => onChange({ ...definition, path: event.target.value })}
+            />
+          </label>
+          <label className="block space-y-1">
+            <span>{t('dataOperation.query')}</span>
+            <textarea
+              aria-label={t('dataOperation.query')}
+              className="min-h-20 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] p-3 font-mono text-sm text-foreground"
+              value={JSON.stringify(definition.query ?? {})}
+              onChange={(event) => {
+                try {
+                  const parsed = JSON.parse(event.target.value)
+                  if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                    onChange({ ...definition, query: parsed })
+                  }
+                } catch {
+                  // An unparsable draft keeps the last valid query; Publish validates the JSON.
+                }
+              }}
+            />
+          </label>
+        </>
+      )}
+      {selectsSql && (
+        <>
+          <label className="block space-y-1">
+            <span>{t('dataOperation.sql')}</span>
+            <textarea
+              aria-label={t('dataOperation.sql')}
+              className="min-h-28 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] p-3 font-mono text-sm text-foreground"
+              value={definition.sql}
+              onChange={(event) => onChange({ ...definition, sql: event.target.value })}
+            />
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={definition.readOnly}
+              onChange={(event) => onChange({ ...definition, readOnly: event.target.checked })}
+            />
+            <span>{t('dataOperation.readOnly')}</span>
+          </label>
+        </>
+      )}
+      {definition.kind === 'smtp' && (
+        <>
+          <label className="block space-y-1">
+            <span>{t('dataOperation.to')}</span>
+            <input
+              type="text"
+              aria-label={t('dataOperation.to')}
+              className="h-10 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] px-3 font-mono text-sm text-foreground"
+              value={definition.to ?? ''}
+              onChange={(event) => onChange({ ...definition, to: event.target.value })}
+            />
+          </label>
+          <label className="block space-y-1">
+            <span>{t('dataOperation.subject')}</span>
+            <input
+              type="text"
+              aria-label={t('dataOperation.subject')}
+              className="h-10 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] px-3 text-sm text-foreground"
+              value={definition.subject ?? ''}
+              onChange={(event) => onChange({ ...definition, subject: event.target.value })}
+            />
+          </label>
+          <label className="block space-y-1">
+            <span>{t('dataOperation.body')}</span>
+            <textarea
+              aria-label={t('dataOperation.body')}
+              className="min-h-24 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] p-3 text-sm text-foreground"
+              value={definition.body ?? ''}
+              onChange={(event) => onChange({ ...definition, body: event.target.value })}
+            />
+          </label>
+        </>
+      )}
       <label className="block space-y-1">
         <span>{t('dataOperation.timeout')}</span>
         <input
