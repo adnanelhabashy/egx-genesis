@@ -225,6 +225,21 @@ public static class StudioHostFactory
             await next();
         });
         app.UseStaticFiles();
+        // The bare platform host has no Application, so no Keycloak redirect URI is registered for it
+        // and sign-in would crash with invalid redirect_uri. Say where Studio lives instead.
+        app.Use(async (context, next) =>
+        {
+            if (string.Equals(context.Request.Host.Host, options.PlatformDomain, StringComparison.OrdinalIgnoreCase)
+                && !context.Request.Path.StartsWithSegments("/healthz"))
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                context.Response.ContentType = "text/plain; charset=utf-8";
+                await context.Response.WriteAsync(
+                    $"Elsa Studio opens on an Application address, for example https://hr.{options.PlatformDomain}:{context.Request.Host.Port}/. Open it from Studio > Workflow designer.");
+                return;
+            }
+            await next();
+        });
         app.UseApplicationHost(options.PlatformDomain);
         app.UseTenants();
         app.UseAuthentication();
