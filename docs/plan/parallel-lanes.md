@@ -15,8 +15,8 @@ Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It 
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #245, #91, #90. Phase 5 free: #98 (unblocks Lane B's #101), #377 Detail List field type (unblocks #378, #379, #380, #381). Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 035 (030 #87, 031 #244, 032 #89, 033 #80, 034 #186) |
-| B (Hossam) | Checkpoint 5 is due (#79, #80, #82, #243 merged); its section D also needs Lane A's #241 | #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #382 Outcome Comment (takes the next free migration number). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 035 (033 #80, 034 #186; shared numbering) |
+| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #245, #91 (#96 and #97 wait on #245/#91 and Lane B). Phase 5 free: #99 and #117 (#98 merged), #378, #379, #380 and #381 (#377 merged; #381 also needed #98). Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 036 (030 #87, 031 #244, 032 #89, 033 #80, 034 #186, 035 #98) |
+| B (Hossam) | Checkpoint 5 is due (#79, #80, #82, #243 merged); section D's #241 is merged too | #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #101 Grids (#98 merged), #382 Outcome Comment (takes the next free migration number). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 036 (033 #80, 034 #186, 035 #98; shared numbering) |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -27,7 +27,7 @@ Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then o
 3. Issues marked **both** are done together.
 4. **Security fixes go first in any phase:** #190 (deny anonymous by default), and the security criteria in #77 (Partner scoping of Human Tasks), #176 (no default Accept), #87 (idempotency scoped to the caller) and #192 (end sessions when access ends).
 5. Start only issues labelled `ready-for-agent`. A new issue without that label waits for the owner.
-6. **Trackers are not work items.** Take the children and close the tracker when the last one merges: #78 (#242, #243); #88 (#244, #245); ~~#92~~ (closed); ~~#103~~ (closed); #108 (#224, #225, #226); #109 (#227, #228, #229); #110 (#206, #207, #208, #230, #231, #232); #158 (#233, #234, #235); #164 (#236, #237, #238); #171 (#209, #210, #211, #212, #213); #179 (#214, #215, #216, #217, #218, #219); #182 (#239, #240, #241); #376 master-detail, ADR-0057 (#377, #378, #379, #380, #381, #382).
+6. **Trackers are not work items.** Take the children and close the tracker when the last one merges: #78 (#242, #243); #88 (#244, #245); ~~#92~~ (closed); ~~#103~~ (closed); #108 (#224, #225, #226); #109 (#227, #228, #229); #110 (#206, #207, #208, #230, #231, #232); #158 (#233, #234, #235); #164 (#236, #237, #238); #171 (#209, #210, #211, #212, #213); #179 (#214, #215, #216, #217, #218, #219); ~~#182~~ (closed); #376 master-detail, ADR-0057 (#377, #378, #379, #380, #381, #382).
 7. "needs" in a table lists blockers in the same phase. The full list is at the top of each issue.
 8. **Test checkpoints.** When the last issue of a checkpoint (table below) merges, stop starting new issues until the checkpoint passes: run `scripts/test.sh --all`, walk every step of the draft `docs/testing/checkpoint-NN.md` in a browser on `main` with `scripts/try-it.sh`, correct the draft to what the screens really show and mark it "Run and checked" in `docs/testing/README.md`, and fix any failure first. The owner then runs the same document.
 9. **Shared machine.** Never run `docker compose up` from a second worktree, and never `scripts/smoke.sh` while others test: both recreate the shared containers. Use `--no-recreate`, as `scripts/test.sh` and `scripts/try-it.sh` do.
@@ -85,7 +85,7 @@ Dependency decisions from the review:
 
 ## Phase 2: Core workflow (A 7 · B 7) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #76, #77, #79, #80, #81, #82, #83, #84, #185, #192, #242, #243. Phase 4 done early: #86, #87, #89, #244, #246, #247. Phase 5 done early: #203, #204, #205, #105, #358, #360, #363. Phase 6 done early: #227, #228. Phase 7 done early: #162.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #241, #76, #77, #79, #80, #81, #82, #83, #84, #185, #192, #242, #243. Phase 4 done early: #90, #186, #86, #87, #89, #244, #246, #247. Phase 5 done early: #98, #377, #203, #204, #205, #105, #358, #360, #363. Phase 6 done early: #227, #228. Phase 7 done early: #162.
 
 **Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/~~#178~~ (after ~~#177~~) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
@@ -120,7 +120,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#185 Security headers and CSP~~ | M | ~~#79 Attachments~~ | L |
 | ~~#192 End sessions when access ends~~ | L | ~~#82 Notifications~~ | M |
 | ~~#77 Partners and Partner Owner scoping~~ | L | ~~#84 Delegation~~ | M |
-| #241 Submissions and Attachment downloads on the record page (needs #79, #80) | M | ~~#80 Submission Points and Receipts (needs #79)~~ | M |
+| ~~#241 Submissions and Attachment downloads on the record page~~ | M | ~~#80 Submission Points and Receipts (needs #79)~~ | M |
 | ~~#81 Localised Text~~ | M | ~~#83 Due Times, Reminders, Escalation~~ | M |
 | ~~#76 External Applications~~ | M |  |  |
 | ~~#242 Partner administration API and access review~~ | L |  |  |
@@ -137,7 +137,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #245 Token status cache, Keycloak listener and the 5-minute bound (needs #244) | M | #93 Data Operations (Oracle, PostgreSQL) (needs #246, #247) | L |
 | ~~#89 Service Identities (needs #86)~~ | M | #94 REST, SQL Server, SMTP Connectors (needs #93, #246, #247) | M |
 | #91 Asynchronous Endpoints (needs #86, #87, #244) | M | #95 Retries and Incidents (needs #93, #94) | L |
-| #90 Step Endpoints (needs #86, #87, #89, #244) | L | #96 Partner Endpoint gateway (needs #86, #89, #90, #244) | M |
+| ~~#90 Step Endpoints~~ | L | #96 Partner Endpoint gateway (needs #86, #89, #90, #244) | M |
 |  |  | #233 Lookup Definition and Publish rules (needs #93) | M |
 |  |  | #234 Options route, cache and outage behaviour (needs #96, #233) | M |
 |  |  | #235 Lookup renderer and server-side value check (needs #233, #234) | M |
@@ -149,7 +149,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| #98 Managed Table Entities | L | ~~#203 Page schema and Component registry~~ | L |
+| ~~#98 Managed Table Entities~~ | L | ~~#203 Page schema and Component registry~~ | L |
 | #183 References between Entities (needs #98, #101) | L | #101 Grids (needs #98) | L |
 | #99 Migration planner (needs #98) | L | ~~#204 Page editor (Puck) (needs #203)~~ | L |
 | ~~#363 Elsa Studio login for every new Application~~ | S | ~~#360 Design system~~ | L |
@@ -157,7 +157,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #106 Custom domains | M | #102 Grid grouping and export (needs #101) | M |
 | #100 Storage Mode switch (needs #98, #99) | L | ~~#105 Themes and Layout Templates~~ | M |
 | #118 Telerik reports (needs #117, #204) | L | #104 Dashboards (needs #101, ~~#203~~, ~~#205~~) | M |
-| #377 Detail List field type (ADR-0057) | L | #378 Data Grid Form component (needs #377) | L |
+| ~~#377 Detail List field type (ADR-0057)~~ | L | #378 Data Grid Form component (needs #377) | L |
 | #379 Detail Lists on record page, history, Endpoints, OpenAPI (needs #377) | M | #382 Outcome Comment on Return/Reject | M |
 | #380 Rule aggregates over Detail Rows (needs #377) | M |  |  |
 | #381 Managed Table storage for Detail Lists (needs #98, #377) | M |  |  |
