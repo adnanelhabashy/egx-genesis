@@ -158,6 +158,16 @@ public sealed class DetailListRecordsTests : IClassFixture<SharedTablesFixture>
             $$"""{"lines":[{"_rowId":"{{forged}}","sku":"A","amount":2}]}""", dataModelVersion: 1);
         Assert.Equal(RecordOutcome.Invalid, onUpdate.Outcome);
         Assert.Contains(onUpdate.Errors!, error => error.Field == "lines[0]._rowId");
+
+        var malformedRow = await records.UpdateAsync(AppA, UserU, NoGroups, "Invoice", created.Id.Value, 1,
+            """{"lines":[42]}""", dataModelVersion: 1);
+        Assert.Equal(RecordOutcome.Invalid, malformedRow.Outcome);
+        Assert.Contains(malformedRow.Errors!, error => error.Field == "lines[0]");
+
+        var malformedList = await records.UpdateAsync(AppA, UserU, NoGroups, "Invoice", created.Id.Value, 1,
+            """{"lines":"bad"}""", dataModelVersion: 1);
+        Assert.Equal(RecordOutcome.Invalid, malformedList.Outcome);
+        Assert.Contains(malformedList.Errors!, error => error.Field == "lines");
     }
 
     [Fact]

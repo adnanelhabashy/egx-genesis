@@ -873,9 +873,9 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 if (property.Name == "_rowId")
                 {
                     if (property.Value.ValueKind != JsonValueKind.String
-                        || !Guid.TryParse(property.Value.GetString(), out _)
-                        || !storedIds.Contains(property.Value.GetString()!)
-                        || !seenIds.Add(property.Value.GetString()!))
+                        || !Guid.TryParse(property.Value.GetString(), out var rowId)
+                        || !storedIds.Contains(rowId.ToString())
+                        || !seenIds.Add(rowId.ToString()))
                         errors.Add(new RecordError($"{rowPath}._rowId", "Unknown _rowId."));
                 }
                 else if (!subs.Any(sub => sub.Name == property.Name))
@@ -912,8 +912,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         foreach (var row in rows.EnumerateArray())
         {
             if (row.ValueKind != JsonValueKind.Object) continue;
-            var storedRow = row.TryGetProperty("_rowId", out var id) && id.ValueKind == JsonValueKind.String
-                && storedById.TryGetValue(id.GetString()!, out var existing) ? existing : null;
+            var storedRow = row.TryGetProperty("_rowId", out var id) && Guid.TryParse(id.GetString(), out var rowId)
+                && storedById.TryGetValue(rowId.ToString(), out var existing) ? existing : null;
             foreach (var property in row.EnumerateObject())
             {
                 var sub = subs.FirstOrDefault(candidate => candidate.Name == property.Name);
@@ -1026,9 +1026,17 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         var canonical = new JsonArray();
         foreach (var row in rows.EnumerateArray())
         {
+            // Validate runs after the merge on Update, so a malformed row must survive here.
+            if (row.ValueKind != JsonValueKind.Object)
+            {
+                canonical.Add(JsonNode.Parse(row.GetRawText()));
+                continue;
+            }
             var obj = new JsonObject
             {
-                ["_rowId"] = row.TryGetProperty("_rowId", out var id) ? id.GetString() : Guid.NewGuid().ToString(),
+                ["_rowId"] = row.TryGetProperty("_rowId", out var id) && Guid.TryParse(id.GetString(), out var rowId)
+                    ? rowId.ToString()
+                    : Guid.NewGuid().ToString(),
             };
             foreach (var sub in subs)
                 if (row.TryGetProperty(sub.Name, out var subValue))
