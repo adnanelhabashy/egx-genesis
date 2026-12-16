@@ -1,0 +1,1059 @@
+/*
+ * Genesis Keycloak login theme (parent: keycloak.v2).
+ * Two-pane split >= 960px, mobile-first single card < 960px, RTL/LTR logical properties,
+ * dark mode (#0b1220 canvas / #111a2b card), and WCAG 2.2 AA contrast & focus indicators.
+ * Zero external requests; uses system and locally installed Arabic/Latin fonts only.
+ */
+
+:root {
+  --genesis-font-sans: system-ui, "Segoe UI", "Noto Naskh Arabic", "Noto Sans Arabic", sans-serif;
+
+  --genesis-background: #f8fafc;
+  --genesis-foreground: #0f172a;
+  --genesis-card: #ffffff;
+  --genesis-card-foreground: #0f172a;
+  --genesis-primary: #0f766e;
+  --genesis-primary-hover: #115e59;
+  --genesis-primary-foreground: #ffffff;
+  --genesis-primary-gradient: linear-gradient(180deg, #0d9488 0%, #0f766e 100%);
+  --genesis-primary-gradient-hover: linear-gradient(180deg, #0f766e 0%, #115e59 100%);
+  --genesis-button-shadow: 0 4px 12px -2px rgba(15, 118, 110, 0.3);
+  --genesis-secondary: #f1f5f9;
+  --genesis-secondary-foreground: #0f172a;
+  --genesis-muted: #f1f5f9;
+  --genesis-muted-foreground: #475569;
+  --genesis-accent: #ccfbf1;
+  --genesis-accent-foreground: #115e59;
+  --genesis-destructive: #b91c1c;
+  --genesis-destructive-bg: #fef2f2;
+  --genesis-destructive-fg: #7f1d1d;
+  --genesis-destructive-border: rgba(185, 28, 28, 0.28);
+  --genesis-info: #0f766e;
+  --genesis-info-bg: #f0fdfa;
+  --genesis-info-fg: #134e4a;
+  --genesis-warning: #b45309;
+  --genesis-warning-bg: #fffbeb;
+  --genesis-warning-fg: #78350f;
+  --genesis-border: #e2e8f0;
+  --genesis-input: #94a3b8;
+  --genesis-input-hover: #475569;
+  --genesis-input-bg: #ffffff;
+  --genesis-ring: #0f766e;
+  --genesis-ring-soft: rgba(15, 118, 110, 0.24);
+  --genesis-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 16px 40px -16px rgba(15, 23, 42, 0.14);
+
+  --genesis-brand-bg: linear-gradient(155deg, #09131f 0%, #0d2b31 52%, #0f766e 100%);
+  --genesis-brand-mark: #2dd4bf;
+
+  --genesis-radius: 0.625rem;
+  --genesis-card-radius: 1rem;
+
+  /* PatternFly 5 global token overrides */
+  --pf-v5-global--FontFamily--text: var(--genesis-font-sans);
+  --pf-v5-global--FontFamily--heading: var(--genesis-font-sans);
+  --pf-v5-global--primary-color--100: var(--genesis-primary);
+  --pf-v5-global--primary-color--200: var(--genesis-primary-hover);
+  --pf-v5-global--link--Color: var(--genesis-primary);
+  --pf-v5-global--link--Color--hover: var(--genesis-primary-hover);
+  --pf-v5-global--Color--100: var(--genesis-foreground);
+  --pf-v5-global--Color--200: var(--genesis-muted-foreground);
+  --pf-v5-global--BackgroundColor--100: var(--genesis-card);
+  --pf-v5-global--BorderColor--100: var(--genesis-border);
+  --pf-v5-global--danger-color--100: var(--genesis-destructive);
+  --pf-v5-global--danger-color--200: var(--genesis-destructive-fg);
+  --pf-v5-global--BorderRadius--sm: var(--genesis-radius);
+  --pf-v5-global--BorderRadius--lg: var(--genesis-card-radius);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --genesis-background: #0b1220;
+    --genesis-foreground: #f8fafc;
+    --genesis-card: #111a2b;
+    --genesis-card-foreground: #f8fafc;
+    --genesis-primary: #2dd4bf;
+    --genesis-primary-hover: #5eead4;
+    --genesis-primary-foreground: #0b1220;
+    --genesis-primary-gradient: linear-gradient(180deg, #5eead4 0%, #2dd4bf 100%);
+    --genesis-primary-gradient-hover: linear-gradient(180deg, #99f6e4 0%, #5eead4 100%);
+    --genesis-button-shadow: 0 6px 18px -4px rgba(45, 212, 191, 0.32);
+    --genesis-secondary: #1e293b;
+    --genesis-secondary-foreground: #f8fafc;
+    --genesis-muted: #1e293b;
+    --genesis-muted-foreground: #cbd5e1;
+    --genesis-accent: #134e4a;
+    --genesis-accent-foreground: #ccfbf1;
+    --genesis-destructive: #f87171;
+    --genesis-destructive-bg: rgba(185, 28, 28, 0.18);
+    --genesis-destructive-fg: #fecaca;
+    --genesis-destructive-border: rgba(248, 113, 113, 0.35);
+    --genesis-info: #2dd4bf;
+    --genesis-info-bg: rgba(15, 118, 110, 0.22);
+    --genesis-info-fg: #ccfbf1;
+    --genesis-warning: #fbbf24;
+    --genesis-warning-bg: rgba(180, 83, 9, 0.22);
+    --genesis-warning-fg: #fde68a;
+    --genesis-border: rgba(148, 163, 184, 0.18);
+    --genesis-input: #475569;
+    --genesis-input-hover: #94a3b8;
+    --genesis-input-bg: #0b1220;
+    --genesis-ring: #2dd4bf;
+    --genesis-ring-soft: rgba(45, 212, 191, 0.28);
+    --genesis-shadow: 0 1px 2px rgba(2, 6, 23, 0.45), 0 24px 48px -18px rgba(2, 6, 23, 0.72);
+    --genesis-brand-bg: linear-gradient(155deg, #060b14 0%, #0a2229 55%, #0e5a54 100%);
+  }
+}
+
+.pf-v5-theme-dark {
+  --genesis-background: #0b1220;
+  --genesis-foreground: #f8fafc;
+  --genesis-card: #111a2b;
+  --genesis-card-foreground: #f8fafc;
+  --genesis-primary: #2dd4bf;
+  --genesis-primary-hover: #5eead4;
+  --genesis-primary-foreground: #0b1220;
+  --genesis-primary-gradient: linear-gradient(180deg, #5eead4 0%, #2dd4bf 100%);
+  --genesis-primary-gradient-hover: linear-gradient(180deg, #99f6e4 0%, #5eead4 100%);
+  --genesis-button-shadow: 0 6px 18px -4px rgba(45, 212, 191, 0.32);
+  --genesis-secondary: #1e293b;
+  --genesis-secondary-foreground: #f8fafc;
+  --genesis-muted: #1e293b;
+  --genesis-muted-foreground: #cbd5e1;
+  --genesis-accent: #134e4a;
+  --genesis-accent-foreground: #ccfbf1;
+  --genesis-destructive: #f87171;
+  --genesis-destructive-bg: rgba(185, 28, 28, 0.18);
+  --genesis-destructive-fg: #fecaca;
+  --genesis-destructive-border: rgba(248, 113, 113, 0.35);
+  --genesis-info: #2dd4bf;
+  --genesis-info-bg: rgba(15, 118, 110, 0.22);
+  --genesis-info-fg: #ccfbf1;
+  --genesis-warning: #fbbf24;
+  --genesis-warning-bg: rgba(180, 83, 9, 0.22);
+  --genesis-warning-fg: #fde68a;
+  --genesis-border: rgba(148, 163, 184, 0.18);
+  --genesis-input: #475569;
+  --genesis-input-hover: #94a3b8;
+  --genesis-input-bg: #0b1220;
+  --genesis-ring: #2dd4bf;
+  --genesis-ring-soft: rgba(45, 212, 191, 0.28);
+  --genesis-shadow: 0 1px 2px rgba(2, 6, 23, 0.45), 0 24px 48px -18px rgba(2, 6, 23, 0.72);
+  --genesis-brand-bg: linear-gradient(155deg, #060b14 0%, #0a2229 55%, #0e5a54 100%);
+}
+
+html,
+body {
+  font-family: var(--genesis-font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color: var(--genesis-foreground);
+  background-color: var(--genesis-background);
+}
+
+/* Mobile (< 960px): deep teal-to-ink gradient + subtle SVG pattern as page background */
+body,
+body#keycloak-bg,
+.login-pf body {
+  background-color: #09131f;
+  background-image:
+    url("../img/genesis-pattern.svg"),
+    radial-gradient(circle at 80% 10%, rgba(45, 212, 191, 0.16), transparent 55%),
+    var(--genesis-brand-bg);
+  background-size: cover, 100% 100%, 100% 100%;
+  background-position: center, center, center;
+  background-attachment: fixed;
+}
+
+.pf-v5-c-background-image {
+  background: transparent;
+  background-image: none;
+}
+
+.pf-v5-c-background-image::before,
+.pf-v5-c-background-image__filter {
+  display: none;
+}
+
+/* Mobile layout: single centred card with brand mark above it */
+.pf-v5-c-login {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 100dvh;
+  padding-block: 2rem;
+  padding-inline: 1rem;
+  background: transparent;
+}
+
+.pf-v5-c-login .pf-v5-c-login__container {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1.5rem;
+  inline-size: min(27.5rem, 100%);
+  max-inline-size: 27.5rem;
+  margin: 0 auto;
+  padding: 0;
+}
+
+.pf-v5-c-login #kc-header.pf-v5-c-login__header {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+}
+
+html.login-pf #kc-header-wrapper,
+.pf-v5-c-login__header #kc-header-wrapper.pf-v5-c-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  direction: ltr;
+  margin: 0;
+  padding: 0;
+  font-family: var(--genesis-font-sans);
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  text-transform: none;
+  color: #f8fafc !important;
+  text-wrap: balance;
+}
+
+html.login-pf #kc-header-wrapper::before,
+.pf-v5-c-login__header #kc-header-wrapper.pf-v5-c-brand::before {
+  content: "";
+  display: inline-block;
+  flex-shrink: 0;
+  inline-size: 2.375rem;
+  block-size: 2.375rem;
+  background-color: var(--genesis-brand-mark);
+  -webkit-mask: url("../img/genesis-mark.svg") center / contain no-repeat;
+  mask: url("../img/genesis-mark.svg") center / contain no-repeat;
+}
+
+/* Wide screens (>= 960px): two-pane split */
+@media (min-width: 60rem) {
+  body,
+  body#keycloak-bg,
+  .login-pf body {
+    background-color: var(--genesis-background);
+    background-image: none;
+    background-attachment: scroll;
+  }
+
+  .pf-v5-c-login {
+    display: block;
+    padding: 0;
+    min-block-size: 100dvh;
+  }
+
+  .pf-v5-c-login .pf-v5-c-login__container {
+    display: grid;
+    grid-template-areas: "header main";
+    grid-template-columns: minmax(22rem, 42%) minmax(0, 1fr);
+    grid-template-rows: 1fr;
+    align-items: stretch;
+    gap: 0;
+    inline-size: 100%;
+    max-inline-size: none;
+    min-block-size: 100dvh;
+    margin: 0;
+    padding: 0;
+  }
+
+  .pf-v5-c-login #kc-header.pf-v5-c-login__header {
+    grid-area: header;
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: 3rem clamp(2.25rem, 4.5vw, 4.5rem);
+    background-color: #09131f;
+    background-image:
+      url("../img/genesis-pattern.svg"),
+      radial-gradient(circle at 85% 15%, rgba(45, 212, 191, 0.22), transparent 55%),
+      var(--genesis-brand-bg);
+    background-size: cover, 100% 100%, 100% 100%;
+    background-position: center, center, center;
+    border-inline-end: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .pf-v5-c-login #kc-header.pf-v5-c-login__header::before {
+    content: "";
+    display: block;
+    block-size: 1rem;
+  }
+
+  .pf-v5-c-login #kc-header.pf-v5-c-login__header::after {
+    content: "Egyptian Exchange · Enterprise Low-Code Platform";
+    display: block;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.5;
+    color: rgba(226, 232, 240, 0.76);
+    text-align: start;
+  }
+
+  html[lang="ar"] .pf-v5-c-login #kc-header.pf-v5-c-login__header::after {
+    content: "البورصة المصرية · منصة بناء التطبيقات المؤسسية";
+  }
+
+  html.login-pf #kc-header-wrapper,
+  .pf-v5-c-login__header #kc-header-wrapper.pf-v5-c-brand {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    justify-content: start;
+    column-gap: 0.875rem;
+    row-gap: 1.25rem;
+    direction: inherit;
+    inline-size: 100%;
+    font-size: 1.75rem;
+    text-align: start;
+  }
+
+  html.login-pf #kc-header-wrapper::before,
+  .pf-v5-c-login__header #kc-header-wrapper.pf-v5-c-brand::before {
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+  }
+
+  html.login-pf #kc-header-wrapper::after,
+  .pf-v5-c-login__header #kc-header-wrapper.pf-v5-c-brand::after {
+    content: "Build and run your business applications.";
+    grid-column: 1 / -1;
+    display: block;
+    max-inline-size: 26ch;
+    font-size: 1.25rem;
+    font-weight: 400;
+    line-height: 1.5;
+    letter-spacing: -0.01em;
+    color: rgba(248, 250, 252, 0.88);
+    text-wrap: balance;
+  }
+
+  html[lang="ar"] html.login-pf #kc-header-wrapper::after,
+  html[lang="ar"] .pf-v5-c-login__header #kc-header-wrapper.pf-v5-c-brand::after {
+    content: "أنشئ تطبيقات عملك وشغّلها بأمان.";
+  }
+
+  .pf-v5-c-login .pf-v5-c-login__main {
+    grid-area: main;
+    grid-column: 2;
+    grid-row: 1;
+    place-self: center;
+    inline-size: min(28rem, calc(100% - 3rem));
+    margin: 2rem 1.5rem;
+  }
+}
+
+/* Main sign-in card */
+.pf-v5-c-login .pf-v5-c-login__main {
+  inline-size: 100%;
+  max-inline-size: 28rem;
+  background-color: var(--genesis-card);
+  color: var(--genesis-card-foreground);
+  border: 1px solid var(--genesis-border);
+  border-radius: var(--genesis-card-radius);
+  box-shadow: var(--genesis-shadow);
+  padding: 1.75rem;
+  animation: genesis-card-enter 160ms ease-out both;
+}
+
+@media (min-width: 30rem) {
+  .pf-v5-c-login .pf-v5-c-login__main {
+    padding: 2.5rem 2.25rem;
+  }
+}
+
+@keyframes genesis-card-enter {
+  from {
+    transform: translateY(6px);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+/* Card header: quiet language pill on its own row above full-width heading */
+.pf-v5-c-login .pf-v5-c-login__main-header {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: 0.75rem;
+  padding: 0;
+  margin-block-end: 1.5rem;
+  border-block-start: 0;
+  border-top: 0;
+}
+
+.pf-v5-c-login .pf-v5-c-login__main-header::before {
+  display: none;
+}
+
+.pf-v5-c-login #kc-page-title,
+.pf-v5-c-login .pf-v5-c-login__main-header .pf-v5-c-title {
+  margin: 0;
+  inline-size: 100%;
+  font-family: var(--genesis-font-sans);
+  font-size: clamp(1.375rem, 4.8vw, 1.75rem);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--genesis-foreground);
+  text-wrap: balance;
+}
+
+html[lang="ar"] .pf-v5-c-login #kc-page-title,
+html[lang="ar"] .pf-v5-c-login .pf-v5-c-login__main-header .pf-v5-c-title {
+  font-size: clamp(1.35rem, 4.2vw, 1.625rem);
+}
+
+.pf-v5-c-login__main:has(#kc-form-login) #kc-page-title::after {
+  content: "Enter your credentials to continue.";
+  display: block;
+  margin-block-start: 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: 0;
+  color: var(--genesis-muted-foreground);
+}
+
+html[lang="ar"] .pf-v5-c-login__main:has(#kc-form-login) #kc-page-title::after {
+  content: "أدخل بيانات حسابك للمتابعة.";
+}
+
+.pf-v5-c-login .pf-v5-c-login__main-body {
+  padding: 0;
+}
+
+/* Quiet language pill with inline SVG globe icon at card's top inline-end */
+.pf-v5-c-login .pf-v5-c-login__main-header-utilities {
+  align-self: flex-end;
+  margin: 0;
+  padding: 0;
+}
+
+.pf-v5-c-login .pf-v5-c-login__main-header-utilities .pf-v5-c-form-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  inline-size: auto;
+  min-block-size: 2rem;
+  padding-block: 0;
+  padding-inline-start: 1.625rem;
+  padding-inline-end: 0;
+  border: 1px solid var(--genesis-border);
+  border-radius: 9999px;
+  background-color: var(--genesis-secondary);
+  color: var(--genesis-foreground);
+  transition-property: border-color, background-color, box-shadow;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.pf-v5-c-login .pf-v5-c-login__main-header-utilities .pf-v5-c-form-control::before {
+  content: "";
+  display: block;
+  position: absolute;
+  inset-inline-start: 0.5625rem;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  pointer-events: none;
+  background-color: var(--genesis-muted-foreground);
+  -webkit-mask: url("../img/icon-globe.svg") center / contain no-repeat;
+  mask: url("../img/icon-globe.svg") center / contain no-repeat;
+}
+
+.pf-v5-c-login .pf-v5-c-login__main-header-utilities select#login-select-toggle {
+  appearance: none;
+  inline-size: auto;
+  max-inline-size: 6rem;
+  min-block-size: 2rem;
+  padding-block: 0.25rem;
+  padding-inline-start: 0.25rem;
+  padding-inline-end: 1.5rem;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--genesis-foreground);
+  font-family: var(--genesis-font-sans);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.pf-v5-c-login .pf-v5-c-login__main-header-utilities .pf-v5-c-form-control__utilities {
+  position: absolute;
+  inset-inline-end: 0.5rem;
+  inset-block: 0;
+  display: inline-flex;
+  align-items: center;
+  pointer-events: none;
+  color: var(--genesis-muted-foreground);
+  font-size: 0.6875rem;
+}
+
+.pf-v5-c-login .pf-v5-c-login__main-header-utilities .pf-v5-c-form-control:hover {
+  border-color: var(--genesis-input);
+}
+
+/* 8px rhythm form spacing */
+.pf-v5-c-form {
+  --pf-v5-c-form--GridGap: 1rem;
+  gap: 1rem;
+}
+
+.pf-v5-c-form__group-label {
+  padding-block-end: 0.5rem;
+}
+
+.pf-v5-c-form__label,
+.pf-v5-c-form__label-text {
+  font-family: var(--genesis-font-sans);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--genesis-foreground);
+}
+
+/* Standalone inputs: 3rem tall, 0.625rem radius, hover darken, 3px primary ring + offset */
+.pf-v5-c-form-control {
+  --pf-v5-c-form-control--before--BorderTopWidth: 0;
+  --pf-v5-c-form-control--before--BorderRightWidth: 0;
+  --pf-v5-c-form-control--before--BorderBottomWidth: 0;
+  --pf-v5-c-form-control--before--BorderLeftWidth: 0;
+  --pf-v5-c-form-control--after--BorderBottomWidth: 0;
+  --pf-v5-c-form-control--BackgroundColor: var(--genesis-input-bg);
+  --pf-v5-c-form-control--Color: var(--genesis-foreground);
+  --pf-v5-c-form-control--BorderRadius: var(--genesis-radius);
+
+  position: relative;
+  display: flex;
+  align-items: center;
+  inline-size: 100%;
+  min-block-size: 3rem;
+  border: 1px solid var(--genesis-input);
+  border-radius: var(--genesis-radius);
+  background-color: var(--genesis-input-bg);
+  transition-property: border-color, box-shadow;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.pf-v5-c-form-control::before,
+.pf-v5-c-form-control::after {
+  display: none;
+}
+
+.pf-v5-c-form-control:hover {
+  border-color: var(--genesis-input-hover);
+}
+
+.pf-v5-c-form-control:focus-within {
+  z-index: 1;
+  border-color: var(--genesis-ring);
+  box-shadow: 0 0 0 3px var(--genesis-ring-soft);
+}
+
+.pf-v5-c-form-control:has(> input:focus-visible),
+.pf-v5-c-form-control:has(> select:focus-visible) {
+  outline: 2px solid var(--genesis-ring);
+  outline-offset: 2px;
+}
+
+.pf-v5-c-form-control > input,
+.pf-v5-c-form-control > select,
+input.pf-v5-c-form-control {
+  inline-size: 100%;
+  min-block-size: 2.875rem;
+  padding-block: 0.5rem;
+  padding-inline: 0.875rem;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--genesis-foreground);
+  font-family: var(--genesis-font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  outline: none;
+}
+
+.pf-v5-c-form-control > input:focus-visible,
+.pf-v5-c-form-control > select:focus-visible {
+  outline: none;
+}
+
+.pf-v5-c-form-control > .pf-v5-c-form-control__utilities {
+  padding-inline-end: 0.75rem;
+  color: var(--genesis-destructive);
+}
+
+.pf-v5-c-form-control.pf-m-error,
+input.pf-v5-c-form-control[aria-invalid="true"] {
+  border-color: var(--genesis-destructive);
+}
+
+.pf-v5-c-form-control.pf-m-error:has(> input:focus-visible) {
+  outline-color: var(--genesis-destructive);
+  box-shadow: 0 0 0 3px var(--genesis-destructive-border);
+}
+
+/* Integrated password shell + inline-end eye toggle */
+.pf-v5-c-input-group {
+  display: flex;
+  align-items: center;
+  inline-size: 100%;
+  min-block-size: 3rem;
+  padding-inline-end: 0.25rem;
+  border: 1px solid var(--genesis-input);
+  border-radius: var(--genesis-radius);
+  background-color: var(--genesis-input-bg);
+  transition-property: border-color, box-shadow;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.pf-v5-c-input-group:hover {
+  border-color: var(--genesis-input-hover);
+}
+
+.pf-v5-c-input-group:has(input:focus-visible) {
+  border-color: var(--genesis-ring);
+  outline: 2px solid var(--genesis-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px var(--genesis-ring-soft);
+}
+
+.pf-v5-c-input-group:has(.pf-m-error, [aria-invalid="true"]) {
+  border-color: var(--genesis-destructive);
+}
+
+.pf-v5-c-input-group__item.pf-m-fill {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.pf-v5-c-input-group .pf-v5-c-form-control {
+  min-block-size: 2.875rem;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+
+.pf-v5-c-input-group .pf-v5-c-form-control:focus-within,
+.pf-v5-c-input-group .pf-v5-c-form-control:has(> input:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 2.5rem;
+  min-block-size: 2.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--genesis-muted-foreground);
+  cursor: pointer;
+  transition-property: background-color, color;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control::after {
+  display: none;
+}
+
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control:hover {
+  background-color: var(--genesis-secondary);
+  color: var(--genesis-foreground);
+}
+
+/* Align "Forgot password?" cleanly to password label's inline-end if enabled */
+.pf-v5-c-form__group:has(#password) {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+}
+
+.pf-v5-c-form__group:has(#password) > .pf-v5-c-form__group-label {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.pf-v5-c-form__group:has(#password) > .pf-v5-c-input-group {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.pf-v5-c-form__group:has(#password) > #input-error-container-password {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+
+.pf-v5-c-form__group:has(#password) > .pf-v5-c-form__helper-text {
+  grid-column: 2;
+  grid-row: 1;
+  margin: 0;
+  padding-block-end: 0.5rem;
+}
+
+.pf-v5-c-form__group:has(#password) > .pf-v5-c-form__helper-text:not(:has(a, span, div:not(:empty))) {
+  display: none;
+}
+
+/* Checkbox ("Remember me") */
+.pf-v5-c-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 2.5rem;
+}
+
+.pf-v5-c-check__input {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  margin: 0;
+  accent-color: var(--genesis-primary);
+}
+
+.pf-v5-c-check__label {
+  font-size: 0.875rem;
+  color: var(--genesis-foreground);
+  cursor: pointer;
+}
+
+/* Primary submit button (#kc-login): reset PF5 negative action margins so width matches inputs exactly */
+#kc-form-buttons,
+.pf-v5-c-form .pf-v5-c-form__actions {
+  margin-block-start: 0.5rem;
+  margin-inline: 0;
+  padding: 0;
+  inline-size: 100%;
+}
+
+.pf-v5-c-form .pf-v5-c-form__actions .pf-v5-c-button {
+  margin: 0;
+}
+
+.pf-v5-c-form__actions:has(#kc-login) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+#kc-login,
+.pf-v5-c-button.pf-m-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  min-block-size: 3rem;
+  padding-block: 0.625rem;
+  padding-inline: 1rem;
+  border: 1px solid transparent;
+  border-radius: var(--genesis-radius);
+  background-color: var(--genesis-primary);
+  background-image: var(--genesis-primary-gradient);
+  color: var(--genesis-primary-foreground);
+  font-family: var(--genesis-font-sans);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  transition-property: background-image, background-color, box-shadow, transform;
+  transition-duration: 180ms;
+  transition-timing-function: ease-out;
+}
+
+#kc-login:hover,
+.pf-v5-c-button.pf-m-primary:hover {
+  background-image: var(--genesis-primary-gradient-hover);
+  transform: translateY(-1px);
+  box-shadow: var(--genesis-button-shadow);
+}
+
+#kc-login:active,
+.pf-v5-c-button.pf-m-primary:active {
+  transform: translateY(0) scale(0.99);
+  box-shadow: none;
+}
+
+#kc-login:disabled,
+#kc-login[aria-disabled="true"],
+.pf-v5-c-button.pf-m-primary:disabled,
+.pf-v5-c-button.pf-m-primary[aria-disabled="true"] {
+  opacity: 0.62;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+/* Quiet "Secure sign-in" micro-line with inline lock icon under primary button */
+.pf-v5-c-form__actions:has(#kc-login)::after {
+  content: "Secure sign-in";
+  display: inline-flex;
+  align-items: center;
+  padding-inline-start: 1.25rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--genesis-muted-foreground);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Crect x='3' y='7.25' width='10' height='6.5' rx='1.75' stroke='%23475569' stroke-width='1.4'/%3E%3Cpath d='M5.25 7.25V5.25a2.75 2.75 0 1 1 5.5 0v2' stroke='%23475569' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-size: 0.875rem 0.875rem;
+  background-repeat: no-repeat;
+  background-position: left center;
+}
+
+html[dir="rtl"] .pf-v5-c-form__actions:has(#kc-login)::after {
+  background-position: right center;
+}
+
+html[lang="ar"] .pf-v5-c-form__actions:has(#kc-login)::after {
+  content: "تسجيل دخول آمن";
+}
+
+@media (prefers-color-scheme: dark) {
+  .pf-v5-c-form__actions:has(#kc-login)::after {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Crect x='3' y='7.25' width='10' height='6.5' rx='1.75' stroke='%23cbd5e1' stroke-width='1.4'/%3E%3Cpath d='M5.25 7.25V5.25a2.75 2.75 0 1 1 5.5 0v2' stroke='%23cbd5e1' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
+  }
+}
+
+.pf-v5-theme-dark .pf-v5-c-form__actions:has(#kc-login)::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Crect x='3' y='7.25' width='10' height='6.5' rx='1.75' stroke='%23cbd5e1' stroke-width='1.4'/%3E%3Cpath d='M5.25 7.25V5.25a2.75 2.75 0 1 1 5.5 0v2' stroke='%23cbd5e1' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+.pf-v5-c-button.pf-m-secondary {
+  min-block-size: 3rem;
+  border-radius: var(--genesis-radius);
+  border: 1px solid var(--genesis-border);
+  background-color: var(--genesis-secondary);
+  color: var(--genesis-secondary-foreground);
+  font-family: var(--genesis-font-sans);
+  font-weight: 500;
+}
+
+/* Visible keyboard focus rings (WCAG 2.2 AA) */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--genesis-ring);
+  outline-offset: 2px;
+}
+
+/* Quiet links ("Forgot password?", registration, back to app) */
+.pf-v5-c-login__main a,
+#kc-form-options a,
+#kc-registration a {
+  display: inline-flex;
+  align-items: center;
+  color: var(--genesis-primary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  border-radius: 0.25rem;
+}
+
+.pf-v5-c-login__main a:hover,
+#kc-form-options a:hover,
+#kc-registration a:hover {
+  color: var(--genesis-primary-hover);
+}
+
+/* Field helper & inline error panels (soft tinted panel + icon + 3px inline-start accent) */
+.pf-v5-c-form__helper-text {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--genesis-muted-foreground);
+  text-wrap: pretty;
+}
+
+.pf-v5-c-helper-text__item.pf-m-error {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  inline-size: 100%;
+  margin-block-start: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--genesis-destructive-border);
+  border-inline-start-width: 3px;
+  border-inline-start-color: var(--genesis-destructive);
+  border-radius: 0.5rem;
+  background-color: var(--genesis-destructive-bg);
+  color: var(--genesis-destructive-fg);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.pf-v5-c-helper-text__item.pf-m-error::before {
+  content: "";
+  flex-shrink: 0;
+  inline-size: 1rem;
+  block-size: 1rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Ccircle cx='8' cy='8' r='6.5' stroke='%23b91c1c' stroke-width='1.4'/%3E%3Cpath d='M8 4.75v3.75' stroke='%23b91c1c' stroke-width='1.5' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='11.25' r='.85' fill='%23b91c1c'/%3E%3C/svg%3E");
+  background-size: contain;
+  background-repeat: no-repeat;
+}
+
+@media (prefers-color-scheme: dark) {
+  .pf-v5-c-helper-text__item.pf-m-error::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Ccircle cx='8' cy='8' r='6.5' stroke='%23f87171' stroke-width='1.4'/%3E%3Cpath d='M8 4.75v3.75' stroke='%23f87171' stroke-width='1.5' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='11.25' r='.85' fill='%23f87171'/%3E%3C/svg%3E");
+  }
+}
+
+.pf-v5-theme-dark .pf-v5-c-helper-text__item.pf-m-error::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Ccircle cx='8' cy='8' r='6.5' stroke='%23f87171' stroke-width='1.4'/%3E%3Cpath d='M8 4.75v3.75' stroke='%23f87171' stroke-width='1.5' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='11.25' r='.85' fill='%23f87171'/%3E%3C/svg%3E");
+}
+
+.pf-v5-c-helper-text__item-text.pf-m-error {
+  color: inherit;
+}
+
+/* Alerts (error, info, warning, success): soft tinted panels with icon + 3px inline-start accent */
+.pf-v5-c-alert {
+  border: 1px solid var(--genesis-border);
+  border-inline-start-width: 3px;
+  border-radius: var(--genesis-radius);
+  padding-block: 0.75rem;
+  padding-inline: 1rem;
+  margin-block-end: 1.25rem;
+  box-shadow: none;
+  background-color: var(--genesis-secondary);
+  color: var(--genesis-foreground);
+}
+
+.pf-v5-c-alert__title {
+  font-family: var(--genesis-font-sans);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: inherit;
+  text-wrap: pretty;
+}
+
+.pf-v5-c-alert.pf-m-danger {
+  background-color: var(--genesis-destructive-bg);
+  color: var(--genesis-destructive-fg);
+  border-color: var(--genesis-destructive-border);
+  border-inline-start-color: var(--genesis-destructive);
+}
+
+.pf-v5-c-alert.pf-m-danger .pf-v5-c-alert__icon {
+  color: var(--genesis-destructive);
+}
+
+.pf-v5-c-alert.pf-m-info,
+.pf-v5-c-alert.pf-m-success {
+  background-color: var(--genesis-info-bg);
+  color: var(--genesis-info-fg);
+  border-color: rgba(15, 118, 110, 0.25);
+  border-inline-start-color: var(--genesis-info);
+}
+
+.pf-v5-c-alert.pf-m-info .pf-v5-c-alert__icon,
+.pf-v5-c-alert.pf-m-success .pf-v5-c-alert__icon {
+  color: var(--genesis-info);
+}
+
+.pf-v5-c-alert.pf-m-warning {
+  background-color: var(--genesis-warning-bg);
+  color: var(--genesis-warning-fg);
+  border-color: rgba(180, 83, 9, 0.28);
+  border-inline-start-color: var(--genesis-warning);
+}
+
+.pf-v5-c-alert.pf-m-warning .pf-v5-c-alert__icon {
+  color: var(--genesis-warning);
+}
+
+/* Single divider below form — hide empty PF5 main-footer */
+.pf-v5-c-login .pf-v5-c-login__main-footer {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pf-v5-c-login .pf-v5-c-login__main-footer:not(:has(*)) {
+  display: none;
+}
+
+.pf-v5-c-login .pf-v5-c-login__main-footer:has(*) {
+  margin-block-start: 1.25rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--genesis-border);
+}
+
+.pf-v5-c-login .pf-v5-c-login__main-footer:has(*) + .pf-v5-c-login__main-footer:has(*) {
+  margin-block-start: 0.75rem;
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
+.pf-v5-c-login .pf-v5-c-login__main-footer-band {
+  padding: 0;
+  background: transparent;
+}
+
+.pf-v5-c-login .pf-v5-c-login__main-footer-band::before,
+.pf-v5-c-login .pf-v5-c-login__footer::before {
+  display: none;
+}
+
+#kc-registration {
+  font-size: 0.875rem;
+  color: var(--genesis-muted-foreground);
+  text-align: center;
+}
+
+.genesis-helper {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--genesis-muted-foreground);
+  text-align: center;
+  text-wrap: pretty;
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .pf-v5-c-login .pf-v5-c-login__main {
+    animation: none;
+  }
+
+  #kc-login:hover,
+  #kc-login:active,
+  .pf-v5-c-button.pf-m-primary:hover,
+  .pf-v5-c-button.pf-m-primary:active {
+    transform: none;
+  }
+}

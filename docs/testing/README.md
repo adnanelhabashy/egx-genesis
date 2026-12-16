@@ -32,6 +32,8 @@ scripts/try-it.sh
 
 Wait for **Ready** (1 to 3 minutes). Press Ctrl+C to stop. `scripts/try-it.sh --reset` starts with an empty test database. It has its own database, so the automated tests do not touch your data.
 
+Login theme: edit `docker/keycloak/themes/genesis`, then reload the login page; dev Keycloak (`start-dev`) does not cache themes.
+
 The Studio, Review and the platform Admin area answer only on the platform domain, https://dev.localhost:5235 (ADR-0020). An Application's own screens answer on its subdomain, https://{slug}.dev.localhost:5235; opening a platform page there redirects you to the platform domain.
 
 Creating or renaming an Application registers its Elsa Studio login (https://{slug}.dev.localhost:5237) on the `elsa-studio` Keycloak client (#363). An Application created before that change gets it after a rename, or by re-running the realm import.

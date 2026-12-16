@@ -1,5 +1,5 @@
 /*
- * EGX Genesis design tokens (ADR-0021, ADR-0043).
+ * Genesis design tokens (ADR-0021, ADR-0043).
  * #105 sets these same variables per Application from its Theme; do not build Theme storage here.
  * Default pairs pass WCAG 2.2 AA: body/muted text >= 4.5:1, interactive borders/rings >= 3:1.
  */

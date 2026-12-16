@@ -1,4 +1,4 @@
-# EGX Genesis
+# Genesis
 
 Enterprise-grade, self-hosted, full-stack low-code platform for the Egyptian Exchange. It builds and runs many independent business applications (workflows, forms, pages, grids, dashboards and runtime REST endpoints) from versioned metadata.
 

@@ -1,7 +1,14 @@
 {
   "realm": "egx-genesis",
   "enabled": true,
-  "displayName": "EGX Genesis (dev)",
+  "displayName": "Genesis (dev)",
+  "loginTheme": "genesis",
+  "internationalizationEnabled": true,
+  "supportedLocales": [
+    "en",
+    "ar"
+  ],
+  "defaultLocale": "en",
   "ssoSessionIdleTimeout": 28800,
   "ssoSessionMaxLifespan": 28800,
   "browserFlow": "browser-partner-mfa",

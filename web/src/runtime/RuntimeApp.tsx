@@ -493,7 +493,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
     <Shell
       template={navigation.theme.layoutTemplate}
       // The platform domain has no Application: show the platform's name, not the fallback Theme's.
-      appName={context ? context.name : 'EGX Genesis'}
+      appName={context ? context.name : 'Genesis'}
       logo={context ? navigation.theme.logo : undefined}
       mode={navigation.theme.mode}
       menu={navigation.menu}
