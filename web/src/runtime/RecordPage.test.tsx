@@ -29,14 +29,45 @@ const history = {
   ],
 }
 
-function stub(status = 200) {
+function stub(status = 200, submissions: unknown = { items: [] }) {
   const calls: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     calls.push(url)
-    const body = url.endsWith('/history') ? history : record
+    const body = url.endsWith('/history') ? history : url.endsWith('/submissions') ? submissions : record
     return new Response(JSON.stringify(status === 200 ? body : { error: 'record_not_found' }), { status })
   }))
   return calls
+}
+
+const submissions = {
+  items: [
+    {
+      submissionNo: 3,
+      submittedAt: '2026-12-11T09:30:00Z',
+      receipt: {
+        receiptRef: 'EGX-66666666-2026-000003',
+        contentSha256: '9f2c4e7a1b3d5f6081a2c3e4d5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718',
+      },
+      attachments: [
+        {
+          id: '0b7a0f1e-8a44-4c1d-9f0e-2a6f2f8d1c33',
+          fileName: 'board-decision.pdf',
+          size: 184320,
+          contentType: 'application/pdf',
+          downloadUrl: '/api/attachments/0b7a0f1e-8a44-4c1d-9f0e-2a6f2f8d1c33',
+        },
+      ],
+    },
+    {
+      submissionNo: 2,
+      submittedAt: '2026-12-10T09:30:00Z',
+      receipt: {
+        receiptRef: 'EGX-66666666-2026-000002',
+        contentSha256: 'a3f1c2e4d5b60718293a4b5c6d7e8f909f2c4e7a1b3d5f6081a2c3e4d5f60718',
+      },
+      attachments: [],
+    },
+  ],
 }
 
 test('Record_page_renders', async () => {
@@ -70,4 +101,42 @@ test('Record_page_shows_local_time', async () => {
   const expected = new Date(at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
   expect(await screen.findByText(expected)).toBeTruthy()
   expect(screen.queryByText(at)).toBeNull()
+})
+
+test('Record_page_submissions', async () => {
+  const calls = stub(200, submissions)
+  render(
+    <LocaleProvider initialLocale="en">
+      <RecordPage entity={entity} id={recordId} lang={english} />
+    </LocaleProvider>,
+  )
+
+  // Newest first: the number, the local time, the Receipt reference and hash, and one link
+  // per Attachment, using the downloadUrl the server returned.
+  expect(await screen.findByText('EGX-66666666-2026-000003')).toBeTruthy()
+  const list = screen.getAllByRole('list')[0].textContent ?? ''
+  expect(list.indexOf('#3')).toBeLessThan(list.indexOf('#2'))
+  const submitted = new Date('2026-12-11T09:30:00Z')
+    .toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+  expect(screen.getByText(submitted)).toBeTruthy()
+  expect(screen.getByText('9f2c4e7a1b3d5f6081a2c3e4d5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'board-decision.pdf' }).getAttribute('href'))
+    .toBe('/api/attachments/0b7a0f1e-8a44-4c1d-9f0e-2a6f2f8d1c33')
+  expect(calls).toContain(`/api/records/${entity}/${recordId}/submissions`)
+})
+
+test('Unclean_file_not_rendered', async () => {
+  // The API test proves the server omits a non-Clean Attachment; the page renders only the
+  // links it receives, never a disabled or greyed row for the missing one.
+  stub(200, { items: [{ ...submissions.items[0] }] })
+  render(
+    <LocaleProvider initialLocale="en">
+      <RecordPage entity={entity} id={recordId} lang={english} />
+    </LocaleProvider>,
+  )
+
+  expect(await screen.findByRole('link', { name: 'board-decision.pdf' })).toBeTruthy()
+  expect(screen.queryByText('infected.pdf')).toBeNull()
+  expect(screen.getAllByRole('link')).toHaveLength(1)
+  expect(document.querySelectorAll('[aria-disabled], [disabled]')).toHaveLength(0)
 })
