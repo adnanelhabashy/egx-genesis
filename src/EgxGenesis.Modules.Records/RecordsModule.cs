@@ -679,7 +679,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     }
 
     private static string QualifiedTarget((string Schema, string Table) target) =>
-        $"{ManagedTables.QuoteIdentifier(target.Schema)}.{ManagedTables.QuoteIdentifier(target.Table)}";
+        $"{ManagedTables.QuoteSchemaName(target.Schema)}.{ManagedTables.QuoteIdentifier(target.Table)}";
 
     private static async Task<(string Schema, string Table)?> ManagedTargetAsync(NpgsqlConnection conn,
         NpgsqlTransaction? transaction, Guid applicationId, string entity, CancellationToken cancellationToken)
@@ -1074,7 +1074,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 foreach (var (schema, table) in targets)
                 {
                     await using var managed = new NpgsqlCommand(
-                        $"SELECT partner_owner_id, true FROM {ManagedTables.QuoteIdentifier(schema)}." +
+                        $"SELECT partner_owner_id, true FROM {ManagedTables.QuoteSchemaName(schema)}." +
                         $"{ManagedTables.QuoteIdentifier(table)} WHERE application_id = $1 AND id = $2", conn);
                     managed.Parameters.AddWithValue(applicationId);
                     managed.Parameters.AddWithValue(recordId);

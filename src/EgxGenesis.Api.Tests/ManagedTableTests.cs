@@ -252,12 +252,12 @@ public sealed class ManagedTableTests : IClassFixture<SharedTablesFixture>
         await SaveModelAsync(AppA, "Disclosure", 1, ManagedModel);
         await SaveModelAsync(AppB, "Disclosure", 1, ManagedModel);
         await CreateManagedTableAsync(AppA, "alpha", "Disclosure", 1, ManagedModel);
-        await CreateManagedTableAsync(AppB, "beta", "Disclosure", 1, ManagedModel);
+        await CreateManagedTableAsync(AppB, "beta-two", "Disclosure", 1, ManagedModel);
         await db.AdminExecuteAsync(
             $"""
             INSERT INTO app_alpha."Disclosure" (id, application_id, data_model_version, amount, reason)
             VALUES (gen_random_uuid(), '{AppA}', 1, 5, 'a');
-            INSERT INTO app_beta."Disclosure" (id, application_id, data_model_version, amount, reason)
+            INSERT INTO "app_beta-two"."Disclosure" (id, application_id, data_model_version, amount, reason)
             VALUES (gen_random_uuid(), '{AppB}', 1, 7, 'b');
             """);
 
@@ -269,9 +269,9 @@ public sealed class ManagedTableTests : IClassFixture<SharedTablesFixture>
                 return (long)(await cmd.ExecuteScalarAsync())!;
             });
         Assert.Equal(1L, await CountAsync(recordsConn, AppA, "app_alpha.\"Disclosure\""));
-        Assert.Equal(0L, await CountAsync(recordsConn, AppA, "app_beta.\"Disclosure\""));
+        Assert.Equal(0L, await CountAsync(recordsConn, AppA, "\"app_beta-two\".\"Disclosure\""));
         Assert.Equal(0L, await CountAsync(recordsConn, AppB, "app_alpha.\"Disclosure\""));
-        Assert.Equal(1L, await CountAsync(recordsConn, AppB, "app_beta.\"Disclosure\""));
+        Assert.Equal(1L, await CountAsync(recordsConn, AppB, "\"app_beta-two\".\"Disclosure\""));
 
         // FORCE RLS applies to egx_ddl too.
         Assert.Equal(1L, await CountAsync(PostgresTestSettings.DdlConnectionString, AppA, "app_alpha.\"Disclosure\""));
@@ -483,7 +483,7 @@ public sealed class ManagedTableTests : IClassFixture<SharedTablesFixture>
             PartnerScope.Internal, async conn =>
             {
                 await using var cmd = new NpgsqlCommand(
-                    $"SELECT count(*) FROM {ManagedTables.QuoteIdentifier(schema)}.{ManagedTables.QuoteIdentifier(table)}",
+                    $"SELECT count(*) FROM {ManagedTables.QuoteSchemaName(schema)}.{ManagedTables.QuoteIdentifier(table)}",
                     conn);
                 return (long)(await cmd.ExecuteScalarAsync())!;
             });

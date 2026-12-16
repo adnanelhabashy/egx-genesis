@@ -21,6 +21,8 @@ public static class ManagedTables
         new("^[A-Za-z_][A-Za-z0-9_]{0,62}$", RegexOptions.CultureInvariant);
     private static readonly Regex Slug =
         new("^[a-z0-9][a-z0-9-]{0,58}$", RegexOptions.CultureInvariant);
+    private static readonly Regex SchemaPattern =
+        new("^app_[a-z0-9][a-z0-9-]{0,58}$", RegexOptions.CultureInvariant);
 
     private static readonly string[] SupportedTypes =
         ["string", "number", "integer", "boolean", "date", "datetime", "decimal", "localisedText", "attachment"];
@@ -35,6 +37,13 @@ public static class ManagedTables
         if (!Identifier.IsMatch(identifier))
             throw new ArgumentException($"Unsafe identifier \"{identifier}\".");
         return "\"" + identifier + "\"";
+    }
+
+    public static string QuoteSchemaName(string schema)
+    {
+        if (!SchemaPattern.IsMatch(schema))
+            throw new ArgumentException($"Unsafe schema name \"{schema}\".");
+        return "\"" + schema + "\"";
     }
 
     public static ManagedTableValidationError? ValidateSlug(string slug)
@@ -273,7 +282,7 @@ public static class ManagedTables
 
         var fields = DataModelDefinition.Parse(definition);
         var schema = SchemaName(applicationSlug);
-        var quotedSchema = QuoteIdentifier(schema);
+        var quotedSchema = QuoteSchemaName(schema);
         var quotedTable = QuoteIdentifier(entityKey);
         var qualified = $"{quotedSchema}.{quotedTable}";
 
