@@ -1,27 +1,75 @@
 import '@puckeditor/core/no-external.css'
-import { createUsePuck, Drawer, Puck, type Config, type Data, type Fields } from '@puckeditor/core'
+import { ActionBar, createUsePuck, Drawer, Puck, type Config, type Data, type Fields } from '@puckeditor/core'
 import { createElement, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  BarChart3Icon,
+  FileSpreadsheetIcon,
+  FileTextIcon,
+  GaugeIcon,
+  GripVerticalIcon,
+  InboxIcon,
+  LayersIcon,
+  LayoutGridIcon,
+  MonitorIcon,
+  MousePointerClickIcon,
+  RotateCcwIcon,
+  SaveIcon,
+  SlidersHorizontalIcon,
+  SmartphoneIcon,
+  Table2Icon,
+  TabletIcon,
+  Trash2Icon,
+  TypeIcon,
+  type LucideIcon,
+} from 'lucide-react'
 import { csrfToken } from '../csrf'
 import { defaultTheme, themeVariables, type ThemeTokens } from '../forms/themeTokens'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { builtInComponents, isPageDefinition, type ComponentDefinition, type PageDefinition } from '../runtime/pageSchema'
 import { Alert, AlertDescription } from '../ui/components/alert'
+import { Badge } from '../ui/components/badge'
 import { Button } from '../ui/components/button'
+import { Input } from '../ui/components/input'
 import { Skeleton } from '../ui/components/skeleton'
+import { cn } from '../ui/lib/utils'
+import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
 import { forbiddenProps, fromPuck, toPuck } from './pageAdapter'
 import { checkPage } from './pageA11y'
 import './pageEditor.css'
 
-const editorControlClass = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50'
+const selectControlClass = cn(
+  'h-10 max-md:min-h-11 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] px-3 text-sm text-foreground',
+  'shadow-[var(--shadow-xs)] transition-[border-color,box-shadow,background-color] duration-150 ease-out outline-none',
+  'hover:border-[var(--input-hover)] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-[var(--ring-soft)] disabled:cursor-not-allowed disabled:opacity-50',
+)
+
+const sectionHeadingClass = 'text-[0.6875rem] font-semibold uppercase tracking-wider text-muted-foreground'
 
 const usePagePuck = createUsePuck()
 
+const componentIcons: Record<string, LucideIcon> = {
+  text: TypeIcon,
+  action: MousePointerClickIcon,
+  grid: Table2Icon,
+  form: FileTextIcon,
+  kpi: GaugeIcon,
+  chart: BarChart3Icon,
+  taskInbox: InboxIcon,
+  reportViewer: FileSpreadsheetIcon,
+}
+
+function componentIcon(component: string): LucideIcon {
+  return componentIcons[component] ?? LayoutGridIcon
+}
+
 const breakpoints = [
-  { key: 'desktop', testId: 'preview-desktop', width: 1200, labelKey: 'page.desktop' },
-  { key: 'tablet', testId: 'preview-tablet', width: 768, labelKey: 'page.tablet' },
-  { key: 'mobile', testId: 'preview-mobile', width: 375, labelKey: 'page.mobile' },
-] as const satisfies readonly { key: string; testId: string; width: number; labelKey: StringKey }[]
+  { key: 'desktop', testId: 'preview-desktop', width: 1200, labelKey: 'page.desktop', Icon: MonitorIcon },
+  { key: 'tablet', testId: 'preview-tablet', width: 768, labelKey: 'page.tablet', Icon: TabletIcon },
+  { key: 'mobile', testId: 'preview-mobile', width: 375, labelKey: 'page.mobile', Icon: SmartphoneIcon },
+] as const
 
 const propLabelKeys: Record<string, StringKey> = {
   text: 'page.prop.text',
@@ -46,9 +94,12 @@ export interface PageEditorProps {
   revision: number
   components: ComponentDefinition[]
   theme: ThemeTokens
+  hasActive?: boolean
+  definitionLabel?: string
   onSave: (page: PageDefinition, expectedRevision: number) =>
     Promise<{ revision: number } | { conflict: number }>
-  onDiscard: () => void
+  onDiscard: () => void | Promise<void>
+  onDelete?: () => Promise<string | null>
 }
 
 function defaultPropsFor(definition: ComponentDefinition): Record<string, unknown> {
@@ -75,61 +126,11 @@ function toPuckFields(definition: ComponentDefinition): Fields {
   return fields
 }
 
-function ComponentPreview({ definition, props, emptyLabel }: {
-  definition: ComponentDefinition
-  props: Record<string, unknown>
-  emptyLabel: string
-}) {
-  if (definition.component === 'text') {
-    const text = typeof props.text === 'string' && props.text.length > 0 ? props.text : emptyLabel
-    const level = typeof props.headingLevel === 'number' && props.headingLevel >= 1 && props.headingLevel <= 6
-      ? props.headingLevel : 0
-    return level > 0 ? createElement(`h${level}`, null, text) : <p>{text}</p>
-  }
-  const detail = [props.label, props.entity, props.form, props.report]
-    .find((value): value is string => typeof value === 'string' && value.length > 0)
-  return (
-    <div className="egx-page-placeholder">
-      <strong>{definition.label}</strong>
-      {detail && <span>{detail}</span>}
-    </div>
-  )
-}
-
-function ComponentCard({ id, definition, props, emptyLabel }: {
-  id?: string
-  definition: ComponentDefinition
-  props: Record<string, unknown>
-  emptyLabel: string
-}) {
-  return (
-    <div className="egx-page-component" data-testid={`canvas-${id ?? definition.component}`} data-component={definition.component}>
-      <ComponentPreview definition={definition} props={props} emptyLabel={emptyLabel} />
-    </div>
-  )
-}
-
-function Palette({ components }: { components: ComponentDefinition[] }) {
-  const { t } = useLocale()
-  return (
-    <aside data-testid="page-drawer" data-side="start" className="egx-page-drawer" aria-label={t('page.components')}>
-      <h3 className="mb-2 text-sm font-semibold">{t('page.components')}</h3>
-      <Drawer>
-        {components.map((definition) => (
-          <Drawer.Item key={definition.component} name={definition.component} label={definition.label} />
-        ))}
-      </Drawer>
-    </aside>
-  )
-}
-
-function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
-  const { t } = useLocale()
+function useSelectedItemPosition() {
   const selectedItem = usePagePuck((s) => s.selectedItem)
   const appState = usePagePuck((s) => s.appState)
   const dispatch = usePagePuck((s) => s.dispatch)
   const getSelectorForId = usePagePuck((s) => s.getSelectorForId)
-  const definition = components.find((entry) => entry.component === selectedItem?.type)
   const id = typeof selectedItem?.props.id === 'string' ? selectedItem.props.id : undefined
   const selector = id ? getSelectorForId(id) : undefined
   const zoneLength = selector?.zone
@@ -142,6 +143,139 @@ function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
     dispatch({ type: 'reorder', sourceIndex: index, destinationIndex: index + delta, destinationZone: selector.zone })
   }
 
+  return { selectedItem, selector, index, zoneLength, dispatch, move }
+}
+
+function ComponentPreview({ definition, props, emptyLabel }: {
+  definition: ComponentDefinition
+  props: Record<string, unknown>
+  emptyLabel: string
+}) {
+  if (definition.component === 'text') {
+    const text = typeof props.text === 'string' && props.text.length > 0 ? props.text : emptyLabel
+    const level = typeof props.headingLevel === 'number' && props.headingLevel >= 1 && props.headingLevel <= 6
+      ? props.headingLevel : 0
+    return level > 0 ? createElement(`h${level}`, null, text) : <p>{text}</p>
+  }
+  const Icon = componentIcon(definition.component)
+  const detail = [props.label, props.entity, props.form, props.report]
+    .find((value): value is string => typeof value === 'string' && value.length > 0)
+  return (
+    <div className="egx-page-placeholder">
+      <span className="egx-page-placeholder-icon" aria-hidden="true">
+        <Icon className="size-4" />
+      </span>
+      <div className="egx-page-placeholder-body">
+        <strong>{definition.label}</strong>
+        {detail && <span>{detail}</span>}
+      </div>
+    </div>
+  )
+}
+
+function ComponentCard({ id, definition, props, emptyLabel }: {
+  id?: string
+  definition: ComponentDefinition
+  props: Record<string, unknown>
+  emptyLabel: string
+}) {
+  const isSelected = usePagePuck((s) => Boolean(id && s.selectedItem?.props.id === id))
+  return (
+    <div
+      className="egx-page-component"
+      data-testid={`canvas-${id ?? definition.component}`}
+      data-component={definition.component}
+      data-selected={isSelected ? 'true' : undefined}
+    >
+      <ComponentPreview definition={definition} props={props} emptyLabel={emptyLabel} />
+    </div>
+  )
+}
+
+function CanvasRoot({ children }: { children?: ReactNode }) {
+  const { t } = useLocale()
+  const isEmpty = usePagePuck((s) => !s.appState?.data?.content?.length)
+  return (
+    <div className="egx-page-root" data-empty={isEmpty ? 'true' : undefined}>
+      {children}
+      {isEmpty && (
+        <div className="egx-page-empty">
+          <div className="egx-page-empty-badge" aria-hidden="true">
+            <LayersIcon className="size-5" />
+          </div>
+          <p className="egx-page-empty-title">{t('page.canvasEmptyTitle')}</p>
+          <p className="egx-page-empty-hint">{t('page.canvasEmptyHint')}</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function CanvasActionBar({ label, children, parentAction, dragHandle }: {
+  label?: string
+  children: ReactNode
+  parentAction: ReactNode
+  dragHandle?: ReactNode
+}) {
+  const { t } = useLocale()
+  const { index, zoneLength, move } = useSelectedItemPosition()
+  return (
+    <ActionBar>
+      <ActionBar.Group>
+        {parentAction}
+        {label && <ActionBar.Label label={label} />}
+      </ActionBar.Group>
+      <ActionBar.Group>
+        <ActionBar.Action label={t('page.moveUp')} disabled={index <= 0} onClick={() => move(-1)}>
+          <ArrowUpIcon className="size-3.5" aria-hidden="true" />
+        </ActionBar.Action>
+        <ActionBar.Action label={t('page.moveDown')} disabled={index < 0 || index >= zoneLength - 1} onClick={() => move(1)}>
+          <ArrowDownIcon className="size-3.5" aria-hidden="true" />
+        </ActionBar.Action>
+        {children}
+      </ActionBar.Group>
+      {dragHandle && <ActionBar.Group>{dragHandle}</ActionBar.Group>}
+    </ActionBar>
+  )
+}
+
+function Palette({ components }: { components: ComponentDefinition[] }) {
+  const { t } = useLocale()
+  return (
+    <aside data-testid="page-drawer" data-side="start" className="egx-page-drawer" aria-label={t('page.components')}>
+      <div className="egx-page-panel-header">
+        <h3 className={sectionHeadingClass}>{t('page.components')}</h3>
+        <span className="egx-page-panel-count egx-tabular" aria-hidden="true">{components.length}</span>
+      </div>
+      <Drawer>
+        {components.map((definition) => {
+          const Icon = componentIcon(definition.component)
+          return (
+            <Drawer.Item key={definition.component} name={definition.component} label={definition.label}>
+              {() => (
+                <div className="egx-page-palette-item">
+                  <span className="egx-page-palette-icon" aria-hidden="true">
+                    <Icon className="size-4" />
+                  </span>
+                  <span className="egx-page-palette-label">{definition.label}</span>
+                  <span className="egx-page-palette-grip" aria-hidden="true">
+                    <GripVerticalIcon className="size-3.5" />
+                  </span>
+                </div>
+              )}
+            </Drawer.Item>
+          )
+        })}
+      </Drawer>
+    </aside>
+  )
+}
+
+function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
+  const { t } = useLocale()
+  const { selectedItem, selector, index, zoneLength, dispatch, move } = useSelectedItemPosition()
+  const definition = components.find((entry) => entry.component === selectedItem?.type)
+
   const update = (name: string, value: unknown) => {
     if (!selectedItem || !selector?.zone || index < 0) return
     dispatch({
@@ -152,75 +286,150 @@ function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
     })
   }
 
+  const propEntries = definition
+    ? Object.entries(definition.props.properties).filter(([name]) => !forbiddenProps.has(name))
+    : []
+  const editableEntries = propEntries.filter(([, schema]) => schema.type !== 'array')
+  const arrayEntries = propEntries.filter(([, schema]) => schema.type === 'array')
+  const SelectedIcon = definition ? componentIcon(definition.component) : null
+
   return (
     <aside data-testid="page-properties" className="egx-page-properties" aria-label={t('page.properties')}>
-      <h3 className="text-sm font-semibold">{t('page.properties')}</h3>
+      <div className="egx-page-panel-header">
+        <h3 className={sectionHeadingClass}>{t('page.properties')}</h3>
+      </div>
       {!selectedItem || !definition ? (
-        <p className="text-sm text-muted-foreground">{t('page.noSelection')}</p>
+        <div className="egx-page-properties-empty">
+          <div className="egx-page-empty-badge" aria-hidden="true">
+            <SlidersHorizontalIcon className="size-4" />
+          </div>
+          <p className="text-sm font-medium text-pretty text-foreground">{t('page.noSelection')}</p>
+          <p className="text-xs text-pretty text-muted-foreground">{t('page.noSelectionHint')}</p>
+        </div>
       ) : (
         <>
-          <div className="egx-page-component-actions">
-            <Button size="sm" variant="outline" type="button" aria-label={`${t('page.moveUp')}: ${definition.label}`}
-              disabled={index <= 0} onClick={() => move(-1)}>{t('page.moveUp')}</Button>
-            <Button size="sm" variant="outline" type="button" aria-label={`${t('page.moveDown')}: ${definition.label}`}
-              disabled={index < 0 || index >= zoneLength - 1} onClick={() => move(1)}>{t('page.moveDown')}</Button>
+          <div className="egx-page-properties-selected">
+            {SelectedIcon && (
+              <span className="egx-page-palette-icon egx-page-palette-icon--active" aria-hidden="true">
+                <SelectedIcon className="size-4" />
+              </span>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold text-foreground">{definition.label}</div>
+              <div className="truncate font-mono text-[0.6875rem] text-muted-foreground">{definition.component}</div>
+            </div>
           </div>
-          {Object.entries(definition.props.properties)
-          .filter(([name]) => !forbiddenProps.has(name))
-          .map(([name, schema]) => {
-            const value = selectedItem.props[name]
-            if (schema.enum) {
-              return (
-                <label key={name} className="flex flex-col gap-1 text-sm font-medium">
-                  {propLabelKeys[name] ? t(propLabelKeys[name]) : name}
-                  <select className={editorControlClass} name={name} aria-label={propLabelKeys[name] ? t(propLabelKeys[name]) : name} value={String(value ?? '')}
-                    onChange={(event) => update(name, schema.type === 'number' ? Number(event.target.value) : event.target.value)}>
-                    {schema.enum.map((option) => <option key={String(option)} value={String(option)}>{String(option)}</option>)}
-                  </select>
-                </label>
-              )
-            }
-            if (schema.type === 'number') {
-              return (
-                <label key={name} className="flex flex-col gap-1 text-sm font-medium">
-                  {propLabelKeys[name] ? t(propLabelKeys[name]) : name}
-                  <input className={editorControlClass} type="number" name={name} aria-label={propLabelKeys[name] ? t(propLabelKeys[name]) : name} value={typeof value === 'number' ? value : ''}
-                    onChange={(event) => update(name, event.target.value === '' ? undefined : Number(event.target.value))} />
-                </label>
-              )
-            }
-            if (schema.type === 'string' || schema.type === 'url') {
-              return (
-                <label key={name} className="flex flex-col gap-1 text-sm font-medium">
-                  {propLabelKeys[name] ? t(propLabelKeys[name]) : name}
-                  <input className={editorControlClass} type="text" name={name} aria-label={propLabelKeys[name] ? t(propLabelKeys[name]) : name} value={typeof value === 'string' ? value : ''}
-                    onChange={(event) => update(name, event.target.value)} />
-                </label>
-              )
-            }
-            if (schema.type === 'array') {
-              return <p key={name} className="text-sm text-muted-foreground">{propLabelKeys[name] ? t(propLabelKeys[name]) : name}: {t('page.arrayItems').replace('{count}', String(Array.isArray(value) ? value.length : 0))}</p>
-            }
-            return null
-          })}
+
+          <div className="egx-page-component-actions">
+            <Button size="sm" variant="outline" type="button" className="flex-1"
+              aria-label={`${t('page.moveUp')}: ${definition.label}`}
+              disabled={index <= 0} onClick={() => move(-1)}>
+              <ArrowUpIcon className="size-3.5" aria-hidden="true" />
+              <span>{t('page.moveUp')}</span>
+            </Button>
+            <Button size="sm" variant="outline" type="button" className="flex-1"
+              aria-label={`${t('page.moveDown')}: ${definition.label}`}
+              disabled={index < 0 || index >= zoneLength - 1} onClick={() => move(1)}>
+              <ArrowDownIcon className="size-3.5" aria-hidden="true" />
+              <span>{t('page.moveDown')}</span>
+            </Button>
+          </div>
+
+          {propEntries.length === 0 ? (
+            <p className="rounded-lg border border-border/80 bg-muted/40 p-3 text-xs text-pretty text-muted-foreground">
+              {t('page.noFieldsHint')}
+            </p>
+          ) : (
+            <div className="egx-page-field-groups">
+              {editableEntries.length > 0 && (
+                <div className="egx-page-field-group">
+                  {editableEntries.map(([name, schema]) => {
+                    const value = selectedItem.props[name]
+                    const fieldLabel = propLabelKeys[name] ? t(propLabelKeys[name]) : name
+                    if (schema.enum) {
+                      return (
+                        <label key={name} className="flex flex-col gap-1.5">
+                          <span className={sectionHeadingClass}>{fieldLabel}</span>
+                          <select className={selectControlClass} name={name} aria-label={fieldLabel} value={String(value ?? '')}
+                            onChange={(event) => update(name, schema.type === 'number' ? Number(event.target.value) : event.target.value)}>
+                            {schema.enum.map((option) => <option key={String(option)} value={String(option)}>{String(option)}</option>)}
+                          </select>
+                        </label>
+                      )
+                    }
+                    if (schema.type === 'number') {
+                      return (
+                        <label key={name} className="flex flex-col gap-1.5">
+                          <span className={sectionHeadingClass}>{fieldLabel}</span>
+                          <Input type="number" name={name} aria-label={fieldLabel} value={typeof value === 'number' ? value : ''}
+                            onChange={(event) => update(name, event.target.value === '' ? undefined : Number(event.target.value))} />
+                        </label>
+                      )
+                    }
+                    if (schema.type === 'string' || schema.type === 'url') {
+                      return (
+                        <label key={name} className="flex flex-col gap-1.5">
+                          <span className={sectionHeadingClass}>{fieldLabel}</span>
+                          <Input type="text" name={name} aria-label={fieldLabel} value={typeof value === 'string' ? value : ''}
+                            onChange={(event) => update(name, event.target.value)} />
+                        </label>
+                      )
+                    }
+                    return null
+                  })}
+                </div>
+              )}
+
+              {arrayEntries.length > 0 && (
+                <div className="egx-page-field-group egx-page-field-group--secondary">
+                  {arrayEntries.map(([name]) => {
+                    const value = selectedItem.props[name]
+                    const fieldLabel = propLabelKeys[name] ? t(propLabelKeys[name]) : name
+                    return (
+                      <div key={name} className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/35 px-3 py-2">
+                        <span className={sectionHeadingClass}>{fieldLabel}</span>
+                        <Badge variant="secondary" className="egx-tabular">
+                          {t('page.arrayItems').replace('{count}', String(Array.isArray(value) ? value.length : 0))}
+                        </Badge>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
     </aside>
   )
 }
 
-export function PageEditor({ page, revision, components, theme, onSave, onDiscard }: PageEditorProps) {
+export function PageEditor({
+  page,
+  revision,
+  components,
+  theme,
+  hasActive = true,
+  definitionLabel,
+  onSave,
+  onDiscard,
+  onDelete,
+}: PageEditorProps) {
   const { t, locale, dir } = useLocale()
   const [data, setData] = useState<Data>(() => toPuck(page))
   const [currentRevision, setCurrentRevision] = useState(revision)
   const [width, setWidth] = useState<number>(1200)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
+  const [pendingAction, setPendingAction] = useState<DraftActionMode | null>(null)
+  const actionButtonRef = useRef<HTMLButtonElement | null>(null)
   const latest = useRef(data)
   const emptyLabel = t('page.emptyText')
+  const activeBreakpoint = breakpoints.find((bp) => bp.width === width) ?? breakpoints[0]
+  const puckOverrides = useMemo(() => ({ actionBar: CanvasActionBar }), [])
   const config = useMemo(() => ({
     root: {
-      render: ({ children }: { children?: ReactNode }) => <div className="egx-page-root">{children}</div>,
+      render: ({ children }: { children?: ReactNode }) => <CanvasRoot>{children}</CanvasRoot>,
     },
     components: Object.fromEntries(components.map((definition) => [
       definition.component,
@@ -256,34 +465,73 @@ export function PageEditor({ page, revision, components, theme, onSave, onDiscar
     }
   }
 
-  function discard() {
-    const restored = toPuck(page)
-    latest.current = restored
-    setData(restored)
+  async function confirmDiscard() {
+    setSaving(true)
+    try {
+      const restored = toPuck(page)
+      latest.current = restored
+      setData(restored)
+      setNotice('')
+      await Promise.resolve(onDiscard())
+    } finally {
+      setSaving(false)
+      setPendingAction(null)
+    }
+  }
+
+  async function confirmDelete() {
+    if (!onDelete) return
+    setSaving(true)
     setNotice('')
-    onDiscard()
+    try {
+      const error = await onDelete()
+      if (error) setNotice(error)
+      else setNotice(t('studio.deleteSuccess'))
+    } finally {
+      setSaving(false)
+      setPendingAction(null)
+    }
   }
 
   return (
     <div dir={dir} lang={locale} data-testid="page-editor" className="egx-page-editor"
       style={{ ...themeVariables(theme), '--puck-font-family': theme.font } as CSSProperties}>
       <div className="egx-page-toolbar">
-        <div className="egx-page-breakpoints" role="group" aria-label={t('page.breakpoints')}>
-          {breakpoints.map((breakpoint) => (
-            <Button key={breakpoint.key} size="sm" variant={width === breakpoint.width ? 'default' : 'outline'}
-              type="button" data-testid={breakpoint.testId}
-              aria-pressed={width === breakpoint.width} onClick={() => setWidth(breakpoint.width)}>
-              {t(breakpoint.labelKey)}
-            </Button>
-          ))}
+        <div
+          className="egx-page-breakpoints inline-flex items-center rounded-full border border-border bg-muted/70 p-0.5 text-xs font-medium"
+          role="group"
+          aria-label={t('page.breakpoints')}
+        >
+          {breakpoints.map(({ key, testId, width: bpWidth, labelKey, Icon }) => {
+            const active = width === bpWidth
+            return (
+              <button
+                key={key}
+                type="button"
+                data-testid={testId}
+                aria-pressed={active}
+                onClick={() => setWidth(bpWidth)}
+                className={cn(
+                  'inline-flex h-8 max-md:min-h-11 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-[background-color,color,box-shadow] duration-150 outline-none',
+                  'focus-visible:ring-[3px] focus-visible:ring-[var(--ring-soft)]',
+                  active
+                    ? 'bg-card text-foreground shadow-[var(--shadow-xs)] ring-1 ring-border/70'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <Icon className={cn('size-3.5', active && 'text-primary')} aria-hidden="true" />
+                <span>{t(labelKey)}</span>
+              </button>
+            )
+          })}
         </div>
-        <div className="egx-page-actions">
-          <Button size="sm" type="button" onClick={() => void save()} disabled={issues.length > 0 || saving}>{t('studio.saveDraft')}</Button>
-          <Button size="sm" variant="outline" type="button" onClick={discard} disabled={saving}>{t('studio.discard')}</Button>
-        </div>
+        <Badge variant="outline" className="h-8 gap-1.5 px-2.5 egx-tabular">
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-[var(--gold)]" />
+          <span>{t('studio.draftRevision').replace('{revision}', String(currentRevision))}</span>
+        </Badge>
       </div>
       {notice && (
-        <Alert>
+        <Alert variant={notice === t('studio.saved') || notice === t('studio.deleteSuccess') ? 'success' : 'destructive'}>
           <AlertDescription role="status" aria-live="polite">{notice}</AlertDescription>
         </Alert>
       )}
@@ -296,16 +544,63 @@ export function PageEditor({ page, revision, components, theme, onSave, onDiscar
           </AlertDescription>
         </Alert>
       )}
-      <Puck config={config} data={data} onChange={(next) => { latest.current = next; setData(next) }}
+      <Puck config={config} data={data} overrides={puckOverrides} onChange={(next) => { latest.current = next; setData(next) }}
         iframe={{ enabled: false }} height="auto">
         <div className="egx-page-editor-body">
           <Palette components={components} />
-          <div data-testid="preview-canvas" className="egx-page-preview" style={{ inlineSize: width, maxInlineSize: '100%' }}>
-            <Puck.Preview />
+          <div className="egx-page-stage">
+            <div data-testid="preview-canvas" data-breakpoint={activeBreakpoint.key} className="egx-page-preview" style={{ inlineSize: width }}>
+              <div className="egx-page-device-chrome" aria-hidden="true">
+                <div className="egx-page-device-dots">
+                  <span /><span /><span />
+                </div>
+                <span className="egx-page-device-notch" />
+                <span className="egx-page-device-pill egx-tabular">
+                  {t(activeBreakpoint.labelKey)} · {width}px
+                </span>
+              </div>
+              <div className="egx-page-device-viewport">
+                <Puck.Preview />
+              </div>
+              <div className="egx-page-device-home" aria-hidden="true" />
+            </div>
           </div>
           <PropertyPanel components={components} />
         </div>
       </Puck>
+      <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 shadow-[var(--shadow-elevated)] backdrop-blur-md">
+        <p className="text-xs text-muted-foreground">{t('studio.unsavedHint')}</p>
+        <div className="egx-page-actions">
+          {hasActive ? (
+            <Button ref={actionButtonRef} variant="outline" type="button" onClick={() => setPendingAction('discard')} disabled={saving}>
+              <RotateCcwIcon className="size-4" aria-hidden="true" />
+              <span>{t('studio.discard')}</span>
+            </Button>
+          ) : (
+            <Button ref={actionButtonRef} variant="destructive" type="button" onClick={() => setPendingAction('delete')} disabled={saving}>
+              <Trash2Icon className="size-4" aria-hidden="true" />
+              <span>{t('studio.deleteDraft')}</span>
+            </Button>
+          )}
+          <Button type="button" onClick={() => void save()} disabled={issues.length > 0 || saving} loading={saving}>
+            <SaveIcon className="size-4" aria-hidden="true" />
+            <span>{t('studio.saveDraft')}</span>
+          </Button>
+        </div>
+      </div>
+      <DeleteDraftDialog
+        open={pendingAction !== null}
+        mode={pendingAction ?? 'discard'}
+        definitionLabel={definitionLabel}
+        busy={saving}
+        triggerRef={actionButtonRef}
+        onOpenChange={(open) => {
+          if (!open && !saving) setPendingAction(null)
+        }}
+        onConfirm={() => {
+          void (pendingAction === 'discard' ? confirmDiscard() : confirmDelete())
+        }}
+      />
     </div>
   )
 }
@@ -315,14 +610,16 @@ export interface PageDefinitionEditorProps {
   definitionKey: string
   theme?: ThemeTokens
   onSaved?: () => void
+  onDeleted?: () => void
 }
 
-export function PageDefinitionEditor({ application, definitionKey, theme = defaultTheme, onSaved }: PageDefinitionEditorProps) {
+export function PageDefinitionEditor({ application, definitionKey, theme = defaultTheme, onSaved, onDeleted }: PageDefinitionEditorProps) {
   const { t } = useLocale()
   const url = `/api/design/applications/${encodeURIComponent(application)}/definitions/Page/${encodeURIComponent(definitionKey)}`
   const [loaded, setLoaded] = useState<{ page: PageDefinition; revision: number; generation: number } | null>(null)
   const [loadError, setLoadError] = useState<{ key: StringKey; detail?: string } | null>(null)
   const [canEdit, setCanEdit] = useState(true)
+  const [hasActive, setHasActive] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -334,6 +631,7 @@ export function PageDefinitionEditor({ application, definitionKey, theme = defau
         return
       }
       if (response.status === 404) {
+        setHasActive(false)
         setLoaded({ page: emptyPage, revision: 0, generation: 0 })
         return
       }
@@ -346,13 +644,19 @@ export function PageDefinitionEditor({ application, definitionKey, theme = defau
         ? body.content : undefined
       const parsed: unknown = raw !== undefined ? JSON.parse(raw) : undefined
       if (!isPageDefinition(parsed)) throw new Error('invalid_schema')
+      const editable = typeof body !== 'object' || body === null || !('canEdit' in body) || body.canEdit === true
+      if (editable) {
+        const published = await fetch(`${url}/active`, { credentials: 'same-origin' }).catch(() => undefined)
+        if (!active) return
+        setHasActive(published?.ok === true)
+      }
       setLoaded({
         page: parsed,
         revision: typeof body === 'object' && body !== null && 'revision' in body && typeof body.revision === 'number'
           ? body.revision : 0,
         generation: 0,
       })
-      setCanEdit(typeof body !== 'object' || body === null || !('canEdit' in body) || body.canEdit === true)
+      setCanEdit(editable)
     })().catch((error: unknown) => {
       if (!active) return
       setLoadError({ key: error instanceof Error && error.message === 'invalid_schema' ? 'studio.invalidSchema' : 'studio.loadFailed' })
@@ -398,11 +702,32 @@ export function PageDefinitionEditor({ application, definitionKey, theme = defau
     }
   }
 
+  async function deleteDraft(): Promise<string | null> {
+    try {
+      const response = await fetch(url, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'X-CSRF-Token': await csrfToken() },
+      })
+      if (response.status === 404) {
+        const body: unknown = await response.json().catch(() => undefined)
+        const errorCode = typeof body === 'object' && body !== null && 'error' in body ? body.error : undefined
+        return errorCode === 'unknown_application' ? `${t('studio.deleteFailed')} (404)` : t('studio.noDraft')
+      }
+      if (!response.ok) return `${t('studio.deleteFailed')} (${response.status})`
+      onDeleted?.()
+      return null
+    } catch {
+      return t('studio.deleteFailed')
+    }
+  }
+
   if (loadError) return <Alert variant="destructive"><AlertDescription>{t(loadError.key)}{loadError.detail ? ` (${loadError.detail})` : ''}</AlertDescription></Alert>
   if (!loaded) return <div role="status" aria-label={t('common.loading')} className="space-y-3"><p className="text-sm text-muted-foreground">{t('common.loading')}</p><Skeleton aria-hidden="true" className="h-64 w-full" /></div>
   if (!canEdit) return <Alert variant="destructive"><AlertDescription>{t('forms.saveForbidden')}</AlertDescription></Alert>
   return (
     <PageEditor key={loaded.generation} page={loaded.page} revision={loaded.revision}
-      components={builtInComponents} theme={theme} onSave={save} onDiscard={discard} />
+      components={builtInComponents} theme={theme} hasActive={hasActive} definitionLabel={`Page · ${definitionKey}`}
+      onSave={save} onDiscard={discard} onDelete={deleteDraft} />
   )
 }

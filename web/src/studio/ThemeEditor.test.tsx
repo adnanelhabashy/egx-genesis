@@ -20,15 +20,25 @@ test('Theme_editor_saves', async () => {
     </LocaleProvider>,
   )
 
-  expect(screen.getAllByText(/Pass/).length).toBe(3)
+  expect(screen.getAllByText(/Pass/).length).toBeGreaterThanOrEqual(5)
   fireEvent.change(screen.getByLabelText('Text colour'), { target: { value: '#777777' } })
-  expect(screen.getByText(/4.48:1 · Below minimum/)).toBeTruthy()
+  expect(screen.getAllByText(/4\.48:1 · Below minimum/).length).toBeGreaterThanOrEqual(1)
   expect((screen.getByRole('button', { name: 'Save Draft' }) as HTMLButtonElement).disabled).toBe(true)
 
   fireEvent.change(screen.getByLabelText('Text colour'), { target: { value: '#111827' } })
+  fireEvent.change(screen.getByLabelText('Accent colour'), { target: { value: '#9a6b16' } })
+  fireEvent.change(screen.getByLabelText('Surface colour'), { target: { value: '#f8fafc' } })
   fireEvent.change(screen.getByLabelText('Name in English'), { target: { value: 'Corporate Disclosure' } })
   fireEvent.change(screen.getByLabelText('Layout Template'), { target: { value: 'portal' } })
   fireEvent.change(screen.getByLabelText('Mode'), { target: { value: 'dark' } })
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Lifted' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Brand' }))
+
+  const preview = screen.getByTestId('theme-live-preview')
+  expect(preview.dataset.previewElevation).toBe('lifted')
+  expect(preview.dataset.previewHeaderStyle).toBe('brand')
+  expect(preview.dataset.previewMode).toBe('dark')
 
   const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'logo.png', { type: 'image/png' })
   fireEvent.change(screen.getByLabelText(/Logo/), { target: { files: [file] } })
@@ -41,8 +51,32 @@ test('Theme_editor_saves', async () => {
   expect(saved.nameEnglish).toBe('Corporate Disclosure')
   expect(saved.layoutTemplate).toBe('portal')
   expect(saved.mode).toBe('dark')
+  expect(saved.accent).toBe('#9a6b16')
+  expect(saved.surface).toBe('#f8fafc')
+  expect(saved.elevation).toBe('lifted')
+  expect(saved.headerStyle).toBe('brand')
   expect(saved.logo.contentType).toBe('image/png')
   expect(saved.logo.base64).toBeTruthy()
+})
+
+test('Theme_editor_blocks_save_when_accent_or_surface_contrast_fails', () => {
+  const onSave = vi.fn(async (_theme: ThemeTokens) => {})
+  render(
+    <LocaleProvider initialLocale="en">
+      <ThemeEditor initial={defaultTheme} bundledFonts={['Noto Sans Arabic']} onSave={onSave} />
+    </LocaleProvider>,
+  )
+
+  // Yellow accent on white fails 3:1
+  fireEvent.change(screen.getByLabelText('Accent colour'), { target: { value: '#fef08a' } })
+  expect((screen.getByRole('button', { name: 'Save Draft' }) as HTMLButtonElement).disabled).toBe(true)
+
+  // Restore valid accent, then break surface contrast (#1f2937 surface with #111827 text)
+  fireEvent.change(screen.getByLabelText('Accent colour'), { target: { value: '#b8893b' } })
+  expect((screen.getByRole('button', { name: 'Save Draft' }) as HTMLButtonElement).disabled).toBe(false)
+
+  fireEvent.change(screen.getByLabelText('Surface colour'), { target: { value: '#1f2937' } })
+  expect((screen.getByRole('button', { name: 'Save Draft' }) as HTMLButtonElement).disabled).toBe(true)
 })
 
 test('Studio route /studio/{slug}/Theme/theme saves a new Theme draft', async () => {
@@ -78,5 +112,9 @@ test('Studio route /studio/{slug}/Theme/theme saves a new Theme draft', async ()
     nameEnglish: 'Claims Portal',
     layoutTemplate: 'sidebar',
     font: 'Noto Sans Arabic',
+    accent: '#b8893b',
+    surface: '#ffffff',
+    elevation: 'soft',
+    headerStyle: 'plain',
   })
 })

@@ -1,107 +1,645 @@
 /*
- * Form area (ADR-0021): the Application Theme tokens land on Bootstrap 5 CSS
- * variables (set by themeVariables in themeTokens.ts). The Bootstrap RTL build
- * and Form.io stylesheets are imported from FormSpike.tsx so Vite resolves
- * the packages and rewrites every asset URL (fonts, icons) to local bundles.
- *
- * Vendor styles are scoped to the Form surface and its settings dialog.
+ * Form area (ADR-0021): shared surface and field styling for both the Studio
+ * builder and the Runtime form renderer. Vendor Bootstrap RTL and Form.io CSS
+ * sit in @layer formio below this unlayered stylesheet, so these rules align
+ * Form.io fields with Genesis design tokens without !important overrides.
  */
 
 .form-area {
-  border: var(--bs-border-width) solid var(--bs-border-color);
-  border-radius: var(--bs-border-radius-lg);
-  padding: 1rem;
-  margin-block-end: 1.5rem;
-  font-family: var(--bs-body-font-family);
+  border: 1px solid var(--egx-border);
+  border-radius: var(--egx-card-radius);
+  background-color: var(--egx-surface);
+  color: var(--egx-text);
+  padding: calc(1.5rem * var(--density, 1));
+  margin-block-end: calc(1.5rem * var(--density, 1));
+  box-shadow: var(--shadow-card, 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -14px rgba(15, 23, 42, 0.11));
+  font-family: var(--bs-body-font-family, var(--font-sans, sans-serif));
+  font-size: 0.875rem;
+  line-height: 1.5;
   text-align: start;
+}
+
+.dark .form-area {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 1px 2px rgba(2, 6, 23, 0.45),
+    0 20px 44px -18px rgba(2, 6, 23, 0.72);
+}
+
+/* When FormRenderer sits inside a Genesis Card, let the Card own the outer frame & padding. */
+[data-slot='card-content'] .form-area,
+.dark [data-slot='card-content'] .form-area {
+  --egx-surface: var(--card, var(--bs-body-bg));
+  --egx-text: var(--card-foreground, var(--bs-body-color));
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  padding: 0;
+  margin-block-end: 0;
+  box-shadow: none;
 }
 
 .form-area h2 {
   font-size: 1rem;
-  color: var(--bs-secondary);
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  color: var(--egx-text);
 }
 
-/*
- * Component settings dialog. Form.io moves it to <body>; FormBuilder gives its wrapper the
- * .form-area class so the scoped Bootstrap styles reach it. The wrapper itself is an empty
- * box, and the dialog is a centred card that follows the page direction (dir on the wrapper).
- */
-.egx-form-dialog.form-area {
-  border: 0;
-  margin: 0;
+.form-area[lang='ar'] h2 {
+  letter-spacing: 0;
+}
+
+/* Field rhythm & typography */
+.form-area .formio-form-group,
+.form-area .form-group {
+  margin-block-end: calc(1.375rem * var(--density, 1));
+}
+
+.form-area .formio-form-group:last-child,
+.form-area .form-group:last-child {
+  margin-block-end: 0;
+}
+
+.form-area label,
+.form-area .form-label,
+.form-area .col-form-label,
+.form-area legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--egx-text);
+  margin-block-end: 0.4375rem;
+  padding-block: 0;
+  transition: color 160ms ease-out;
+}
+
+/* Focus-adjacent hairline cue: gently illuminate the field label when editing. */
+.form-area .formio-form-group:focus-within > label,
+.form-area .formio-form-group:focus-within > .col-form-label {
+  color: var(--egx-accent);
+}
+
+/* Restrained champagne-gold required dot instead of harsh red asterisk. */
+.form-area .required-star {
+  display: inline-block;
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background-color: var(--egx-gold);
+  box-shadow: 0 0 0 2px var(--egx-gold-soft);
+  font-size: 0;
+  line-height: 0;
+  color: transparent;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.form-area .field-required::after,
+.form-area .tab-error::after {
+  color: var(--egx-gold);
+  font-weight: 600;
+  margin-inline-start: 0.1875rem;
+}
+
+.form-area .form-text,
+.form-area .text-muted {
+  color: var(--egx-muted-text);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  margin-block-start: 0.375rem;
+}
+
+/* Text inputs, selects, textareas */
+.form-area .form-control,
+.form-area .form-select,
+.form-area select.form-control {
+  min-height: 2.5rem;
+  height: auto;
+  border-radius: var(--egx-radius);
+  border: 1px solid var(--egx-input-border);
+  background-color: var(--egx-input-bg);
+  color: var(--egx-text);
+  padding-block: 0.5rem;
+  padding-inline: 0.875rem;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+  transition: border-color 160ms ease-out, box-shadow 160ms ease-out, background-color 160ms ease-out;
+}
+
+.dark .form-area .form-control,
+.dark .form-area .form-select,
+.dark .form-area select.form-control {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 1px 2px rgba(2, 6, 23, 0.4);
+}
+
+.form-area .form-control::placeholder {
+  color: var(--egx-muted-text);
+  opacity: 0.72;
+}
+
+.form-area .form-control:hover:not(:disabled):not([readonly]),
+.form-area .form-select:hover:not(:disabled) {
+  border-color: var(--egx-input-hover);
+}
+
+.form-area .form-control:focus,
+.form-area .form-control:focus-visible,
+.form-area .form-select:focus,
+.form-area .form-select:focus-visible {
+  border-color: var(--egx-ring);
+  background-color: var(--egx-input-bg);
+  color: var(--egx-text);
+  box-shadow:
+    0 0 0 1px var(--egx-gold-border),
+    0 0 0 4px var(--egx-ring-soft);
+  outline: none;
+}
+
+.form-area textarea.form-control {
+  min-height: 5.5rem;
+  padding-block: 0.625rem;
+}
+
+.form-area input[type='number'],
+.form-area [ref='dayContainer'] input,
+.form-area [ref='dayContainer'] select {
+  font-variant-numeric: tabular-nums;
+  color-scheme: inherit;
+}
+
+.form-area input[type='file'].form-control {
+  padding-block: 0.375rem;
+}
+
+.form-area input[type='file'].form-control::file-selector-button {
+  border: 1px solid var(--egx-control-border);
+  border-radius: calc(var(--egx-radius) - 3px);
+  background-color: color-mix(in srgb, var(--egx-text) 5%, var(--egx-surface));
+  color: var(--egx-text);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  padding-block: 0.25rem;
+  padding-inline: 0.75rem;
+  margin-inline-end: 0.75rem;
+  cursor: pointer;
+  transition: background-color 160ms ease-out, border-color 160ms ease-out, color 160ms ease-out;
+}
+
+.form-area input[type='file'].form-control::file-selector-button:hover {
+  background-color: var(--egx-accent-soft);
+  border-color: var(--egx-accent-border);
+  color: var(--egx-accent);
+}
+
+/* Disabled (read-only) fields on Task screens: keep them legible in both light and dark modes. */
+.form-area .form-control:disabled,
+.form-area .form-control[readonly],
+.form-area .form-select:disabled {
+  background-color: color-mix(in srgb, var(--egx-text) 5%, var(--egx-surface));
+  border-color: var(--egx-border);
+  color: var(--egx-text);
+  opacity: 0.78;
+  cursor: not-allowed;
+  box-shadow: none;
+  -webkit-text-fill-color: var(--egx-text);
+}
+
+/* Input groups (prefix/suffix addons, datetime calendar button) */
+.form-area .input-group {
+  gap: 0;
+}
+
+.form-area .input-group-text {
+  background-color: color-mix(in srgb, var(--egx-text) 4%, var(--egx-surface));
+  border: 1px solid var(--egx-input-border);
+  color: var(--egx-muted-text);
+  border-radius: var(--egx-radius);
+  font-size: 0.8125rem;
+  padding-inline: 0.75rem;
+}
+
+/* Choices.js select widgets */
+.form-area .choices {
+  margin-block-end: 0;
+  font-size: 0.875rem;
+}
+
+.form-area .choices__inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 2.5rem;
+  background-color: var(--egx-input-bg);
+  color: var(--egx-text);
+  border: 1px solid var(--egx-input-border);
+  border-radius: var(--egx-radius);
+  padding-block: 0.3125rem;
+  padding-inline-start: 0.875rem;
+  padding-inline-end: 2.25rem;
+  font-size: 0.875rem;
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+  transition: border-color 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.form-area .choices:hover .choices__inner {
+  border-color: var(--egx-input-hover);
+}
+
+.form-area .choices[data-type*='select-one'] .choices__inner {
+  padding-block-end: 0.3125rem;
+}
+
+.form-area .choices.is-focused .choices__inner,
+.form-area .choices.is-open .choices__inner {
+  border-color: var(--egx-ring);
+  box-shadow:
+    0 0 0 1px var(--egx-gold-border),
+    0 0 0 4px var(--egx-ring-soft);
+}
+
+.form-area .choices.is-open .choices__inner,
+.form-area .choices.is-flipped.is-open .choices__inner {
+  border-radius: var(--egx-radius);
+}
+
+.form-area .choices__list--single {
   padding: 0;
 }
 
-.egx-form-dialog .formio-dialog {
-  padding: 3rem 1rem;
-  background: rgb(15 23 42 / 0.45);
-  color: var(--bs-body-color);
-  font-size: 1rem;
+.form-area .choices__item.choices__item--selectable {
+  padding-inline-end: 1.5rem;
+}
+
+.form-area .choices[data-type*='select-one']::after {
+  inset-inline-end: 0.875rem;
+  inset-inline-start: auto;
+  border-color: var(--egx-muted-text) transparent transparent transparent;
+}
+
+.form-area .choices[data-type*='select-one'].is-open::after {
+  border-color: transparent transparent var(--egx-accent) transparent;
+}
+
+.form-area .choices[data-type*='select-one'] .choices__button {
+  inset-inline-end: 1.75rem;
+  inset-inline-start: auto;
+  margin-inline: 0;
+}
+
+.dark .form-area .choices[data-type*='select-one'] .choices__button,
+.form-area[data-bs-theme='dark'] .choices[data-type*='select-one'] .choices__button {
+  filter: invert(1);
+}
+
+.form-area .choices__list--dropdown,
+.form-area .choices__list[aria-expanded] {
+  background-color: var(--popover, var(--egx-surface));
+  color: var(--popover-foreground, var(--egx-text));
+  border: 1px solid var(--egx-border);
+  border-radius: var(--egx-radius);
+  margin-block-start: 0.375rem;
+  padding: 0.25rem;
+  box-shadow: var(--shadow-elevated, 0 12px 32px rgba(15, 23, 42, 0.16));
+  z-index: 60;
+}
+
+.form-area .choices[data-type*='select-one'] .choices__input {
+  background-color: var(--egx-input-bg);
+  color: var(--egx-text);
+  border-bottom: 1px solid var(--egx-border);
+  border-radius: calc(var(--egx-radius) - 4px);
+  margin-block-end: 0.25rem;
+  padding: 0.5rem 0.625rem;
+}
+
+.form-area .choices__list--dropdown .choices__item,
+.form-area .choices__list[aria-expanded] .choices__item {
+  border-radius: calc(var(--egx-radius) - 4px);
+  padding-block: 0.5rem;
+  padding-inline: 0.625rem;
+  font-size: 0.875rem;
   text-align: start;
 }
 
-.egx-form-dialog .formio-dialog-content {
-  width: min(66rem, 100%);
-  max-height: calc(100vh - 6rem);
-  padding: 1.5rem;
-  border: 1px solid var(--bs-border-color);
-  border-radius: var(--bs-border-radius-lg);
-  background: var(--bs-body-bg);
-  color: var(--bs-body-color);
-  box-shadow: 0 24px 60px rgb(15 23 42 / 0.28);
-  font-family: var(--bs-body-font-family);
-  font-size: 1rem;
-  line-height: 1.5;
+.form-area .choices__list--dropdown .choices__item--selectable.is-highlighted,
+.form-area .choices__list[aria-expanded] .choices__item--selectable.is-highlighted {
+  background-color: var(--egx-accent-soft);
+  color: var(--egx-accent);
 }
 
-.egx-form-dialog .formio-dialog-close {
-  right: auto;
-  inset-inline-end: 0.5rem;
-  top: 0.5rem;
+.form-area .choices__list--multiple .choices__item {
+  background-color: var(--egx-accent);
+  border-color: var(--egx-accent);
+  color: var(--egx-accent-fg);
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  padding: 0.1875rem 0.625rem;
 }
 
-.egx-form-dialog .component-edit-container .nav-tabs {
-  margin-block-end: 1rem;
+/* Checkboxes and radios */
+.form-area .form-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5625rem;
+  min-height: 2rem;
+  padding-inline-start: 0;
+  margin-block-end: 0.375rem;
 }
 
-.egx-form-dialog .component-edit-container .form-group,
-.egx-form-dialog .component-edit-container .mb-3 {
-  margin-block-end: 0.75rem;
+.form-area .form-check.form-check-inline {
+  display: inline-flex;
+  margin-inline-end: 1.125rem;
+  margin-inline-start: 0;
 }
 
-.egx-form-dialog .component-edit-container label {
+.form-area .form-check .form-check-input {
+  float: none;
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
+  background-color: var(--egx-input-bg);
+  border: 1.5px solid var(--egx-input-border);
+  accent-color: var(--egx-accent);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+  cursor: pointer;
+  transition: border-color 160ms ease-out, background-color 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.form-area .form-check-input[type='checkbox'] {
+  border-radius: 0.28125rem;
+}
+
+.form-area .form-check-input:hover:not(:disabled) {
+  border-color: var(--egx-accent);
+}
+
+.form-area .form-check-input:checked {
+  background-color: var(--egx-accent);
+  border-color: var(--egx-accent);
+}
+
+.form-area .form-check-input:focus-visible,
+.form-area .form-check-input:focus {
+  border-color: var(--egx-ring);
+  box-shadow: 0 0 0 3px var(--egx-ring-soft);
+  outline: none;
+}
+
+.form-area .form-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 400;
+  color: var(--egx-text);
+  margin-block-end: 0;
+  cursor: pointer;
+}
+
+/* Day / Month / Year grid */
+.form-area [ref='dayContainer'] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-inline: 0;
+}
+
+.form-area [ref='dayContainer'] > .col {
+  width: auto;
+  max-width: none;
+  flex: none;
+  padding-inline: 0;
+}
+
+.form-area [ref='dayContainer'] label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
   font-weight: 500;
-  margin-block-end: 0.25rem;
+  color: var(--egx-muted-text);
+  margin-block-end: 0.3125rem;
 }
 
-.egx-form-dialog .component-edit-container .btn {
-  margin-inline-end: 0.5rem;
-  margin-block-end: 0.5rem;
+/* Validation errors & feedback alerts */
+.form-area .formio-errors,
+.form-area .invalid-feedback,
+.form-area .help-block {
+  font-size: 0.8125rem;
+  line-height: 1.45;
 }
 
-.egx-form-dialog .component-edit-container .nav-tabs .nav-link {
-  padding: 0.4rem 0.7rem;
-  white-space: nowrap;
+.form-area .formio-errors .error,
+.form-area .invalid-feedback {
+  color: var(--egx-danger);
+  font-weight: 500;
+  margin-block-start: 0.375rem;
 }
 
-.egx-form-dialog .component-edit-container .nav-tabs .nav-link.active {
-  color: var(--bs-body-color);
-  background: var(--bs-body-bg);
+.form-area .has-error .form-control,
+.form-area .has-error .form-select,
+.form-area .has-error .choices__inner,
+.form-area .form-control.is-invalid,
+.form-area .form-select.is-invalid {
+  border-color: var(--egx-danger);
+}
+
+.form-area .has-error .form-control:focus,
+.form-area .has-error .form-select:focus,
+.form-area .has-error .choices.is-focused .choices__inner {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--egx-danger) 22%, transparent);
+}
+
+.form-area .alert {
+  border-radius: var(--egx-radius);
+  border-width: 1px;
+  border-style: solid;
+  padding: 0.875rem 1rem;
+  font-size: 0.875rem;
+}
+
+.form-area .alert-danger,
+.form-area .formio-error-wrapper {
+  background-color: var(--destructive-soft, #fef2f2);
+  border-color: var(--destructive-border, rgba(185, 28, 28, 0.28));
+  color: var(--destructive-fg, #7f1d1d);
+  border-radius: var(--egx-radius);
+}
+
+.form-area .alert-success {
+  background-color: var(--success-soft, #f0fdfa);
+  border-color: var(--success-border, rgba(15, 118, 110, 0.28));
+  color: var(--success-fg, #115e59);
+}
+
+.form-area .alert-warning {
+  background-color: var(--warning-soft, #fffbeb);
+  border-color: var(--warning-border, rgba(180, 83, 9, 0.28));
+  color: var(--warning-fg, #78350f);
+}
+
+.form-area .alert-info {
+  background-color: var(--info-soft, #f0f9ff);
+  border-color: var(--info-border, rgba(3, 105, 161, 0.24));
+  color: var(--info-fg, #0c4a6e);
+}
+
+/* Panels & fieldsets inside forms */
+.form-area .formio-component-panel > .card {
+  border: 1px solid var(--egx-border);
+  border-radius: var(--egx-radius);
+  background-color: var(--egx-surface);
+  color: var(--egx-text);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+
+.form-area .formio-component-panel > .card > .card-header {
+  background-color: color-mix(in srgb, var(--egx-text) 2.5%, var(--egx-surface));
+  border-bottom: 1px solid var(--egx-border);
+  padding: 0.75rem 1rem;
+  font-size: 0.875rem;
   font-weight: 600;
+  color: var(--egx-text);
+}
+
+.form-area .formio-component-fieldset > fieldset {
+  border: 1px solid var(--egx-border);
+  border-radius: var(--egx-radius);
+  padding: 1.125rem;
+  margin-block-end: 1.25rem;
+}
+
+.form-area .formio-component-fieldset > fieldset > legend {
+  width: auto;
+  float: none;
+  padding-inline: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--egx-muted-text);
+  margin-block-end: 0;
+}
+
+/* Form buttons (Submit, secondary, outline) */
+.form-area .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+  padding-block: 0.5rem;
+  padding-inline: 1.125rem;
+  border-radius: var(--egx-radius);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25;
+  transition: color 160ms ease-out, background-color 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out, transform 160ms ease-out;
+}
+
+.form-area .btn:focus-visible {
+  outline: none;
+  border-color: var(--egx-ring);
+  box-shadow: 0 0 0 3px var(--egx-ring-soft);
+}
+
+.form-area .btn-primary {
+  background-color: var(--egx-accent);
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--egx-accent) 84%, #ffffff) 0%,
+    var(--egx-accent) 100%
+  );
+  color: var(--egx-accent-fg);
+  border: 1px solid transparent;
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+
+.form-area .btn-primary:hover:not(:disabled) {
+  background-image: linear-gradient(
+    180deg,
+    var(--egx-accent) 0%,
+    color-mix(in srgb, var(--egx-accent) 84%, #000000) 100%
+  );
+  color: var(--egx-accent-fg);
+  box-shadow: var(--shadow-button, 0 4px 12px -2px color-mix(in srgb, var(--egx-accent) 28%, transparent));
+}
+
+.form-area .btn-secondary,
+.form-area .btn-default,
+.form-area .btn-outline-secondary {
+  background-color: var(--egx-surface);
+  border: 1px solid var(--egx-control-border);
+  color: var(--egx-text);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+
+.form-area .btn-secondary:hover:not(:disabled),
+.form-area .btn-default:hover:not(:disabled),
+.form-area .btn-outline-secondary:hover:not(:disabled) {
+  border-color: var(--egx-accent-border);
+  background-color: var(--egx-accent-soft);
+  color: var(--egx-accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .form-area .btn-primary:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+  .form-area .btn:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+}
+
+/* Loading spinner */
+.form-area .loader {
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-top: -1.125rem;
+  margin-inline-start: -1.125rem;
+  margin-left: 0;
+  border: 2.5px solid var(--egx-border);
+  border-top-color: var(--egx-accent);
+}
+
+.form-area .spinner-border {
+  color: var(--egx-accent);
 }
 
 .form-area-probes {
   position: absolute;
-  left: -10000px;
+  inset-inline-start: -10000px;
   width: 600px;
 }
 
-/* Disabled (read-only) fields on Task screens: keep them light and legible, not near-black. */
-.form-area .form-control:disabled,
-.form-area .form-control[readonly],
-.form-area .form-select:disabled {
-  background-color: color-mix(in srgb, var(--bs-body-color) 6%, var(--bs-body-bg));
-  color: var(--bs-body-color);
-  opacity: 1;
-  -webkit-text-fill-color: var(--bs-body-color);
+@media (max-width: 767.98px) {
+  .form-area {
+    padding: 1rem;
+  }
+
+  .form-area .form-control,
+  .form-area .form-select,
+  .form-area .choices__inner,
+  .form-area .btn {
+    min-height: 2.75rem;
+  }
+
+  .form-area .form-control,
+  .form-area .form-select {
+    font-size: 1rem;
+  }
+
+  .form-area .form-check {
+    min-height: 2.75rem;
+  }
+
+  .form-area [ref='dayContainer'] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
 }

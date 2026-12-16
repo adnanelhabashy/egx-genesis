@@ -16,7 +16,7 @@ namespace EgxGenesis.Modules.Workflows;
 /// chosen per step, so a Creator can route Return back to an earlier step and Reject to the
 /// end. The step opens its own Form Version on the Workflow's Business Record, and a resume
 /// without an allowed outcome faults instead of completing as Accept.</summary>
-[Activity(Category = "EGX Genesis", DisplayName = "Human Task",
+[Activity(Category = "Genesis", DisplayName = "Human Task",
     Description = "Waits for a person to act on the step's Form and complete an allowed outcome.")]
 public sealed class HumanTaskActivity : Activity
 {

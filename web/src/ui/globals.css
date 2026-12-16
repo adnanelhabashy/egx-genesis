@@ -42,6 +42,7 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: var(--card-radius);
 }
 
 @import 'tailwindcss/utilities.css' layer(utilities);
@@ -59,6 +60,8 @@
     font-family: var(--font-sans);
     background-color: var(--background);
     color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   :where(body):where(:not(.form-area, .form-area *)) {
@@ -66,6 +69,37 @@
     color: var(--foreground);
     min-height: 100vh;
   }
+
+  :where(h1, h2, h3):where(:not(.form-area, .form-area *)) {
+    text-wrap: balance;
+    letter-spacing: -0.018em;
+  }
+
+  html[lang='ar'] :where(h1, h2, h3):where(:not(.form-area, .form-area *)) {
+    letter-spacing: 0;
+  }
+}
+
+/* Soft ambient radial canvas shared with the profile & login aesthetic; calm & never behind dense text */
+.egx-app {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(ellipse 85% 45% at 50% -8%, color-mix(in srgb, var(--primary) 8%, transparent), transparent 68%),
+    radial-gradient(circle at 90% 92%, color-mix(in srgb, var(--gold) 5%, transparent), transparent 52%);
+}
+
+.dark .egx-app {
+  background-image:
+    radial-gradient(ellipse 85% 45% at 50% -8%, color-mix(in srgb, var(--primary) 10%, transparent), transparent 68%),
+    radial-gradient(circle at 90% 92%, color-mix(in srgb, var(--gold) 6%, transparent), transparent 52%);
+}
+
+.egx-brand {
+  direction: ltr;
+}
+
+.egx-tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -73,11 +107,21 @@
     animation: egx-fade-in 150ms ease-out;
   }
   [data-slot='dialog-content'][data-state='open'] {
-    animation: egx-pop-in 150ms ease-out;
+    animation: egx-pop-in 160ms ease-out;
   }
   [data-slot='dropdown-menu-content'][data-state='open'],
   [data-slot='select-content'][data-state='open'] {
-    animation: egx-fade-in 120ms ease-out;
+    animation: egx-fade-in 130ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(*):where(:not(.form-area, .form-area *)),
+  :where(*):where(:not(.form-area, .form-area *))::before,
+  :where(*):where(:not(.form-area, .form-area *))::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 }
 
@@ -87,6 +131,6 @@
 }
 
 @keyframes egx-pop-in {
-  from { opacity: 0; transform: translate(-50%, -48%) scale(0.96); }
+  from { opacity: 0; transform: translate(-50%, -48%) scale(0.97); }
   to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }

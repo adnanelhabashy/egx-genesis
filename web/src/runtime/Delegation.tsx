@@ -2,14 +2,16 @@
 // for a date range, only while the colleague holds the same Application Role. The delegator
 // is the session user, never a form field; every refusal is named in both languages.
 import { useCallback, useEffect, useState } from 'react'
+import { ArrowRightLeftIcon } from 'lucide-react'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { Alert, AlertDescription } from '../ui/components/alert'
-import { Badge } from '../ui/components/badge'
 import { Button } from '../ui/components/button'
-import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
+import { Card, CardContent } from '../ui/components/card'
 import { Input } from '../ui/components/input'
+import { EmptyState, PageHeader } from '../ui/components/page-header'
+import { StatusBadge } from '../ui/components/status-badge'
 import {
   Table,
   TableBody,
@@ -51,20 +53,23 @@ export default function Delegation({ applicationId, currentUserId }: DelegationP
   const [message, setMessage] = useState<StringKey | null>(null)
   const [busy, setBusy] = useState(false)
 
+  // Delegations are per Application: the API answers only on an Application address.
+  const hasApplication = applicationId !== ''
+
   const load = useCallback(async () => {
     try {
       const response = await fetch('/api/delegations', { credentials: 'same-origin' })
       if (response.status === 401) { setMessage('runtime.signIn'); return }
-      if (!response.ok) { setMessage('runtime.loadFailed'); return }
+      if (!response.ok) { setMessage('runtime.delegationsLoadFailed'); return }
       const body = await response.json() as { items: DelegationInfo[] }
       setItems(body.items)
       setMessage(null)
     } catch {
-      setMessage('runtime.loadFailed')
+      setMessage('runtime.delegationsLoadFailed')
     }
   }, [])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { if (hasApplication) void load() }, [hasApplication, load])
 
   const create = async (event: { preventDefault: () => void }) => {
     event.preventDefault()
@@ -124,9 +129,32 @@ export default function Delegation({ applicationId, currentUserId }: DelegationP
     }
   }
 
+  if (!hasApplication) {
+    return (
+      <section aria-labelledby="delegation-title" className="space-y-6">
+        <PageHeader
+          headingId="delegation-title"
+          eyebrow={t('runtime.nav.workspace')}
+          title={t('runtime.delegations')}
+          description={t('runtime.delegationsHint')}
+        />
+        <EmptyState
+          icon={<ArrowRightLeftIcon className="size-6" aria-hidden="true" />}
+          title={t('runtime.delegationNeedsApp')}
+        />
+      </section>
+    )
+  }
+
   return (
     <section aria-labelledby="delegation-title" className="space-y-6">
-      <h2 id="delegation-title" className="text-xl font-semibold tracking-tight">{t('runtime.delegations')}</h2>
+      <PageHeader
+        headingId="delegation-title"
+        eyebrow={t('runtime.nav.workspace')}
+        title={t('runtime.delegations')}
+        description={t('runtime.delegationsHint')}
+      />
+
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={(event) => void create(event)} className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -146,52 +174,51 @@ export default function Delegation({ applicationId, currentUserId }: DelegationP
               <span className="block">{t('runtime.toDate')}</span>
               <Input type="date" required value={toDate} onChange={(event) => setToDate(event.target.value)} />
             </label>
-            <Button type="submit" disabled={busy}>{t('runtime.delegateAction')}</Button>
+            <Button type="submit" loading={busy} disabled={busy}>{t('runtime.delegateAction')}</Button>
           </form>
         </CardContent>
       </Card>
+
       {message && <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>}
+
       {items !== null && items.length === 0 && (
-        <p className="py-4 text-center text-sm text-muted-foreground">{t('runtime.noDelegations')}</p>
+        <EmptyState
+          icon={<ArrowRightLeftIcon className="size-6" aria-hidden="true" />}
+          title={t('runtime.noDelegations')}
+        />
       )}
+
       {items !== null && items.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="sr-only">{t('runtime.delegations')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('runtime.delegate')}</TableHead>
-                  <TableHead>{t('runtime.delegationRole')}</TableHead>
-                  <TableHead>{t('runtime.fromDate')}</TableHead>
-                  <TableHead>{t('runtime.toDate')}</TableHead>
-                  <TableHead>{t('runtime.revoke')}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell className="font-medium">{item.delegateId}</TableCell>
-                    <TableCell>{item.roleName}</TableCell>
-                    <TableCell>{item.fromDate}</TableCell>
-                    <TableCell>{item.toDate}</TableCell>
-                    <TableCell>
-                      {item.revokedAt
-                        ? <Badge variant="secondary">{t('runtime.revoked')}</Badge>
-                        : (
-                          <Button size="sm" variant="outline" disabled={busy} onClick={() => void revoke(item.id)}>
-                            {t('runtime.revoke')}
-                          </Button>
-                        )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('runtime.delegate')}</TableHead>
+              <TableHead>{t('runtime.delegationRole')}</TableHead>
+              <TableHead>{t('runtime.fromDate')}</TableHead>
+              <TableHead>{t('runtime.toDate')}</TableHead>
+              <TableHead className="text-end">{t('runtime.revoke')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.map((item) => (
+              <TableRow key={item.id}>
+                <TableCell className="font-medium">{item.delegateId}</TableCell>
+                <TableCell>{item.roleName}</TableCell>
+                <TableCell className="egx-tabular">{item.fromDate}</TableCell>
+                <TableCell className="egx-tabular">{item.toDate}</TableCell>
+                <TableCell className="text-end">
+                  {item.revokedAt
+                    ? <StatusBadge tone="neutral">{t('runtime.revoked')}</StatusBadge>
+                    : (
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void revoke(item.id)}>
+                        {t('runtime.revoke')}
+                      </Button>
+                    )}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
     </section>
   )

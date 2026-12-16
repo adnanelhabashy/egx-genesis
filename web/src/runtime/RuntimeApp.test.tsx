@@ -66,6 +66,33 @@ test('Runtime_navigation_theme_reaches_form_and_shell', async () => {
   expect(container.querySelector('[data-shell="topbar"]')?.classList.contains('dark')).toBe(true)
 })
 
+test('Runtime_application_header_uses_theme_logo_and_localized_name_without_genesis_mark', async () => {
+  window.history.replaceState(null, '', '/')
+  const leaveTheme = {
+    nameArabic: 'الإجازات', nameEnglish: 'leave',
+    logo: { contentType: 'image/png', base64: 'AAAA' },
+    primary: '#0f766e', secondary: '#b45309', background: '#ffffff', text: '#111827',
+    accent: '#b8893b', surface: '#ffffff', elevation: 'soft', headerStyle: 'tinted',
+    font: 'Noto Sans Arabic', cornerRadius: '0.5rem', density: 'regular', mode: 'light', layoutTemplate: 'portal',
+  }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url.endsWith('/api/runtime/context'))
+      return new Response(JSON.stringify({ applicationId: 'a', userId: 'u', slug: 'leave', name: 'Leave', partnerMode: 'internal' }))
+    if (url.endsWith('/api/runtime/navigation'))
+      return new Response(JSON.stringify({ theme: leaveTheme, menu: [], landingPage: null }))
+    return new Response('{}')
+  }))
+
+  const { container } = render(<LocaleProvider initialLocale="en"><RuntimeApp /></LocaleProvider>)
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'leave', level: 1 })).toBeTruthy())
+  const header = container.querySelector('header')!
+  const img = header.querySelector('img')
+  expect(img).toBeTruthy()
+  expect(img?.getAttribute('src')).toBe('data:image/png;base64,AAAA')
+  expect(header.querySelector('svg path[fill-rule="evenodd"]')).toBeNull()
+})
+
 test('Sign_out_posts_a_form_to_the_bff', async () => {
   window.history.replaceState(null, '', '/runtime.html')
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {

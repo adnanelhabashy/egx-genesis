@@ -143,7 +143,93 @@ test('Discard_restores_the_active_version', async () => {
   render(<DataModelDesigner application="hr" entity="Disclosure" />)
   await waitFor(() => expect((screen.getByRole('button', { name: 'Discard' }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
   await waitFor(() => expect((screen.getByLabelText('Field 1 name') as HTMLInputElement).value).toBe('original'))
   const put = send.mock.calls.find(([, options]) => options?.method === 'PUT')!
   expect(JSON.parse(String(put[1]!.body))).toEqual({ content: active, expectedRevision: 2 })
+})
+
+test('Delete_draft_shown_without_active_version_and_confirms_delete', async () => {
+  const draft = JSON.stringify({ fields: [{ name: 'amount', type: 'number', required: true }] })
+  const onDeleted = vi.fn()
+  const send = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/bff/csrf') return respond(200, { token: 't' })
+    if (url.endsWith('/active')) return respond(404, { error: 'no_active_version' })
+    if (options?.method === 'DELETE') return { ok: true, status: 204, json: async () => undefined } as Response
+    return respond(200, { content: draft, revision: 1, canEdit: true })
+  })
+  vi.stubGlobal('fetch', send)
+  render(<DataModelDesigner application="hr" entity="Disclosure" onDeleted={onDeleted} />)
+
+  const deleteButton = await screen.findByRole('button', { name: 'Delete draft' }) as HTMLButtonElement
+  expect(deleteButton.disabled).toBe(false)
+  expect(deleteButton.getAttribute('data-variant')).toBe('destructive')
+  expect(deleteButton.querySelector('svg')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+
+  fireEvent.click(deleteButton)
+  expect(screen.getByRole('dialog')).toBeTruthy()
+  expect(screen.getByText('Delete draft?')).toBeTruthy()
+  expect(screen.getByText(/This removes the Draft; nothing was published\./)).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(send).toHaveBeenCalledWith(
+    '/api/design/applications/hr/definitions/DataModel/Disclosure',
+    expect.objectContaining({
+      method: 'DELETE',
+      headers: { 'X-CSRF-Token': 't' },
+    }),
+  ))
+  await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1))
+})
+
+test('Delete_draft_cancel_and_escape_return_focus_without_deleting', async () => {
+  const draft = JSON.stringify({ fields: [{ name: 'amount', type: 'number', required: true }] })
+  const send = vi.fn(async (url: string) => {
+    if (url.endsWith('/active')) return respond(404, { error: 'no_active_version' })
+    return respond(200, { content: draft, revision: 1, canEdit: true })
+  })
+  vi.stubGlobal('fetch', send)
+  render(<DataModelDesigner application="hr" entity="Disclosure" />)
+
+  const deleteButton = await screen.findByRole('button', { name: 'Delete draft' })
+  fireEvent.click(deleteButton)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(document.activeElement).toBe(deleteButton)
+
+  fireEvent.click(deleteButton)
+  const dialog = screen.getByRole('dialog')
+  fireEvent.keyDown(dialog, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(document.activeElement).toBe(deleteButton)
+  expect(send.mock.calls.some((call) => ((call as unknown[])[1] as RequestInit | undefined)?.method === 'DELETE')).toBe(false)
+})
+
+test('Delete_draft_404_and_other_error_keep_editor', async () => {
+  const draft = JSON.stringify({ fields: [{ name: 'amount', type: 'number', required: true }] })
+  let nextStatus = 404
+  const send = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/bff/csrf') return respond(200, { token: 't' })
+    if (url.endsWith('/active')) return respond(404, { error: 'no_active_version' })
+    if (options?.method === 'DELETE') {
+      return nextStatus === 404
+        ? respond(404, { error: 'no_draft' })
+        : respond(500, { error: 'server_error' })
+    }
+    return respond(200, { content: draft, revision: 1, canEdit: true })
+  })
+  vi.stubGlobal('fetch', send)
+  render(<DataModelDesigner application="hr" entity="Disclosure" />)
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete draft' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('No Draft exists to delete.'))
+  expect((screen.getByLabelText('Field 1 name') as HTMLInputElement).value).toBe('amount')
+
+  nextStatus = 500
+  fireEvent.click(screen.getByRole('button', { name: 'Delete draft' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Could not delete the Draft (500)'))
+  expect((screen.getByLabelText('Field 1 name') as HTMLInputElement).value).toBe('amount')
 })

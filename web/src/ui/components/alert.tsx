@@ -3,13 +3,19 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "../lib/utils"
 
 const alertVariants = cva(
-  "relative grid w-full grid-cols-[0_1fr] items-start gap-y-0.5 rounded-lg border px-4 py-3 text-sm has-[>svg]:grid-cols-[calc(var(--spacing)*4)_1fr] has-[>svg]:gap-x-3 [&>svg]:size-4 [&>svg]:translate-y-0.5 [&>svg]:text-current",
+  "relative grid w-full grid-cols-[0_1fr] items-start gap-y-1 rounded-xl border px-4 py-3.5 text-sm shadow-[var(--shadow-xs)] has-[>svg]:grid-cols-[calc(var(--spacing)*4)_1fr] has-[>svg]:gap-x-3 [&>svg]:size-4 [&>svg]:translate-y-0.5 [&>svg]:text-current",
   {
     variants: {
       variant: {
-        default: "bg-card text-card-foreground",
+        default: "border-border bg-card text-card-foreground",
         destructive:
-          "bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 [&>svg]:text-current",
+          "border-[var(--destructive-border)] bg-[var(--destructive-soft)] text-[var(--destructive-fg)] *:data-[slot=alert-description]:text-[var(--destructive-fg)] [&>svg]:text-destructive",
+        success:
+          "border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-fg)] *:data-[slot=alert-description]:text-[var(--success-fg)] [&>svg]:text-[var(--success)]",
+        warning:
+          "border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-fg)] *:data-[slot=alert-description]:text-[var(--warning-fg)] [&>svg]:text-[var(--warning)]",
+        info:
+          "border-[var(--info-border)] bg-[var(--info-soft)] text-[var(--info-fg)] *:data-[slot=alert-description]:text-[var(--info-fg)] [&>svg]:text-[var(--info)]",
       },
     },
     defaultVariants: {
@@ -38,7 +44,7 @@ function AlertTitle({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="alert-title"
       className={cn(
-        "col-start-2 line-clamp-1 min-h-4 font-medium tracking-tight",
+        "col-start-2 line-clamp-1 min-h-4 font-semibold tracking-tight",
         className
       )}
       {...props}
@@ -54,7 +60,7 @@ function AlertDescription({
     <div
       data-slot="alert-description"
       className={cn(
-        "col-start-2 grid justify-items-start gap-1 text-sm text-muted-foreground [&_p]:leading-relaxed",
+        "col-start-2 grid justify-items-start gap-1 text-sm text-pretty text-muted-foreground [&_p]:leading-relaxed",
         className
       )}
       {...props}

@@ -22,6 +22,11 @@ public sealed record HumanTaskInfo(Guid Id, Guid ApplicationId, string Name, int
     Guid? RecordId = null, string? Entity = null, Guid? OnBehalfOf = null,
     DateTimeOffset? DueAt = null);
 
+/// <summary>The role and eligible holders a Reassign picker offers for one task: the task's
+/// own role, the effective role queried (falling back to <paramref name="TaskRole"/>), and the
+/// holders minus the current assignee, claimant and Distinct-Actor exclusions.</summary>
+public sealed record AssignableRoleHolders(string? TaskRole, string? Role, IReadOnlyList<Guid> Holders);
+
 /// <summary>A Human Task step's task row (#176): its Form Version, its Business Record and
 /// the outcomes it allows.</summary>
 public sealed record HumanTaskStepInfo(Guid Id, Guid ApplicationId, string Name, int Revision, string State,
@@ -171,6 +176,14 @@ public interface IWorkflows
     Task<IReadOnlyList<HumanTaskInfo>> ListTasksAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid? assigneeId, string? state,
         IReadOnlyCollection<Guid>? taskIds = null, CancellationToken cancellationToken = default);
+
+    /// <summary>The Reassign picker's data (#177): the task's Assignment Role and the holders
+    /// of <paramref name="role"/> (or of the task's own role when null), excluding its current
+    /// assignee, claimant and Distinct-Actor exclusions. Null when the task is not in
+    /// <paramref name="applicationId"/>.</summary>
+    Task<AssignableRoleHolders?> ListAssignableHoldersAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, string? role,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Returns a claimed task to its queue on an Admin's behalf (#177); the history
     /// records the actor, the reason is audited by the caller.</summary>
@@ -1319,6 +1332,40 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return (IReadOnlyList<HumanTaskInfo>)rows;
         });
         return tasks;
+    }
+
+    public async Task<AssignableRoleHolders?> ListAssignableHoldersAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, string? role,
+        CancellationToken cancellationToken = default)
+    {
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups ?? [], cancellationToken);
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
+        {
+            string? taskRole;
+            var excluded = new List<Guid>();
+            await using (var cmd = new NpgsqlCommand(
+                """
+                SELECT assignment_role, assignee_id, claimed_by, excluded_actor_ids
+                FROM workflows.human_tasks
+                WHERE application_id = $1 AND id = $2
+                """, conn))
+            {
+                cmd.Parameters.AddWithValue(applicationId);
+                cmd.Parameters.AddWithValue(taskId);
+                await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+                if (!await reader.ReadAsync(cancellationToken))
+                    return null;
+                taskRole = reader.IsDBNull(0) ? null : reader.GetString(0);
+                if (!reader.IsDBNull(1)) excluded.Add(reader.GetGuid(1));
+                if (!reader.IsDBNull(2)) excluded.Add(reader.GetGuid(2));
+                excluded.AddRange((Guid[])reader.GetValue(3));
+            }
+            var effectiveRole = role ?? taskRole;
+            IReadOnlyList<Guid> holders = effectiveRole is null
+                ? []
+                : await RoleHolderIdsAsync(conn, applicationId, effectiveRole, excluded.ToArray(), cancellationToken);
+            return new AssignableRoleHolders(taskRole, effectiveRole, holders);
+        });
     }
 
     public async Task<HumanTaskActionResult> ForceReleaseTaskAsync(Guid applicationId, Guid taskId,

@@ -36,7 +36,8 @@ public static class AdminEndpoints
 
     /// <summary>One picker result (#215): a directory user or group. A group's identity is its
     /// name because grants and the session's <c>groups</c> claim name groups.</summary>
-    public sealed record DirectoryItem(string Kind, string Id, string DisplayName, string? Username);
+    public sealed record DirectoryItem(string Kind, string Id, string DisplayName, string? Username,
+        string? Department = null);
 
     public static IEndpointRouteBuilder MapAdminEndpoints(this IEndpointRouteBuilder app)
     {
@@ -208,7 +209,7 @@ public static class AdminEndpoints
             return Results.Ok(new
             {
                 items = users.Select(user => new DirectoryItem(
-                        "user", user.Id.ToString(), user.Name ?? user.Username, user.Username))
+                        "user", user.Id.ToString(), user.Name ?? user.Username, user.Username, user.Department))
                     .Concat(groups.Select(group => new DirectoryItem(
                         "group", group.Name, group.Name, null))),
             });
@@ -257,11 +258,27 @@ public static class AdminEndpoints
                 return Results.NotFound(new { error = "unknown_application" });
 
             var list = await access.ListMembershipsAsync(application.Id, context.RequestAborted);
+            // Names are display sugar: a directory outage must never hide who holds access.
+            var people = await Task.WhenAll(list.Memberships.Select(async membership =>
+            {
+                // Resolved inside the try: a host without Directory:* settings throws on resolve.
+                try
+                {
+                    var directory = context.RequestServices.GetService<IDirectory>();
+                    return directory is null
+                        ? null
+                        : await directory.FindUserByIdAsync(membership.UserId, context.RequestAborted);
+                }
+                catch (Exception) when (!context.RequestAborted.IsCancellationRequested) { return null; }
+            }));
             return Results.Ok(new
             {
-                memberships = list.Memberships.Select(membership => new
+                memberships = list.Memberships.Select((membership, index) => new
                 {
                     userId = membership.UserId,
+                    displayName = people[index]?.Name ?? people[index]?.Username,
+                    username = people[index]?.Username,
+                    department = people[index]?.Department,
                     creator = membership.Creator,
                     reviewer = membership.Reviewer,
                 }),

@@ -73,7 +73,8 @@ test("Language_switch_keeps_state", async (t) => {
       await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
       await page.locator(".egx-renderer input").first().fill("Unsaved disclosure");
 
-      await page.getByLabel("Language").selectOption("ar");
+      await page.getByRole("button", { name: "Language" }).click();
+      await page.getByRole("menuitemradio", { name: /العربية/ }).click();
       await expect(page.locator("html")).toHaveAttribute("lang", "ar");
       await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
       await expect(page.locator(".form-area")).toHaveAttribute("dir", "rtl");
@@ -82,7 +83,8 @@ test("Language_switch_keeps_state", async (t) => {
       assert.equal(new URL(page.url()).pathname, "/runtime.html");
       await expect.poll(() => savedLanguages).toEqual(["ar"]); // the PUT may land after the DOM change
 
-      await page.getByLabel("اللغة").selectOption("en");
+      await page.getByRole("button", { name: "اللغة" }).click();
+      await page.getByRole("menuitemradio", { name: /English/ }).click();
       await expect(page.locator("html")).toHaveAttribute("lang", "en");
       await expect(page.locator(".egx-renderer input").first()).toHaveValue("Unsaved disclosure");
       await expect.poll(() => savedLanguages).toEqual(["ar", "en"]); // the PUT may land after the DOM change
@@ -121,7 +123,8 @@ test("Language_switch_keeps_state", async (t) => {
       await page.locator(".egx-builder").waitFor();
       await page.getByLabel("Entity").fill("DraftEntity");
 
-      await page.getByLabel("Language").selectOption("ar");
+      await page.getByRole("button", { name: "Language" }).click();
+      await page.getByRole("menuitemradio", { name: /العربية/ }).click();
       await expect(page.locator("html")).toHaveAttribute("lang", "ar");
       await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
       await expect(page.locator(".form-area")).toHaveAttribute("dir", "rtl");

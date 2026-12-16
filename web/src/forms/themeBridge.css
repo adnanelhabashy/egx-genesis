@@ -1,54 +1,111 @@
 /*
  * Theme token mapping (ADR-0021): the once-written stylesheet that maps
- * Application Theme tokens (set as --egx-* by themeVariables) onto Bootstrap 5.
- * Bootstrap compiles many component colours to their own --bs-btn-* variables,
- * so --bs-primary alone does not recolour buttons; these rules bridge that.
+ * Application Theme tokens (set as --egx-* / --bs-* by themeVariables) and
+ * Genesis shell tokens onto Bootstrap 5 and Form.io form controls.
  */
 
-/* Shell design tokens (#360) feed the same variables so forms match the shadcn/ui chrome. */
+/* Semantic form surface tokens: honor Application Theme overrides (--bs-body-bg,
+ * --bs-body-color, --egx-primary) while defaulting to Genesis shell tokens. */
 .form-area {
-  --bs-body-bg: var(--background, #ffffff);
-  --bs-body-color: var(--foreground, #0f172a);
-  --bs-border-color: var(--border, #cbd5e1);
-  --bs-link-color: var(--primary, var(--egx-primary));
-  --bs-link-hover-color: var(--primary, var(--egx-primary));
-  --bs-input-border-color: var(--input, var(--bs-border-color));
+  --egx-surface: var(--bs-body-bg, var(--card, #ffffff));
+  --egx-text: var(--bs-body-color, var(--foreground, #0f172a));
+  --egx-muted-text: color-mix(in srgb, var(--egx-text) 64%, var(--egx-surface));
+  --egx-border: color-mix(in srgb, var(--egx-text) 12%, var(--egx-surface));
+  --egx-control-border: color-mix(in srgb, var(--egx-text) 22%, var(--egx-surface));
+  --egx-input-border: color-mix(in srgb, var(--egx-text) 30%, var(--egx-surface));
+  --egx-input-hover: color-mix(in srgb, var(--egx-text) 48%, var(--egx-surface));
+  --egx-input-bg: var(--egx-surface);
+  --egx-accent: var(--egx-primary, var(--primary, #0f766e));
+  --egx-accent-fg: #ffffff;
+  --egx-accent-soft: color-mix(in srgb, var(--egx-accent) 9%, transparent);
+  --egx-accent-border: color-mix(in srgb, var(--egx-accent) 26%, transparent);
+  --egx-ring: var(--egx-accent);
+  --egx-ring-soft: color-mix(in srgb, var(--egx-accent) 20%, transparent);
+  --egx-gold: var(--gold, #86600f);
+  --egx-gold-soft: var(--gold-soft, rgba(180, 134, 43, 0.11));
+  --egx-gold-border: var(--gold-border, rgba(180, 134, 43, 0.34));
+  --egx-gold-rule: var(--gold-rule, rgba(196, 154, 69, 0.42));
+  --egx-radius: var(--bs-border-radius, var(--radius, 0.625rem));
+  --egx-card-radius: var(--bs-border-radius-lg, var(--card-radius, 1rem));
+  --egx-danger: var(--destructive, #b91c1c);
+
+  --bs-body-bg: var(--egx-surface);
+  --bs-body-color: var(--egx-text);
+  --bs-border-color: var(--egx-border);
+  --bs-link-color: var(--egx-accent);
+  --bs-link-hover-color: color-mix(in srgb, var(--egx-accent) 82%, var(--egx-text));
+  --bs-input-border-color: var(--egx-input-border);
+}
+
+/* When the shell is in .dark mode and a Runtime form uses the default light theme,
+ * adopt the shell's deep slate surfaces so it never renders as a white island. */
+.dark .form-area[data-bs-theme='light'],
+.dark .form-area[data-bs-theme='light'] .egx-renderer {
+  --egx-surface: var(--card, #111a2b);
+  --egx-text: var(--foreground, #f8fafc);
+  --egx-muted-text: var(--muted-foreground, #cbd5e1);
+  --egx-border: var(--border, rgba(148, 163, 184, 0.18));
+  --egx-control-border: var(--control-border, rgba(148, 163, 184, 0.30));
+  --egx-input-border: rgba(148, 163, 184, 0.32);
+  --egx-input-hover: var(--input-hover, #94a3b8);
+  --egx-input-bg: var(--input-bg, #0b1220);
+  --egx-accent: var(--primary, #2dd4bf);
+  --egx-accent-fg: var(--primary-foreground, #09131f);
+  --egx-accent-soft: var(--primary-soft, rgba(45, 212, 191, 0.12));
+  --egx-accent-border: var(--primary-border, rgba(45, 212, 191, 0.28));
+  --egx-ring: var(--ring, #2dd4bf);
+  --egx-ring-soft: var(--ring-soft, rgba(45, 212, 191, 0.26));
+  --egx-gold: var(--gold, #e5b95c);
+  --egx-gold-soft: var(--gold-soft, rgba(229, 185, 92, 0.14));
+  --egx-gold-border: var(--gold-border, rgba(229, 185, 92, 0.34));
+  --egx-gold-rule: var(--gold-rule, rgba(229, 185, 92, 0.36));
+  --egx-danger: var(--destructive, #f87171);
 }
 
 .form-area .btn-primary {
-  --bs-btn-bg: var(--egx-primary);
-  --bs-btn-border-color: var(--egx-primary);
-  --bs-btn-hover-bg: var(--egx-primary);
-  --bs-btn-hover-border-color: var(--egx-primary);
-  --bs-btn-active-bg: var(--egx-primary);
-  --bs-btn-active-border-color: var(--egx-primary);
-  --bs-btn-disabled-bg: var(--egx-primary);
-  --bs-btn-disabled-border-color: var(--egx-primary);
+  --bs-btn-color: var(--egx-accent-fg);
+  --bs-btn-bg: var(--egx-accent);
+  --bs-btn-border-color: transparent;
+  --bs-btn-hover-color: var(--egx-accent-fg);
+  --bs-btn-hover-bg: color-mix(in srgb, var(--egx-accent) 88%, #000000);
+  --bs-btn-hover-border-color: transparent;
+  --bs-btn-active-color: var(--egx-accent-fg);
+  --bs-btn-active-bg: color-mix(in srgb, var(--egx-accent) 80%, #000000);
+  --bs-btn-active-border-color: transparent;
+  --bs-btn-disabled-color: var(--egx-accent-fg);
+  --bs-btn-disabled-bg: var(--egx-accent);
+  --bs-btn-disabled-border-color: transparent;
 }
 
-.form-area .btn-secondary {
-  --bs-btn-bg: var(--egx-secondary);
-  --bs-btn-border-color: var(--egx-secondary);
-  --bs-btn-hover-bg: var(--egx-secondary);
-  --bs-btn-hover-border-color: var(--egx-secondary);
-  --bs-btn-active-bg: var(--egx-secondary);
-  --bs-btn-active-border-color: var(--egx-secondary);
-  --bs-btn-disabled-bg: var(--egx-secondary);
-  --bs-btn-disabled-border-color: var(--egx-secondary);
+.form-area .btn-secondary,
+.form-area .btn-default {
+  --bs-btn-color: var(--egx-text);
+  --bs-btn-bg: var(--egx-surface);
+  --bs-btn-border-color: var(--egx-control-border);
+  --bs-btn-hover-color: var(--egx-accent);
+  --bs-btn-hover-bg: var(--egx-accent-soft);
+  --bs-btn-hover-border-color: var(--egx-accent-border);
+  --bs-btn-active-color: var(--egx-accent);
+  --bs-btn-active-bg: var(--egx-accent-soft);
+  --bs-btn-active-border-color: var(--egx-accent-border);
+  --bs-btn-disabled-color: var(--egx-muted-text);
+  --bs-btn-disabled-bg: var(--egx-surface);
+  --bs-btn-disabled-border-color: var(--egx-border);
 }
 
 .form-area .form-check-input:checked {
-  background-color: var(--egx-primary);
-  border-color: var(--egx-primary);
+  background-color: var(--egx-accent);
+  border-color: var(--egx-accent);
 }
 
 .form-area .form-control:focus,
 .form-area .form-select:focus {
-  border-color: var(--egx-primary);
-  box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--egx-primary) 25%, transparent);
+  border-color: var(--egx-ring);
+  box-shadow: 0 0 0 3px var(--egx-ring-soft);
 }
 
 .form-area legend,
-.form-area .form-label {
-  color: var(--bs-body-color);
+.form-area .form-label,
+.form-area .col-form-label {
+  color: var(--egx-text);
 }

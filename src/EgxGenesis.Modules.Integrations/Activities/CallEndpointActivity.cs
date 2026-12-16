@@ -20,7 +20,7 @@ public interface IEndpointCaller
 /// <summary>Calls another Application's published Endpoint as a Service Identity (ADR-0012,
 /// ADR-0032, #89): the Activity is the supported cross-Application call path. The Service
 /// Identity must hold a grant on the matched Endpoint; the call is audited under the service.</summary>
-[Activity(Category = "EGX Genesis", DisplayName = "Call Endpoint",
+[Activity(Category = "Genesis", DisplayName = "Call Endpoint",
     Description = "Calls another Application's published Endpoint as a Service Identity.")]
 public sealed class CallEndpointActivity : Activity
 {

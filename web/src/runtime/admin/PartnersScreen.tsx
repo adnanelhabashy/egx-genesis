@@ -1,12 +1,14 @@
 // #243: an Admin lists Partners and creates a Partner with its first Partner Administrator.
 // The server authorises and audits every call; a 403 hides the form and list.
 import { useCallback, useEffect, useState } from 'react'
+import { Building2Icon, PlusIcon } from 'lucide-react'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
 import { Alert, AlertDescription } from '../../ui/components/alert'
 import { Button } from '../../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/components/card'
 import { Input } from '../../ui/components/input'
+import { EmptyState, PageHeader } from '../../ui/components/page-header'
 import { Skeleton } from '../../ui/components/skeleton'
 import {
   Table,
@@ -82,7 +84,12 @@ export default function PartnersScreen({ canAdminister }: PartnersScreenProps) {
 
   return (
     <section aria-labelledby="partners-title" className="space-y-6">
-      <h2 id="partners-title" className="text-xl font-semibold tracking-tight">{t('partners.title')}</h2>
+      <PageHeader
+        headingId="partners-title"
+        eyebrow={t('admin.title')}
+        title={t('partners.title')}
+      />
+
       {error && (
         <Alert variant="destructive">
           <AlertDescription>
@@ -92,7 +99,10 @@ export default function PartnersScreen({ canAdminister }: PartnersScreenProps) {
       )}
 
       <Card>
-        <CardContent className="pt-6">
+        <CardHeader className="border-b border-border pb-3">
+          <CardTitle className="text-sm font-semibold">{t('partners.create')}</CardTitle>
+        </CardHeader>
+        <CardContent className="pt-5">
           <form onSubmit={event => void create(event)} className="grid items-end gap-4 sm:grid-cols-[1fr_1fr_auto]">
             <label className="space-y-1.5 text-sm font-medium">
               <span className="block">{t('admin.name')}</span>
@@ -103,46 +113,50 @@ export default function PartnersScreen({ canAdminister }: PartnersScreenProps) {
               <Input type="email" value={email} onChange={event => setEmail(event.target.value)} required />
             </label>
             <Button type="submit" disabled={!name.trim() || !EMAIL_PATTERN.test(email.trim())}>
-              {t('partners.create')}
+              <PlusIcon className="size-4" aria-hidden="true" />
+              <span>{t('partners.create')}</span>
             </Button>
           </form>
         </CardContent>
       </Card>
 
       {partners === null && !error && (
-        <div className="space-y-3">
-          <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
-          <Skeleton aria-hidden="true" className="h-10 w-full" />
-          <Skeleton aria-hidden="true" className="h-10 w-full" />
-        </div>
-      )}
-      {partners?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('partners.empty')}</p>}
-      {partners && partners.length > 0 && (
         <Card>
-          <CardHeader>
-            <CardTitle className="sr-only">{t('partners.title')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow><TableHead>{t('admin.name')}</TableHead><TableHead>{t('partners.administrator')}</TableHead></TableRow>
-              </TableHeader>
-              <TableBody>
-                {partners.map(partner => (
-                  <TableRow key={partner.id}>
-                    <TableCell>
-                      <a
-                        className="font-medium text-primary underline-offset-4 hover:underline"
-                        href={`/admin/partners/${encodeURIComponent(partner.id)}`}
-                      >{partner.name}</a>
-                    </TableCell>
-                    <TableCell>{partner.administratorEmail}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+          <CardContent className="space-y-3 pt-6">
+            <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
+            <Skeleton aria-hidden="true" className="h-10 w-full" />
+            <Skeleton aria-hidden="true" className="h-10 w-full" />
           </CardContent>
         </Card>
+      )}
+      {partners?.length === 0 && (
+        <EmptyState
+          icon={<Building2Icon className="size-6" aria-hidden="true" />}
+          title={t('partners.empty')}
+        />
+      )}
+      {partners && partners.length > 0 && (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('admin.name')}</TableHead>
+              <TableHead>{t('partners.administrator')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {partners.map(partner => (
+              <TableRow key={partner.id}>
+                <TableCell>
+                  <a
+                    className="font-semibold text-primary underline-offset-4 hover:underline"
+                    href={`/admin/partners/${encodeURIComponent(partner.id)}`}
+                  >{partner.name}</a>
+                </TableCell>
+                <TableCell className="text-muted-foreground">{partner.administratorEmail}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
     </section>
   )

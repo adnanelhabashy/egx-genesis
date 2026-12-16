@@ -90,7 +90,7 @@ test('AdminApp_states', async () => {
       && call.body?.slug === 'new-app')).toBe(true))
 
   // Open an Application; its Memberships and Roles load.
-  fireEvent.click(await screen.findByRole('button', { name: 'Open' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
   expect(await screen.findByText('examiner')).toBeTruthy()
   expect(screen.getByText('No memberships yet.')).toBeTruthy()
 

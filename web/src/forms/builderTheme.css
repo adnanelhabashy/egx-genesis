@@ -1,0 +1,931 @@
+/*
+ * Builder theme (ADR-0021): overrides Form.io's unlayered formio.builder.scoped.css
+ * and Bootstrap 5 @layer formio defaults inside .egx-builder and .egx-form-dialog so
+ * the Studio form designer matches Genesis shell tokens in light mode, .dark mode,
+ * Arabic RTL, and English LTR without modifying vendor CSS.
+ */
+
+/* StudioApp already wraps FormBuilder in a Genesis Card; avoid a card-inside-a-card border. */
+.form-area:has(> .egx-builder) {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin-block-end: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Rebind semantic and Bootstrap variables on the builder root and detached modal so
+ * Studio always tracks the Genesis shell theme (including .dark) instead of defaultTheme. */
+.egx-builder,
+.egx-form-dialog {
+  --egx-surface: var(--card, #ffffff);
+  --egx-text: var(--foreground, #0f172a);
+  --egx-muted-text: var(--muted-foreground, #475569);
+  --egx-border: var(--border, #e2e8f0);
+  --egx-control-border: var(--control-border, #cbd5e1);
+  --egx-input-border: rgba(100, 116, 139, 0.42);
+  --egx-input-hover: var(--input-hover, #475569);
+  --egx-input-bg: var(--input-bg, #ffffff);
+  --egx-accent: var(--primary, #0f766e);
+  --egx-accent-fg: var(--primary-foreground, #ffffff);
+  --egx-accent-soft: var(--primary-soft, rgba(15, 118, 110, 0.08));
+  --egx-accent-border: var(--primary-border, rgba(15, 118, 110, 0.24));
+  --egx-ring: var(--ring, #0f766e);
+  --egx-ring-soft: var(--ring-soft, rgba(15, 118, 110, 0.22));
+  --egx-gold: var(--gold, #86600f);
+  --egx-gold-soft: var(--gold-soft, rgba(180, 134, 43, 0.11));
+  --egx-gold-border: var(--gold-border, rgba(180, 134, 43, 0.34));
+  --egx-gold-rule: var(--gold-rule, rgba(196, 154, 69, 0.42));
+  --egx-radius: var(--radius, 0.625rem);
+  --egx-card-radius: var(--card-radius, 1rem);
+  --egx-danger: var(--destructive, #b91c1c);
+  --egx-danger-muted: color-mix(in srgb, var(--egx-danger) 76%, var(--egx-muted-text));
+
+  --egx-primary: var(--primary, #0f766e);
+  --egx-secondary: var(--brand-secondary, #b45309);
+  --bs-body-bg: var(--card, #ffffff);
+  --bs-body-color: var(--foreground, #0f172a);
+  --bs-card-bg: var(--card, #ffffff);
+  --bs-card-cap-bg: var(--muted, #f1f5f9);
+  --bs-tertiary-bg: var(--muted, #f1f5f9);
+  --bs-secondary-bg: var(--secondary, #f1f5f9);
+  --bs-secondary-color: var(--muted-foreground, #475569);
+  --bs-border-color: var(--border, #e2e8f0);
+  --bs-primary: var(--primary, #0f766e);
+  --bs-link-color: var(--primary, #0f766e);
+  --bs-link-hover-color: var(--primary-hover, #115e59);
+  --bs-border-radius: var(--radius, 0.625rem);
+  --bs-border-radius-lg: var(--card-radius, 1rem);
+
+  color: var(--egx-text);
+  font-family: var(--font-sans, 'Noto Sans Arabic', sans-serif);
+}
+
+.dark .egx-builder,
+.dark .egx-form-dialog {
+  --egx-input-border: rgba(148, 163, 184, 0.32);
+}
+
+/* ── Builder Grid Layout ─────────────────────────────────────────────────────────────── */
+.egx-builder .formbuilder {
+  display: grid;
+  grid-template-columns: 16.5rem minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+  margin-inline: 0;
+}
+
+.egx-builder .formcomponents,
+.egx-builder .formarea {
+  width: auto;
+  max-width: none;
+  flex: none;
+  padding-inline: 0;
+}
+
+/* ── Left Component Palette ──────────────────────────────────────────────────────────── */
+.egx-builder .builder-sidebar {
+  background-color: color-mix(in srgb, var(--muted, #f1f5f9) 62%, var(--card, #ffffff));
+  border: 1px solid var(--egx-border);
+  border-radius: calc(var(--egx-card-radius) - 2px);
+  padding: 1rem;
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+  scrollbar-width: thin;
+  scrollbar-color: var(--egx-control-border) transparent;
+}
+
+.dark .egx-builder .builder-sidebar {
+  background-color: color-mix(in srgb, var(--background, #0b1220) 58%, var(--card, #111a2b));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 1px 2px rgba(2, 6, 23, 0.45);
+}
+
+.egx-builder .builder-sidebar_scroll {
+  top: 1rem;
+  max-height: calc(100vh - 2rem);
+}
+
+.egx-builder .builder-sidebar_search {
+  min-height: 2.375rem;
+  margin-block-end: 1rem;
+  padding-inline-start: 2.25rem;
+  padding-inline-end: 0.75rem;
+  font-size: 0.8125rem;
+  border-color: var(--egx-control-border);
+  background-color: var(--egx-input-bg);
+  background-repeat: no-repeat;
+  background-position: 0.75rem center;
+  background-size: 0.9375rem 0.9375rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E");
+}
+
+.form-area[dir='rtl'] .egx-builder .builder-sidebar_search {
+  background-position: calc(100% - 0.75rem) center;
+}
+
+.dark .egx-builder .builder-sidebar_search {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E");
+}
+
+.egx-builder .form-builder-panel {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.egx-builder .form-builder-group-header {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin-block-end: 0.625rem;
+}
+
+.egx-builder .builder-group-button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: auto;
+  justify-content: flex-start;
+  text-align: start;
+  padding-block: 0.25rem;
+  padding-inline: 0.25rem;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--egx-muted-text);
+}
+
+.egx-builder .builder-group-button::before {
+  content: '';
+  width: 0.3125rem;
+  height: 0.3125rem;
+  border-radius: 9999px;
+  background-color: var(--egx-gold);
+  flex-shrink: 0;
+}
+
+.egx-builder .builder-group-button::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--egx-gold-rule), transparent);
+}
+
+.form-area[dir='rtl'] .egx-builder .builder-group-button::after {
+  background: linear-gradient(270deg, var(--egx-gold-rule), transparent);
+}
+
+.egx-builder .builder-group-button:hover {
+  color: var(--egx-text);
+  background: transparent;
+}
+
+.form-area[lang='ar'] .egx-builder .builder-group-button {
+  letter-spacing: 0;
+}
+
+.egx-builder .form-builder-panel .panel-body,
+.egx-builder .builder-sidebar [ref='sidebar-container'] {
+  padding: 0;
+  gap: 0.4375rem;
+}
+
+/* Override Bootstrap .btn-outline-primary on palette chips */
+.egx-builder .formcomponents .formcomponent,
+.egx-builder [ref='sidebar-component'].formcomponent {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.625rem;
+  width: 100%;
+  min-height: 2.375rem;
+  margin: 0;
+  padding-block: 0.4375rem;
+  padding-inline: 0.75rem;
+  text-align: start;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.3;
+  border-radius: var(--egx-radius);
+  border: 1px solid var(--egx-border);
+  background-color: var(--egx-surface);
+  color: var(--egx-text);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+  cursor: grab;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease-out, background-color 160ms ease-out, color 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.dark .egx-builder [ref='sidebar-component'].formcomponent {
+  background-color: var(--popover, #142033);
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 2px rgba(2, 6, 23, 0.4);
+}
+
+.egx-builder [ref='sidebar-component'].formcomponent > i {
+  /* Overrides Form.io template's inline style="margin-right: 5px;" so RTL relies on flex gap. */
+  margin-inline: 0 !important;
+  color: var(--egx-muted-text);
+  transition: color 160ms ease-out;
+}
+
+.egx-builder [ref='sidebar-component'].formcomponent:hover {
+  border-color: var(--egx-accent-border);
+  background-color: var(--egx-accent-soft);
+  color: var(--egx-accent);
+  box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--egx-accent) 22%, transparent);
+}
+
+.egx-builder [ref='sidebar-component'].formcomponent:hover > i {
+  color: var(--egx-accent);
+}
+
+.egx-builder [ref='sidebar-component'].formcomponent:active {
+  cursor: grabbing;
+}
+
+.egx-builder [ref='sidebar-component'].formcomponent:focus-visible {
+  outline: none;
+  border-color: var(--egx-ring);
+  box-shadow:
+    0 0 0 1px var(--egx-gold-border),
+    0 0 0 4px var(--egx-ring-soft);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .egx-builder [ref='sidebar-component'].formcomponent:hover {
+    transform: translateY(-1px);
+  }
+  .egx-builder [ref='sidebar-component'].formcomponent:active {
+    transform: scale(0.985);
+  }
+}
+
+/* Dragula floating clone attached to document.body while dragging from palette */
+.gu-mirror.formcomponent {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5625rem 0.875rem;
+  border-radius: var(--radius, 0.625rem);
+  border: 1px solid var(--primary-border, rgba(15, 118, 110, 0.35));
+  background-color: var(--card, #ffffff);
+  color: var(--primary, #0f766e);
+  font-family: var(--font-sans, 'Noto Sans Arabic', sans-serif);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  box-shadow:
+    0 0 0 1px var(--gold-border, rgba(180, 134, 43, 0.3)),
+    0 18px 40px -10px rgba(15, 23, 42, 0.28),
+    0 0 20px var(--ring-soft, rgba(15, 118, 110, 0.22));
+  opacity: 0.96;
+}
+
+.dark .gu-mirror.formcomponent {
+  background-color: var(--popover, #142033);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gu-mirror.formcomponent {
+    transform: scale(1.02);
+  }
+}
+
+.gu-mirror.formcomponent > i {
+  /* Overrides Form.io template's inline style="margin-right: 5px;" on the dragged clone. */
+  margin-inline: 0 !important;
+  color: var(--primary, #0f766e);
+}
+
+/* ── Canvas Drop Surface & Empty State ───────────────────────────────────────────────── */
+.egx-builder .formarea {
+  background-color: color-mix(in srgb, var(--background, #f8fafc) 62%, var(--card, #ffffff));
+  border: 1.5px dashed var(--egx-control-border);
+  border-radius: calc(var(--egx-card-radius) - 2px);
+  padding: 1.5rem 1.75rem;
+  min-height: 24rem;
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.03);
+  transition: border-color 180ms ease-out, background-color 180ms ease-out, box-shadow 180ms ease-out;
+}
+
+.dark .egx-builder .formarea {
+  background-color: color-mix(in srgb, var(--background, #0b1220) 72%, var(--card, #111a2b));
+  border-color: rgba(148, 163, 184, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.egx-builder .drag-container:not(.formio-builder-form) {
+  border: 1.5px dashed var(--egx-control-border);
+  border-radius: var(--egx-radius);
+  padding: 0.875rem;
+  min-height: 4rem;
+  background-color: color-mix(in srgb, var(--muted, #f1f5f9) 35%, transparent);
+  transition: border-color 160ms ease-out, background-color 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.egx-builder .drag-container:not(.formio-builder-form):hover {
+  border-color: var(--egx-accent-border);
+  background-color: var(--egx-accent-soft);
+}
+
+.egx-builder .formarea:has(.gu-transit),
+.egx-builder .drag-container:has(> .gu-transit) {
+  border-color: var(--egx-accent);
+  box-shadow:
+    inset 0 0 0 1px var(--egx-accent-border),
+    0 0 28px -6px var(--egx-ring-soft);
+}
+
+/* Elegant empty-canvas drop prompt with quiet icon badge */
+.egx-builder .drag-and-drop-alert {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 2.5rem 1.5rem;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--egx-accent-soft) 55%, var(--egx-surface)) 0%,
+    var(--egx-surface) 100%
+  );
+  border: 1.5px dashed var(--egx-accent-border);
+  color: var(--egx-muted-text);
+  border-radius: var(--egx-radius);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-align: center;
+}
+
+.egx-builder .drag-and-drop-alert::before {
+  content: '';
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--egx-gold-border);
+  background-color: var(--egx-accent-soft);
+  box-shadow: 0 0 0 4px var(--egx-gold-soft);
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 1.25rem 1.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%230f766e' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='3' stroke-dasharray='3 3'/%3E%3Cpath d='M12 8v8'/%3E%3Cpath d='M8 12h8'/%3E%3C/svg%3E");
+}
+
+.dark .egx-builder .drag-and-drop-alert::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%232dd4bf' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='3' stroke-dasharray='3 3'/%3E%3Cpath d='M12 8v8'/%3E%3Cpath d='M8 12h8'/%3E%3C/svg%3E");
+}
+
+.egx-builder .formio-drop-zone {
+  background-color: var(--egx-accent);
+  opacity: 0.14;
+  border-radius: var(--egx-radius);
+}
+
+.egx-builder .gu-transit {
+  opacity: 0.5;
+  outline: 2px dashed var(--egx-accent);
+  outline-offset: 2px;
+  border-radius: var(--egx-radius);
+  box-shadow: 0 0 18px var(--egx-ring-soft);
+}
+
+/* ── Canvas Component Card & Hover Toolbar ───────────────────────────────────────────── */
+.egx-builder .builder-component {
+  position: relative;
+  padding: 0.75rem 0.875rem;
+  margin-block-end: 0.75rem;
+  border-radius: var(--egx-radius);
+  border: 1px solid transparent;
+  transition: border-color 160ms ease-out, background-color 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.egx-builder .builder-component:hover,
+.egx-builder .builder-component:focus-within {
+  border-color: var(--egx-accent-border);
+  background-color: var(--egx-surface);
+  box-shadow:
+    0 0 0 1px var(--egx-gold-soft),
+    var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+
+.dark .egx-builder .builder-component:hover,
+.dark .egx-builder .builder-component:focus-within {
+  background-color: var(--card, #111a2b);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 0 0 1px var(--egx-gold-soft),
+    0 8px 24px -8px rgba(2, 6, 23, 0.55);
+}
+
+.egx-builder .builder-component-selected {
+  border: 1px solid var(--egx-accent);
+  background-color: var(--egx-surface);
+  box-shadow:
+    inset 3px 0 0 var(--egx-gold),
+    0 0 0 3px var(--egx-ring-soft);
+}
+
+.form-area[dir='rtl'] .egx-builder .builder-component-selected {
+  box-shadow:
+    inset -3px 0 0 var(--egx-gold),
+    0 0 0 3px var(--egx-ring-soft);
+}
+
+.egx-builder .component-btn-group {
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 0.125rem;
+  position: absolute;
+  inset-block-start: -0.8125rem;
+  right: auto;
+  inset-inline-end: 0.75rem;
+  z-index: 30;
+  margin-top: 0;
+  padding: 0.25rem;
+  border-radius: var(--egx-radius);
+  border: 1px solid var(--egx-border);
+  background-color: var(--popover, var(--egx-surface));
+  box-shadow:
+    0 0 0 1px var(--egx-gold-soft),
+    var(--shadow-elevated, 0 8px 24px rgba(15, 23, 42, 0.14));
+}
+
+.egx-builder .builder-component:not(:hover):not(:focus-within):not(.builder-component-selected) .component-btn-group {
+  display: none;
+}
+
+@media (hover: none) {
+  .egx-builder .builder-component .component-btn-group {
+    display: inline-flex;
+  }
+}
+
+.egx-builder .component-btn-group .component-settings-button {
+  float: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  min-height: 1.75rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--egx-radius) - 4px);
+  background: transparent;
+  color: var(--egx-muted-text);
+  box-shadow: none;
+  cursor: pointer;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.egx-builder .component-btn-group .component-settings-button:hover {
+  background-color: var(--egx-accent-soft);
+  color: var(--egx-accent);
+}
+
+.egx-builder .component-btn-group .component-settings-button-edit {
+  color: var(--egx-accent);
+}
+
+.egx-builder .component-btn-group .component-settings-button-edit:hover {
+  background-color: var(--egx-accent);
+  color: var(--egx-accent-fg);
+}
+
+.egx-builder .component-btn-group .component-settings-button-remove {
+  color: var(--egx-danger);
+}
+
+.egx-builder .component-btn-group .component-settings-button-remove:hover {
+  background-color: var(--destructive-soft, #fef2f2);
+  color: var(--egx-danger);
+}
+
+.egx-builder .component-btn-group .component-settings-button-move {
+  cursor: grab;
+}
+
+.egx-builder .component-btn-group .component-settings-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--egx-ring);
+}
+
+/* ── Edit Component Modal (.egx-form-dialog) ─────────────────────────────────────────── */
+.egx-form-dialog.form-area {
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.egx-form-dialog .formio-dialog {
+  padding: 2.5rem 1rem;
+  background: rgba(2, 6, 23, 0.58);
+  backdrop-filter: blur(3px);
+  color: var(--egx-text);
+  font-size: 0.9375rem;
+  text-align: start;
+  animation-duration: 160ms;
+}
+
+.egx-form-dialog .formio-dialog.component-settings {
+  /* Overrides formio.builder.scoped.css !important padding on .component-settings */
+  padding-block: 2.5rem !important;
+}
+
+.egx-form-dialog .formio-dialog-content {
+  width: min(64rem, 100%);
+  max-height: calc(100vh - 5rem);
+  padding: 1.75rem;
+  border: 1px solid var(--egx-border);
+  border-radius: var(--egx-card-radius);
+  background: var(--egx-surface);
+  color: var(--egx-text);
+  box-shadow:
+    0 0 0 1px var(--egx-gold-soft),
+    var(--shadow-elevated, 0 24px 60px rgba(15, 23, 42, 0.28));
+  font-family: var(--font-sans, 'Noto Sans Arabic', sans-serif);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  animation-duration: 160ms;
+  scrollbar-width: thin;
+  scrollbar-color: var(--egx-control-border) transparent;
+}
+
+.dark .egx-form-dialog .formio-dialog-content {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 0 0 1px rgba(148, 163, 184, 0.16),
+    0 32px 64px -20px rgba(2, 6, 23, 0.82);
+}
+
+.egx-form-dialog .formio-dialog-close {
+  right: auto;
+  inset-inline-end: 1.25rem;
+  top: 1.25rem;
+  width: 2rem;
+  height: 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: calc(var(--egx-radius) - 2px);
+  color: var(--egx-muted-text);
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.egx-form-dialog .formio-dialog-close::before {
+  color: currentColor;
+  font-size: 1.25rem;
+  line-height: 1;
+  padding: 0;
+}
+
+.egx-form-dialog .formio-dialog-close:hover {
+  background-color: var(--muted, #f1f5f9);
+  color: var(--egx-text);
+}
+
+.egx-form-dialog .formio-dialog-close:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--egx-ring-soft);
+}
+
+.egx-form-dialog .component-edit-container {
+  padding: 0;
+}
+
+.egx-form-dialog .component-edit-container > .row:first-child {
+  align-items: center;
+  padding-block-end: 1rem;
+  padding-inline-end: 2.5rem;
+  margin-block-end: 1.125rem;
+  border-bottom: 1px solid var(--egx-border);
+}
+
+.egx-form-dialog .component-edit-container .lead {
+  font-size: 1.125rem;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  color: var(--egx-text);
+  margin: 0;
+}
+
+.egx-form-dialog[lang='ar'] .component-edit-container .lead {
+  letter-spacing: 0;
+}
+
+.egx-form-dialog .component-edit-container > .row:first-child .float-end {
+  /* Overrides Bootstrap's float-end !important so flex end-alignment works in both LTR and RTL. */
+  float: none !important;
+  width: 100%;
+  display: flex;
+  justify-content: flex-end;
+  /* Overrides Form.io template's inline margin-right/margin-top */
+  margin: 0 !important;
+}
+
+.egx-form-dialog .component-edit-container > .row:first-child a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--egx-accent);
+  text-decoration: none;
+}
+
+.egx-form-dialog .component-edit-container > .row:first-child a:hover {
+  text-decoration: underline;
+}
+
+/* Modal tabs underlined in teal */
+.egx-form-dialog .component-edit-tabs.col-sm-6 {
+  min-height: auto;
+  max-height: calc(100vh - 14rem);
+  overflow-y: auto;
+  padding-inline-end: 0.75rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--egx-control-border) transparent;
+}
+
+.egx-form-dialog .component-edit-tabs .card {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.egx-form-dialog .component-edit-tabs .card-header {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--egx-border);
+  padding: 0;
+  margin-block-end: 1.125rem;
+}
+
+.egx-form-dialog .component-edit-container .nav-tabs {
+  border-bottom: 0;
+  gap: 0.375rem;
+  margin-block-end: 0;
+  flex-wrap: wrap;
+}
+
+.egx-form-dialog .component-edit-container .nav-tabs .nav-link {
+  position: relative;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--egx-muted-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+  padding: 0.5625rem 0.875rem;
+  white-space: nowrap;
+  transition: color 160ms ease-out, border-color 160ms ease-out;
+}
+
+.egx-form-dialog .component-edit-container .nav-tabs .nav-link:hover {
+  color: var(--egx-text);
+}
+
+.egx-form-dialog .component-edit-container .nav-tabs .nav-link.active {
+  color: var(--egx-accent);
+  background: transparent;
+  border-bottom-color: var(--egx-accent);
+  font-weight: 600;
+}
+
+.egx-form-dialog .component-edit-tabs .card-body.tab-pane {
+  padding: 0;
+}
+
+.egx-form-dialog .bi-question-circle {
+  color: var(--egx-muted-text);
+  opacity: 0.78;
+  cursor: help;
+  transition: color 150ms ease-out, opacity 150ms ease-out;
+}
+
+.egx-form-dialog .bi-question-circle:hover {
+  color: var(--egx-accent);
+  opacity: 1;
+}
+
+/* Preview panel inside modal */
+.egx-form-dialog .preview-panel {
+  border: 1px solid var(--egx-border);
+  border-radius: var(--egx-radius);
+  background-color: color-mix(in srgb, var(--background, #f8fafc) 62%, var(--card, #ffffff));
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+
+.dark .egx-form-dialog .preview-panel {
+  background-color: color-mix(in srgb, var(--background, #0b1220) 68%, var(--card, #111a2b));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.egx-form-dialog .preview-panel > .card-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: transparent;
+  border-bottom: 1px solid var(--egx-border);
+  padding: 0.75rem 1rem;
+}
+
+.egx-form-dialog .preview-panel .card-title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--egx-muted-text);
+}
+
+.egx-form-dialog[lang='ar'] .preview-panel .card-title {
+  letter-spacing: 0;
+}
+
+.egx-form-dialog .formio-settings-help {
+  background-color: color-mix(in srgb, var(--egx-gold-soft) 55%, var(--muted, #f1f5f9));
+  border: 1px solid var(--egx-gold-border);
+  color: var(--egx-text);
+  border-radius: var(--egx-radius);
+  padding: 0.75rem 1rem;
+  font-size: 0.8125rem;
+  margin-block-start: 0.875rem;
+}
+
+/* Modal footer action row: Save primary / Cancel ghost / Remove subtle destructive */
+.egx-form-dialog .component-edit-container div:has(> [ref='saveButton']) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block-start: 1.125rem;
+  /* Overrides Form.io template's inline margin-top: 10px */
+  margin-block-start: 1.25rem !important;
+  border-top: 1px solid var(--egx-border);
+}
+
+.egx-form-dialog .component-edit-container div:has(> [ref='saveButton']) > .btn {
+  /* Overrides Form.io template's inline style="margin-right: 10px;" in both LTR & RTL */
+  margin: 0 !important;
+  float: none;
+}
+
+.egx-form-dialog [ref='saveButton'] {
+  background-color: var(--egx-accent);
+  background-image: var(--primary-gradient, linear-gradient(180deg, #0d9488 0%, #0f766e 100%));
+  border: 1px solid transparent;
+  color: var(--egx-accent-fg);
+}
+
+.egx-form-dialog [ref='saveButton']:hover {
+  background-image: var(--primary-gradient-hover, linear-gradient(180deg, #0f766e 0%, #115e59 100%));
+  color: var(--egx-accent-fg);
+  box-shadow: var(--shadow-button, 0 4px 12px -2px rgba(15, 118, 110, 0.28));
+}
+
+.egx-form-dialog [ref='cancelButton'] {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  color: var(--egx-text);
+  box-shadow: none;
+}
+
+.egx-form-dialog [ref='cancelButton']:hover {
+  background-color: var(--egx-accent-soft);
+  background-image: none;
+  border-color: transparent;
+  color: var(--egx-accent);
+}
+
+.egx-form-dialog [ref='removeButton'] {
+  background-color: var(--destructive-soft, #fef2f2);
+  background-image: none;
+  border: 1px solid var(--destructive-border, rgba(185, 28, 28, 0.28));
+  color: var(--egx-danger);
+  box-shadow: none;
+}
+
+.egx-form-dialog [ref='removeButton']:hover {
+  background-color: var(--egx-danger);
+  background-image: none;
+  border-color: transparent;
+  color: var(--destructive-foreground, #ffffff);
+}
+
+.egx-form-dialog [ref='previewButton'] {
+  /* Pushes Show/Hide Preview to inline-end in both LTR and RTL */
+  margin-inline-start: auto !important;
+  background-color: var(--egx-surface);
+  background-image: none;
+  border: 1px solid var(--egx-control-border);
+  color: var(--egx-text);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+
+.egx-form-dialog [ref='previewButton']:hover {
+  border-color: var(--egx-accent-border);
+  background-color: var(--egx-accent-soft);
+  background-image: none;
+  color: var(--egx-accent);
+}
+
+/* ── Offline Inline Vector Icons (.bi) ───────────────────────────────────────────────── */
+/* bootstrap-icons is not bundled; render crisp currentColor mask-icons for every builder icon. */
+.form-area .bi,
+.gu-mirror .bi {
+  display: inline-block;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  vertical-align: -0.15em;
+  flex-shrink: 0;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+.bi-terminal { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 17 10 11 4 5'/%3E%3Cline x1='12' y1='19' x2='20' y2='19'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 17 10 11 4 5'/%3E%3Cline x1='12' y1='19' x2='20' y2='19'/%3E%3C/svg%3E"); }
+.bi-at { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='4'/%3E%3Cpath d='M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='4'/%3E%3Cpath d='M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8'/%3E%3C/svg%3E"); }
+.bi-layout-three-columns { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M9 3v18'/%3E%3Cpath d='M15 3v18'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M9 3v18'/%3E%3Cpath d='M15 3v18'/%3E%3C/svg%3E"); }
+.bi-type { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 7 4 4 20 4 20 7'/%3E%3Cline x1='9' y1='20' x2='15' y2='20'/%3E%3Cline x1='12' y1='4' x2='12' y2='20'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 7 4 4 20 4 20 7'/%3E%3Cline x1='9' y1='20' x2='15' y2='20'/%3E%3Cline x1='12' y1='4' x2='12' y2='20'/%3E%3C/svg%3E"); }
+.bi-grid-fill { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M3 9h18'/%3E%3Cpath d='M9 21V9'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M3 9h18'/%3E%3Cpath d='M9 21V9'/%3E%3C/svg%3E"); }
+.bi-hash { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='4' y1='9' x2='20' y2='9'/%3E%3Cline x1='4' y1='15' x2='20' y2='15'/%3E%3Cline x1='10' y1='3' x2='8' y2='21'/%3E%3Cline x1='16' y1='3' x2='14' y2='21'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='4' y1='9' x2='20' y2='9'/%3E%3Cline x1='4' y1='15' x2='20' y2='15'/%3E%3Cline x1='10' y1='3' x2='8' y2='21'/%3E%3Cline x1='16' y1='3' x2='14' y2='21'/%3E%3C/svg%3E"); }
+.bi-window { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M3 9h18'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M3 9h18'/%3E%3C/svg%3E"); }
+.bi-calendar { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='4' rx='2'/%3E%3Cline x1='16' y1='2' x2='16' y2='6'/%3E%3Cline x1='8' y1='2' x2='8' y2='6'/%3E%3Cline x1='3' y1='10' x2='21' y2='10'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='4' rx='2'/%3E%3Cline x1='16' y1='2' x2='16' y2='6'/%3E%3Cline x1='8' y1='2' x2='8' y2='6'/%3E%3Cline x1='3' y1='10' x2='21' y2='10'/%3E%3C/svg%3E"); }
+.bi-check-square { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='3'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='3'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E"); }
+.bi-ui-checks { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 17 2 2 4-4'/%3E%3Cpath d='m3 7 2 2 4-4'/%3E%3Cpath d='M13 6h8'/%3E%3Cpath d='M13 12h8'/%3E%3Cpath d='M13 18h8'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 17 2 2 4-4'/%3E%3Cpath d='m3 7 2 2 4-4'/%3E%3Cpath d='M13 6h8'/%3E%3Cpath d='M13 12h8'/%3E%3Cpath d='M13 18h8'/%3E%3C/svg%3E"); }
+.bi-translate, .bi-bi-translate { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 8 6 6'/%3E%3Cpath d='m4 14 6-6 2-3'/%3E%3Cpath d='M2 5h12'/%3E%3Cpath d='M7 2h1'/%3E%3Cpath d='m22 22-5-10-5 10'/%3E%3Cpath d='M14 18h6'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 8 6 6'/%3E%3Cpath d='m4 14 6-6 2-3'/%3E%3Cpath d='M2 5h12'/%3E%3Cpath d='M7 2h1'/%3E%3Cpath d='m22 22-5-10-5 10'/%3E%3Cpath d='M14 18h6'/%3E%3C/svg%3E"); }
+.bi-menu-button-wide { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='14' x='3' y='5' rx='2'/%3E%3Cpath d='m9 11 3 3 3-3'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='14' x='3' y='5' rx='2'/%3E%3Cpath d='m9 11 3 3 3-3'/%3E%3C/svg%3E"); }
+.bi-paperclip, .bi-bi-paperclip { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48'/%3E%3C/svg%3E"); }
+.bi-ui-radios { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Ccircle cx='12' cy='12' r='3.5' fill='%23000'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Ccircle cx='12' cy='12' r='3.5' fill='%23000'/%3E%3C/svg%3E"); }
+.bi-stop { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='12' x='3' y='6' rx='3'/%3E%3Cpath d='M8 12h8'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='12' x='3' y='6' rx='3'/%3E%3Cpath d='M8 12h8'/%3E%3C/svg%3E"); }
+.bi-trash { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18'/%3E%3Cpath d='M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6'/%3E%3Cpath d='M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18'/%3E%3Cpath d='M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6'/%3E%3Cpath d='M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'/%3E%3C/svg%3E"); }
+.bi-back { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E"); }
+.bi-save { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='8' height='4' x='8' y='2' rx='1'/%3E%3Cpath d='M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='8' height='4' x='8' y='2' rx='1'/%3E%3Cpath d='M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2'/%3E%3C/svg%3E"); }
+.bi-wrench { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='16 18 22 12 16 6'/%3E%3Cpolyline points='8 6 2 12 8 18'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='16 18 22 12 16 6'/%3E%3Cpolyline points='8 6 2 12 8 18'/%3E%3C/svg%3E"); }
+.bi-arrows-move { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='5 9 2 12 5 15'/%3E%3Cpolyline points='9 5 12 2 15 5'/%3E%3Cpolyline points='15 19 12 22 9 19'/%3E%3Cpolyline points='19 9 22 12 19 15'/%3E%3Cline x1='2' y1='12' x2='22' y2='12'/%3E%3Cline x1='12' y1='2' x2='12' y2='22'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='5 9 2 12 5 15'/%3E%3Cpolyline points='9 5 12 2 15 5'/%3E%3Cpolyline points='15 19 12 22 9 19'/%3E%3Cpolyline points='19 9 22 12 19 15'/%3E%3Cline x1='2' y1='12' x2='22' y2='12'/%3E%3Cline x1='12' y1='2' x2='12' y2='22'/%3E%3C/svg%3E"); }
+.bi-gear { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E"); }
+.bi-window-plus { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'/%3E%3Cpolyline points='15 3 21 3 21 9'/%3E%3Cline x1='10' y1='14' x2='21' y2='3'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'/%3E%3Cpolyline points='15 3 21 3 21 9'/%3E%3Cline x1='10' y1='14' x2='21' y2='3'/%3E%3C/svg%3E"); }
+.bi-question-circle { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3'/%3E%3Cline x1='12' y1='17' x2='12.01' y2='17'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3'/%3E%3Cline x1='12' y1='17' x2='12.01' y2='17'/%3E%3C/svg%3E"); }
+.bi-plus-square { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M8 12h8'/%3E%3Cpath d='M12 8v8'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M8 12h8'/%3E%3Cpath d='M12 8v8'/%3E%3C/svg%3E"); }
+.bi-dash-square { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M8 12h8'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M8 12h8'/%3E%3C/svg%3E"); }
+
+/* ── Responsive (< 768px): Palette above canvas & 44px touch targets ─────────────────── */
+@media (max-width: 767.98px) {
+  .egx-builder .formbuilder {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  .egx-builder .formarea {
+    padding: 1rem;
+  }
+
+  .egx-builder .builder-sidebar_scroll {
+    position: static;
+    max-height: none;
+  }
+
+  .egx-builder .builder-sidebar [ref='sidebar-container'] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .egx-builder .builder-sidebar_search,
+  .egx-builder [ref='sidebar-component'].formcomponent {
+    min-height: 2.75rem;
+  }
+
+  .egx-builder .component-btn-group .component-settings-button {
+    width: 2.75rem;
+    height: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  .egx-form-dialog .formio-dialog-content {
+    padding: 1.125rem;
+  }
+
+  .egx-form-dialog .formio-dialog-close {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}

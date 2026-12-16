@@ -1,11 +1,21 @@
 import { useEffect, useState } from 'react'
+import {
+  CheckCircle2Icon,
+  ClockIcon,
+  GitCompareArrowsIcon,
+  RotateCcwIcon,
+  SendIcon,
+  UploadCloudIcon,
+} from 'lucide-react'
 import { csrfToken } from '../csrf'
 import { t } from '../i18n/strings'
 import { Alert, AlertDescription } from '../ui/components/alert'
 import { Badge } from '../ui/components/badge'
 import { Button } from '../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
+import { EmptyState, PageHeader } from '../ui/components/page-header'
 import { Skeleton } from '../ui/components/skeleton'
+import { StatusBadge } from '../ui/components/status-badge'
 import { Textarea } from '../ui/components/textarea'
 
 export type ReviewScreenProps = {
@@ -263,7 +273,7 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
   if (!review) {
     return (
       <section aria-label={t(lang, 'review.title')} className="space-y-4">
-        <h2 className="text-xl font-semibold tracking-tight">{t(lang, 'review.title')}</h2>
+        <PageHeader title={t(lang, 'review.title')} description={t(lang, 'review.description')} eyebrow={application} />
         {failed
           ? <Alert variant="destructive"><AlertDescription>{t(lang, 'review.loadFailed')}</AlertDescription></Alert>
           : (
@@ -287,46 +297,69 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
 
   return (
     <section aria-label={t(lang, 'review.title')} className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold tracking-tight">{t(lang, 'review.title')}</h2>
-        {review.submittedAt !== null && <Badge variant="secondary">{t(lang, 'review.waiting')}</Badge>}
-      </div>
+      <PageHeader
+        title={t(lang, 'review.title')}
+        eyebrow={application}
+        description={t(lang, 'review.description')}
+        actions={review.submittedAt !== null ? (
+          <StatusBadge tone="warning" icon={<ClockIcon aria-hidden="true" />}>
+            {t(lang, 'review.waiting')}
+          </StatusBadge>
+        ) : undefined}
+      />
       {status ? (
-        <Alert>
+        <Alert variant="info">
           <AlertDescription role="status" aria-live="polite">{status}</AlertDescription>
         </Alert>
       ) : (
         <p role="status" aria-live="polite" className="sr-only" />
       )}
-      {changed.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t(lang, 'review.empty')}</p>}
+      {changed.length === 0 && (
+        <EmptyState
+          icon={<CheckCircle2Icon className="size-6" aria-hidden="true" />}
+          title={t(lang, 'review.empty')}
+          description={t(lang, 'review.emptyHint')}
+        />
+      )}
       <ul className="egx-review-changes space-y-4">
         {changed.map(({ definition, changes, returned }) => {
           const id = rowId(definition)
           return (
             <li key={id}>
               <Card>
-                <CardHeader>
-                  <CardTitle><h3 className="text-base font-semibold">{definition.kind} · {definition.key}</h3></CardTitle>
+                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+                  <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                    <GitCompareArrowsIcon className="size-4 text-primary" aria-hidden="true" />
+                    <span>{definition.kind} · {definition.key}</span>
+                  </CardTitle>
+                  <Badge variant="gold" className="egx-tabular">
+                    {t(lang, 'review.changesCount').replace('{count}', String(changes.length))}
+                  </Badge>
                 </CardHeader>
-                <CardContent className="space-y-4">
+                <CardContent className="space-y-4 pt-5">
                   <section aria-label={`${definition.kind} · ${definition.key}`} className="space-y-4">
-                    <ul className="list-disc space-y-1 ps-6 text-sm text-muted-foreground">
-                      {changes.map((path) => <li key={path}><code className="text-xs">{path}</code></li>)}
+                    <ul className="space-y-1.5 border-s-2 border-[var(--gold-border)] ps-4 text-sm text-muted-foreground">
+                      {changes.map((path) => (
+                        <li key={path}>
+                          <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground">{path}</code>
+                        </li>
+                      ))}
                     </ul>
                     {returned && (
-                      <Alert>
+                      <Alert variant="warning">
                         <AlertDescription>{t(lang, 'review.noteFrom')} {returned.note}</AlertDescription>
                       </Alert>
                     )}
                     {reviewer && (
-                      <div className="space-y-3">
+                      <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-4">
                         <label className="block space-y-1.5 text-sm font-medium">
                           <span>{t(lang, 'review.noteFor').replace('{definition}', `${definition.kind} · ${definition.key}`)}</span>
                           <Textarea value={notes[id] ?? ''}
                             onChange={(event) => setNotes((previous) => ({ ...previous, [id]: event.target.value }))} />
                         </label>
-                        <Button type="button" variant="outline" onClick={() => void returnDraft(definition)}>
-                          {t(lang, 'review.return')}
+                        <Button type="button" variant="outline" size="sm" onClick={() => void returnDraft(definition)}>
+                          <RotateCcwIcon className="size-4" aria-hidden="true" />
+                          <span>{t(lang, 'review.return')}</span>
                         </Button>
                       </div>
                     )}
@@ -340,13 +373,27 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
           )
         })}
       </ul>
-      {unchanged > 0 && <p className="text-sm text-muted-foreground">{t(lang, 'review.unchanged').replace('{count}', String(unchanged))}</p>}
-      <div className="flex flex-wrap gap-2">
-        {review.role === 'creator' && review.submittedAt === null && (
-          <Button type="button" onClick={() => void submit()}>{t(lang, 'review.submit')}</Button>
-        )}
-        {reviewer && <Button type="button" onClick={() => void publish()}>{t(lang, 'review.publish')}</Button>}
-      </div>
+      {unchanged > 0 && (
+        <p className="egx-tabular text-sm text-muted-foreground">
+          {t(lang, 'review.unchanged').replace('{count}', String(unchanged))}
+        </p>
+      )}
+      {((review.role === 'creator' && review.submittedAt === null) || reviewer) && (
+        <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-end gap-2 rounded-xl border border-border bg-card/95 px-4 py-3 shadow-[var(--shadow-elevated)] backdrop-blur-md">
+          {review.role === 'creator' && review.submittedAt === null && (
+            <Button type="button" onClick={() => void submit()}>
+              <SendIcon className="size-4" aria-hidden="true" />
+              <span>{t(lang, 'review.submit')}</span>
+            </Button>
+          )}
+          {reviewer && (
+            <Button type="button" onClick={() => void publish()}>
+              <UploadCloudIcon className="size-4" aria-hidden="true" />
+              <span>{t(lang, 'review.publish')}</span>
+            </Button>
+          )}
+        </div>
+      )}
     </section>
   )
 }

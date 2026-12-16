@@ -54,5 +54,5 @@ export default function PageRenderer({ schema, renderers = defaultRenderers }: P
   }
 
   const topLevel = Object.keys(schema.components).filter((id) => !nested.has(id))
-  return <main>{topLevel.map(renderNode)}</main>
+  return <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 md:px-8 md:py-8">{topLevel.map(renderNode)}</main>
 }

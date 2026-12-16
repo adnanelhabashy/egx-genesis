@@ -1,0 +1,391 @@
+/*
+ * Genesis Theme for Elsa Studio 3.7 — Workflow Designer, Canvas & Properties Panels
+ * Companion stylesheet to genesis-studio.css (loaded last in App.razor).
+ * Targets AntV X6 graph elements, Elsa activity nodes/ports/edges, activity toolbox,
+ * Radzen splitters, Monaco editor frames, and activity properties panels.
+ *
+ * =============================================================================
+ * OVERRIDDEN DESIGNER VARIABLES & WHY !important IS USED
+ * =============================================================================
+ * Uses --genesis-* tokens defined in genesis-studio.css (no separate root tokens needed).
+ *
+ * WHY !important IS USED:
+ *   1. AntV X6 injects runtime <style> elements via JS webpack style-loader
+ *      (.x6-widget-selection-box, .x6-widget-selection-rubberband, .x6-widget-snapline-*,
+ *      .x6-widget-transform) after <head> stylesheets. !important is required to override
+ *      X6's hardcoded #3498db / #feb663 / #2ecc71 / #C2C8D5 values.
+ *   2. X6 SVG attributes (stroke="#C2C8D5" on edges, stroke/fill="#0ea5e9" on ports) are
+ *      set on SVG elements; CSS presentation rules with !important restyle them cleanly
+ *      without forking Elsa.Studio.Workflows.Designer.
+ *   3. Elsa.Studio.Workflows embeds component <style> blocks (.incidents-custom-spacing,
+ *      .field-container) inside <body> after <head>.
+ * =============================================================================
+ */
+
+/* =============================================================================
+ * DESIGNER CANVAS, BACKGROUND & SUBTLE DOTTED GRID
+ * ============================================================================= */
+.flowchart-diagram-designer-wrapper,
+.elsa-flowchart-diagram-designer,
+.elsa-flowchart-diagram-designer-v1,
+.elsa-flowchart-diagram-designer-v2 {
+  background-color: var(--genesis-canvas-bg);
+}
+
+.elsa-flowchart-diagram-designer-v2 .x6-graph-background,
+.elsa-flowchart-diagram-designer-v1 .x6-graph-background {
+  background-color: var(--genesis-canvas-bg) !important;
+}
+
+/* Soften X6's default #334154 dot grid so nodes remain the focal point */
+.elsa-flowchart-diagram-designer-v2 .x6-graph-grid,
+.elsa-flowchart-diagram-designer-v1 .x6-graph-grid {
+  opacity: 0.24;
+  transition-property: opacity;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+@container style(--mud-native-html-color-scheme: dark) {
+  .elsa-flowchart-diagram-designer-v2 .x6-graph-grid,
+  .elsa-flowchart-diagram-designer-v1 .x6-graph-grid {
+    opacity: 0.42;
+  }
+}
+
+:root:has(.studio-appbar img[src*="icon_dark"]) .x6-graph-grid,
+.dark .x6-graph-grid,
+.mud-theme-dark .x6-graph-grid {
+  opacity: 0.42;
+}
+
+/* =============================================================================
+ * ACTIVITY NODES
+ * ============================================================================= */
+.elsa-flowchart-diagram-designer-v2 .elsa-activity,
+.elsa-flowchart-diagram-designer-v1 .elsa-activity {
+  background-color: var(--genesis-card) !important;
+  color: var(--genesis-foreground);
+  border: 1px solid var(--genesis-border);
+  border-radius: 0.75rem;
+  box-shadow: var(--genesis-shadow-card);
+  transition-property: border-color, box-shadow;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.elsa-flowchart-diagram-designer-v1 .elsa-activity {
+  border-inline-start-width: 5px;
+  filter: none !important;
+}
+
+.x6-node:hover .elsa-activity {
+  border-color: var(--genesis-primary-border);
+  box-shadow: var(--genesis-shadow-elevated);
+}
+
+.elsa-flowchart-diagram-designer-v2 .activity-grid {
+  padding-block: 0.875rem;
+  padding-inline: 1rem;
+  column-gap: 0.75rem;
+  border-radius: 0.75rem;
+}
+
+/* Keep Elsa's inline category background-color when set; replace only default #1976d2 */
+.elsa-flowchart-diagram-designer-v2 .activity-icon {
+  background-color: var(--genesis-primary);
+  border-radius: 0.5rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.elsa-flowchart-diagram-designer-v2 .activity-label {
+  font-family: var(--genesis-font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--genesis-foreground);
+}
+
+.elsa-flowchart-diagram-designer-v2 .activity-type {
+  font-family: var(--genesis-font-sans);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--genesis-muted-foreground) !important;
+}
+
+.elsa-flowchart-diagram-designer-v2 .activity-description {
+  margin-block-start: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--genesis-muted-foreground) !important;
+}
+
+.elsa-flowchart-diagram-designer-v2 .activity-menu .mud-icon-button {
+  min-inline-size: 1.75rem;
+  min-block-size: 1.75rem;
+  color: var(--genesis-muted-foreground);
+}
+
+.elsa-flowchart-diagram-designer-v2 .embedded-port {
+  border-radius: 0.5rem;
+  border-color: var(--genesis-control-border) !important;
+  background-color: var(--genesis-background) !important;
+  transition-property: border-color, background-color;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.elsa-flowchart-diagram-designer-v2 .embedded-port:hover {
+  border-color: var(--genesis-primary) !important;
+  background-color: var(--genesis-primary-soft) !important;
+}
+
+.elsa-flowchart-diagram-designer-v2 .elsa-activity-wrapper-badge.has-retries .mud-badge-wrapper .mud-badge,
+.elsa-flowchart-diagram-designer-v1 .elsa-activity-wrapper-badge.has-retries .mud-badge-wrapper .mud-badge {
+  background-color: var(--genesis-gold) !important;
+  color: #ffffff !important;
+  font-weight: 700;
+  border: 1.5px solid var(--genesis-card);
+}
+
+/* =============================================================================
+ * X6 SELECTION RING, RUBBERBAND, SNAPLINES & TRANSFORM HANDLES
+ * ============================================================================= */
+.elsa-flowchart-diagram-designer-v2 .x6-widget-selection-box,
+.elsa-flowchart-diagram-designer-v1 .x6-widget-selection-box,
+.x6-widget-selection-box {
+  border: 2px solid var(--genesis-primary) !important;
+  border-radius: 0.875rem;
+  box-shadow: 0 0 0 4px var(--genesis-ring-soft) !important;
+}
+
+.elsa-flowchart-diagram-designer-v2 .x6-widget-selection-inner,
+.elsa-flowchart-diagram-designer-v1 .x6-widget-selection-inner,
+.x6-widget-selection-inner {
+  border: 1.5px dashed var(--genesis-primary) !important;
+  border-radius: 0.875rem;
+  background-color: var(--genesis-primary-soft);
+  box-shadow: none !important;
+}
+
+.x6-widget-selection-rubberband {
+  background-color: var(--genesis-primary-soft) !important;
+  border: 1.5px solid var(--genesis-primary) !important;
+  border-radius: 0.375rem;
+  opacity: 0.85 !important;
+}
+
+.x6-widget-selection-content {
+  background-color: var(--genesis-foreground) !important;
+  color: var(--genesis-card) !important;
+  border-radius: 0.375rem;
+  font-family: var(--genesis-font-sans);
+  font-weight: 600;
+}
+
+.elsa-flowchart-diagram-designer-v2 .elsa-snapline .x6-widget-snapline-horizontal,
+.elsa-flowchart-diagram-designer-v2 .elsa-snapline .x6-widget-snapline-vertical,
+.elsa-flowchart-diagram-designer-v1 .elsa-snapline .x6-widget-snapline-horizontal,
+.elsa-flowchart-diagram-designer-v1 .elsa-snapline .x6-widget-snapline-vertical,
+.x6-widget-snapline-horizontal,
+.x6-widget-snapline-vertical {
+  stroke: var(--genesis-gold) !important;
+  stroke-width: 1px !important;
+  stroke-dasharray: 4 3;
+}
+
+.x6-widget-transform > div {
+  background-color: var(--genesis-card) !important;
+  border: 1.5px solid var(--genesis-primary) !important;
+}
+
+/* =============================================================================
+ * X6 PORTS & EDGES
+ * ============================================================================= */
+.x6-port-in .x6-port-body,
+.x6-port-in circle {
+  stroke: var(--genesis-primary) !important;
+  stroke-width: 2px;
+  fill: var(--genesis-card) !important;
+  transition-property: stroke, fill, stroke-width;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.x6-port-out .x6-port-body,
+.x6-port-out circle {
+  stroke: var(--genesis-card) !important;
+  stroke-width: 2px;
+  fill: var(--genesis-primary) !important;
+  transition-property: stroke, fill, stroke-width;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.x6-port:hover .x6-port-body,
+.x6-port:hover circle {
+  stroke: var(--genesis-gold) !important;
+  stroke-width: 2.5px;
+}
+
+.x6-port-label text,
+.x6-port text {
+  fill: var(--genesis-muted-foreground) !important;
+  font-family: var(--genesis-font-sans) !important;
+  font-size: 11px !important;
+  font-weight: 500;
+}
+
+.x6-edge .connection {
+  stroke: var(--genesis-edge-stroke) !important;
+  stroke-width: 1.75px !important;
+  transition-property: stroke, stroke-width;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.x6-edge .target-marker,
+.x6-edge .source-marker {
+  fill: var(--genesis-edge-stroke) !important;
+  stroke: var(--genesis-edge-stroke) !important;
+}
+
+.x6-edge:hover .connection,
+.x6-edge.x6-edge-selected .connection {
+  stroke: var(--genesis-primary) !important;
+  stroke-width: 2.25px !important;
+}
+
+.x6-edge:hover .target-marker,
+.x6-edge:hover .source-marker,
+.x6-edge.x6-edge-selected .target-marker {
+  fill: var(--genesis-primary) !important;
+  stroke: var(--genesis-primary) !important;
+}
+
+.x6-edge .connection-wrap {
+  stroke: var(--genesis-primary) !important;
+}
+
+.x6-edge .vertices .vertex,
+.x6-edge .arrowheads .arrowhead {
+  fill: var(--genesis-primary) !important;
+}
+
+.x6-edge .tools .tool-remove circle {
+  fill: var(--genesis-destructive) !important;
+}
+
+/* =============================================================================
+ * DESIGNER TOOLBAR, TOOLBOX, SPLITTERS & PROPERTIES PANEL
+ * ============================================================================= */
+.rz-splitter > .rz-splitter-bar {
+  background-color: var(--genesis-border) !important;
+  color: var(--genesis-muted-foreground) !important;
+  transition-property: background-color;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.rz-splitter > .rz-splitter-bar-resizable:hover {
+  background-color: var(--genesis-primary-border) !important;
+  opacity: 1 !important;
+}
+
+.pane-left {
+  background-color: var(--genesis-card);
+  border-inline-end: 1px solid var(--genesis-border);
+}
+
+/* Designer action toolbar (Save / Publish / Run / Zoom) */
+.mud-main-content .mud-toolbar:not(.mud-toolbar-appbar) {
+  background-color: var(--genesis-card);
+  border-block-end: 1px solid var(--genesis-border);
+  padding-inline: 0.75rem;
+  gap: 0.375rem;
+}
+
+.elsa-toolbar-icon .mud-badge.mud-badge-dot {
+  background-color: var(--genesis-gold);
+}
+
+/* Activity Toolbox (TreeView & Accordion) */
+.mud-treeview .mud-treeview-item-content {
+  border-radius: 0.5rem;
+  margin-block: 1px;
+  padding-block: 0.3125rem;
+  padding-inline: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--genesis-foreground);
+  transition-property: background-color, color;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.mud-treeview .mud-treeview-item-content:hover {
+  background-color: var(--genesis-primary-soft);
+  color: var(--genesis-primary);
+}
+
+.mud-treeview .mud-treeview-item-content.mud-treeview-item-selected {
+  background-color: var(--genesis-primary-soft) !important;
+  color: var(--genesis-primary) !important;
+  font-weight: 600;
+}
+
+.mud-expand-panel {
+  border-color: var(--genesis-border) !important;
+  background-color: var(--genesis-card);
+}
+
+.mud-expand-panel .mud-expand-panel-header {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--genesis-foreground);
+}
+
+/* Properties Panel & Field Containers */
+.field-container {
+  border-radius: var(--genesis-radius) !important;
+  border: 1px solid transparent;
+  transition-property: border-color, background-color;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.field-container.hovered {
+  border-color: var(--genesis-primary-border) !important;
+  background-color: var(--genesis-primary-soft);
+}
+
+.monaco-editor,
+.monaco-editor .overflow-guard {
+  border-radius: var(--genesis-radius) !important;
+  border: 1px solid var(--genesis-border);
+}
+
+/* Instance Execution Timeline */
+.mud-timeline-item .mud-timeline-item-dot {
+  box-shadow: var(--genesis-shadow-xs);
+}
+
+.mud-timeline-item:hover .mud-timeline-item-content {
+  background-color: var(--genesis-primary-soft);
+  border-radius: 0.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .elsa-flowchart-diagram-designer-v2 .elsa-activity,
+  .elsa-flowchart-diagram-designer-v1 .elsa-activity,
+  .elsa-flowchart-diagram-designer-v2 .embedded-port,
+  .x6-port-in .x6-port-body,
+  .x6-port-out .x6-port-body,
+  .x6-edge .connection,
+  .rz-splitter > .rz-splitter-bar,
+  .mud-treeview .mud-treeview-item-content,
+  .field-container {
+    transition-duration: 0.01ms !important;
+  }
+}

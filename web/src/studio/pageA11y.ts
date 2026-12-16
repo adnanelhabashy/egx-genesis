@@ -1,26 +1,12 @@
-import type { ThemeTokens } from '../forms/themeTokens'
+import { contrastRatio, type ThemeTokens } from '../forms/themeTokens'
 import { t, type Locale } from '../i18n/strings'
 import type { PageDefinition } from '../runtime/pageSchema'
+
+export { contrastRatio }
 
 export interface A11yIssue {
   code: 'heading_order' | 'landmark' | 'contrast' | 'keyboard_drag'
   message: string
-}
-
-function luminance(hex: string): number | null {
-  const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim())
-  if (!match) return null
-  const value = match[1].length === 3 ? match[1].split('').map((digit) => digit + digit).join('') : match[1]
-  const [r, g, b] = [0, 2, 4].map((offset) => parseInt(value.slice(offset, offset + 2), 16) / 255)
-  const linear = (channel: number) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
-  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-}
-
-export function contrastRatio(foreground: string, background: string): number | null {
-  const fg = luminance(foreground)
-  const bg = luminance(background)
-  if (fg === null || bg === null) return null
-  return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
 }
 
 export function checkPage(page: PageDefinition, theme: ThemeTokens, locale: Locale = 'en'): A11yIssue[] {

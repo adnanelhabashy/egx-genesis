@@ -24,11 +24,15 @@ internal static class StudioPermissions
         "read:incident-strategies",
         "read:installed-features",
         "read:log-persistence-strategies",
+        "read:storage-drivers",
         "read:variable-descriptors",
         "read:workflow-activation-strategies",
     ];
 
-    internal static readonly string[] EditDrafts = [.. ReadDrafts, WriteDefinitions];
+    // Running instances carry live variable values: Admin and Creator only, never Reviewer.
+    internal static readonly string[] ReadInstances = ["read:workflow-instances", "read:activity-execution"];
+
+    internal static readonly string[] EditDrafts = [.. ReadDrafts, WriteDefinitions, .. ReadInstances];
 }
 
 /// <summary>Maps the same Admin group and Application Membership as the BFF to Draft-only Elsa permissions.</summary>

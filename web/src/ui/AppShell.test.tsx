@@ -76,5 +76,33 @@ describe('AppShell', () => {
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByRole('navigation', { name: 'Applications' }).className).not.toContain('hidden')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('navigation', { name: 'Applications' }).className).toContain('hidden')
+  })
+
+  test('renders user menu avatar and theme toggle cycling system -> light -> dark', () => {
+    render(
+      <LocaleProvider initialLocale="en">
+        <AppShell
+          title="Genesis"
+          userName="Fatima Hassan"
+          navLabel="Navigation"
+          navItems={[{ href: '/', label: 'Home', current: true }]}
+        >
+          <p>Workspace</p>
+        </AppShell>
+      </LocaleProvider>,
+    )
+
+    expect(screen.getByRole('button', { name: 'User menu' }).textContent).toContain('FH')
+    const themeBtn = screen.getByRole('button', { name: /Theme:/ })
+    fireEvent.click(themeBtn)
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: /Theme:/ }))
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    localStorage.removeItem('genesis-theme')
+    document.documentElement.classList.remove('dark')
   })
 })

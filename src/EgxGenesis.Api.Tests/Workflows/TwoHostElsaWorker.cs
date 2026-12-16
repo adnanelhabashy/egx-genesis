@@ -832,6 +832,11 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         IReadOnlyCollection<Guid>? taskIds = null, CancellationToken cancellationToken = default) =>
         inner.ListTasksAsync(applicationId, actorId, groups, assigneeId, state, taskIds, cancellationToken);
 
+    public Task<AssignableRoleHolders?> ListAssignableHoldersAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, string? role,
+        CancellationToken cancellationToken = default) =>
+        inner.ListAssignableHoldersAsync(applicationId, taskId, actorId, groups, role, cancellationToken);
+
     public Task<HumanTaskActionResult> ForceReleaseTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, CancellationToken cancellationToken = default) =>
         inner.ForceReleaseTaskAsync(applicationId, taskId, actorId, groups, revision, cancellationToken);

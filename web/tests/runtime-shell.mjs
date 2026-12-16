@@ -75,9 +75,17 @@ function shell(page, store, user) {
         claimedBy: store.claimedBy,
       }] : []));
     }
-    const match = /^\/api\/tasks\/([^/]+)(?:\/(claim|release|complete|save|reassign))?$/.exec(url.pathname);
+    const match = /^\/api\/tasks\/([^/]+)(?:\/(claim|release|complete|save|reassign|assignable))?$/.exec(url.pathname);
     if (!match) return route.fallback();
     const action = match[2];
+    if (action === "assignable" && method === "GET") {
+      return route.fulfill(json({
+        taskRole: "examiner",
+        roles: ["examiner"],
+        role: "examiner",
+        users: [],
+      }));
+    }
     if (!action && method === "GET") {
       return route.fulfill(json({
         task: {
@@ -150,7 +158,8 @@ test("Runtime_shell_navigates_and_completes_task", { timeout: 90_000 }, async ()
       await first.goto(`${origin}/`);
       await expect(first.locator("html")).toHaveAttribute("dir", "rtl");
       await expect(first.getByRole("heading", { name: "HR" })).toBeVisible();
-      await first.getByRole("link", { name: "مهامي" }).click();
+      // Home also offers a My tasks card, so take the menu link, the first in document order.
+      await first.getByRole("link", { name: "مهامي" }).first().click();
       await expect(first).toHaveURL(`${origin}/tasks`);
       // A queued task has no link until it is claimed; claiming opens it.
       await expect(first.getByRole("cell", { name: "Review disclosure" })).toBeVisible();
@@ -270,7 +279,8 @@ test("Privacy_page_renders", { timeout: 90_000 }, async () => {
       await expect(page.getByText(/Retention/)).toBeVisible();
 
       // The notice follows the shell's language; Arabic is RTL.
-      await page.getByLabel(/Language/).selectOption("ar");
+      await page.getByRole("button", { name: /Language/ }).click();
+      await page.getByRole("menuitemradio", { name: /العربية/ }).click();
       await expect(page.getByRole("heading", { name: "إشعار الخصوصية" })).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
     });

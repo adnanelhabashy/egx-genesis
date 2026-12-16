@@ -4,18 +4,26 @@ import { cn } from "../lib/utils"
 import { Slot } from "radix-ui"
 
 const badgeVariants = cva(
-  "inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-3",
+  "inline-flex w-fit shrink-0 items-center justify-center gap-1.5 overflow-hidden rounded-full border border-transparent px-2.5 py-0.5 text-xs font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow] duration-150 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-[var(--ring-soft)] aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-3",
   {
     variants: {
       variant: {
         default: "bg-primary text-primary-foreground [a&]:hover:bg-primary/90",
         secondary:
-          "bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/90",
+          "border-border bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/80",
         destructive:
-          "bg-destructive text-destructive-foreground focus-visible:ring-destructive/20 dark:bg-destructive dark:focus-visible:ring-destructive/40 [a&]:hover:bg-destructive/90",
+          "border-[var(--destructive-border)] bg-[var(--destructive-soft)] text-[var(--destructive-fg)] focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40",
+        success:
+          "border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-fg)]",
+        warning:
+          "border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-fg)]",
+        info:
+          "border-[var(--info-border)] bg-[var(--info-soft)] text-[var(--info-fg)]",
+        gold:
+          "border-[var(--gold-border)] bg-[var(--gold-soft)] text-[var(--gold)]",
         outline:
-          "border-border text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
-        ghost: "[a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
+          "border-[var(--control-border)] text-foreground [a&]:hover:bg-[var(--primary-soft)] [a&]:hover:text-primary",
+        ghost: "[a&]:hover:bg-[var(--primary-soft)] [a&]:hover:text-primary",
         link: "text-primary underline-offset-4 [a&]:hover:underline",
       },
     },

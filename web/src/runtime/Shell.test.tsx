@@ -51,3 +51,51 @@ test('Shell applies dark mode and Arabic labels', () => {
   expect(container.querySelector('[data-shell="sidebar"]')?.classList.contains('dark')).toBe(true)
   expect(screen.getByRole('link', { name: 'تقديم' })).toBeTruthy()
 })
+
+test('Shell renders Application Theme logo and name without Genesis mark', () => {
+  const customTheme = {
+    ...defaultTheme,
+    nameArabic: 'الإجازات',
+    nameEnglish: 'leave',
+    primary: '#0f766e',
+    secondary: '#b45309',
+    accent: '#b8893b',
+    surface: '#f8fafc',
+    elevation: 'lifted' as const,
+    headerStyle: 'brand' as const,
+    mode: 'light' as const,
+    layoutTemplate: 'portal' as const,
+  }
+  const { container } = render(
+    <LocaleProvider initialLocale="en">
+      <Shell
+        template={customTheme.layoutTemplate}
+        appName={customTheme.nameEnglish}
+        logo={customTheme.logo}
+        mode={customTheme.mode}
+        theme={customTheme}
+        showBrand={false}
+        brandWordmark="Genesis"
+        menu={menu}
+      >
+        <p>Leave content</p>
+      </Shell>
+    </LocaleProvider>,
+  )
+
+  const header = container.querySelector('header')!
+  const img = header.querySelector('img')
+  expect(img).toBeTruthy()
+  expect(img?.getAttribute('src')).toBe(`data:${customTheme.logo.contentType};base64,${customTheme.logo.base64}`)
+  expect(screen.getByRole('heading', { name: 'leave' })).toBeTruthy()
+  expect(header.textContent).not.toContain('Genesis')
+  // GenesisMark SVG path is absent when showBrand={false}
+  expect(header.querySelector('svg path[fill-rule="evenodd"]')).toBeNull()
+
+  const shellEl = container.querySelector('[data-shell="portal"]') as HTMLElement
+  expect(shellEl.dataset.elevation).toBe('lifted')
+  expect(shellEl.dataset.headerStyle).toBe('brand')
+  expect(shellEl.style.getPropertyValue('--primary')).toBe('#0f766e')
+  expect(shellEl.style.getPropertyValue('--gold')).toBe('#b8893b')
+  expect(shellEl.style.getPropertyValue('--card')).toBe('#f8fafc')
+})

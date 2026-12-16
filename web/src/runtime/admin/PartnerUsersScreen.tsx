@@ -2,6 +2,7 @@
 // access review (ADR-0041). The server re-checks the administrator row on every route; a 403
 // replaces the form and table with the no-permission state.
 import { useCallback, useEffect, useState } from 'react'
+import { CheckCircle2Icon, UserPlusIcon, UsersIcon } from 'lucide-react'
 import { formatDate } from '../../i18n/format'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
@@ -10,6 +11,7 @@ import { Badge } from '../../ui/components/badge'
 import { Button } from '../../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/components/card'
 import { Input } from '../../ui/components/input'
+import { EmptyState, PageHeader } from '../../ui/components/page-header'
 import { Skeleton } from '../../ui/components/skeleton'
 import {
   Table,
@@ -103,7 +105,12 @@ export default function PartnerUsersScreen({ partnerId, canAdminister }: Partner
 
   return (
     <section aria-labelledby="partner-users-title" className="space-y-6">
-      <h2 id="partner-users-title" className="text-xl font-semibold tracking-tight">{t('partnerUsers.title')}</h2>
+      <PageHeader
+        headingId="partner-users-title"
+        eyebrow={t('partners.title')}
+        title={t('partnerUsers.title')}
+      />
+
       {error && (
         <Alert variant="destructive">
           <AlertDescription>
@@ -114,7 +121,13 @@ export default function PartnerUsersScreen({ partnerId, canAdminister }: Partner
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardContent className="pt-6">
+          <CardHeader className="border-b border-border pb-3">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+              <UserPlusIcon className="size-4 text-primary" aria-hidden="true" />
+              <span>{t('partnerUsers.invite')}</span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-5">
             <form onSubmit={event => void invite(event)} className="flex flex-wrap items-end gap-3">
               <label className="min-w-56 flex-1 space-y-1.5 text-sm font-medium">
                 <span className="block">{t('partnerUsers.email')}</span>
@@ -128,7 +141,13 @@ export default function PartnerUsersScreen({ partnerId, canAdminister }: Partner
         </Card>
 
         <Card>
-          <CardContent className="pt-6">
+          <CardHeader className="border-b border-border pb-3">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+              <CheckCircle2Icon className="size-4 text-primary" aria-hidden="true" />
+              <span>{t('partnerUsers.confirm')}</span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-5">
             <form onSubmit={event => void confirmReview(event)} className="flex flex-wrap items-end gap-3">
               <label className="min-w-56 flex-1 space-y-1.5 text-sm font-medium">
                 <span className="block">{t('partnerUsers.periodStart')}</span>
@@ -141,42 +160,42 @@ export default function PartnerUsersScreen({ partnerId, canAdminister }: Partner
       </div>
 
       {users === null && !error && (
-        <div className="space-y-3">
-          <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
-          <Skeleton aria-hidden="true" className="h-10 w-full" />
-        </div>
-      )}
-      {users?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('partnerUsers.empty')}</p>}
-      {users && users.length > 0 && (
         <Card>
-          <CardHeader>
-            <CardTitle className="sr-only">{t('partnerUsers.title')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('partnerUsers.email')}</TableHead>
-                  <TableHead>{t('partnerUsers.roles')}</TableHead>
-                  <TableHead>{t('partnerUsers.lastConfirmed')}</TableHead>
-                  <TableHead />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {users.map(user => (
-                  <PartnerUserRow
-                    key={user.id}
-                    partnerId={partnerId}
-                    user={user}
-                    onChanged={load}
-                    onForbidden={() => setForbidden(true)}
-                    onError={key => setError(key ? { key } : null)}
-                  />
-                ))}
-              </TableBody>
-            </Table>
+          <CardContent className="space-y-3 pt-6">
+            <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
+            <Skeleton aria-hidden="true" className="h-10 w-full" />
           </CardContent>
         </Card>
+      )}
+      {users?.length === 0 && (
+        <EmptyState
+          icon={<UsersIcon className="size-6" aria-hidden="true" />}
+          title={t('partnerUsers.empty')}
+        />
+      )}
+      {users && users.length > 0 && (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('partnerUsers.email')}</TableHead>
+              <TableHead>{t('partnerUsers.roles')}</TableHead>
+              <TableHead>{t('partnerUsers.lastConfirmed')}</TableHead>
+              <TableHead className="text-end" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {users.map(user => (
+              <PartnerUserRow
+                key={user.id}
+                partnerId={partnerId}
+                user={user}
+                onChanged={load}
+                onForbidden={() => setForbidden(true)}
+                onError={key => setError(key ? { key } : null)}
+              />
+            ))}
+          </TableBody>
+        </Table>
       )}
     </section>
   )
@@ -238,22 +257,22 @@ function PartnerUserRow({ partnerId, user, onChanged, onForbidden, onError }: {
 
   return (
     <TableRow>
-      <TableCell className="font-medium">{user.email}</TableCell>
+      <TableCell className="font-semibold">{user.email}</TableCell>
       <TableCell>
         {user.roles.length > 0
           ? <div className="flex flex-wrap gap-1">{user.roles.map(item => <Badge key={item} variant="secondary">{item}</Badge>)}</div>
-          : t('partnerUsers.noRoles')}
+          : <span className="text-muted-foreground">{t('partnerUsers.noRoles')}</span>}
       </TableCell>
-      <TableCell>
+      <TableCell className="egx-tabular text-xs text-muted-foreground">
         {t('partnerUsers.lastConfirmed')}:{' '}
         {user.lastConfirmedAt
           ? <time dateTime={user.lastConfirmedAt}>{formatDate(locale, user.lastConfirmedAt)}</time>
           : t('partnerUsers.never')}
       </TableCell>
       <TableCell>
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-2 text-sm font-medium">
-            {t('partnerUsers.role')}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <label className="inline-flex items-center gap-2 text-xs font-medium">
+            <span className="text-muted-foreground">{t('partnerUsers.role')}</span>
             <Input className="h-8 w-32" value={role} onChange={event => setRole(event.target.value)} />
           </label>
           <Button size="sm" type="button" disabled={busy || !role.trim()} onClick={() => void changeRole(true)}>

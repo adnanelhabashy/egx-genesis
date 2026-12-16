@@ -1,10 +1,12 @@
 /*
- * EGX Genesis design tokens (ADR-0021, ADR-0043).
+ * Genesis design tokens (ADR-0021, ADR-0043).
  * #105 sets these same variables per Application from its Theme; do not build Theme storage here.
  * Default pairs pass WCAG 2.2 AA: body/muted text >= 4.5:1, interactive borders/rings >= 3:1.
+ * Matches Login (genesis.css) and Profile (Index.cshtml) identity:
+ * deep teal primary, warm champagne-gold accent, soft slate canvas, deep navy-teal dark mode.
  */
 :root {
-  --background: #ffffff;
+  --background: #f8fafc;
   --foreground: #0f172a;
 
   --card: #ffffff;
@@ -14,9 +16,21 @@
   --popover-foreground: #0f172a;
 
   --primary: #0f766e;
+  --primary-hover: #115e59;
+  --primary-active: #134e4a;
   --primary-foreground: #ffffff;
+  --primary-soft: rgba(15, 118, 110, 0.08);
+  --primary-border: rgba(15, 118, 110, 0.24);
+  --primary-gradient: linear-gradient(180deg, #0d9488 0%, #0f766e 100%);
+  --primary-gradient-hover: linear-gradient(180deg, #0f766e 0%, #115e59 100%);
 
+  /* Warm champagne-gold accent used sparingly for thin rules, active marks, and key icons */
   --brand-secondary: #b45309;
+  --gold: #86600f;
+  --gold-soft: rgba(180, 134, 43, 0.11);
+  --gold-border: rgba(180, 134, 43, 0.34);
+  --gold-rule: rgba(196, 154, 69, 0.42);
+
   --secondary: #f1f5f9;
   --secondary-foreground: #0f172a;
 
@@ -28,49 +42,124 @@
 
   --destructive: #b91c1c;
   --destructive-foreground: #ffffff;
+  --destructive-soft: #fef2f2;
+  --destructive-fg: #7f1d1d;
+  --destructive-border: rgba(185, 28, 28, 0.28);
 
-  --border: #cbd5e1;
+  --warning: #b45309;
+  --warning-soft: #fffbeb;
+  --warning-fg: #78350f;
+  --warning-border: rgba(180, 83, 9, 0.28);
+
+  --success: #0f766e;
+  --success-soft: #f0fdfa;
+  --success-fg: #115e59;
+  --success-border: rgba(15, 118, 110, 0.28);
+
+  --info: #0369a1;
+  --info-soft: #f0f9ff;
+  --info-fg: #0c4a6e;
+  --info-border: rgba(3, 105, 161, 0.24);
+
+  --border: #e2e8f0;
+  --control-border: #cbd5e1;
   --input: #64748b;
+  --input-hover: #475569;
+  --input-bg: #ffffff;
   --ring: #0f766e;
+  --ring-soft: rgba(15, 118, 110, 0.22);
 
-  --radius: 0.5rem;
+  --radius: 0.625rem;
+  --card-radius: 1rem;
   --density: 1;
-  --sidebar: #f8fafc;
+
+  --sidebar: #ffffff;
   --sidebar-foreground: #0f172a;
+
+  --header-bg: rgba(255, 255, 255, 0.86);
+  --pattern-stroke: rgba(15, 118, 110, 0.065);
+  --pattern-accent: rgba(180, 134, 43, 0.09);
+
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -14px rgba(15, 23, 42, 0.11);
+  --shadow-elevated: 0 4px 12px -2px rgba(15, 23, 42, 0.08), 0 24px 48px -16px rgba(15, 23, 42, 0.16);
+  --shadow-button: 0 4px 12px -2px rgba(15, 118, 110, 0.28);
 }
 
 .dark {
-  --background: #0f172a;
+  --background: #0b1220;
   --foreground: #f8fafc;
 
-  --card: #1e293b;
+  --card: #111a2b;
   --card-foreground: #f8fafc;
 
-  --popover: #1e293b;
+  --popover: #142033;
   --popover-foreground: #f8fafc;
 
   --primary: #2dd4bf;
-  --primary-foreground: #0f172a;
+  --primary-hover: #5eead4;
+  --primary-active: #14b8a6;
+  --primary-foreground: #09131f;
+  --primary-soft: rgba(45, 212, 191, 0.12);
+  --primary-border: rgba(45, 212, 191, 0.28);
+  --primary-gradient: linear-gradient(180deg, #5eead4 0%, #2dd4bf 100%);
+  --primary-gradient-hover: linear-gradient(180deg, #99f6e4 0%, #5eead4 100%);
 
   --brand-secondary: #fbbf24;
-  --secondary: #334155;
+  --gold: #e5b95c;
+  --gold-soft: rgba(229, 185, 92, 0.14);
+  --gold-border: rgba(229, 185, 92, 0.34);
+  --gold-rule: rgba(229, 185, 92, 0.36);
+
+  --secondary: #182438;
   --secondary-foreground: #f8fafc;
 
-  --muted: #334155;
+  --muted: #182438;
   --muted-foreground: #cbd5e1;
 
   --accent: #134e4a;
   --accent-foreground: #ccfbf1;
 
   --destructive: #f87171;
-  --destructive-foreground: #0f172a;
+  --destructive-foreground: #09131f;
+  --destructive-soft: rgba(185, 28, 28, 0.20);
+  --destructive-fg: #fecaca;
+  --destructive-border: rgba(248, 113, 113, 0.36);
 
-  --border: #475569;
-  --input: #94a3b8;
+  --warning: #fbbf24;
+  --warning-soft: rgba(180, 83, 9, 0.22);
+  --warning-fg: #fde68a;
+  --warning-border: rgba(251, 191, 36, 0.34);
+
+  --success: #2dd4bf;
+  --success-soft: rgba(15, 118, 110, 0.24);
+  --success-fg: #ccfbf1;
+  --success-border: rgba(45, 212, 191, 0.32);
+
+  --info: #38bdf8;
+  --info-soft: rgba(3, 105, 161, 0.22);
+  --info-fg: #e0f2fe;
+  --info-border: rgba(56, 189, 248, 0.32);
+
+  --border: rgba(148, 163, 184, 0.18);
+  --control-border: rgba(148, 163, 184, 0.30);
+  --input: #7c8ea6;
+  --input-hover: #94a3b8;
+  --input-bg: #0b1220;
   --ring: #2dd4bf;
+  --ring-soft: rgba(45, 212, 191, 0.26);
 
-  --sidebar: #020617;
+  --sidebar: #09101c;
   --sidebar-foreground: #f8fafc;
+
+  --header-bg: rgba(11, 18, 32, 0.84);
+  --pattern-stroke: rgba(148, 163, 184, 0.065);
+  --pattern-accent: rgba(229, 185, 92, 0.08);
+
+  --shadow-xs: 0 1px 2px rgba(2, 6, 23, 0.45);
+  --shadow-card: 0 1px 2px rgba(2, 6, 23, 0.45), 0 20px 44px -18px rgba(2, 6, 23, 0.72);
+  --shadow-elevated: 0 8px 24px -4px rgba(2, 6, 23, 0.55), 0 32px 64px -20px rgba(2, 6, 23, 0.82);
+  --shadow-button: 0 6px 18px -4px rgba(45, 212, 191, 0.32);
 }
 
 [data-density='compact'] {

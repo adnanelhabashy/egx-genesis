@@ -1,9 +1,14 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using EgxGenesis.Themes;
 
 namespace EgxGenesis.Api.Tests;
 
 public class ThemeTests
 {
+    private const string TwelveTokenJson =
+        """{"nameArabic":"الإفصاح","nameEnglish":"Disclosure","logo":{"contentType":"image/png","base64":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="},"primary":"#0f766e","secondary":"#b45309","background":"#ffffff","text":"#111827","font":"Noto Sans Arabic","cornerRadius":"0.5rem","density":"regular","mode":"light","layoutTemplate":"sidebar"}""";
+
     [Fact]
     public void Contrast_below_AA_is_rejected()
     {
@@ -42,5 +47,61 @@ public class ThemeTests
     {
         Assert.Contains("invalid_token", ThemeTokens.Validate(ThemeDefinition.Default with { Density = density }));
         Assert.Contains("invalid_token", ThemeTokens.Validate(ThemeDefinition.Default with { Mode = "sepia" }));
+    }
+
+    [Fact]
+    public void Richer_theme_passes()
+    {
+        var theme = ThemeDefinition.Default with
+        {
+            Accent = "#0f766e",
+            Surface = "#f8fafc",
+            Elevation = "lifted",
+            HeaderStyle = "brand",
+        };
+        Assert.Empty(ThemeTokens.Validate(theme));
+        Assert.Empty(ThemeTokens.ValidateJson(JsonSerializer.Serialize(theme, ThemeDefinition.JsonOptions)));
+    }
+
+    [Fact]
+    public void Twelve_token_theme_json_gets_the_new_defaults()
+    {
+        var theme = JsonSerializer.Deserialize<ThemeDefinition>(TwelveTokenJson, ThemeDefinition.JsonOptions)!;
+        Assert.Equal("#b8893b", theme.Accent);
+        Assert.Equal("#ffffff", theme.Surface);
+        Assert.Equal("soft", theme.Elevation);
+        Assert.Equal("plain", theme.HeaderStyle);
+        Assert.Empty(ThemeTokens.ValidateJson(TwelveTokenJson));
+    }
+
+    [Theory]
+    [InlineData("accent", "gold")]
+    [InlineData("surface", "#12345")]
+    [InlineData("elevation", "heavy")]
+    [InlineData("headerStyle", "fancy")]
+    public void Bad_new_token_value_is_invalid_token(string property, string value)
+    {
+        var json = JsonNode.Parse(TwelveTokenJson)!.AsObject();
+        json[property] = value;
+        Assert.Contains(ThemeTokens.ValidateJson(json.ToJsonString()),
+            error => error.StartsWith("invalid_token", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Low_contrast_accent_or_surface_is_rejected()
+    {
+        var accent = ThemeTokens.Validate(ThemeDefinition.Default with { Accent = "#eeeeee" });
+        Assert.Contains(accent, error => error.Contains("accent/background contrast", StringComparison.Ordinal));
+
+        var surface = ThemeTokens.Validate(ThemeDefinition.Default with { Surface = "#777777" });
+        Assert.Contains(surface, error => error.Contains("text/surface contrast", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Custom_css_is_still_unknown_token()
+    {
+        var json = JsonNode.Parse(TwelveTokenJson)!.AsObject();
+        json["customCss"] = "body { display: none }";
+        Assert.Equal(["unknown_token"], ThemeTokens.ValidateJson(json.ToJsonString()));
     }
 }
