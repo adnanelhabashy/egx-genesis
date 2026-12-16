@@ -15,8 +15,8 @@ Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It 
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #245, #91 (#96 and #97 wait on #245/#91 and Lane B). Phase 5 free: #99 and #117 (#98 merged), #378, #379, #380 and #381 (#377 merged; #381 also needed #98). Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 036 (030 #87, 031 #244, 032 #89, 033 #80, 034 #186, 035 #98) |
-| B (Hossam) | Checkpoint 5 is due (#79, #80, #82, #243 merged); section D's #241 is merged too | #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #101 Grids (#98 merged), #382 Outcome Comment (takes the next free migration number). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 036 (033 #80, 034 #186, 035 #98; shared numbering) |
+| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #245, #91 (#96 and #97 wait on #245/#91 and Lane B). Phase 5 free: #99 and #117 (#98 merged), #402 API docs page, #378, #379, #380 and #381 (#377 merged; #381 also needed #98). Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 036 (030 #87, 031 #244, 032 #89, 033 #80, 034 #186, 035 #98) |
+| B (Hossam) | Checkpoint 5 is due (#79, #80, #82, #243 merged); section D's #241 is merged too | #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #101 Grids (#98 merged), #382 Outcome Comment (takes the next free migration number), #400 Step Field Access (no migration). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 036 (033 #80, 034 #186, 035 #98; shared numbering) |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -143,9 +143,9 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 |  |  | #235 Lookup renderer and server-side value check (needs #233, #234) | M |
 |  |  | #159 Dependent Lookups (needs #233, #234, #235) | M |
 |  |  | #160 Type-ahead Lookups (needs #159, #233, #234, #235) | M |
-|  |  | #97 API and integration demo (needs #87, #90, #93, #94, #95, #244, #245) | S |
+|  |  | #97 API and integration demo (needs #87, #90, #93, #94, #95, #244, #245, #402) | S |
 
-## Phase 5: Builders and data (A 29 · B 25)
+## Phase 5: Builders and data (A 33 · B 27)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
@@ -161,6 +161,8 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #379 Detail Lists on record page, history, Endpoints, OpenAPI (needs #377) | M | #382 Outcome Comment on Return/Reject | M |
 | #380 Rule aggregates over Detail Rows (needs #377) | M |  |  |
 | #381 Managed Table storage for Detail Lists (needs #98, #377) | M |  |  |
+| #402 Application API docs page: session access, Personal API Token, Genesis look | M | #400 Step Field Access: Read, Write or Hidden per field at a step | M |
+| #401 Report authoring inside Genesis (needs #118, #117) | M |  |  |
 |  |  | #107 Builders demo (needs #363, #98, #101, #102, #104, ~~#105~~, #118, ~~#204~~, ~~#205~~) | M |
 
 ## Phase 6: Production readiness (A 17 · B 16)
