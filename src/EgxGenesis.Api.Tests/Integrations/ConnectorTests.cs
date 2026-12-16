@@ -175,8 +175,9 @@ public sealed class ConnectorTests
     public void SqlServer_read_only_refuses_write(string sql)
     {
         var operation = SqlServerOperation(sql, readOnly: true);
-        var error = Assert.Single(DataOperationValidator.Validate(operation, "test", sourceWritable: false)
-            .Where(e => e.Code == "write_on_read_only"));
+        var error = Assert.Single(
+            DataOperationValidator.Validate(operation, "test", sourceWritable: false),
+            e => e.Code == "write_on_read_only");
         Assert.Equal("sql", error.Field);
     }
 
