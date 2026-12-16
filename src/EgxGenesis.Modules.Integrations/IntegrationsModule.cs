@@ -25,9 +25,13 @@ internal sealed class IntegrationsModule(IServiceProvider services) : IIntegrati
         _ = actorId;
         _ = groups;
         var applications = services.GetRequiredService<IApplications>();
+        // The Release pins each Definition's Version (ADR-0006): a running instance runs the
+        // exact Version its Release pinned, even though every Definition counts its own
+        // versions — Release 5 may pin Data Operation Version 2. Null (Test route, Lookups
+        // #158) runs the active definition.
         var definition = releaseNo is { } release
-            ? await applications.GetDefinitionVersionAsync(applicationId, DefinitionKind.DataOperation,
-                key, release, cancellationToken)
+            ? await applications.GetReleaseDefinitionAsync(applicationId, release,
+                DefinitionKind.DataOperation, key, cancellationToken)
             : await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.DataOperation,
                 key, cancellationToken);
         if (definition is null)

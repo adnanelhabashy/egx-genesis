@@ -116,7 +116,7 @@ public sealed class DataOperationTests
     public async Task Pinned_release_runs_its_own_definition()
     {
         var applications = new FakeApplications(
-            Definition("select 2 as active"), versionThree: Definition("select 3 as pinned"));
+            Definition("select 2 as active"), releaseFive: (Definition("select 3 as pinned"), Version: 2));
         var source = new DataSource(Guid.NewGuid(), Guid.NewGuid(), "orders-read", "Orders", "postgres",
             "read_only", false, "bao://secret/data/applications/x/orders-read",
             ["db.internal:5432"], "{}");
@@ -130,13 +130,15 @@ public sealed class DataOperationTests
         await using var provider = services.BuildServiceProvider();
         var integrations = provider.GetRequiredService<IIntegrations>();
 
-        // A running instance pins Release 3: it runs Release 3's SQL even though a newer
-        // active Release (5) changed it, and gets Release 3's declared outputs back.
+        // A running instance pins Release 5, which pins Data Operation Version 2: it runs
+        // that Version's SQL even though a newer active Release changed it, and gets the
+        // pinned Version's declared outputs back. The release number must reach
+        // GetReleaseDefinitionAsync, not the Definition-Version lookup.
         var pinned = await integrations.RunAsync(Guid.NewGuid(), "orders-read",
-            new Dictionary<string, object?>(), Guid.NewGuid(), [], CancellationToken.None, releaseNo: 3);
+            new Dictionary<string, object?>(), Guid.NewGuid(), [], CancellationToken.None, releaseNo: 5);
 
         Assert.Equal(OperationOutcome.Ok, pinned.Outcome);
-        Assert.Equal(3, applications.VersionRequested);
+        Assert.Equal(5, applications.ReleaseRequested);
         Assert.False(applications.ActiveRequested);
         Assert.Equal("select 3 as pinned", connector.Operation!.Sql);
         Assert.NotNull(pinned.DeclaredOutputs);
@@ -284,21 +286,23 @@ internal sealed class FakeEgressGuard(IPAddress? address, string? reason = null)
         CancellationToken cancellationToken) => throw new NotSupportedException();
 }
 
-/// <summary>#93 review: proves RunAsync resolves the pinned Release's Definition Version
-/// through <see cref="IApplications.GetDefinitionVersionAsync"/> instead of the active one.
-/// Every other member is refused: the module resolves nothing else here.</summary>
-internal sealed class FakeApplications(string activeContent, string? versionThree = null) : IApplications
+/// <summary>#93 review: proves RunAsync resolves the pinned Release's Definition through
+/// <see cref="IApplications.GetReleaseDefinitionAsync"/> — a Release number, not the
+/// per-Definition Version counter (<see cref="IApplications.GetDefinitionVersionAsync"/>
+/// is refused so a wrong call fails the test). Every other member is refused too.</summary>
+internal sealed class FakeApplications(string activeContent, (string Content, int Version)? releaseFive = null)
+    : IApplications
 {
-    public int? VersionRequested { get; private set; }
+    public int? ReleaseRequested { get; private set; }
     public bool ActiveRequested { get; private set; }
 
-    Task<ActiveDefinition?> IApplications.GetDefinitionVersionAsync(Guid applicationId, DefinitionKind kind,
-        string key, int version, CancellationToken cancellationToken)
+    Task<ActiveDefinition?> IApplications.GetReleaseDefinitionAsync(Guid applicationId, int releaseNo,
+        DefinitionKind kind, string key, CancellationToken cancellationToken)
     {
-        VersionRequested = version;
+        ReleaseRequested = releaseNo;
         ActiveDefinition? definition =
-            versionThree is not null && version == 3
-                ? new ActiveDefinition(kind, key, version, versionThree)
+            releaseFive is { } pinned && releaseNo == 5
+                ? new ActiveDefinition(kind, key, pinned.Version, pinned.Content)
                 : null;
         return Task.FromResult(definition);
     }
@@ -309,6 +313,9 @@ internal sealed class FakeApplications(string activeContent, string? versionThre
         ActiveRequested = true;
         return Task.FromResult<ActiveDefinition?>(new ActiveDefinition(kind, key, 5, activeContent));
     }
+
+    Task<ActiveDefinition?> IApplications.GetDefinitionVersionAsync(Guid applicationId, DefinitionKind kind,
+        string key, int version, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     Task<Draft> IApplications.SaveDraftAsync(Guid applicationId, Guid actorId, DefinitionKind kind, string key,
         string content, int expectedRevision, CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -330,8 +337,6 @@ internal sealed class FakeApplications(string activeContent, string? versionThre
         CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<IReadOnlyList<ActiveDefinition>> IApplications.GetActiveDefinitionsAsync(Guid applicationId,
         DefinitionKind? kind, CancellationToken cancellationToken) => throw new NotSupportedException();
-    Task<ActiveDefinition?> IApplications.GetReleaseDefinitionAsync(Guid applicationId, int releaseNo,
-        DefinitionKind kind, string key, CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<IReadOnlyList<ActiveDefinition>> IApplications.GetReleaseDefinitionsAsync(Guid applicationId,
         int releaseNo, DefinitionKind? kind, CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<string?> IApplications.GetReleaseOpenApiAsync(Guid applicationId, int releaseNo,
