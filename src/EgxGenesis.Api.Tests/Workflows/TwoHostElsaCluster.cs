@@ -271,7 +271,8 @@ internal sealed class TwoHostElsaCluster(string? applicationsConnection = null,
     public async Task ResetDataAsync()
     {
         await ExecuteAsync("""
-            truncate records.attachments,
+            truncate records.form_submissions, records.submission_counters,
+                     records.attachments,
                      workflows.human_task_timers, workflows.human_task_events, workflows.resume_outbox,
                      workflows.human_tasks,
                      workflows.workflow_starts, workflows.workflow_instances,

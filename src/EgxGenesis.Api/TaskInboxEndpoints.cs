@@ -255,6 +255,25 @@ public static class TaskInboxEndpoints
                     ["revision"] = completion.Revision.ToString(),
                     ["outcome"] = completion.Outcome,
                 });
+            if (completion.Receipt is { } receipt)
+                return Results.Ok(new
+                {
+                    id,
+                    revision = completion.Revision,
+                    outcome = completion.Outcome,
+                    state = "Completed",
+                    processing = true,
+                    receipt = new
+                    {
+                        id = receipt.Id,
+                        submissionNo = receipt.SubmissionNo,
+                        receiptRef = receipt.ReceiptRef,
+                        submittedAt = receipt.SubmittedAt,
+                        contentSha256 = receipt.ContentSha256,
+                        submittedBy = receipt.SubmittedBy,
+                        recordId = receipt.RecordId,
+                    },
+                });
             return Results.Ok(new
             {
                 id,

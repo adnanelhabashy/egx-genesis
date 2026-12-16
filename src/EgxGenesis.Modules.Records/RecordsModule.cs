@@ -870,6 +870,10 @@ public static class RecordsModuleRegistration
         services.AddSingleton<IRecords>(sp =>
             new RecordsModule(() => connectionString(sp), sp.GetRequiredService<IAccess>(),
                 sp.GetRequiredService<IPartnerScope>()));
+        // #80: Submission Receipts share the Records schema and its RLS.
+        services.AddSingleton<ISubmissions>(sp => new SubmissionsModule(
+            () => connectionString(sp), sp.GetRequiredService<IPartnerScope>(),
+            sp.GetRequiredService<IRecords>()));
         // #79: uploads, authorized downloads and the scan-state poll share the Records
         // schema and its RLS; the host provides the object store (SeaweedFS in production).
         services.AddSingleton<IAttachments>(sp =>

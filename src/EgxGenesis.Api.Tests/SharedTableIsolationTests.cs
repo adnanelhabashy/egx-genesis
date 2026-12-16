@@ -34,6 +34,17 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         ["records.data_model_versions", "records", DataModelVersionSeed],
         ["records.attachments", "records",
             "INSERT INTO records.attachments (id, application_id, field, file_name, stored_content_type, size_bytes, sha256, storage_key, uploaded_by) VALUES (gen_random_uuid(), $1, 'disclosure', 'a.pdf', 'application/pdf', 1, repeat('a', 64), gen_random_uuid()::text, gen_random_uuid())"],
+        ["records.form_submissions", "records",
+            """
+            INSERT INTO records.form_submissions
+                (id, application_id, submission_no, record_id, human_task_id, form_key, form_version,
+                 data, content_sha256, submitted_by, receipt_ref)
+            VALUES (gen_random_uuid(), $1, 1, gen_random_uuid(), md5($1::text)::uuid, 'review', 1,
+                    '{}'::jsonb, repeat('a', 64), gen_random_uuid()::text,
+                    'EGX-' || substr(replace($1::text, '-', ''), 1, 8) || '-2026-000001')
+            """],
+        ["records.submission_counters", "records",
+            "INSERT INTO records.submission_counters (application_id, last_no) VALUES ($1, 0)"],
         ["workflows.human_tasks", "workflows",
             "INSERT INTO workflows.human_tasks (id, application_id, assignee_id) VALUES (gen_random_uuid(), $1, NULL)"],
         ["workflows.human_task_events", "workflows",
@@ -126,7 +137,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
     public static IEnumerable<object[]> MutableTables =>
         Tables.Where(t => (string)t[0] is not
             ("applications.releases" or "applications.definition_versions"
-                or "records.data_model_versions" or "workflows.human_task_events"
+                or "records.data_model_versions" or "records.form_submissions"
+                or "records.submission_counters" or "workflows.human_task_events"
                 or "access.delegations" or "workflows.workflow_starts"
                 or "workflows.workflow_instances" or "workflows.instance_cancel_requests"
                 or "workflows.instance_restarts" or "workflows.record_write_outcomes"));
@@ -453,9 +465,18 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         Assert.Equal(0L, unscoped);
     }
 
-    private async Task SeedAsync(string role, string seed, Guid applicationId) =>
-        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), applicationId, null, PartnerScope.Internal,
-            conn => ExecuteAsync(conn, seed, applicationId));
+    private async Task SeedAsync(string role, string seed, Guid applicationId)
+    {
+        // records.form_submissions has a foreign key to workflows.human_tasks; the seed
+        // references the deterministic task created here for each Application.
+        if (role == "records" && seed.Contains("records.form_submissions", StringComparison.Ordinal))
+            await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), applicationId,
+                null, PartnerScope.Internal, conn => ExecuteAsync(conn,
+                    "INSERT INTO workflows.human_tasks (id, application_id) VALUES (md5($1::text)::uuid, $1)",
+                    applicationId));
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), applicationId, null,
+            PartnerScope.Internal, conn => ExecuteAsync(conn, seed, applicationId));
+    }
 
     private async Task<T> ScopedAsync<T>(string role, Guid applicationId, string sql) =>
         await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor(role), applicationId, null, PartnerScope.Internal,

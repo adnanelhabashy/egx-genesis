@@ -53,7 +53,7 @@ public enum TaskCompletionStatus
 }
 
 public sealed record HumanTaskCompletion(TaskCompletionStatus Status, int Revision, string? Outcome = null,
-    string? Field = null, IReadOnlyList<RecordError>? Errors = null);
+    string? Field = null, IReadOnlyList<RecordError>? Errors = null, SubmissionReceipt? Receipt = null);
 
 public enum TaskActionStatus { Applied, NotFound, Denied, StaleRevision, Invalid, Excluded, FieldNotOnForm, RecordConflict }
 public sealed record HumanTaskActionResult(TaskActionStatus Status, int Revision, string? Field = null,
@@ -101,7 +101,8 @@ public interface IWorkflows
         string formKey, int formVersion, Guid recordId, IReadOnlyCollection<string> allowedOutcomes,
         DateTimeOffset? dueAt = null, IReadOnlyList<int>? reminderOffsetsMinutes = null,
         int? escalationAfterMinutes = null, IReadOnlyCollection<string>? distinctFromActivityIds = null,
-        string? escalationRole = null, CancellationToken cancellationToken = default);
+        string? escalationRole = null, bool isSubmissionPoint = false,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Stores a Human Task whose Assignment could not be resolved — no manager, an
     /// unknown DN, a manager without Membership, a failed directory call, a missing Requester
@@ -210,7 +211,7 @@ public interface IWorkflows
 internal sealed partial class WorkflowsModule(Func<string> connectionString, IRecords? records = null,
     IApplications? applications = null, IAccess? access = null, Func<string?>? appConnectionString = null,
     IPartnerScope? partnerScope = null, TimeProvider? timeProvider = null, IOutbox? outbox = null,
-    IAudit? audit = null)
+    IAudit? audit = null, ISubmissions? submissions = null)
     : IWorkflows
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -224,7 +225,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         IReadOnlyCollection<string> allowedOutcomes, DateTimeOffset? dueAt = null,
         IReadOnlyList<int>? reminderOffsetsMinutes = null, int? escalationAfterMinutes = null,
         IReadOnlyCollection<string>? distinctFromActivityIds = null,
-        string? escalationRole = null, CancellationToken cancellationToken = default)
+        string? escalationRole = null, bool isSubmissionPoint = false,
+        CancellationToken cancellationToken = default)
     {
         assignmentRole = string.IsNullOrWhiteSpace(assignmentRole) ? null : assignmentRole;
         if ((assigneeId is null) == (assignmentRole is null))
@@ -306,12 +308,13 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                          workflow_instance_id, activity_id, activity_instance_id, state,
                          excluded_actor_ids, escalation_role, form_key, form_version, record_id,
                          allowed_outcomes, partner_owner_id, on_behalf_of, due_at,
-                         reminder_offsets_minutes, escalation_after_minutes)
+                         reminder_offsets_minutes, escalation_after_minutes, submission_point)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-                            $19, $20, $21)
+                            $19, $20, $21, $22)
                     ON CONFLICT (application_id, workflow_instance_id, activity_id)
                         WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
-                    DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id
+                    DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id,
+                                  submission_point = EXCLUDED.submission_point
                     RETURNING application_id, id, (xmax = 0) AS inserted
                 ), logged AS (
                     INSERT INTO workflows.human_task_events
@@ -357,6 +360,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             cmd.Parameters.AddWithValue(escalationAfterMinutes is { } escalationDelay
                 ? escalationDelay
                 : DBNull.Value);
+            cmd.Parameters.AddWithValue(isSubmissionPoint);
             var taskId = (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
             // #83: one timer per configured reminder and one for the escalation, in the same
             // transaction as the task. A replayed Activity inserts the same rows and no more.
@@ -638,11 +642,24 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return 0;
         });
         if (failure is not null || row is null)
+        {
+            // A replay returns the Receipt already stored for this task; it never freezes
+            // a second Submission (#80).
+            if (failure is { Status: TaskCompletionStatus.Completed } && row is { SubmissionPoint: true })
+                failure = failure with
+                {
+                    Receipt = await Submissions().GetByTaskAsync(applicationId, taskId, cancellationToken),
+                };
             return failure!;
+        }
 
-        // No data: the task, its outbox row and its history commit in one statement.
+        // No data: the task, its outbox row and its history commit in one statement. A
+        // Submission Point needs the shared transaction to freeze its Submission with them.
         if (data is null)
         {
+            if (row.SubmissionPoint)
+                return await CompleteSubmissionTaskAsync(applicationId, actorId, groups, partner, taskId,
+                    revision, outcome, cancellationToken);
             var committed = await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
                 conn => CompleteRowAsync(conn, null, applicationId, taskId, actorId, revision, outcome,
                     cancellationToken));
@@ -685,6 +702,11 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             await tx.Transaction.RollbackAsync(cancellationToken);
             if (recheck.Status == TaskCompletionStatus.Excluded)
                 await RecordRefusalOutsideAsync(applicationId, taskId, actorId, cancellationToken);
+            if (recheck.Status == TaskCompletionStatus.Completed && locked is { SubmissionPoint: true })
+                recheck = recheck with
+                {
+                    Receipt = await Submissions().GetByTaskAsync(applicationId, taskId, cancellationToken),
+                };
             return recheck;
         }
 
@@ -705,8 +727,75 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             await tx.Transaction.RollbackAsync(cancellationToken);
             return new HumanTaskCompletion(TaskCompletionStatus.StaleRevision, locked!.Revision);
         }
+        SubmissionReceipt? receipt = null;
+        if (locked!.SubmissionPoint)
+        {
+            try
+            {
+                receipt = await Submissions().FreezeAsync(tx, applicationId, actorId, taskId, cancellationToken);
+            }
+            catch (InvalidSubmissionAttachmentException error)
+            {
+                await tx.Transaction.RollbackAsync(cancellationToken);
+                return new HumanTaskCompletion(TaskCompletionStatus.Invalid, locked.Revision,
+                    Errors: [new RecordError(error.Field, "invalid_attachment")]);
+            }
+        }
         await tx.Transaction.CommitAsync(cancellationToken);
-        return new HumanTaskCompletion(TaskCompletionStatus.Completed, revision + 1, outcome);
+        return new HumanTaskCompletion(TaskCompletionStatus.Completed, revision + 1, outcome, Receipt: receipt);
+    }
+
+    // A Submission Point completed without step data still freezes a Submission in the
+    // shared transaction, so the task completion, its outbox row, its history and the
+    // Submission commit or roll back together (#80, ADR-0053).
+    private async Task<HumanTaskCompletion> CompleteSubmissionTaskAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, PartnerScope partner, Guid taskId, int revision, string outcome,
+        CancellationToken cancellationToken)
+    {
+        await using var tx = await ApplicationScope.BeginAsync(AppConnectionString(), "egx_workflows",
+            applicationId, actorId, partner, cancellationToken, groups);
+        var locked = await ReadStepAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId, groups,
+            true, cancellationToken);
+        var recheck = locked is null
+            ? new HumanTaskCompletion(TaskCompletionStatus.NotFound, 0)
+            : await CheckCompletionAsync(tx.Connection, locked, actorId, revision, outcome,
+                cancellationToken, recordRefusal: false);
+        if (recheck is not null)
+        {
+            await tx.Transaction.RollbackAsync(cancellationToken);
+            if (recheck.Status == TaskCompletionStatus.Excluded)
+                await RecordRefusalOutsideAsync(applicationId, taskId, actorId, cancellationToken);
+            if (recheck.Status == TaskCompletionStatus.Completed && locked is { SubmissionPoint: true })
+                recheck = recheck with
+                {
+                    Receipt = await Submissions().GetByTaskAsync(applicationId, taskId, cancellationToken),
+                };
+            return recheck;
+        }
+
+        var inserted = await CompleteRowAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId,
+            revision, outcome, cancellationToken);
+        if (inserted is null)
+        {
+            await tx.Transaction.RollbackAsync(cancellationToken);
+            return new HumanTaskCompletion(TaskCompletionStatus.StaleRevision, locked!.Revision);
+        }
+        SubmissionReceipt? receipt = null;
+        if (locked!.SubmissionPoint)
+        {
+            try
+            {
+                receipt = await Submissions().FreezeAsync(tx, applicationId, actorId, taskId, cancellationToken);
+            }
+            catch (InvalidSubmissionAttachmentException error)
+            {
+                await tx.Transaction.RollbackAsync(cancellationToken);
+                return new HumanTaskCompletion(TaskCompletionStatus.Invalid, locked.Revision,
+                    Errors: [new RecordError(error.Field, "invalid_attachment")]);
+            }
+        }
+        await tx.Transaction.CommitAsync(cancellationToken);
+        return new HumanTaskCompletion(TaskCompletionStatus.Completed, revision + 1, outcome, Receipt: receipt);
     }
 
     public async Task<HumanTaskStep?> GetTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
@@ -1031,6 +1120,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     private IRecords Records() => records ?? throw new InvalidOperationException(
         "The Records module is required to complete a Human Task step (ADR-0001).");
 
+    private ISubmissions Submissions() => submissions ?? throw new InvalidOperationException(
+        "The Records module is required to freeze a Submission Point (ADR-0029).");
+
     private IApplications Applications() => applications ?? throw new InvalidOperationException(
         "The Applications module is required to read a step's pinned Form (ADR-0006).");
 
@@ -1046,7 +1138,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     private sealed record StepRow(Guid Id, Guid ApplicationId, string Name, string State, int Revision,
         string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy, string? Outcome,
         Guid? CompletedBy, DateTimeOffset? CompletedAt, Guid[] Excluded, string? EscalationRole,
-        string? FormKey, int? FormVersion, Guid? RecordId, string[] AllowedOutcomes, bool Member, bool RoleHolder);
+        string? FormKey, int? FormVersion, Guid? RecordId, string[] AllowedOutcomes, bool Member, bool RoleHolder,
+        bool SubmissionPoint);
 
     private static async Task<StepRow?> ReadStepAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
         Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups, bool lockRow,
@@ -1064,7 +1157,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                            WHERE g.application_id = task.application_id
                              AND g.role_name = task.assignment_role
                              AND ((g.grantee_type = 'user' AND g.grantee = $2::text)
-                               OR (g.grantee_type = 'group' AND g.grantee = ANY($4))))
+                               OR (g.grantee_type = 'group' AND g.grantee = ANY($4)))),
+                   task.submission_point
             FROM workflows.human_tasks task
             WHERE task.application_id = $1 AND task.id = $3
             {(lockRow ? "FOR UPDATE" : "")}
@@ -1085,7 +1179,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             (Guid[])row.GetValue(12), row.IsDBNull(13) ? null : row.GetString(13),
             row.IsDBNull(14) ? null : row.GetString(14), row.IsDBNull(15) ? null : row.GetInt32(15),
             row.IsDBNull(16) ? null : row.GetGuid(16), (string[])row.GetValue(17),
-            row.GetBoolean(18), row.GetBoolean(19));
+            row.GetBoolean(18), row.GetBoolean(19), row.GetBoolean(20));
     }
 
     // The cross-Application Task Inbox: the actor's Memberships are read through the
@@ -1513,7 +1607,7 @@ public static partial class WorkflowsModuleRegistration
             sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
             appConnectionString is null ? null : () => appConnectionString(sp),
             sp.GetService<IPartnerScope>(), sp.GetService<TimeProvider>(), sp.GetService<IOutbox>(),
-            sp.GetService<IAudit>()));
+            sp.GetService<IAudit>(), sp.GetService<ISubmissions>()));
         // #239: the Record page's history. The Partner scope resolves the caller per request.
         services.AddSingleton<IWorkflowHistory>(sp =>
             new WorkflowHistory(() => connectionString(sp), sp.GetRequiredService<IPartnerScope>()));

@@ -157,16 +157,39 @@ public static class RecordsEndpoints
             })
             .RequireAuthorization(sessionRequired);
 
-        // #74, ADR-0054: the requester withdraws their own run; audited. #80 adds the
-        // withdraw_after_submission branch once Submission Points exist.
-        app.MapPost("/api/runtime/records/{entity}/{id:guid}/withdraw",
-            async (string entity, Guid id, WithdrawRequest? body, HttpContext context,
-                IApplications applications, IWorkflows workflows) =>
+        // #80: one frozen Form Submission and its Receipt. The submitter or a caller who
+        // may read the Business Record gets it; another Partner, an unreadable record or a
+        // missing number is the same 404.
+        app.MapGet("/api/records/{entity}/{id:guid}/submissions/{submissionNo:int}",
+            async (string entity, Guid id, int submissionNo, HttpContext context,
+                IApplications applications, ISubmissions submissions) =>
             {
                 if (await RuntimeApplicationAsync(context, applications) is not { } application)
                     return Results.NotFound(new { error = "not_an_application_host" });
                 if (ActorAuthorization.ActorId(context) is not { } actorId)
                     return Results.Forbid();
+                var receipt = await submissions.GetAsync(application.Id, actorId, Groups(context), entity, id,
+                    submissionNo, context.RequestAborted);
+                return receipt is null
+                    ? Results.NotFound(new { error = "submission_not_found" })
+                    : Results.Ok(receipt);
+            })
+            .RequireAuthorization(sessionRequired);
+
+        // #74, ADR-0054: the requester withdraws their own run; audited. Once a Submission
+        // Point has frozen a Submission, withdrawing is refused (#80).
+        app.MapPost("/api/runtime/records/{entity}/{id:guid}/withdraw",
+            async (string entity, Guid id, WithdrawRequest? body, HttpContext context,
+                IApplications applications, ISubmissions submissions, IWorkflows workflows) =>
+            {
+                if (await RuntimeApplicationAsync(context, applications) is not { } application)
+                    return Results.NotFound(new { error = "not_an_application_host" });
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
+                    return Results.Forbid();
+                if (await submissions.HasSubmissionsAsync(application.Id, actorId, Groups(context), id,
+                        context.RequestAborted))
+                    return Results.Json(new { error = "withdraw_after_submission" },
+                        statusCode: StatusCodes.Status409Conflict);
                 var outcome = await workflows.WithdrawAsync(application.Id, actorId, entity, id,
                     body?.Reason?.Trim() ?? "", context.RequestAborted);
                 return outcome switch

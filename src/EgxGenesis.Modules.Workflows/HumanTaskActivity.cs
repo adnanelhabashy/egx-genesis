@@ -28,6 +28,12 @@ public sealed class HumanTaskActivity : Activity
     [Input(DisplayName = "Form", Description = "The key of this step's Form in the Release.")]
     public Input<string> FormKey { get; set; } = default!;
 
+    /// <summary>Whether completing this step freezes a numbered, immutable Form Submission
+    /// with a Submission Receipt (ADR-0029, #80).</summary>
+    [Input(DisplayName = "Submission point",
+        Description = "Whether completing this step freezes a numbered Form Submission.")]
+    public Input<bool> IsSubmissionPoint { get; set; } = default!;
+
     /// <summary>The outcomes this step allows. Each is a Flowchart port in Elsa Studio
     /// (dynamic outcomes, #176); a completion outside this set is refused.</summary>
     [Input(DisplayName = "Allowed outcomes",
@@ -197,6 +203,7 @@ public sealed class HumanTaskActivity : Activity
         // activity, and the variable survives the bookmark (ADR-0013).
         context.SetDynamicVariable($"step.{context.Activity.Id}.AllowedOutcomes", allowedOutcomes);
 
+        var isSubmissionPoint = IsSubmissionPoint is not null && context.Get(IsSubmissionPoint);
         var workflows = context.GetRequiredService<IWorkflows>();
         if (requesterManager)
             resolvedAssignee = await RequesterManagerAsync(context, applicationId);
@@ -232,7 +239,7 @@ public sealed class HumanTaskActivity : Activity
             taskId = await workflows.OpenTask(applicationId, resolvedAssignee, role, rule, name,
                 context.WorkflowExecutionContext.Id, context.Activity.Id, context.Id,
                 formKey.Trim(), form.Version, recordId, allowedOutcomes,
-                dueAt, reminderOffsets, escalationAfter, distinctFrom, escalationRole,
+                dueAt, reminderOffsets, escalationAfter, distinctFrom, escalationRole, isSubmissionPoint,
                 context.CancellationToken);
         }
         // The Admin's instance list shows the step the instance waits on (#74).
