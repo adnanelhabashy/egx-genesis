@@ -123,7 +123,7 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
         });
 
         var text = await response.Content.ReadAsStringAsync();
-        Assert.True(response.StatusCode == HttpStatusCode.BadRequest, text);
+        Assert.True(response.StatusCode == HttpStatusCode.UnprocessableEntity, text);
         Assert.Equal("Pending:1", await ScalarAsync<string>(
             $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
         Assert.Equal("Filed:1", await LoadRecordStateAsync(seed.RecordId));

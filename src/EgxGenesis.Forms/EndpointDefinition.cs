@@ -1,8 +1,9 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace EgxGenesis.Forms;
 
-public enum EndpointMode { Workflow, Records }
+public enum EndpointMode { Workflow, Records, Start, Step }
 
 public sealed record EndpointDefinition(
     string Key,
@@ -31,6 +32,8 @@ public sealed record EndpointDefinition(
         {
             "workflow" => EndpointMode.Workflow,
             "records" => EndpointMode.Records,
+            "start" => EndpointMode.Start,
+            "step" => EndpointMode.Step,
             var other => throw new EndpointDefinitionException($"Unknown Endpoint mode \"{other}\"."),
         };
         var async = content.TryGetProperty("async", out var asyncElement) && asyncElement.ValueKind == JsonValueKind.True;
@@ -47,17 +50,23 @@ public sealed record EndpointDefinition(
                 throw new EndpointDefinitionException($"target.{property.Name} must be a non-empty string.");
             target[property.Name] = property.Value.GetString()!;
         }
-        string[] allowed = mode == EndpointMode.Workflow ? ["workflow"] : ["entity", "operation"];
-        if (target.Keys.FirstOrDefault(name => !allowed.Contains(name, StringComparer.Ordinal)) is { } unknown)
+        string[] required = mode switch
+        {
+            EndpointMode.Workflow => ["workflow"],
+            EndpointMode.Records => ["entity", "operation"],
+            EndpointMode.Start => ["workflowKey", "entryPointKey"],
+            EndpointMode.Step => ["workflowKey", "activityId", "action", "formKey", "formVersion"],
+            _ => throw new EndpointDefinitionException($"Unknown Endpoint mode \"{mode}\"."),
+        };
+        if (target.Keys.FirstOrDefault(name => !required.Contains(name, StringComparer.Ordinal)) is { } unknown)
             throw new EndpointDefinitionException($"Unknown target key \"{unknown}\" for mode \"{mode.ToString().ToLowerInvariant()}\".");
-        if (mode == EndpointMode.Workflow)
+        if (required.FirstOrDefault(name => !target.ContainsKey(name)) is { } missing)
+            throw new EndpointDefinitionException($"target.{missing} is required for a {mode} Endpoint.");
+        if (mode == EndpointMode.Step
+            && (!int.TryParse(target["formVersion"], NumberStyles.None, CultureInfo.InvariantCulture, out var version)
+                || version <= 0))
         {
-            if (!target.ContainsKey("workflow"))
-                throw new EndpointDefinitionException("target.workflow is required for a Workflow Endpoint.");
-        }
-        else if (!target.ContainsKey("entity") || !target.ContainsKey("operation"))
-        {
-            throw new EndpointDefinitionException("target.entity and target.operation are required for a Records Endpoint.");
+            throw new EndpointDefinitionException("target.formVersion must be a positive integer.");
         }
         return new EndpointDefinition(key, method, path, mode, target, async, idempotent);
     }

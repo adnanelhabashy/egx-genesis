@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Audit;
@@ -54,6 +55,10 @@ internal sealed class EndpointCaller(IServiceIdentities services, IApplications 
         if (table.Match(method, new PathString(rawPath)) is not { } match)
             return Error(StatusCodes.Status404NotFound, "route_not_found",
                 $"No Endpoint matches {method.Method} {rawPath}.");
+
+        if (match.Entry.Mode is EndpointMode.Start or EndpointMode.Step)
+            return new EndpointCallResult(StatusCodes.Status403Forbidden,
+                """{"error":"service_cannot_act_on_tasks"}""");
 
         if (!await services.IsGrantedAsync(identity.Id, application.Id, match.Entry.EndpointKey, cancellationToken))
             return Error(StatusCodes.Status403Forbidden, "endpoint_not_granted",

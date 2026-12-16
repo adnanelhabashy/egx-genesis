@@ -59,7 +59,11 @@ public enum TaskCompletionStatus
 }
 
 public sealed record HumanTaskCompletion(TaskCompletionStatus Status, int Revision, string? Outcome = null,
-    string? Field = null, IReadOnlyList<RecordError>? Errors = null, SubmissionReceipt? Receipt = null);
+    string? Field = null, IReadOnlyList<RecordError>? Errors = null, SubmissionReceipt? Receipt = null,
+    string[]? AllowedOutcomes = null, IReadOnlyDictionary<string, string[]>? FieldErrors = null);
+
+public sealed record StepTaskMatch(Guid TaskId, int Revision, string ActivityId,
+    string[] AllowedOutcomes, bool IsOpen, bool MatchesActivity, Guid? RecordId);
 
 public enum TaskActionStatus { Applied, NotFound, Denied, StaleRevision, Invalid, Excluded, FieldNotOnForm, RecordConflict }
 public sealed record HumanTaskActionResult(TaskActionStatus Status, int Revision, string? Field = null,
@@ -150,6 +154,12 @@ public interface IWorkflows
     /// Data Model Version; a field that is not a bound component is refused (#176).</summary>
     Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
+        CancellationToken cancellationToken = default, ApplicationTransaction? transaction = null);
+
+    /// <summary>Looks up the task for a Business Record and activity inside the caller's Partner
+    /// scope (#90), returning null when no visible task exists for that record.</summary>
+    Task<StepTaskMatch?> FindStepTaskAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid recordId, string activityId,
         CancellationToken cancellationToken = default);
 
     /// <summary>Saves progress without completing: the record update and the task revision
@@ -634,14 +644,13 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
 
     public async Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, ApplicationTransaction? transaction = null)
     {
         if (string.IsNullOrWhiteSpace(outcome))
             throw new ArgumentException("A completion outcome is required.", nameof(outcome));
         groups ??= [];
         if (data is { ValueKind: not JsonValueKind.Object })
-            return new HumanTaskCompletion(TaskCompletionStatus.Invalid, revision,
-                Errors: [new RecordError("$", "The step data is a JSON object.")]);
+            return InvalidCompletion(revision, [new RecordError("$", "The step data is a JSON object.")]);
 
         // Authorize, check the revision and the outcome before any write, in the task's scope.
         var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
@@ -672,11 +681,21 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (data is null)
         {
             if (row.SubmissionPoint)
-                return await CompleteSubmissionTaskAsync(applicationId, actorId, groups, partner, taskId,
-                    revision, outcome, cancellationToken);
-            var committed = await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
-                conn => CompleteRowAsync(conn, null, applicationId, taskId, actorId, revision, outcome,
-                    cancellationToken));
+                return await CompleteLockedAsync(applicationId, actorId, groups, partner, taskId,
+                    revision, outcome, updateRecord: null, cancellationToken, transaction);
+            string? committed;
+            if (transaction is not null)
+            {
+                transaction.SetRole("egx_workflows");
+                committed = await CompleteRowAsync(transaction.Connection, transaction.Transaction, applicationId,
+                    taskId, actorId, revision, outcome, cancellationToken);
+            }
+            else
+            {
+                committed = await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
+                    conn => CompleteRowAsync(conn, null, applicationId, taskId, actorId, revision, outcome,
+                        cancellationToken));
+            }
             return committed is not null
                 ? new HumanTaskCompletion(TaskCompletionStatus.Completed, revision + 1, outcome)
                 : new HumanTaskCompletion(TaskCompletionStatus.StaleRevision, row.Revision);
@@ -686,130 +705,144 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         // record write, the completion and the resume commit together (ADR-0013, ADR-0053).
         var form = await PinnedFormAsync(applicationId, row, cancellationToken);
         if (form is null)
-            return new HumanTaskCompletion(TaskCompletionStatus.Invalid, row.Revision,
-                Errors: [new RecordError("$", "The step Form Version is missing from its Release.")]);
+            return InvalidCompletion(row.Revision, [new RecordError("$", "The step Form Version is missing from its Release.")]);
         var binding = FormioSchema.Binding(form.Content);
         if (binding.Entity is null)
-            return new HumanTaskCompletion(TaskCompletionStatus.Invalid, row.Revision,
-                Errors: [new RecordError("$", "The step Form is not bound to an Entity.")]);
+            return InvalidCompletion(row.Revision, [new RecordError("$", "The step Form is not bound to an Entity.")]);
         if (FirstFieldNotOnForm(data.Value, binding, form.Content) is { } offForm)
             return new HumanTaskCompletion(TaskCompletionStatus.FieldNotOnForm, row.Revision,
-                Field: offForm);
+                Field: offForm,
+                FieldErrors: new Dictionary<string, string[]> { [offForm] = ["field_not_on_step_form"] });
 
         var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, row.RecordId!.Value,
             cancellationToken);
         if (current.Outcome != RecordOutcome.Ok || current.Record is null)
-            return new HumanTaskCompletion(TaskCompletionStatus.Invalid, row.Revision,
-                Errors: [new RecordError("$", "The step's Business Record is not readable.")]);
+            return InvalidCompletion(row.Revision, [new RecordError("$", "The step's Business Record is not readable.")]);
         var record = current.Record;
-        var appConnection = AppConnectionString();
-        await using var tx = await ApplicationScope.BeginAsync(appConnection, "egx_workflows", applicationId,
-            actorId, partner, cancellationToken, groups);
-        var locked = await ReadStepAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId, groups,
-            true, cancellationToken);
-        var recheck = locked is null
-            ? new HumanTaskCompletion(TaskCompletionStatus.NotFound, 0)
-            : await CheckCompletionAsync(tx.Connection, locked, actorId, revision, outcome,
-                cancellationToken, recordRefusal: false);
-        if (recheck is not null)
-        {
-            await tx.Transaction.RollbackAsync(cancellationToken);
-            if (recheck.Status == TaskCompletionStatus.Excluded)
-                await RecordRefusalOutsideAsync(applicationId, taskId, actorId, cancellationToken);
-            if (recheck.Status == TaskCompletionStatus.Completed && locked is { SubmissionPoint: true })
-                recheck = recheck with
-                {
-                    Receipt = await Submissions().GetByTaskAsync(applicationId, taskId, cancellationToken),
-                };
-            return recheck;
-        }
-
-        var written = await Records().UpdateAsync(applicationId, actorId, groups, binding.Entity, record.Id,
-            record.Revision, data.Value.GetRawText(), record.DataModelVersion, form.Content, tx,
-            cancellationToken);
-        if (written.Outcome != RecordOutcome.Ok)
-        {
-            await tx.Transaction.RollbackAsync(cancellationToken);
-            return MapRecordFailure(written, locked!.Revision);
-        }
-
-        tx.SetRole("egx_workflows");
-        var inserted = await CompleteRowAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId,
-            revision, outcome, cancellationToken);
-        if (inserted is null)
-        {
-            await tx.Transaction.RollbackAsync(cancellationToken);
-            return new HumanTaskCompletion(TaskCompletionStatus.StaleRevision, locked!.Revision);
-        }
-        SubmissionReceipt? receipt = null;
-        if (locked!.SubmissionPoint)
-        {
-            try
+        return await CompleteLockedAsync(applicationId, actorId, groups, partner, taskId, revision, outcome,
+            async (tx, locked) =>
             {
-                receipt = await Submissions().FreezeAsync(tx, applicationId, actorId, taskId, cancellationToken);
-            }
-            catch (InvalidSubmissionAttachmentException error)
-            {
-                await tx.Transaction.RollbackAsync(cancellationToken);
-                return new HumanTaskCompletion(TaskCompletionStatus.Invalid, locked.Revision,
-                    Errors: [new RecordError(error.Field, "invalid_attachment")]);
-            }
-        }
-        await tx.Transaction.CommitAsync(cancellationToken);
-        return new HumanTaskCompletion(TaskCompletionStatus.Completed, revision + 1, outcome, Receipt: receipt);
+                var written = await Records().UpdateAsync(applicationId, actorId, groups, binding.Entity, record.Id,
+                    record.Revision, data.Value.GetRawText(), record.DataModelVersion, form.Content, tx,
+                    cancellationToken);
+                return written.Outcome == RecordOutcome.Ok ? null : MapRecordFailure(written, locked.Revision);
+            },
+            cancellationToken, transaction);
     }
 
-    // A Submission Point completed without step data still freezes a Submission in the
-    // shared transaction, so the task completion, its outbox row, its history and the
-    // Submission commit or roll back together (#80, ADR-0053).
-    private async Task<HumanTaskCompletion> CompleteSubmissionTaskAsync(Guid applicationId, Guid actorId,
+    // Locks the task row, runs an optional record write, records completion + outbox and freezes
+    // any Submission Point in a single transaction (#80, #90, #176, ADR-0053).
+    private async Task<HumanTaskCompletion> CompleteLockedAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, PartnerScope partner, Guid taskId, int revision, string outcome,
-        CancellationToken cancellationToken)
+        Func<ApplicationTransaction, StepRow, Task<HumanTaskCompletion?>>? updateRecord,
+        CancellationToken cancellationToken, ApplicationTransaction? transaction)
     {
-        await using var tx = await ApplicationScope.BeginAsync(AppConnectionString(), "egx_workflows",
+        var ownsTx = transaction is null;
+        var tx = transaction ?? await ApplicationScope.BeginAsync(AppConnectionString(), "egx_workflows",
             applicationId, actorId, partner, cancellationToken, groups);
-        var locked = await ReadStepAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId, groups,
-            true, cancellationToken);
-        var recheck = locked is null
-            ? new HumanTaskCompletion(TaskCompletionStatus.NotFound, 0)
-            : await CheckCompletionAsync(tx.Connection, locked, actorId, revision, outcome,
-                cancellationToken, recordRefusal: false);
-        if (recheck is not null)
+        try
         {
-            await tx.Transaction.RollbackAsync(cancellationToken);
-            if (recheck.Status == TaskCompletionStatus.Excluded)
-                await RecordRefusalOutsideAsync(applicationId, taskId, actorId, cancellationToken);
-            if (recheck.Status == TaskCompletionStatus.Completed && locked is { SubmissionPoint: true })
-                recheck = recheck with
-                {
-                    Receipt = await Submissions().GetByTaskAsync(applicationId, taskId, cancellationToken),
-                };
-            return recheck;
-        }
+            if (!ownsTx)
+                tx.SetRole("egx_workflows");
+            var locked = await ReadStepAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId, groups,
+                true, cancellationToken);
+            var recheck = locked is null
+                ? new HumanTaskCompletion(TaskCompletionStatus.NotFound, 0)
+                : await CheckCompletionAsync(tx.Connection, locked, actorId, revision, outcome,
+                    cancellationToken, recordRefusal: false);
+            if (recheck is not null)
+            {
+                if (ownsTx)
+                    await tx.Transaction.RollbackAsync(cancellationToken);
+                if (recheck.Status == TaskCompletionStatus.Excluded)
+                    await RecordRefusalOutsideAsync(applicationId, taskId, actorId, cancellationToken);
+                if (recheck.Status == TaskCompletionStatus.Completed && locked is { SubmissionPoint: true })
+                    recheck = recheck with
+                    {
+                        Receipt = await Submissions().GetByTaskAsync(applicationId, taskId, cancellationToken),
+                    };
+                return recheck;
+            }
 
-        var inserted = await CompleteRowAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId,
-            revision, outcome, cancellationToken);
-        if (inserted is null)
-        {
-            await tx.Transaction.RollbackAsync(cancellationToken);
-            return new HumanTaskCompletion(TaskCompletionStatus.StaleRevision, locked!.Revision);
-        }
-        SubmissionReceipt? receipt = null;
-        if (locked!.SubmissionPoint)
-        {
-            try
+            if (updateRecord is not null && await updateRecord(tx, locked!) is { } recordFailure)
             {
-                receipt = await Submissions().FreezeAsync(tx, applicationId, actorId, taskId, cancellationToken);
+                if (ownsTx)
+                    await tx.Transaction.RollbackAsync(cancellationToken);
+                return recordFailure;
             }
-            catch (InvalidSubmissionAttachmentException error)
+
+            tx.SetRole("egx_workflows");
+            var inserted = await CompleteRowAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId,
+                revision, outcome, cancellationToken);
+            if (inserted is null)
             {
-                await tx.Transaction.RollbackAsync(cancellationToken);
-                return new HumanTaskCompletion(TaskCompletionStatus.Invalid, locked.Revision,
-                    Errors: [new RecordError(error.Field, "invalid_attachment")]);
+                if (ownsTx)
+                    await tx.Transaction.RollbackAsync(cancellationToken);
+                return new HumanTaskCompletion(TaskCompletionStatus.StaleRevision, locked!.Revision);
             }
+            SubmissionReceipt? receipt = null;
+            if (locked!.SubmissionPoint)
+            {
+                try
+                {
+                    receipt = await Submissions().FreezeAsync(tx, applicationId, actorId, taskId, cancellationToken);
+                }
+                catch (InvalidSubmissionAttachmentException error)
+                {
+                    if (ownsTx)
+                        await tx.Transaction.RollbackAsync(cancellationToken);
+                    return InvalidCompletion(locked.Revision, [new RecordError(error.Field, "invalid_attachment")]);
+                }
+            }
+            if (ownsTx)
+                await tx.Transaction.CommitAsync(cancellationToken);
+            return new HumanTaskCompletion(TaskCompletionStatus.Completed, revision + 1, outcome, Receipt: receipt);
         }
-        await tx.Transaction.CommitAsync(cancellationToken);
-        return new HumanTaskCompletion(TaskCompletionStatus.Completed, revision + 1, outcome, Receipt: receipt);
+        finally
+        {
+            if (ownsTx)
+                await tx.DisposeAsync();
+        }
+    }
+
+    public async Task<StepTaskMatch?> FindStepTaskAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid recordId, string activityId,
+        CancellationToken cancellationToken = default)
+    {
+        groups ??= [];
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT id, revision, activity_id, allowed_outcomes,
+                       state IN ('Pending', 'Queued', 'Claimed', 'Escalated') AS is_open,
+                       record_id
+                FROM workflows.human_tasks
+                WHERE application_id = $1 AND record_id = $2
+                ORDER BY (state IN ('Pending', 'Queued', 'Claimed', 'Escalated')) DESC,
+                         (activity_id = $3) DESC,
+                         revision DESC,
+                         id DESC
+                LIMIT 1
+                """, conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(recordId);
+            cmd.Parameters.AddWithValue(activityId);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+                return null;
+            var taskActivity = reader.GetString(2);
+            var isOpen = reader.GetBoolean(4);
+            return new StepTaskMatch(
+                reader.GetGuid(0),
+                reader.GetInt32(1),
+                taskActivity,
+                (string[])reader.GetValue(3),
+                isOpen,
+                string.Equals(taskActivity, activityId, StringComparison.Ordinal),
+                reader.IsDBNull(5) ? null : reader.GetGuid(5));
+        });
     }
 
     public async Task<HumanTaskStep?> GetTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
@@ -996,7 +1029,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (!Eligible(row, actorId))
             return new HumanTaskCompletion(TaskCompletionStatus.Denied, row.Revision);
         if (!row.AllowedOutcomes.Contains(outcome, StringComparer.Ordinal))
-            return new HumanTaskCompletion(TaskCompletionStatus.OutcomeNotAllowed, row.Revision, outcome);
+            return new HumanTaskCompletion(TaskCompletionStatus.OutcomeNotAllowed, row.Revision, outcome,
+                AllowedOutcomes: row.AllowedOutcomes);
         return null;
     }
 
@@ -1047,15 +1081,19 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         return null;
     }
 
+    private static HumanTaskCompletion InvalidCompletion(int revision, IReadOnlyList<RecordError> errors) =>
+        new(TaskCompletionStatus.Invalid, revision, Errors: errors,
+            FieldErrors: errors.GroupBy(error => error.Field)
+                .ToDictionary(group => group.Key, group => group.Select(error => error.Message).ToArray(),
+                    StringComparer.Ordinal));
+
     private static HumanTaskCompletion MapRecordFailure(RecordWriteResult written, int revision) =>
         written.Outcome switch
         {
             RecordOutcome.Denied => new HumanTaskCompletion(TaskCompletionStatus.Denied, revision),
             RecordOutcome.StaleRevision => new HumanTaskCompletion(TaskCompletionStatus.RecordConflict, revision),
-            RecordOutcome.Invalid => new HumanTaskCompletion(TaskCompletionStatus.Invalid, revision,
-                Errors: written.Errors),
-            _ => new HumanTaskCompletion(TaskCompletionStatus.Invalid, revision,
-                Errors: [new RecordError("$", "The step's Business Record is not writable.")]),
+            RecordOutcome.Invalid => InvalidCompletion(revision, written.Errors ?? []),
+            _ => InvalidCompletion(revision, [new RecordError("$", "The step's Business Record is not writable.")]),
         };
 
     // The task's Completed state, its resume request and its history row (#67): one

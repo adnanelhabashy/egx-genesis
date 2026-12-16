@@ -34,6 +34,12 @@ public sealed class HumanTaskActivity : Activity
         Description = "Whether completing this step freezes a numbered Form Submission.")]
     public Input<bool> IsSubmissionPoint { get; set; } = default!;
 
+    /// <summary>Whether Publish generates a runtime Step Endpoint Definition per allowed outcome
+    /// for this Human Task activity (#90).</summary>
+    [Input(DisplayName = "Endpoint",
+        Description = "Whether Publish exposes this Human Task's outcomes as Step Endpoints.")]
+    public Input<bool> Endpoint { get; set; } = default!;
+
     /// <summary>The outcomes this step allows. Each is a Flowchart port in Elsa Studio
     /// (dynamic outcomes, #176); a completion outside this set is refused.</summary>
     [Input(DisplayName = "Allowed outcomes",

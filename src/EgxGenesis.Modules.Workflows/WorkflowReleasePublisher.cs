@@ -1,5 +1,6 @@
 using Elsa.Common.Models;
 using Elsa.Common.Multitenancy;
+using Elsa.Workflows;
 using Elsa.Workflows.Activities;
 using Elsa.Workflows.Management;
 using Elsa.Workflows.Management.Entities;
@@ -56,9 +57,44 @@ internal sealed class WorkflowReleasePublisher(ITenantScopeFactory tenants)
                     throw new InvalidOperationException(string.Join("; ",
                         result.ValidationErrors.Select(error => error.Message)));
             }
-            pins.Add(new WorkflowReleasePin(definition.DefinitionId, definition.Version, definition.Id));
+            var steps = DefinitionValidator.ExtractStepEndpoints(definition.DefinitionId, definition.StringData);
+            if (steps.Count == 0 && !string.IsNullOrWhiteSpace(definition.StringData))
+            {
+                var workflow = await materializer.MaterializeWorkflowAsync(definition, cancellationToken);
+                steps = ExtractFromActivities(definition.DefinitionId, workflow.Root);
+            }
+            pins.Add(new WorkflowReleasePin(definition.DefinitionId, definition.Version, definition.Id,
+                steps.Count == 0 ? null : steps));
         }
         return pins;
+    }
+
+    private static IReadOnlyList<WorkflowStepEndpointSpec> ExtractFromActivities(string workflowKey, ActivityNode? root)
+    {
+        if (root is null)
+            return [];
+        var specs = new List<WorkflowStepEndpointSpec>();
+        var visited = new HashSet<ActivityNode>(ReferenceEqualityComparer.Instance);
+        Visit(root);
+        return specs;
+
+        void Visit(ActivityNode node)
+        {
+            if (!visited.Add(node))
+                return;
+            if (node.Activity is HumanTaskActivity humanTask
+                && humanTask.Endpoint?.Expression?.Value is true
+                && humanTask.FormKey?.Expression?.Value is string formKey
+                && !string.IsNullOrWhiteSpace(formKey)
+                && humanTask.AllowedOutcomes?.Expression?.Value is string[] outcomes)
+            {
+                foreach (var outcome in outcomes.Where(o => !string.IsNullOrWhiteSpace(o))
+                             .Distinct(StringComparer.OrdinalIgnoreCase))
+                    specs.Add(new WorkflowStepEndpointSpec(workflowKey, humanTask.Id, outcome.Trim(), formKey));
+            }
+            foreach (var child in node.Children)
+                Visit(child);
+        }
     }
 
     private static async Task<bool> HasScheduledStartAsync(IWorkflowDefinitionService materializer,

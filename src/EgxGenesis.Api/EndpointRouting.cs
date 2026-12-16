@@ -130,7 +130,7 @@ public static class EndpointRouting
     {
         if (await ResolveAsync(context, appSlug, major, applications, routes, access) is not { } resolved)
             return NotFoundOrForbidden(context);
-        var (application, active, _, allowed) = resolved;
+        var (application, active, table, allowed) = resolved;
         if (allowed.Count == 0)
             return EndpointProblems.Write(context, StatusCodes.Status403Forbidden, "forbidden",
                 "Forbidden", "The caller holds no invoke grant on this Application's Endpoints.");
@@ -138,6 +138,10 @@ public static class EndpointRouting
             is not { } json)
             return NotFoundOrForbidden(context);
 
+        var allowedOperations = table.Entries
+            .Where(entry => allowed.Contains(entry.EndpointKey))
+            .Select(OpenApiDocument.OperationIdFor)
+            .ToHashSet(StringComparer.Ordinal);
         var root = JsonNode.Parse(json)!.AsObject();
         if (root["paths"] is JsonObject paths)
         {
@@ -149,7 +153,7 @@ public static class EndpointRouting
                 {
                     if (operation.Value is not JsonObject operationObject
                         || operationObject["operationId"]?.GetValue<string>() is not { } key
-                        || !allowed.Contains(key))
+                        || !allowedOperations.Contains(key))
                         pathItem.Remove(operation.Key);
                 }
                 if (pathItem.Count == 0)
