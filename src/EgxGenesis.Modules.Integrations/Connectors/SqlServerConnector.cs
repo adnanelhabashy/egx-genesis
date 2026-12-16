@@ -153,7 +153,7 @@ public sealed class SqlServerConnector : IDataSourceConnector
             command.Transaction = transaction;
             command.CommandTimeout = operation.TimeoutSeconds;
             foreach (var (name, value, type) in bound)
-                command.Parameters.Add(new SqlParameter(name, type ?? SqlDbType.NVarChar)
+                command.Parameters.Add(new SqlParameter($"@{name}", type ?? SqlDbType.NVarChar)
                 {
                     Value = value ?? DBNull.Value,
                 });

@@ -74,7 +74,21 @@ public sealed class RestConnector(IEgressGuard egress, IDataSources dataSources,
             return OperationResult.Refused("unknown_data_source");
         if (!RestSourceSettings.TryParse(source.Settings, out var settings, out var settingsError))
             return OperationResult.InvalidResult(settingsError!);
-        if (BuildUri(settings!, operation) is not { } target)
+        // The request target is fixed: scheme, host, port and basePath come from the Data
+        // Source; each input fills exactly one path-segment placeholder. An input that
+        // carries /, .., ? or # can never change the path structure.
+        var pathTemplate = operation.Path ?? "";
+        foreach (var name in DataOperationValidator.Placeholders(pathTemplate))
+        {
+            if (input is null || !input.TryGetValue(name, out var raw))
+                return OperationResult.Refused("missing_input");
+            if (raw is string text
+                && (text.Contains('/') || text.Contains("..") || text.Contains('?') || text.Contains('#')))
+                return OperationResult.Refused("invalid_input");
+        }
+        if (!OperationTemplates.TryFill(pathTemplate, input, out var filledPath, out _))
+            return OperationResult.Refused("missing_input");
+        if (BuildUri(settings!, operation, filledPath) is not { } target)
             return OperationResult.InvalidResult("Data Operation path is invalid.");
 
         // The credential leaves only through one header, to the checked host; a CR or LF
@@ -142,11 +156,8 @@ public sealed class RestConnector(IEgressGuard egress, IDataSources dataSources,
         }
     }
 
-    private static Uri? BuildUri(RestSourceSettings settings, DataOperation operation)
+    private Uri? BuildUri(RestSourceSettings settings, DataOperation operation, string path)
     {
-        if (!OperationTemplates.TryFill(operation.Path ?? "", input: null, out var path,
-                out _, pathSegment: true))
-            return null;
         var host = settings.Host.Contains(':') && !settings.Host.StartsWith('[')
             ? $"[{settings.Host}]"
             : settings.Host;

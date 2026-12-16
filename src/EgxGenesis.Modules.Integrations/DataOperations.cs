@@ -778,13 +778,11 @@ internal static class SqlServerWriteScan
 }
 
 /// <summary>Fills the <c>{name}</c> placeholders of a kind's templates from the run input
-/// (#94). Inputs are typed by their declared type; a missing input refuses the run. With
-/// <paramref name="pathSegment"/> the raw value must stay one path segment: no <c>/</c>,
-/// <c>..</c>, <c>?</c> or <c>#</c>, so an input can never change the path structure.</summary>
+/// (#94). Inputs are typed by their declared type; a missing input refuses the run.</summary>
 internal static class OperationTemplates
 {
     public static bool TryFill(string template, IReadOnlyDictionary<string, object?>? input,
-        out string filled, out string? missing, bool pathSegment = false)
+        out string filled, out string? missing)
     {
         var builder = new StringBuilder(template.Length);
         filled = "";
@@ -804,12 +802,6 @@ internal static class OperationTemplates
             {
                 var name = template[(index + 1)..end];
                 if (input is null || !input.TryGetValue(name, out var raw))
-                {
-                    missing = name;
-                    return false;
-                }
-                if (pathSegment && raw is string text
-                    && (text.Contains('/') || text.Contains('?') || text.Contains('#') || text.Contains("..")))
                 {
                     missing = name;
                     return false;
