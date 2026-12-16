@@ -70,7 +70,8 @@ public interface IRecords
 public sealed record DataModelField(
     string Name, string Type, bool Required,
     decimal? Min, decimal? Max, int? MinLength, int? MaxLength, string? Format,
-    int? Precision = null, int? Scale = null, string? RequiredLanguages = null);
+    int? Precision = null, int? Scale = null, string? RequiredLanguages = null,
+    int? MinRows = null, int? MaxRows = null, IReadOnlyList<DataModelField>? Fields = null);
 
 public enum RecordOutcome
 {
