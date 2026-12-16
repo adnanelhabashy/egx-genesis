@@ -25,7 +25,7 @@ export function LanguageSwitch({ className }: LanguageSwitchProps) {
     <DropdownMenu>
       <DropdownMenuTrigger
         title={t('common.language')}
-        aria-label={t('common.language')}
+        aria-label={`${t('common.language')}: ${current.short}`}
         className={cn(
           'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--control-border)] bg-background/80 ps-2.5 pe-2 text-xs font-semibold text-foreground shadow-[var(--shadow-xs)] outline-none',
           'transition-[border-color,background-color,box-shadow] duration-150 motion-reduce:transition-none',

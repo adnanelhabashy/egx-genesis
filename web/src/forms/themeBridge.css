@@ -21,7 +21,7 @@
   --egx-accent-border: color-mix(in srgb, var(--egx-accent) 26%, transparent);
   --egx-ring: var(--egx-accent);
   --egx-ring-soft: color-mix(in srgb, var(--egx-accent) 20%, transparent);
-  --egx-gold: var(--gold, #9a6b16);
+  --egx-gold: var(--gold, #86600f);
   --egx-gold-soft: var(--gold-soft, rgba(180, 134, 43, 0.11));
   --egx-gold-border: var(--gold-border, rgba(180, 134, 43, 0.34));
   --egx-gold-rule: var(--gold-rule, rgba(196, 154, 69, 0.42));

@@ -141,6 +141,7 @@ export default function AppShell({
       {showBrand && (brandHref ? (
         <a
           href={brandHref}
+          aria-label={brandWordmark ?? title}
           className="inline-flex shrink-0 items-center gap-2 rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-[var(--ring-soft)]"
         >
           <GenesisMark className="size-8" />
@@ -179,7 +180,6 @@ export default function AppShell({
         <Fragment key={item.href}>
           {showGroup && (
             <li
-              role="presentation"
               className="px-3 pb-1 pt-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-muted-foreground first:pt-1"
             >
               {item.group}

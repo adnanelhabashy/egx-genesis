@@ -251,8 +251,7 @@ public static class AdminEndpoints
                 applications, access, audit, sessions));
 
         admin.MapGet("/applications/{slug}/memberships", async (
-            string slug, HttpContext context, IApplications applications, IAccess access,
-            IDirectory directory) =>
+            string slug, HttpContext context, IApplications applications, IAccess access) =>
         {
             var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
             if (application is null)
@@ -262,7 +261,14 @@ public static class AdminEndpoints
             // Names are display sugar: a directory outage must never hide who holds access.
             var people = await Task.WhenAll(list.Memberships.Select(async membership =>
             {
-                try { return await directory.FindUserByIdAsync(membership.UserId, context.RequestAborted); }
+                // Resolved inside the try: a host without Directory:* settings throws on resolve.
+                try
+                {
+                    var directory = context.RequestServices.GetService<IDirectory>();
+                    return directory is null
+                        ? null
+                        : await directory.FindUserByIdAsync(membership.UserId, context.RequestAborted);
+                }
                 catch (Exception) when (!context.RequestAborted.IsCancellationRequested) { return null; }
             }));
             return Results.Ok(new

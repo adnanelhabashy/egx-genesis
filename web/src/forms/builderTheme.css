@@ -33,7 +33,7 @@
   --egx-accent-border: var(--primary-border, rgba(15, 118, 110, 0.24));
   --egx-ring: var(--ring, #0f766e);
   --egx-ring-soft: var(--ring-soft, rgba(15, 118, 110, 0.22));
-  --egx-gold: var(--gold, #9a6b16);
+  --egx-gold: var(--gold, #86600f);
   --egx-gold-soft: var(--gold-soft, rgba(180, 134, 43, 0.11));
   --egx-gold-border: var(--gold-border, rgba(180, 134, 43, 0.34));
   --egx-gold-rule: var(--gold-rule, rgba(196, 154, 69, 0.42));
