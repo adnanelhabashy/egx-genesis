@@ -165,7 +165,8 @@ test("Partner_admin_screens_end_to_end", { timeout: 90_000 }, async () => {
         await expect(page.getByText("لا يوجد مستخدمون للشريك.")).toBeVisible();
 
         // Language switch keeps the route and turns the labels English LTR.
-        await page.getByLabel("اللغة").selectOption("en");
+        await page.getByRole("button", { name: /اللغة/ }).click();
+        await page.getByRole("menuitemradio", { name: /English/ }).click();
         await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
         await expect(page.getByRole("button", { name: "Invite" })).toBeVisible();
     });
