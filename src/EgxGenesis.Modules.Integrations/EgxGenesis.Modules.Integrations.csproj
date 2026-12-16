@@ -21,6 +21,10 @@
     <PackageReference Include="Npgsql" Version="10.0.3" />
     <!-- Oracle Data Source (#93): ADR-0050 recorded exception, free of charge; row in dependency-register. -->
     <PackageReference Include="Oracle.ManagedDataAccess.Core" Version="23.26.401" />
+    <!-- REST/SQL Server/SMTP Connectors (#94): rows added to dependency-register before these references. -->
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+    <PackageReference Include="MailKit" Version="5.1.1" />
+    <PackageReference Include="MimeKit" Version="5.1.1" />
   </ItemGroup>
 
   <ItemGroup>
