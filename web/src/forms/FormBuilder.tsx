@@ -16,6 +16,7 @@ import './bootstrap-layer.css'
 import './builder-layer.css'
 import './formArea.css'
 import './themeBridge.css'
+import './builderTheme.css'
 
 // Form.io instances are library-typed `any`; only these members are used.
 interface BuilderInstance {

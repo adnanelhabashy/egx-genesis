@@ -1,0 +1,187 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { LocaleProvider } from '../i18n/LocaleProvider'
+import { RolePermissionsEditor } from './RolePermissionsEditor'
+
+// Radix Select needs these browser APIs, which jsdom lacks.
+Element.prototype.hasPointerCapture ??= () => false
+Element.prototype.releasePointerCapture ??= () => {}
+Element.prototype.scrollIntoView ??= () => {}
+
+/** Opens the app's dropdown by its accessible name and picks an option by its label. */
+function pickChoice(name: string, option: string) {
+  fireEvent.keyDown(screen.getByRole('combobox', { name }), { key: 'Enter' })
+  fireEvent.click(screen.getByRole('option', { name: option }))
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+const appDefinitions = [
+  { kind: 'DataModel', key: 'Disclosure', draftRevision: 1, activeVersion: 1, differsFromActive: false },
+  { kind: 'Workflow', key: 'ApprovalFlow', draftRevision: 1, activeVersion: 1, differsFromActive: false },
+  { kind: 'Endpoint', key: 'ExportCsv', draftRevision: 1, activeVersion: 1, differsFromActive: false },
+  { kind: 'RolePermissions', key: 'applicant', draftRevision: 1, activeVersion: 1, differsFromActive: false },
+  { kind: 'RolePermissions', key: 'reviewer', draftRevision: 1, activeVersion: 1, differsFromActive: false },
+]
+
+function stubFetch(draftContent: string | null) {
+  const puts: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    if (url === '/api/design/applications/claims/definitions') return json({ definitions: appDefinitions })
+    if (url === '/api/design/applications/claims/definitions/DataModel/Disclosure') {
+      return json({
+        content: JSON.stringify({
+          fields: [
+            { name: 'title', type: 'string', required: true },
+            { name: 'examinerNotes', type: 'string', required: false },
+          ],
+        }),
+        revision: 1,
+        canEdit: true,
+      })
+    }
+    if (url === '/api/design/applications/claims/definitions/RolePermissions/applicant') {
+      return json({
+        content: JSON.stringify({
+          permissions: [
+            { action: 'read', entity: 'Disclosure' },
+            { action: 'create', entity: 'Disclosure' },
+            { action: 'start', entity: 'Workflow', field: 'ApprovalFlow' },
+          ],
+        }),
+        revision: 1,
+        canEdit: true,
+      })
+    }
+    if (url === '/api/design/applications/claims/definitions/RolePermissions/reviewer/active') {
+      return json({}, 404)
+    }
+    if (url === '/api/design/applications/claims/definitions/RolePermissions/reviewer') {
+      if (options?.method === 'PUT') {
+        const body = JSON.parse(String(options.body)) as Record<string, unknown>
+        puts.push(body)
+        return json({ revision: 3 })
+      }
+      if (draftContent === null) return json({}, 404)
+      return json({ content: draftContent, revision: 2, canEdit: true })
+    }
+    return Promise.reject(new Error(`unexpected ${url}`))
+  }))
+  return puts
+}
+
+test('RolePermissions_loads_draft_and_resaves_equivalent_json', async () => {
+  const initial = {
+    permissions: [
+      { action: 'read', entity: 'Disclosure' },
+      { action: 'write', entity: 'Disclosure', field: 'examinerNotes' },
+      { action: 'view', entity: 'Form' },
+      { action: 'reassign', entity: 'HumanTask' },
+    ],
+  }
+  const puts = stubFetch(JSON.stringify(initial))
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <RolePermissionsEditor application="claims" definitionKey="reviewer" />
+    </LocaleProvider>,
+  )
+
+  const readChip = await screen.findByRole('button', { name: 'Disclosure Read' })
+  expect(readChip.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByRole('button', { name: 'Disclosure Create' }).getAttribute('aria-pressed')).toBe('false')
+  expect(screen.getByRole('button', { name: 'HumanTask reassign' }).getAttribute('aria-pressed')).toBe('true')
+
+  // Plain-language summary lists granted permissions
+  expect(await screen.findByText(/Disclosure: Read · examinerNotes \(Write\)/)).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(puts).toHaveLength(1))
+
+  expect(JSON.parse(String(puts[0].content))).toEqual(initial)
+})
+
+test('RolePermissions_toggling_chips_and_presets_updates_json', async () => {
+  const puts = stubFetch(JSON.stringify({ permissions: [] }))
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <RolePermissionsEditor application="claims" definitionKey="reviewer" />
+    </LocaleProvider>,
+  )
+
+  const disclosureRead = await screen.findByRole('button', { name: 'Disclosure Read' })
+  fireEvent.click(disclosureRead)
+  fireEvent.click(screen.getByRole('button', { name: 'ApprovalFlow Start' }))
+  fireEvent.click(screen.getByRole('button', { name: 'ExportCsv Invoke' }))
+
+  // Expand Disclosure fields and grant title Read + Write
+  fireEvent.click(screen.getByRole('button', { name: /Disclosure\s*Fields \(2\)/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Disclosure.title Read' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Disclosure.title Write' }))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(puts).toHaveLength(1))
+
+  expect(JSON.parse(String(puts[0].content))).toEqual({
+    permissions: [
+      { action: 'read', entity: 'Disclosure' },
+      { action: 'start', entity: 'Workflow', field: 'ApprovalFlow' },
+      { action: 'invoke', entity: 'ExportCsv' },
+      { action: 'read', entity: 'Disclosure', field: 'title' },
+      { action: 'write', entity: 'Disclosure', field: 'title' },
+    ],
+  })
+
+  // Apply Read only preset -> updates chips without auto-saving
+  fireEvent.click(screen.getByRole('button', { name: 'Read only' }))
+  expect(puts).toHaveLength(1)
+  expect(screen.getByRole('button', { name: 'Disclosure.title Write' }).getAttribute('aria-pressed')).toBe('false')
+  expect(screen.getByRole('button', { name: 'Form view' }).getAttribute('aria-pressed')).toBe('true')
+})
+
+test('RolePermissions_preserves_unknown_entities_and_fields_and_copy_from_role', async () => {
+  const initial = {
+    permissions: [
+      { action: 'read', entity: 'Disclosure' },
+      { action: 'read', entity: 'ArchivedEntity' },
+      { action: 'write', entity: 'Disclosure', field: 'removedField' },
+    ],
+  }
+  const puts = stubFetch(JSON.stringify(initial))
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <RolePermissionsEditor application="claims" definitionKey="reviewer" />
+    </LocaleProvider>,
+  )
+
+  expect(await screen.findByText('read · ArchivedEntity')).toBeTruthy()
+  expect(screen.getByText('write · Disclosure.removedField')).toBeTruthy()
+  expect(screen.getAllByText('Unknown in app').length).toBe(2)
+
+  // Preset preserves unknown flagged rows while updating known permissions
+  fireEvent.click(screen.getByRole('button', { name: 'Reviewer' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(puts).toHaveLength(1))
+
+  const saved = JSON.parse(String(puts[0].content)) as { permissions: { action: string; entity: string; field?: string }[] }
+  expect(saved.permissions).toContainEqual({ action: 'read', entity: 'ArchivedEntity' })
+  expect(saved.permissions).toContainEqual({ action: 'write', entity: 'Disclosure', field: 'removedField' })
+  expect(saved.permissions).toContainEqual({ action: 'reassign', entity: 'HumanTask' })
+
+  // Copy from another role loads applicant permissions without auto-saving
+  pickChoice('Copy from another role', 'applicant')
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Disclosure Create' }).getAttribute('aria-pressed')).toBe('true'))
+  expect(puts).toHaveLength(1)
+})

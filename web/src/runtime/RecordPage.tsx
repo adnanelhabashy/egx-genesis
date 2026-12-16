@@ -2,12 +2,16 @@
 // API strips unreadable fields and checks the record's read permission and Partner scope
 // before it reads any event, so a 404 hides both the fields and the history.
 import { useEffect, useState } from 'react'
+import { HistoryIcon } from 'lucide-react'
 import { formatDate } from '../i18n/format'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { Alert, AlertDescription } from '../ui/components/alert'
-import { Card, CardContent } from '../ui/components/card'
+import { Badge } from '../ui/components/badge'
+import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
+import { EmptyState, PageHeader } from '../ui/components/page-header'
 import { Skeleton } from '../ui/components/skeleton'
+import { StatusBadge } from '../ui/components/status-badge'
 import {
   Table,
   TableBody,
@@ -92,7 +96,18 @@ export default function RecordPage({ entity, id, lang }: RecordPageProps) {
 
   return (
     <section aria-labelledby="record-title" dir={lang === 'ar' ? 'rtl' : 'ltr'} className="space-y-6">
-      <h2 id="record-title" className="text-xl font-semibold tracking-tight">{t('record.title')}</h2>
+      <PageHeader
+        headingId="record-title"
+        eyebrow={entity}
+        title={t('record.title')}
+        actions={record ? (
+          <div className="flex items-center gap-2">
+            <Badge variant="outline" className="egx-tabular">r{record.revision}</Badge>
+            <Badge variant="secondary" className="egx-tabular">v{record.dataModelVersion}</Badge>
+          </div>
+        ) : undefined}
+      />
+
       {message && (
         <div role="status" aria-live="polite" className="space-y-4">
           <p className="text-sm text-muted-foreground">{t(message)}</p>
@@ -107,24 +122,35 @@ export default function RecordPage({ entity, id, lang }: RecordPageProps) {
           )}
         </div>
       )}
+
       {record && entries && (
         <>
           <Card>
-            <CardContent className="pt-0">
+            <CardContent className="pt-6">
               <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
                 {Object.entries(record.data).map(([field, value]) => (
                   <div key={field} className="space-y-1 border-b border-border pb-3 last:border-b-0 sm:[&:nth-last-child(2)]:border-b-0">
-                    <dt className="text-sm font-medium text-muted-foreground">{field}</dt>
-                    <dd dir="auto" className="text-base font-medium text-foreground">{display(value, lang)}</dd>
+                    <dt className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{field}</dt>
+                    <dd dir="auto" className="egx-tabular text-base font-medium text-foreground">{display(value, lang)}</dd>
                   </div>
                 ))}
               </dl>
             </CardContent>
           </Card>
+
           <Card>
-            <CardContent className="pt-6">
+            <CardHeader className="border-b border-border pb-3">
+              <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                <HistoryIcon className="size-4 text-primary" aria-hidden="true" />
+                <span>{t('record.history.step')}</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="pt-5">
               {entries.length === 0 ? (
-                <p className="py-4 text-center text-sm text-muted-foreground">{t('record.emptyHistory')}</p>
+                <EmptyState
+                  icon={<HistoryIcon className="size-6" aria-hidden="true" />}
+                  title={t('record.emptyHistory')}
+                />
               ) : (
                 <Table>
                   <TableHeader>
@@ -138,10 +164,14 @@ export default function RecordPage({ entity, id, lang }: RecordPageProps) {
                   <TableBody>
                     {entries.map((entry, index) => (
                       <TableRow key={`${entry.at}-${index}`}>
-                        <TableCell className="font-medium">{entry.step}</TableCell>
-                        <TableCell dir="auto">{entry.actor ?? '—'}</TableCell>
-                        <TableCell>{entry.outcome ?? '—'}</TableCell>
-                        <TableCell><time dateTime={entry.at}>{formatDate(lang, entry.at)}</time></TableCell>
+                        <TableCell className="font-semibold">{entry.step}</TableCell>
+                        <TableCell dir="auto" className="font-mono text-xs text-muted-foreground">{entry.actor ?? '—'}</TableCell>
+                        <TableCell>
+                          {entry.outcome ? <StatusBadge tone="info">{entry.outcome}</StatusBadge> : '—'}
+                        </TableCell>
+                        <TableCell className="egx-tabular text-xs text-muted-foreground">
+                          <time dateTime={entry.at}>{formatDate(lang, entry.at)}</time>
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

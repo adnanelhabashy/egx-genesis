@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { defaultTheme, themeVariables } from './themeTokens'
+import { defaultTheme, resolveThemeTokens, shellVariables, themeVariables, validateThemeTokens } from './themeTokens'
 
 describe('themeVariables (ADR-0021 token → Bootstrap variable mapping)', () => {
   test('maps Theme tokens onto the Bootstrap variables the form area consumes', () => {
@@ -39,5 +39,27 @@ describe('themeVariables (ADR-0021 token → Bootstrap variable mapping)', () =>
 
     expect(variables['--egx-primary']).toBe(defaultTheme.primary)
     expect(variables['--egx-secondary']).toBe(defaultTheme.secondary)
+  })
+
+  test('resolves optional Theme tokens with defaults and maps shell variables', () => {
+    const legacy = {
+      ...defaultTheme,
+      accent: undefined,
+      surface: undefined,
+      elevation: undefined,
+      headerStyle: undefined,
+    }
+    const resolved = resolveThemeTokens(legacy)
+    expect(resolved.accent).toBe('#b8893b')
+    expect(resolved.surface).toBe('#ffffff')
+    expect(resolved.elevation).toBe('soft')
+    expect(resolved.headerStyle).toBe('plain')
+
+    const vars = shellVariables({ ...defaultTheme, headerStyle: 'brand', elevation: 'lifted', accent: '#9a6b16', surface: '#f8fafc' })
+    expect(vars['--gold']).toBe('#9a6b16')
+    expect(vars['--card']).toBe('#f8fafc')
+    expect(vars['--header-bg']).toBe(defaultTheme.primary)
+    expect(vars['--header-fg']).toBe('#ffffff')
+    expect(validateThemeTokens(defaultTheme)).toEqual([])
   })
 })

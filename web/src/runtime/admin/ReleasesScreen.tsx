@@ -4,11 +4,11 @@
 // The server decides every permission: the host table is Admin-only and a Rollback needs a
 // Reviewer or an Admin, so both calls may answer 403 and the screen says so.
 import { useCallback, useEffect, useState } from 'react'
+import { RocketIcon, ServerIcon } from 'lucide-react'
 import { formatDate } from '../../i18n/format'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
 import { Alert, AlertDescription } from '../../ui/components/alert'
-import { Badge } from '../../ui/components/badge'
 import { Button } from '../../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/components/card'
 import {
@@ -17,7 +17,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../../ui/components/dialog'
+import { EmptyState, PageHeader } from '../../ui/components/page-header'
 import { Skeleton } from '../../ui/components/skeleton'
+import { StatusBadge } from '../../ui/components/status-badge'
 import {
   Table,
   TableBody,
@@ -113,53 +115,60 @@ export default function ReleasesScreen({ applicationSlug, canRollback }: Release
 
   return (
     <section aria-labelledby="releases-title" className="space-y-6">
-      <h2 id="releases-title" className="text-xl font-semibold tracking-tight">{t('releases.title')}</h2>
+      <PageHeader
+        headingId="releases-title"
+        eyebrow={applicationSlug}
+        title={t('releases.title')}
+      />
+
       {releaseError && <Alert variant="destructive"><AlertDescription>{t(releaseError)}</AlertDescription></Alert>}
       {releases === null && !releaseError && (
-        <div className="space-y-3">
-          <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
-          <Skeleton aria-hidden="true" className="h-10 w-full" />
-          <Skeleton aria-hidden="true" className="h-10 w-full" />
-        </div>
-      )}
-      {releases?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('releases.empty')}</p>}
-      {releases && releases.length > 0 && (
         <Card>
-          <CardHeader>
-            <CardTitle className="sr-only">{t('releases.title')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('releases.number')}</TableHead>
-                  <TableHead>{t('releases.publisher')}</TableHead>
-                  <TableHead>{t('releases.publishedAt')}</TableHead>
-                  <TableHead>{t('releases.pinnedKinds')}</TableHead>
-                  <TableHead />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {releases.map(release => (
-                  <TableRow key={release.releaseNo}>
-                    <TableCell className="font-medium">{release.releaseNo}</TableCell>
-                    <TableCell>{release.publishedBy}</TableCell>
-                    <TableCell>{formatDate(locale, release.publishedAt)}</TableCell>
-                    <TableCell>{(release.manifest.definitions ?? [])
-                      .map(pin => `${pin.kind}/${pin.key}@${pin.version}`).join(', ')}</TableCell>
-                    <TableCell>
-                      {canRollback && (
-                        <Button size="sm" variant="outline" type="button" onClick={() => { setRollbackError(null); setRollbackTo(release.releaseNo) }}>
-                          {t('releases.rollback')}
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+          <CardContent className="space-y-3 pt-6">
+            <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
+            <Skeleton aria-hidden="true" className="h-10 w-full" />
+            <Skeleton aria-hidden="true" className="h-10 w-full" />
           </CardContent>
         </Card>
+      )}
+      {releases?.length === 0 && (
+        <EmptyState
+          icon={<RocketIcon className="size-6" aria-hidden="true" />}
+          title={t('releases.empty')}
+        />
+      )}
+      {releases && releases.length > 0 && (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('releases.number')}</TableHead>
+              <TableHead>{t('releases.publisher')}</TableHead>
+              <TableHead>{t('releases.publishedAt')}</TableHead>
+              <TableHead>{t('releases.pinnedKinds')}</TableHead>
+              <TableHead className="text-end" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {releases.map(release => (
+              <TableRow key={release.releaseNo}>
+                <TableCell className="egx-tabular font-semibold">{release.releaseNo}</TableCell>
+                <TableCell className="font-mono text-xs text-muted-foreground">{release.publishedBy}</TableCell>
+                <TableCell className="egx-tabular text-xs text-muted-foreground">{formatDate(locale, release.publishedAt)}</TableCell>
+                <TableCell className="text-xs text-muted-foreground">
+                  {(release.manifest.definitions ?? [])
+                    .map(pin => `${pin.kind}/${pin.key}@${pin.version}`).join(', ')}
+                </TableCell>
+                <TableCell className="text-end">
+                  {canRollback && (
+                    <Button size="sm" variant="outline" type="button" onClick={() => { setRollbackError(null); setRollbackTo(release.releaseNo) }}>
+                      {t('releases.rollback')}
+                    </Button>
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
 
       <Dialog open={rollbackTo !== null} onOpenChange={(open) => { if (!open) setRollbackTo(null) }}>
@@ -186,10 +195,13 @@ export default function ReleasesScreen({ applicationSlug, canRollback }: Release
       </Dialog>
 
       <Card>
-        <CardHeader>
-          <CardTitle><h3 className="text-base font-semibold">{t('releases.hosts')}</h3></CardTitle>
+        <CardHeader className="border-b border-border pb-3">
+          <CardTitle className="flex items-center gap-2">
+            <ServerIcon className="size-4 text-primary" aria-hidden="true" />
+            <h3 className="text-base font-semibold">{t('releases.hosts')}</h3>
+          </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-4 pt-5">
           {hostError && <Alert variant="destructive"><AlertDescription>{t(hostError)}</AlertDescription></Alert>}
           {hosts === null && !hostError && (
             <div className="space-y-3">
@@ -209,12 +221,12 @@ export default function ReleasesScreen({ applicationSlug, canRollback }: Release
               <TableBody>
                 {hosts.map(host => (
                   <TableRow key={host.name}>
-                    <TableCell className="font-medium">{host.name}</TableCell>
-                    <TableCell>{host.activeRelease ?? '—'}</TableCell>
+                    <TableCell className="font-semibold">{host.name}</TableCell>
+                    <TableCell className="egx-tabular">{host.activeRelease ?? '—'}</TableCell>
                     <TableCell>
-                      <Badge variant={host.lastResult === 'confirmed' ? 'secondary' : 'destructive'}>
+                      <StatusBadge tone={host.lastResult === 'confirmed' ? 'success' : 'destructive'}>
                         {resultLabels[host.lastResult] ? t(resultLabels[host.lastResult]) : host.lastResult}
-                      </Badge>
+                      </StatusBadge>
                     </TableCell>
                   </TableRow>
                 ))}

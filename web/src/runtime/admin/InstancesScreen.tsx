@@ -2,15 +2,17 @@
 // then cancel or restart the selected instances with a reason. Every write is Admin-only and
 // audited server-side; the worker performs the Elsa cancel and the restart start.
 import { useCallback, useEffect, useState } from 'react'
+import { WorkflowIcon } from 'lucide-react'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
 import { csrfToken } from '../../csrf'
 import { Alert, AlertDescription } from '../../ui/components/alert'
-import { Badge } from '../../ui/components/badge'
 import { Button } from '../../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/components/card'
 import { Input } from '../../ui/components/input'
+import { EmptyState } from '../../ui/components/page-header'
 import { Skeleton } from '../../ui/components/skeleton'
+import { StatusBadge } from '../../ui/components/status-badge'
 import {
   Table,
   TableBody,
@@ -33,6 +35,13 @@ export type InstancesScreenProps = {
 }
 
 type Outcome = 'cancelled' | 'started' | 'already_finished' | 'not_found'
+
+function instanceTone(state: string) {
+  if (state === 'Running') return 'info' as const
+  if (state === 'Finished') return 'success' as const
+  if (state === 'Faulted') return 'destructive' as const
+  return 'neutral' as const
+}
 
 export function InstancesScreen({ applicationId, fetcher = fetch }: InstancesScreenProps) {
   const { t } = useLocale()
@@ -92,24 +101,27 @@ export function InstancesScreen({ applicationId, fetcher = fetch }: InstancesScr
 
   return (
     <Card>
-      <CardHeader className="flex flex-row flex-wrap items-end justify-between gap-4">
-        <CardTitle><h3 id="admin-instances-title" className="text-base font-semibold">{t('admin.instances')}</h3></CardTitle>
+      <CardHeader className="flex flex-row flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
+        <CardTitle className="flex items-center gap-2">
+          <WorkflowIcon className="size-4 text-primary" aria-hidden="true" />
+          <h3 id="admin-instances-title" className="text-base font-semibold">{t('admin.instances')}</h3>
+        </CardTitle>
         <div className="flex flex-wrap items-end gap-3">
           <label className="space-y-1 text-xs font-medium">
             <span className="block">{t('admin.release')}</span>
-            <Input className="h-8 w-24" inputMode="numeric" value={release}
+            <Input className="egx-tabular h-9 w-24" inputMode="numeric" value={release}
               onChange={event => setRelease(event.target.value)} />
           </label>
           <label className="space-y-1 text-xs font-medium">
             <span className="block">{t('admin.step')}</span>
-            <Input className="h-8 w-32" value={step} onChange={event => setStep(event.target.value)} />
+            <Input className="h-9 w-32" value={step} onChange={event => setStep(event.target.value)} />
           </label>
           <label className="space-y-1 text-xs font-medium">
             <span className="block">{t('admin.state')}</span>
             <select
               value={state}
               onChange={event => setState(event.target.value)}
-              className="h-8 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="h-9 rounded-lg border border-[var(--control-border)] bg-[var(--input-bg)] px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-[var(--ring-soft)]"
             >
               <option value="">{t('admin.anyState')}</option>
               <option value="Running">Running</option>
@@ -120,7 +132,7 @@ export function InstancesScreen({ applicationId, fetcher = fetch }: InstancesScr
           </label>
         </div>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-4 pt-5">
         {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
         {rows === null && !error && (
           <div className="space-y-3">
@@ -128,28 +140,40 @@ export function InstancesScreen({ applicationId, fetcher = fetch }: InstancesScr
             <Skeleton aria-hidden="true" className="h-10 w-full" />
           </div>
         )}
-        {rows?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('admin.noInstances')}</p>}
+        {rows?.length === 0 && (
+          <EmptyState
+            icon={<WorkflowIcon className="size-6" aria-hidden="true" />}
+            title={t('admin.noInstances')}
+          />
+        )}
         {rows && rows.length > 0 && (
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>{t('admin.select')}</TableHead>
-                <TableHead>{t('admin.release')}</TableHead><TableHead>{t('admin.step')}</TableHead><TableHead>{t('admin.state')}</TableHead>
-                <TableHead>{t('admin.record')}</TableHead><TableHead>{t('admin.outcome')}</TableHead>
+                <TableHead>{t('admin.release')}</TableHead>
+                <TableHead>{t('admin.step')}</TableHead>
+                <TableHead>{t('admin.state')}</TableHead>
+                <TableHead>{t('admin.record')}</TableHead>
+                <TableHead>{t('admin.outcome')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {rows.map(row => (
                 <TableRow key={row.instanceId}>
-                  <TableCell><input type="checkbox" className="size-4 accent-primary" aria-label={row.instanceId}
-                    checked={selected.includes(row.instanceId)}
-                    onChange={event => setSelected(current => event.target.checked
-                      ? [...current, row.instanceId]
-                      : current.filter(id => id !== row.instanceId))} /></TableCell>
-                  <TableCell className="font-medium">{row.releaseNo}</TableCell>
+                  <TableCell>
+                    <input type="checkbox" className="size-4 accent-primary" aria-label={row.instanceId}
+                      checked={selected.includes(row.instanceId)}
+                      onChange={event => setSelected(current => event.target.checked
+                        ? [...current, row.instanceId]
+                        : current.filter(id => id !== row.instanceId))} />
+                  </TableCell>
+                  <TableCell className="egx-tabular font-semibold">{row.releaseNo}</TableCell>
                   <TableCell>{row.currentStep ?? '—'}</TableCell>
-                  <TableCell><Badge variant="secondary">{row.state}</Badge></TableCell>
-                  <TableCell>{row.recordId}</TableCell>
+                  <TableCell>
+                    <StatusBadge tone={instanceTone(row.state)}>{row.state}</StatusBadge>
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">{row.recordId}</TableCell>
                   <TableCell>{outcomes[row.instanceId] ? t(`admin.outcome.${outcomes[row.instanceId]}` as StringKey) : '—'}</TableCell>
                 </TableRow>
               ))}
@@ -157,7 +181,7 @@ export function InstancesScreen({ applicationId, fetcher = fetch }: InstancesScr
           </Table>
         )}
         {selected.length > 0 && (
-          <div role="group" aria-labelledby="admin-instances-actions" className="space-y-3 rounded-md border border-border bg-muted/50 p-4">
+          <div role="group" aria-labelledby="admin-instances-actions" className="space-y-3 rounded-xl border border-border bg-muted/40 p-4">
             <h4 id="admin-instances-actions" className="text-sm font-semibold">{t('admin.bulkActions')}</h4>
             <label className="block space-y-1.5 text-sm font-medium">
               <span>{t('admin.reason')}</span>

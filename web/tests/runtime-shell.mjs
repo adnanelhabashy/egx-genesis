@@ -75,9 +75,17 @@ function shell(page, store, user) {
         claimedBy: store.claimedBy,
       }] : []));
     }
-    const match = /^\/api\/tasks\/([^/]+)(?:\/(claim|release|complete|save|reassign))?$/.exec(url.pathname);
+    const match = /^\/api\/tasks\/([^/]+)(?:\/(claim|release|complete|save|reassign|assignable))?$/.exec(url.pathname);
     if (!match) return route.fallback();
     const action = match[2];
+    if (action === "assignable" && method === "GET") {
+      return route.fulfill(json({
+        taskRole: "examiner",
+        roles: ["examiner"],
+        role: "examiner",
+        users: [],
+      }));
+    }
     if (!action && method === "GET") {
       return route.fulfill(json({
         task: {

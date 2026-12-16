@@ -2,19 +2,30 @@
 // Record, the fields the caller may write, the step's outcomes, save progress, release and
 // reassign, and the "Completed, processing" poll until the Worker delivered the resume.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import FormRenderer, { type FormRendererHandle } from '../forms/FormRenderer'
-import type { FormSchema } from '../forms/schema'
+import { CheckCircle2Icon, FileTextIcon, InfoIcon, RotateCcwIcon, SaveIcon } from 'lucide-react'
 import { csrfToken } from '../csrf'
+import FormRenderer, { type FormRendererHandle } from '../forms/FormRenderer'
+import { submissionValues } from '../forms/formValues'
+import type { FormSchema } from '../forms/schema'
+import type { ThemeTokens } from '../forms/themeTokens'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { Alert, AlertDescription } from '../ui/components/alert'
 import { Badge } from '../ui/components/badge'
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from '../ui/components/breadcrumb'
 import { Button } from '../ui/components/button'
-import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
-import { Input } from '../ui/components/input'
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '../ui/components/card'
 import { Skeleton } from '../ui/components/skeleton'
+import { StatusBadge, taskStateTone } from '../ui/components/status-badge'
 import { taskFormSchema, taskSubmission } from './taskForm'
-import { submissionValues } from '../forms/formValues'
+import { TaskReassignCard } from './TaskReassignCard'
 import { taskStateKey } from './taskState'
 
 interface TaskStepInfo {
@@ -42,7 +53,7 @@ export interface TaskScreenProps {
   taskId: string
   /** Present on an Application host; the task link also carries it for a refresh. */
   applicationId?: string
-  theme?: import('../forms/themeTokens').ThemeTokens
+  theme?: ThemeTokens
   onReleased?: () => void
 }
 
@@ -66,9 +77,6 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [reloads, setReloads] = useState(0)
-  const [target, setTarget] = useState<'user' | 'role'>('user')
-  const [targetValue, setTargetValue] = useState('')
-  const [reason, setReason] = useState('')
   const form = useRef<FormRendererHandle | null>(null)
   const hostApplicationId = applicationId
     ?? new URLSearchParams(location.search).get('applicationId')
@@ -129,7 +137,7 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
     return (
       <section aria-live="polite" className="space-y-4">
         <p role="status" className="text-sm text-muted-foreground">{t(message)}</p>
-        {message === 'common.loading' && <Skeleton className="h-48 w-full" />}
+        {message === 'common.loading' && <Skeleton className="h-56 w-full" />}
         {message !== 'common.loading' && message !== 'runtime.signIn' && (
           <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>
         )}
@@ -229,110 +237,178 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
     }
   }
 
-  const reassign = async () => {
+  const reassign = async (target: { assigneeId?: string; assignmentRole?: string; reason: string }) => {
     try {
-      const { response } = await post('reassign', {
-        ...(target === 'user' ? { assigneeId: targetValue.trim() } : { assignmentRole: targetValue.trim() }),
-        reason: reason.trim(),
-      })
-      if (response.status === 403) { setMessage('runtime.notAllowed'); return }
-      if (response.status === 409) { await changed(); return }
-      if (!response.ok) { setNotice(t('runtime.reassignFailed')); return }
+      const { response, payload } = await post('reassign', target)
+      if (response.status === 403) { setMessage('runtime.notAllowed'); return false }
+      if (response.status === 409) { await changed(); return false }
+      if (!response.ok) { setNotice(t('runtime.reassignFailed')); return false }
+      const revision = (payload as { revision?: number } | undefined)?.revision
+      if (typeof revision === 'number')
+        setStep((current) => current ? { ...current, task: { ...current.task, revision } } : current)
       setNotice(t('runtime.reassignDone'))
+      return true
     } catch {
       setNotice(t('runtime.reassignFailed'))
+      return false
     }
   }
 
   const completed = step.task.state === 'Completed'
+  const stateLabel = taskStateKey(step.task.state) ? t(taskStateKey(step.task.state)!) : step.task.state
+  const stateTone = taskStateTone(step.task.state)
+
   return (
     <section aria-labelledby="task-title" className="space-y-6">
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-          <CardTitle>
-            <h2 id="task-title" className="text-xl font-semibold tracking-tight">{step.task.name}</h2>
-          </CardTitle>
-          <Badge variant="secondary">
-            {t('runtime.taskTitle')}: {taskStateKey(step.task.state)
-              ? t(taskStateKey(step.task.state)!) : step.task.state}
-          </Badge>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {step.task.state === 'Completed' && step.processing && (
-            <Alert>
-              <AlertDescription role="status" aria-live="polite">{t('runtime.completedProcessing')}</AlertDescription>
-            </Alert>
-          )}
-          {/* Only a 409 reload changes the key; a normal Save keeps this Form instance. */}
-          {stepSchema && (
-            <FormRenderer
-              key={reloads}
-              schema={stepSchema}
-              theme={theme}
-              initialData={step.record.data}
-              recordId={step.task.recordId}
-              onReady={(handle) => { form.current = handle }}
-            />
-          )}
-          {notice && (
-            <Alert>
-              <AlertDescription role="status" aria-live="polite">{notice}</AlertDescription>
-            </Alert>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" disabled={busy || completed} onClick={() => void save()}>
-              {t('runtime.saveProgress')}
-            </Button>
-            {step.allowedOutcomes.map((outcome, index) => (
-              <Button key={outcome} type="button" variant={index === 0 ? 'default' : 'secondary'}
-                disabled={busy || completed}
-                onClick={() => void complete(outcome)}>
-                {outcome}
-              </Button>
-            ))}
-            {step.task.state === 'Claimed' && (
-              <Button type="button" variant="ghost" disabled={busy} onClick={() => void release()}>
-                {t('runtime.release')}
-              </Button>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+      <header className="space-y-2 border-b border-border pb-4">
+        <Breadcrumb>
+          <BreadcrumbList>
+            <BreadcrumbItem>
+              <BreadcrumbLink href="/tasks">{t('runtime.myTasks')}</BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator />
+            <BreadcrumbItem>
+              <BreadcrumbPage>{step.task.name}</BreadcrumbPage>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <h2 id="task-title" className="text-2xl font-semibold tracking-tight text-foreground">
+            {step.task.name}
+          </h2>
+          <StatusBadge tone={stateTone.tone} icon={stateTone.icon} className="shrink-0">
+            {t('runtime.taskTitle')}: {stateLabel}
+          </StatusBadge>
+        </div>
+      </header>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <h3 className="text-base font-semibold">{t('runtime.reassign')}</h3>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <fieldset className="grid gap-4 sm:grid-cols-2">
-            <legend className="sr-only">{t('runtime.reassign')}</legend>
-            <label className="inline-flex min-h-9 items-center gap-2 text-sm font-medium">
-              <input type="radio" name="reassign-target" checked={target === 'user'}
-                onChange={() => setTarget('user')} className="size-4 accent-primary" /> {t('runtime.reassignUser')}
-            </label>
-            <label className="inline-flex min-h-9 items-center gap-2 text-sm font-medium">
-              <input type="radio" name="reassign-target" checked={target === 'role'}
-                onChange={() => setTarget('role')} className="size-4 accent-primary" /> {t('runtime.reassignRole')}
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              <span className="block">{target === 'user' ? t('runtime.reassignUser') : t('runtime.reassignRole')}</span>
-              <Input type="text" value={targetValue} onChange={(event) => setTargetValue(event.target.value)} />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              <span className="block">{t('runtime.reason')}</span>
-              <Input type="text" value={reason} onChange={(event) => setReason(event.target.value)} />
-            </label>
-            <div className="sm:col-span-2">
-              <Button type="button" disabled={busy || targetValue.trim() === '' || reason.trim() === ''}
-                onClick={() => void reassign()}>
-                {t('runtime.reassign')}
+      {step.task.state === 'Completed' && step.processing && (
+        <Alert variant="info">
+          <AlertDescription role="status" aria-live="polite">{t('runtime.completedProcessing')}</AlertDescription>
+        </Alert>
+      )}
+
+      {notice && (
+        <Alert variant={notice === t('runtime.saved') || notice === t('runtime.reassignDone') ? 'success' : 'warning'}>
+          <AlertDescription role="status" aria-live="polite">{notice}</AlertDescription>
+        </Alert>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-stretch">
+        <Card className="flex h-full flex-col gap-0 overflow-hidden py-0">
+          <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-border px-6 py-4">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <FileTextIcon className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              <span>{step.record.entity}</span>
+            </CardTitle>
+            <Badge variant="outline" className="egx-tabular shrink-0">
+              v{step.task.formVersion}
+            </Badge>
+          </CardHeader>
+
+          <CardContent className="flex-1 p-6">
+            {/* Only a 409 reload changes the key; a normal Save keeps this Form instance. */}
+            {stepSchema && (
+              <FormRenderer
+                key={reloads}
+                schema={stepSchema}
+                theme={theme}
+                initialData={step.record.data}
+                recordId={step.task.recordId}
+                onReady={(handle) => { form.current = handle }}
+              />
+            )}
+          </CardContent>
+
+          <CardFooter className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/25 px-6 py-4 max-md:sticky max-md:bottom-0 max-md:z-20 max-md:bg-card/95 max-md:shadow-[var(--shadow-elevated)] max-md:backdrop-blur-md">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                loading={busy}
+                disabled={busy || completed}
+                onClick={() => void save()}
+                className="max-md:min-h-11"
+              >
+                <SaveIcon className="size-4" aria-hidden="true" />
+                <span>{t('runtime.saveProgress')}</span>
               </Button>
+              {step.task.state === 'Claimed' && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void release()}
+                  className="max-md:min-h-11"
+                >
+                  <RotateCcwIcon className="size-4" aria-hidden="true" />
+                  <span>{t('runtime.release')}</span>
+                </Button>
+              )}
             </div>
-          </fieldset>
-        </CardContent>
-      </Card>
+            <div className="flex flex-wrap items-center gap-2">
+              {step.allowedOutcomes.map((outcome, index) => (
+                <Button
+                  key={outcome}
+                  type="button"
+                  variant={index === 0 ? 'default' : 'secondary'}
+                  disabled={busy || completed}
+                  onClick={() => void complete(outcome)}
+                  className="max-md:min-h-11"
+                >
+                  {index === 0 && <CheckCircle2Icon className="size-4" aria-hidden="true" />}
+                  <span>{outcome}</span>
+                </Button>
+              ))}
+            </div>
+          </CardFooter>
+        </Card>
+
+        <aside className="flex h-full flex-col gap-6">
+          <Card className="gap-0 py-0">
+            <CardHeader className="flex flex-row items-center gap-2 border-b border-border px-6 py-4">
+              <InfoIcon className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              <CardTitle>
+                <h3 className="text-sm font-semibold">{t('runtime.taskContext')}</h3>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-6">
+              <dl className="divide-y divide-border text-sm">
+                <div className="flex items-center justify-between gap-3 pb-3">
+                  <dt className="text-muted-foreground">{t('runtime.formVersionLabel')}</dt>
+                  <dd className="egx-tabular font-medium text-foreground">
+                    {step.task.formKey} · v{step.task.formVersion}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3 py-3">
+                  <dt className="text-muted-foreground">{t('runtime.revisionLabel')}</dt>
+                  <dd className="egx-tabular font-medium text-foreground">r{step.task.revision}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-3 pt-3">
+                  <dt className="text-muted-foreground">{t('runtime.recordIdLabel')}</dt>
+                  <dd className="egx-brand max-w-44 truncate font-mono text-xs text-foreground">
+                    <a
+                      href={`/records/${encodeURIComponent(step.record.entity)}/${encodeURIComponent(step.task.recordId)}`}
+                      title={step.task.recordId}
+                      className="text-primary underline-offset-4 hover:underline"
+                    >
+                      {step.task.recordId}
+                    </a>
+                  </dd>
+                </div>
+              </dl>
+            </CardContent>
+          </Card>
+
+          <TaskReassignCard
+            taskId={taskId}
+            applicationId={step.task.applicationId}
+            busy={busy}
+            completed={completed}
+            onReassign={reassign}
+          />
+        </aside>
+      </div>
     </section>
   )
 }

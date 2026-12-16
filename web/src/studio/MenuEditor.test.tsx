@@ -1,0 +1,141 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { LocaleProvider } from '../i18n/LocaleProvider'
+import { languageInfo } from '../i18n/strings'
+import { MenuEditor } from './MenuEditor'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+const appDefinitions = [
+  { kind: 'Page', key: 'home', draftRevision: 1, activeVersion: 1, differsFromActive: false },
+  { kind: 'Page', key: 'claims', draftRevision: 1, activeVersion: 1, differsFromActive: false },
+  { kind: 'EntryPoint', key: 'submit-claim', draftRevision: 1, activeVersion: 1, differsFromActive: false },
+]
+
+function stubFetch(draftContent: string | null) {
+  const puts: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    if (url === '/api/design/applications/claims/definitions') return json({ definitions: appDefinitions })
+    if (url === '/api/design/applications/claims/definitions/Page/home') {
+      return json({ content: JSON.stringify({ root: { props: { title: 'Home Page' } } }), revision: 1, canEdit: true })
+    }
+    if (url === '/api/design/applications/claims/definitions/Page/claims') {
+      return json({ content: JSON.stringify({ root: { props: { title: 'My Claims' } } }), revision: 1, canEdit: true })
+    }
+    if (url === '/api/design/applications/claims/definitions/Menu/main/active') return json({}, 404)
+    if (url === '/api/design/applications/claims/definitions/Menu/main') {
+      if (options?.method === 'PUT') {
+        const body = JSON.parse(String(options.body)) as Record<string, unknown>
+        puts.push(body)
+        return json({ revision: 3 })
+      }
+      if (draftContent === null) return json({}, 404)
+      return json({ content: draftContent, revision: 2, canEdit: true })
+    }
+    return Promise.reject(new Error(`unexpected ${url}`))
+  }))
+  return puts
+}
+
+test('Menu_loads_existing_draft_and_resaves_equivalent_json', async () => {
+  const initial = {
+    items: [
+      { key: 'home', label: { ar: 'الرئيسية', en: 'Home' }, kind: 'Page', target: 'home', order: 1 },
+      { key: 'start', label: { ar: 'تقديم', en: 'Submit' }, kind: 'EntryPoint', target: 'submit-claim', order: 2 },
+    ],
+    defaultLandingPage: '/runtime/pages/home',
+  }
+  const puts = stubFetch(JSON.stringify(initial))
+
+  render(
+    <LocaleProvider initialLocale={languageInfo.en.tag}>
+      <MenuEditor application="claims" definitionKey="main" />
+    </LocaleProvider>,
+  )
+
+  expect(await screen.findByDisplayValue('الرئيسية')).toBeTruthy()
+  expect(screen.getByDisplayValue('Submit')).toBeTruthy()
+  // Live preview shows English item labels
+  expect(screen.getByRole('navigation', { name: 'Live sidebar preview' }).textContent).toContain('Home')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(puts).toHaveLength(1))
+
+  expect(JSON.parse(String(puts[0].content))).toEqual(initial)
+})
+
+test('Menu_edits_landing_page_and_omits_when_set_to_none', async () => {
+  const puts = stubFetch(null)
+
+  render(
+    <LocaleProvider initialLocale={languageInfo.en.tag}>
+      <MenuEditor application="claims" definitionKey="main" />
+    </LocaleProvider>,
+  )
+
+  // Empty state offers "Populate from app pages" template
+  const templateBtn = await screen.findByRole('button', { name: 'Populate from app pages' })
+  fireEvent.click(templateBtn)
+
+  await waitFor(() => expect(screen.getAllByDisplayValue('Home Page').length).toBe(2))
+  expect(screen.getAllByDisplayValue('My Claims').length).toBe(2)
+
+  // Set second item ("home") as default landing page, then clear back to None
+  const landingButtons = screen.getAllByRole('button', { name: 'Set as default landing page' })
+  fireEvent.click(landingButtons[1])
+  expect(screen.getByText('/runtime/pages/home')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'None' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(puts).toHaveLength(1))
+
+  const saved = JSON.parse(String(puts[0].content)) as Record<string, unknown>
+  expect('defaultLandingPage' in saved).toBe(false)
+})
+
+test('Menu_reorder_renumbers_order_and_preserves_unknown_target', async () => {
+  const initial = {
+    items: [
+      { key: 'first', label: { ar: 'أول', en: 'First' }, kind: 'Page', target: 'missing-page', order: 1 },
+      { key: 'second', label: { ar: 'ثانٍ', en: 'Second' }, kind: 'Page', target: 'home', order: 2 },
+    ],
+  }
+  const puts = stubFetch(JSON.stringify(initial))
+
+  render(
+    <LocaleProvider initialLocale={languageInfo.en.tag}>
+      <MenuEditor application="claims" definitionKey="main" />
+    </LocaleProvider>,
+  )
+
+  // Unknown target warning badge is shown and Arabic/English inputs keep independent dir/lang
+  expect(await screen.findByText('Missing in app: missing-page')).toBeTruthy()
+  const arInput = screen.getByDisplayValue('أول')
+  const enInput = screen.getByDisplayValue('First')
+  expect(arInput.getAttribute('dir')).toBe(languageInfo.ar.direction)
+  expect(arInput.getAttribute('lang')).toBe(languageInfo.ar.tag)
+  expect(enInput.getAttribute('dir')).toBe(languageInfo.en.direction)
+  expect(enInput.getAttribute('lang')).toBe(languageInfo.en.tag)
+
+  // Move item #2 up -> becomes #1, item #1 becomes #2
+  fireEvent.click(screen.getByRole('button', { name: 'Move up #2' }))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(puts).toHaveLength(1))
+
+  expect(JSON.parse(String(puts[0].content))).toEqual({
+    items: [
+      { key: 'second', label: { ar: 'ثانٍ', en: 'Second' }, kind: 'Page', target: 'home', order: 1 },
+      { key: 'first', label: { ar: 'أول', en: 'First' }, kind: 'Page', target: 'missing-page', order: 2 },
+    ],
+  })
+})

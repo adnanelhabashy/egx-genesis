@@ -159,6 +159,7 @@ test('Discard_restores', async () => {
   const discard = await screen.findByRole('button', { name: 'Discard' }) as HTMLButtonElement
   expect(discard.disabled).toBe(false)
   fireEvent.click(discard)
+  fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
 
   await waitFor(() => expect(editor.value).toBe(active))
   expect(savedBody).toEqual({ content: active, expectedRevision: 2 })
@@ -166,24 +167,77 @@ test('Discard_restores', async () => {
   await waitFor(() => expect(screen.getByText('Draft matches active Version')).toBeTruthy())
 })
 
-test('Discard_disabled_without_active_version', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+test('Delete_draft_shown_without_active_version_and_returns_to_list', async () => {
+  let definitions = [
+    { kind: 'Rule', key: 'intake', draftRevision: 1, activeVersion: null, differsFromActive: false },
+  ]
+  const send = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
     const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
     if (url === '/api/design/applications') return json({ applications: [
       { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'] } ] })
-    if (url === '/api/design/applications/claims/definitions') return json({ definitions: [
-      { kind: 'Rule', key: 'intake', draftRevision: 1, activeVersion: null, differsFromActive: false } ] })
+    if (url === '/api/design/applications/claims/definitions') return json({ definitions })
     if (url === '/api/design/applications/claims/definitions/Rule/intake/active')
       return json({ error: 'no_active_version' }, 404)
+    if (url === '/api/design/applications/claims/definitions/Rule/intake' && options?.method === 'DELETE') {
+      definitions = []
+      return new Response(null, { status: 204 })
+    }
     if (url === '/api/design/applications/claims/definitions/Rule/intake')
       return json({ content: '{}', revision: 1, canEdit: true })
     return Promise.reject(new Error(`unexpected ${url}`))
-  }))
+  })
+  vi.stubGlobal('fetch', send)
   render(<StudioShell />)
   fireEvent.click(await screen.findByRole('link', { name: 'Claims' }))
   fireEvent.click(await screen.findByRole('link', { name: 'Rule · intake' }))
   await screen.findByLabelText('Rule intake JSON')
-  await waitFor(() => expect((screen.getByRole('button', { name: 'Discard' }) as HTMLButtonElement).disabled).toBe(true))
+
+  const deleteButton = await screen.findByRole('button', { name: 'Delete draft' })
+  expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+  fireEvent.click(deleteButton)
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+  await waitFor(() => expect(screen.getByText('Draft deleted.')).toBeTruthy())
+  expect(await screen.findByText('No Definitions yet.')).toBeTruthy()
+  expect(location.pathname).toBe('/studio/claims')
+})
+
+test('Definitions_list_delete_draft_only_for_unpublished_rows', async () => {
+  let definitions = [
+    { kind: 'Rule', key: 'draftOnly', draftRevision: 1, activeVersion: null, differsFromActive: false },
+    { kind: 'Form', key: 'publishedForm', draftRevision: 2, activeVersion: 1, differsFromActive: true },
+  ]
+  const send = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    if (url === '/api/design/applications') return json({ applications: [
+      { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'] } ] })
+    if (url === '/api/design/applications/claims/definitions') return json({ definitions })
+    if (url === '/api/design/applications/claims/definitions/Rule/draftOnly' && options?.method === 'DELETE') {
+      definitions = [definitions[1]]
+      return new Response(null, { status: 204 })
+    }
+    return Promise.reject(new Error(`unexpected ${url}`))
+  })
+  vi.stubGlobal('fetch', send)
+  history.replaceState(null, '', '/studio/claims')
+  render(<StudioShell />)
+
+  const rowDelete = await screen.findByRole('button', { name: 'Delete draft: Rule · draftOnly' })
+  expect(rowDelete.getAttribute('data-variant')).toBe('destructive')
+  expect(rowDelete.getAttribute('data-size')).toBe('default')
+  expect(screen.queryByRole('button', { name: /publishedForm/ })).toBeNull()
+  const permanentNotice = screen.getByText('Published versions are permanent').closest('[data-slot="badge"]') as HTMLElement
+  expect(permanentNotice.getAttribute('data-slot')).toBe('badge')
+  expect(permanentNotice.getAttribute('title')).toBe('Published versions are permanent')
+  expect(permanentNotice.getAttribute('aria-description')).toBe('Published versions are permanent')
+
+  fireEvent.click(rowDelete)
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+  await waitFor(() => expect(screen.getByText('Draft deleted.')).toBeTruthy())
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'Rule · draftOnly' })).toBeNull())
 })
 
 test('Review_link_points_at_the_selected_application', async () => {
@@ -199,4 +253,94 @@ test('Review_link_points_at_the_selected_application', async () => {
   render(<StudioShell />)
   const link = await screen.findByRole('link', { name: 'Review' })
   expect(link.getAttribute('href')).toBe('/review?application=claims')
+})
+
+test('Studio_routes_EntryPoint_RolePermissions_and_Menu_to_dedicated_editors', async () => {
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/bff/user') return Promise.resolve(json({}, 401))
+    if (url === '/api/design/applications') return Promise.resolve(json({ applications: [
+      { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'] } ] }))
+    if (url === '/api/design/applications/claims/definitions') {
+      return Promise.resolve(json({ definitions: [
+        { kind: 'EntryPoint', key: 'start', draftRevision: 1, activeVersion: null, differsFromActive: true },
+        { kind: 'RolePermissions', key: 'reviewer', draftRevision: 1, activeVersion: null, differsFromActive: true },
+        { kind: 'Menu', key: 'main', draftRevision: 1, activeVersion: null, differsFromActive: true },
+        { kind: 'DataModel', key: 'Claim', draftRevision: 1, activeVersion: 1, differsFromActive: false },
+      ] }))
+    }
+    if (url === '/api/design/applications/claims/definitions/DataModel/Claim') {
+      return Promise.resolve(json({ content: '{"fields":[]}', revision: 1, canEdit: true }))
+    }
+    if (url === '/api/design/applications/claims/definitions/EntryPoint/start/active') return Promise.resolve(json({}, 404))
+    if (url === '/api/design/applications/claims/definitions/EntryPoint/start') {
+      return Promise.resolve(json({ content: '{"formKey":"","workflowKey":"","recordEntity":""}', revision: 1, canEdit: true }))
+    }
+    if (url === '/api/design/applications/claims/definitions/RolePermissions/reviewer/active') return Promise.resolve(json({}, 404))
+    if (url === '/api/design/applications/claims/definitions/RolePermissions/reviewer') {
+      return Promise.resolve(json({ content: '{"permissions":[]}', revision: 1, canEdit: true }))
+    }
+    if (url === '/api/design/applications/claims/definitions/Menu/main/active') return Promise.resolve(json({}, 404))
+    if (url === '/api/design/applications/claims/definitions/Menu/main') {
+      return Promise.resolve(json({ content: '{"items":[]}', revision: 1, canEdit: true }))
+    }
+    return Promise.reject(new Error(`unexpected ${url}`))
+  }))
+
+  history.replaceState(null, '', '/studio/claims/EntryPoint/start')
+  const { unmount } = render(<StudioShell />)
+  expect(await screen.findByText('Entry point flow and schedule')).toBeTruthy()
+  expect(screen.queryByRole('textbox', { name: /JSON/ })).toBeNull()
+  unmount()
+
+  history.replaceState(null, '', '/studio/claims/RolePermissions/reviewer')
+  const { unmount: unmountRp } = render(<StudioShell />)
+  expect(await screen.findByText('Permission matrix for role reviewer')).toBeTruthy()
+  expect(screen.queryByRole('textbox', { name: /JSON/ })).toBeNull()
+  unmountRp()
+
+  history.replaceState(null, '', '/studio/claims/Menu/main')
+  render(<StudioShell />)
+  expect(await screen.findByText('Menu items')).toBeTruthy()
+  expect(screen.queryByRole('textbox', { name: /JSON/ })).toBeNull()
+})
+
+test('Studio_prompts_on_unsaved_changes_when_navigating_away', async () => {
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/bff/user') return Promise.resolve(json({}, 401))
+    if (url === '/api/design/applications') return Promise.resolve(json({ applications: [
+      { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'] } ] }))
+    if (url === '/api/design/applications/claims/definitions') {
+      return Promise.resolve(json({ definitions: [
+        { kind: 'Menu', key: 'main', draftRevision: 1, activeVersion: null, differsFromActive: true },
+      ] }))
+    }
+    if (url === '/api/design/applications/claims/definitions/Menu/main/active') return Promise.resolve(json({}, 404))
+    if (url === '/api/design/applications/claims/definitions/Menu/main') {
+      return Promise.resolve(json({ content: '{"items":[]}', revision: 1, canEdit: true }))
+    }
+    return Promise.reject(new Error(`unexpected ${url}`))
+  }))
+
+  history.replaceState(null, '', '/studio/claims/Menu/main')
+  render(<StudioShell />)
+
+  // Make an unsaved edit by adding a menu item
+  const addButtons = await screen.findAllByRole('button', { name: 'Add item' })
+  fireEvent.click(addButtons[0])
+
+  // Attempt to navigate back to Definitions list -> confirmation dialog opens
+  fireEvent.click(screen.getAllByRole('link', { name: 'Definitions' })[0])
+  expect(await screen.findByRole('dialog')).toBeTruthy()
+  expect(screen.getByText('Unsaved changes')).toBeTruthy()
+
+  // Stay keeps editor open
+  fireEvent.click(screen.getByRole('button', { name: 'Stay' }))
+  expect(location.pathname).toBe('/studio/claims/Menu/main')
+
+  // Leave without saving proceeds to Definitions list
+  fireEvent.click(screen.getAllByRole('link', { name: 'Definitions' })[0])
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave without saving' }))
+  await waitFor(() => expect(location.pathname).toBe('/studio/claims'))
 })

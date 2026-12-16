@@ -1,3 +1,4 @@
+import { FileTextIcon } from 'lucide-react'
 import { useLocale } from '../i18n/LocaleProvider'
 
 export interface PageLink {
@@ -15,8 +16,8 @@ export default function PageNav({ items }: PageNavProps) {
   const { t } = useLocale()
   if (items.length === 0) return null
   return (
-    <div className="mb-4">
-      <h2 className="mb-2 px-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+    <div className="mb-4 border-b border-border pb-3">
+      <h2 className="mb-1.5 px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-muted-foreground">
         {t('runtime.pages')}
       </h2>
       <ul className="space-y-1">
@@ -24,9 +25,10 @@ export default function PageNav({ items }: PageNavProps) {
           <li key={item.key}>
             <a
               href={item.path ?? `/pages/${encodeURIComponent(item.key)}`}
-              className="flex min-h-10 items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-sidebar-foreground transition-colors outline-none hover:bg-accent/60 hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="group flex min-h-10 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-sidebar-foreground transition-[background-color,color] duration-150 outline-none hover:bg-accent/70 hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-[var(--ring-soft)]"
             >
-              {item.title}
+              <FileTextIcon className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-accent-foreground" aria-hidden="true" />
+              <span className="truncate">{item.title}</span>
             </a>
           </li>
         ))}

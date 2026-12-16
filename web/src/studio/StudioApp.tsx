@@ -3,6 +3,7 @@
 // it on the Review screen (#216). The shell supplies the Application,
 // Definition key and LanguageSwitch.
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { SaveIcon } from 'lucide-react'
 import { csrfToken } from '../csrf'
 import FormBuilder from '../forms/FormBuilder'
 import { formFields, isFormSchema, type FormFieldInfo, type FormSchema } from '../forms/schema'
@@ -10,6 +11,7 @@ import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { readRuleSet, type RuleDefinition } from '../rules/definition'
 import { Alert, AlertDescription } from '../ui/components/alert'
+import { Badge } from '../ui/components/badge'
 import { Button } from '../ui/components/button'
 import { Card, CardContent } from '../ui/components/card'
 import { Input } from '../ui/components/input'
@@ -50,6 +52,7 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
   const [rules, setRules] = useState<RuleDefinition[]>([])
   const [fields, setFields] = useState<FormFieldInfo[]>([])
   const [rulesInvalid, setRulesInvalid] = useState(false)
+  const [saving, setSaving] = useState(false)
   const latest = useRef<FormSchema>(emptyForm)
   const builderDocument = useMemo(() => {
     if (status.kind !== 'ready') return emptyForm
@@ -124,40 +127,51 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
       setNotice({ key: 'studio.fixRules' })
       return
     }
-    const response = await fetch(url, {
-      method: 'PUT',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await csrfToken() },
-      body: JSON.stringify({ content: JSON.stringify(bound()), expectedRevision: revision }),
-    })
-    if (response.status === 409) {
-      setNotice({ key: 'studio.conflict' })
-      return
+    setSaving(true)
+    try {
+      const response = await fetch(url, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await csrfToken() },
+        body: JSON.stringify({ content: JSON.stringify(bound()), expectedRevision: revision }),
+      })
+      if (response.status === 409) {
+        setNotice({ key: 'studio.conflict' })
+        return
+      }
+      if (!response.ok) {
+        setNotice({ key: 'studio.saveFailed', detail: `${response.status}` })
+        return
+      }
+      const body: unknown = await response.json().catch(() => undefined)
+      if (typeof body === 'object' && body !== null && 'revision' in body && typeof body.revision === 'number')
+        setRevision(body.revision)
+      setNotice({ key: 'studio.saved' })
+    } finally {
+      setSaving(false)
     }
-    if (!response.ok) {
-      setNotice({ key: 'studio.saveFailed', detail: `${response.status}` })
-      return
-    }
-    const body: unknown = await response.json().catch(() => undefined)
-    if (typeof body === 'object' && body !== null && 'revision' in body && typeof body.revision === 'number')
-      setRevision(body.revision)
-    setNotice({ key: 'studio.saved' })
   }
 
   return (
-    <section aria-label={t('studio.title')} className="space-y-4">
+    <section aria-label={t('studio.title')} className="space-y-5">
       <Card>
-        <CardContent className="flex flex-wrap items-end gap-3 pt-6">
+        <CardContent className="flex flex-wrap items-end justify-between gap-4 pt-6">
           <label className="min-w-64 flex-1 space-y-1.5 text-sm font-medium">
             <span className="block">{t('studio.entity')}</span>
-            <Input value={entity} onChange={(event) => setEntity(event.target.value)}
-              placeholder="Disclosure" disabled={status.kind !== 'ready'} />
+            <Input
+              value={entity}
+              onChange={(event) => setEntity(event.target.value)}
+              placeholder="Disclosure"
+              disabled={status.kind !== 'ready'}
+            />
           </label>
-          <Button type="button" onClick={save} disabled={status.kind !== 'ready'}>{t('studio.saveDraft')}</Button>
+          <Badge variant="outline" className="h-9 px-3 egx-tabular">
+            {t('studio.draftRevision').replace('{revision}', String(revision))}
+          </Badge>
         </CardContent>
       </Card>
       {notice && (
-        <Alert variant={notice.key === 'studio.saved' ? 'default' : 'destructive'}>
+        <Alert variant={notice.key === 'studio.saved' ? 'success' : 'destructive'}>
           <AlertDescription role="status" aria-live="polite">
             {t(notice.key)}{notice.detail ? ` (${notice.detail})` : ''}
           </AlertDescription>
@@ -178,13 +192,24 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
       )}
       {status.kind === 'ready' && (
         <>
-          <FormBuilder schema={builderDocument} onChange={(schema) => {
-            latest.current = schema
-            setFields(formFields(schema.components))
-          }} />
+          <Card className="overflow-hidden">
+            <CardContent className="pt-6">
+              <FormBuilder schema={builderDocument} onChange={(schema) => {
+                latest.current = schema
+                setFields(formFields(schema.components))
+              }} />
+            </CardContent>
+          </Card>
           <RuleEditor rules={rules} fields={fields} onChange={setRules} />
         </>
       )}
+      <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 shadow-[var(--shadow-elevated)] backdrop-blur-md">
+        <p className="text-xs text-muted-foreground">{t('studio.unsavedHint')}</p>
+        <Button type="button" onClick={save} disabled={status.kind !== 'ready' || saving} loading={saving}>
+          <SaveIcon className="size-4" aria-hidden="true" />
+          <span>{t('studio.saveDraft')}</span>
+        </Button>
+      </div>
     </section>
   )
 }

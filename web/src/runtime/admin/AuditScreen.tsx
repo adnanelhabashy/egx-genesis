@@ -1,12 +1,15 @@
 // #240: the Admin audit search and chain verification. The server filters, pages and
 // authorises; this screen only renders what /api/admin/audit and /api/admin/audit/verify answer.
 import { useCallback, useEffect, useState } from 'react'
+import { FileSearchIcon, ShieldCheckIcon } from 'lucide-react'
 import { useLocale } from '../../i18n/LocaleProvider'
 import { Alert, AlertDescription } from '../../ui/components/alert'
 import { Button } from '../../ui/components/button'
-import { Card, CardContent, CardHeader, CardTitle } from '../../ui/components/card'
+import { Card, CardContent } from '../../ui/components/card'
 import { Input } from '../../ui/components/input'
+import { EmptyState, PageHeader } from '../../ui/components/page-header'
 import { Skeleton } from '../../ui/components/skeleton'
+import { StatusBadge } from '../../ui/components/status-badge'
 import {
   Table,
   TableBody,
@@ -92,8 +95,35 @@ export default function AuditScreen() {
 
   return (
     <section aria-labelledby="admin-audit-title" className="space-y-6">
-      <h2 id="admin-audit-title" className="text-xl font-semibold tracking-tight">{t('admin.audit')}</h2>
+      <PageHeader
+        headingId="admin-audit-title"
+        eyebrow={t('admin.title')}
+        title={t('admin.audit')}
+        actions={(
+          <Button type="button" variant="outline" onClick={() => void verify()}>
+            <ShieldCheckIcon className="size-4 text-primary" aria-hidden="true" />
+            <span>{t('admin.auditVerify')}</span>
+          </Button>
+        )}
+      />
+
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+      {verifyError && <Alert variant="destructive"><AlertDescription>{verifyError}</AlertDescription></Alert>}
+      {breaks?.length === 0 && <Alert variant="success"><AlertDescription role="status">{t('admin.auditIntact')}</AlertDescription></Alert>}
+      {breaks && breaks.length > 0 && (
+        <Alert variant="destructive">
+          <AlertDescription>
+            <ul className="list-disc space-y-1 ps-5">
+              {breaks.map(chainBreak => (
+                <li key={`${chainBreak.seq}:${chainBreak.reason}`}>
+                  {t('admin.auditBroken').replace('{seq}', String(chainBreak.seq))
+                    .replace('{reason}', chainBreak.reason)}
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
 
       <Card>
         <CardContent className="pt-6">
@@ -124,67 +154,61 @@ export default function AuditScreen() {
       </Card>
 
       {loading && (
-        <div className="space-y-3">
-          <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
-          <Skeleton aria-hidden="true" className="h-10 w-full" />
-          <Skeleton aria-hidden="true" className="h-10 w-full" />
-        </div>
-      )}
-      {!loading && page?.items.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('admin.auditEmpty')}</p>}
-      {page && page.items.length > 0 && (
         <Card>
-          <CardHeader>
-            <CardTitle className="sr-only">{t('admin.audit')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('admin.auditSeq')}</TableHead><TableHead>{t('admin.auditWhen')}</TableHead>
-                  <TableHead>{t('admin.auditEvent')}</TableHead><TableHead>{t('admin.auditActor')}</TableHead>
-                  <TableHead>{t('admin.auditDetails')}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {page.items.map(row => (
-                  <TableRow key={row.seq}>
-                    <TableCell className="font-medium">{row.seq}</TableCell>
-                    {/* Local time for the reader; the stored UTC value stays in dateTime. */}
-                    <TableCell><time dateTime={row.occurredAt}>{new Date(row.occurredAt).toLocaleString()}</time></TableCell>
-                    <TableCell>{row.eventType}</TableCell>
-                    <TableCell>{row.actor}</TableCell>
-                    <TableCell><code className="text-xs">{JSON.stringify(row.details)}</code></TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+          <CardContent className="space-y-3 pt-6">
+            <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
+            <Skeleton aria-hidden="true" className="h-10 w-full" />
+            <Skeleton aria-hidden="true" className="h-10 w-full" />
           </CardContent>
         </Card>
       )}
 
-      {page && page.nextBeforeSeq != null && (
-        <Button type="button" variant="outline" onClick={older}>{t('admin.auditOlder')}</Button>
+      {!loading && page?.items.length === 0 && (
+        <EmptyState
+          icon={<FileSearchIcon className="size-6" aria-hidden="true" />}
+          title={t('admin.auditEmpty')}
+        />
       )}
 
-      <div className="space-y-4 border-t border-border pt-4">
-        <Button type="button" variant="outline" onClick={() => void verify()}>{t('admin.auditVerify')}</Button>
-        {verifyError && <Alert variant="destructive"><AlertDescription>{verifyError}</AlertDescription></Alert>}
-        {breaks?.length === 0 && <Alert><AlertDescription role="status">{t('admin.auditIntact')}</AlertDescription></Alert>}
-        {breaks && breaks.length > 0 && (
-          <Alert variant="destructive">
-            <AlertDescription>
-              <ul className="list-disc space-y-1 ps-5">
-                {breaks.map(chainBreak => (
-                  <li key={`${chainBreak.seq}:${chainBreak.reason}`}>
-                    {t('admin.auditBroken').replace('{seq}', String(chainBreak.seq))
-                      .replace('{reason}', chainBreak.reason)}
-                  </li>
-                ))}
-              </ul>
-            </AlertDescription>
-          </Alert>
-        )}
-      </div>
+      {page && page.items.length > 0 && (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('admin.auditSeq')}</TableHead>
+              <TableHead>{t('admin.auditWhen')}</TableHead>
+              <TableHead>{t('admin.auditEvent')}</TableHead>
+              <TableHead>{t('admin.auditActor')}</TableHead>
+              <TableHead>{t('admin.auditDetails')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {page.items.map(row => (
+              <TableRow key={row.seq}>
+                <TableCell className="egx-tabular font-semibold">{row.seq}</TableCell>
+                {/* Local time for the reader; the stored UTC value stays in dateTime. */}
+                <TableCell className="egx-tabular text-xs text-muted-foreground">
+                  <time dateTime={row.occurredAt}>{new Date(row.occurredAt).toLocaleString()}</time>
+                </TableCell>
+                <TableCell>
+                  <StatusBadge tone="info">{row.eventType}</StatusBadge>
+                </TableCell>
+                <TableCell className="font-mono text-xs text-muted-foreground">{row.actor}</TableCell>
+                <TableCell>
+                  <code className="block max-w-md truncate rounded bg-muted px-2 py-1 text-xs text-foreground">
+                    {JSON.stringify(row.details)}
+                  </code>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+
+      {page && page.nextBeforeSeq != null && (
+        <div className="flex justify-end">
+          <Button type="button" variant="outline" onClick={older}>{t('admin.auditOlder')}</Button>
+        </div>
+      )}
     </section>
   )
 }

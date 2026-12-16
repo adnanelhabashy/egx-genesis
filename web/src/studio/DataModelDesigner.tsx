@@ -1,14 +1,18 @@
 // The Studio's Data Model screen (ADR-0009, ADR-0017, issue #175): a Creator edits an
 // Entity's fields and saves them as a per-Definition Draft (#209), or a Reviewer reads it.
 // The field that caused a server rejection is marked from the Problem Details path.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { DatabaseIcon, PlusIcon, RotateCcwIcon, SaveIcon, Trash2Icon } from 'lucide-react'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { Alert, AlertDescription } from '../ui/components/alert'
+import { Badge } from '../ui/components/badge'
 import { Button } from '../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
 import { Input } from '../ui/components/input'
+import { EmptyState, PageHeader } from '../ui/components/page-header'
+import { Skeleton } from '../ui/components/skeleton'
 import {
   Table,
   TableBody,
@@ -17,10 +21,13 @@ import {
   TableHeader,
   TableRow,
 } from '../ui/components/table'
+import { cn } from '../ui/lib/utils'
+import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
 
 export interface DataModelDesignerProps {
   application: string
   entity: string
+  onDeleted?: () => void
 }
 
 // The server's field types (DataModelDefinition); a type this list lacks is kept, never replaced.
@@ -130,7 +137,7 @@ function firstErrors(body: unknown): Record<string, string> | null {
   return errors
 }
 
-export default function DataModelDesigner({ application, entity }: DataModelDesignerProps) {
+export default function DataModelDesigner({ application, entity, onDeleted }: DataModelDesignerProps) {
   const { t } = useLocale()
   const [key, setKey] = useState(entity)
   const [status, setStatus] = useState<Status>({ kind: 'loading' })
@@ -142,6 +149,8 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
   const [validation, setValidation] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [hasActive, setHasActive] = useState(false)
+  const [pendingAction, setPendingAction] = useState<DraftActionMode | null>(null)
+  const actionButtonRef = useRef<HTMLButtonElement | null>(null)
 
   const url = (target: string) =>
     `/api/design/applications/${encodeURIComponent(application)}/definitions/DataModel/${encodeURIComponent(target)}`
@@ -177,10 +186,10 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
     setRevision(typeof body === 'object' && body !== null
       && 'revision' in body && typeof body.revision === 'number' ? body.revision : 0)
     const editable = typeof body === 'object' && body !== null && 'canEdit' in body && body.canEdit === true
-    setCanEdit(editable)
-    setStatus({ kind: 'ready' })
     const published = editable ? await fetch(`${url(target)}/active`, { credentials: 'same-origin' }).catch(() => undefined) : undefined
     setHasActive(published?.ok === true)
+    setCanEdit(editable)
+    setStatus({ kind: 'ready' })
   }
 
   // #214 Discard: the active Version becomes the Draft again, through the same revision check.
@@ -219,6 +228,40 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
       setNotice(t('studio.saved'))
     } finally {
       setSaving(false)
+      setPendingAction(null)
+    }
+  }
+
+  async function deleteDraft() {
+    const target = key.trim()
+    if (!target) return
+    setNotice('')
+    setValidation({})
+    setSaving(true)
+    try {
+      const response = await fetch(url(target), {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'X-CSRF-Token': await csrfToken() },
+      })
+      if (response.status === 404) {
+        const body: unknown = await response.json().catch(() => undefined)
+        const errorCode = typeof body === 'object' && body !== null && 'error' in body ? body.error : undefined
+        setNotice(errorCode === 'unknown_application' ? `${t('studio.deleteFailed')} (404)` : t('studio.noDraft'))
+        return
+      }
+      if (!response.ok) {
+        setNotice(`${t('studio.deleteFailed')} (${response.status})`)
+        return
+      }
+      setSaved((keys) => keys.filter((name) => name !== target))
+      setNotice(t('studio.deleteSuccess'))
+      onDeleted?.()
+    } catch {
+      setNotice(t('studio.deleteFailed'))
+    } finally {
+      setSaving(false)
+      setPendingAction(null)
     }
   }
 
@@ -240,6 +283,7 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
     setKey('')
     setFields([])
     setRevision(0)
+    setHasActive(false)
     setValidation({})
     setNotice('')
     setStatus({ kind: 'ready' })
@@ -303,14 +347,14 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
     return errorFor(index, property) ? `field-${index}-${property}-error` : undefined
   }
 
-  const controlClass = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50'
-  const labelClass = 'mb-1 block text-sm font-medium'
+  const controlClass = 'h-9 w-full rounded-lg border border-[var(--control-border)] bg-background px-2.5 text-sm shadow-[var(--shadow-xs)] outline-none transition-[border-color,box-shadow] duration-150 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-[var(--ring-soft)] disabled:opacity-50'
+  const labelClass = 'mb-1.5 block text-xs font-medium text-muted-foreground'
 
   function constraint(index: number, property: LengthProperty | 'min' | 'max', whole: boolean) {
     return (
       <span className="block min-w-28">
         <label className={labelClass} htmlFor={`field-${index}-${property}`}>{t(fieldLabelKeys[property]).replace('{i}', String(index + 1))}</label>
-        <Input className="h-8" id={`field-${index}-${property}`} type="number" min={whole ? 0 : undefined} step={whole ? 1 : undefined}
+        <Input className="h-9 egx-tabular" id={`field-${index}-${property}`} type="number" min={whole ? 0 : undefined} step={whole ? 1 : undefined}
           value={fields[index][property]} disabled={!canEdit}
           aria-invalid={errorFor(index, property) ? true : undefined}
           aria-describedby={describedBy(index, property)}
@@ -322,13 +366,24 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
 
   return (
     <section aria-labelledby="data-model-title" className="space-y-6">
-      <div>
-        <h2 id="data-model-title" className="text-xl font-semibold tracking-tight">{t('designer.title')}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{application ? `${t('studio.application')}: ${application}` : t('studio.noApplication')}</p>
-      </div>
+      <PageHeader
+        title={t('designer.title')}
+        headingId="data-model-title"
+        eyebrow={application ? `${t('studio.application')}: ${application}` : t('studio.noApplication')}
+        description={t('designer.description')}
+        actions={(
+          <Badge variant="outline" className="h-9 px-3 egx-tabular">
+            {t('studio.draftRevision').replace('{revision}', String(revision))}
+          </Badge>
+        )}
+      />
+
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-          <CardTitle><h3 className="text-base font-semibold">{t('designer.nav')}</h3></CardTitle>
+          <CardTitle className="flex items-center gap-2 text-base font-semibold">
+            <DatabaseIcon className="size-4 text-primary" aria-hidden="true" />
+            <span>{t('designer.nav')}</span>
+          </CardTitle>
           {canEdit && <Button type="button" size="sm" variant="outline" onClick={startNew}>{t('designer.new')}</Button>}
         </CardHeader>
         <CardContent>
@@ -346,99 +401,157 @@ export default function DataModelDesigner({ application, entity }: DataModelDesi
         <CardContent className="space-y-4 pt-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="text-sm font-medium">
-              <span className={labelClass}>{t('designer.entityName')}</span>
+              <span className="mb-1.5 block text-sm font-medium">{t('designer.entityName')}</span>
               <input className={controlClass} value={key} disabled={!canEdit}
                 onChange={(event) => setKey(event.target.value)} />
             </label>
             <label className="text-sm font-medium">
-              <span className={labelClass}>{t('designer.storageMode')}</span>
+              <span className="mb-1.5 block text-sm font-medium">{t('designer.storageMode')}</span>
               <input className={controlClass} value={t('designer.recordStore')} readOnly disabled />
             </label>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {canEdit && (
-              <Button type="button" onClick={() => void save()} disabled={saving || key.trim() === ''}>
-                {t('studio.saveDraft')}
-              </Button>
-            )}
-            <Button variant="outline" type="button" disabled={!canEdit}
-              onClick={() => setFields((rows) => [...rows, emptyRow])}>
-              {t('designer.addField')}
-            </Button>
-            {canEdit && (
-              <Button variant="ghost" type="button" onClick={() => void discard()} disabled={saving || !hasActive}>
-                {t('studio.discard')}
-              </Button>
-            )}
-          </div>
           {notice && (
-            <Alert variant={notice === t('studio.saved') ? 'default' : 'destructive'}>
+            <Alert variant={notice === t('studio.saved') || notice === t('studio.deleteSuccess') ? 'success' : 'destructive'}>
               <AlertDescription role="status" aria-live="polite">{notice}</AlertDescription>
             </Alert>
           )}
           {saving && <p className="text-sm text-muted-foreground">{t('designer.saving')}</p>}
-          {status.kind === 'loading' && <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>}
+          {status.kind === 'loading' && (
+            <div role="status" aria-label={t('common.loading')} className="space-y-2.5">
+              <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+              <Skeleton aria-hidden="true" className="h-24 w-full" />
+            </div>
+          )}
           {status.kind === 'error' && <Alert variant="destructive"><AlertDescription>{status.message}</AlertDescription></Alert>}
           {status.kind === 'ready' && !canEdit && <Alert><AlertDescription>{t('designer.readOnly')}</AlertDescription></Alert>}
           {validation.content && <Alert variant="destructive"><AlertDescription>{validation.content}</AlertDescription></Alert>}
         </CardContent>
       </Card>
 
-      {status.kind === 'ready' && (
-        <Card>
-          <CardContent className="pt-6">
-            <Table>
-              <TableHeader>
-                <TableRow><TableHead>{t('designer.nameColumn')}</TableHead><TableHead>{t('designer.typeColumn')}</TableHead><TableHead>{t('designer.requiredColumn')}</TableHead><TableHead>{t('designer.constraintsColumn')}</TableHead></TableRow>
-              </TableHeader>
-              <TableBody>
-                {fields.map((field, index) => (
-                  <TableRow key={index} data-invalid={Object.keys(validation).some((path) => path.startsWith(`fields[${index}].`)) ? 'true' : undefined}>
-                    <TableCell>
-                      <label className={labelClass} htmlFor={`field-${index}-name`}>{t('designer.fieldName').replace('{i}', String(index + 1))}</label>
-                      <Input id={`field-${index}-name`} value={field.name} disabled={!canEdit}
-                        aria-invalid={errorFor(index, 'name') ? true : undefined}
-                        aria-describedby={describedBy(index, 'name')}
-                        onChange={(event) => update(index, { name: event.target.value })} />
-                      {errorSpan(index, 'name')}
-                    </TableCell>
-                    <TableCell>
-                      <label className={labelClass} htmlFor={`field-${index}-type`}>{t('designer.fieldType').replace('{i}', String(index + 1))}</label>
-                      <select className={controlClass} id={`field-${index}-type`} value={field.type} disabled={!canEdit}
-                        aria-invalid={errorFor(index, 'type') ? true : undefined}
-                        aria-describedby={describedBy(index, 'type')}
-                        onChange={(event) => update(index, { type: event.target.value as FieldType })}>
-                        {(fieldTypes.includes(field.type) ? fieldTypes : [...fieldTypes, field.type])
-                          .map((type) => <option key={type} value={type}>{type}</option>)}
-                      </select>
-                      {errorSpan(index, 'type')}
-                    </TableCell>
-                    <TableCell>
-                      <label className="inline-flex min-h-9 items-center gap-2 text-sm font-medium" htmlFor={`field-${index}-required`}>
-                        <input id={`field-${index}-required`} className="size-4 accent-primary" type="checkbox" checked={field.required} disabled={!canEdit}
-                          onChange={(event) => update(index, { required: event.target.checked })} />
-                        {t('designer.fieldRequired').replace('{i}', String(index + 1))}
-                      </label>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap items-end gap-3">
-                        {(field.type === 'number' || field.type === 'integer') && (
-                          <>{constraint(index, 'min', false)}{constraint(index, 'max', false)}</>
-                        )}
-                        {field.type === 'string' && (
-                          <>{constraint(index, 'minLength', true)}{constraint(index, 'maxLength', true)}</>
-                        )}
-                        {field.type === 'decimal' && (
-                          <>{constraint(index, 'precision', true)}{constraint(index, 'scale', true)}</>
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+          <CardTitle className="flex items-center gap-2 text-base font-semibold">
+            <span>{t('designer.nameColumn')}</span>
+            <Badge variant="gold" className="egx-tabular">{fields.length}</Badge>
+          </CardTitle>
+          <Button
+            variant="outline"
+            size="sm"
+            type="button"
+            disabled={!canEdit}
+            onClick={() => setFields((rows) => [...rows, emptyRow])}
+          >
+            <PlusIcon className="size-4" aria-hidden="true" />
+            <span>{t('designer.addField')}</span>
+          </Button>
+        </CardHeader>
+        {status.kind === 'ready' && (
+          <CardContent className="pt-0">
+            {fields.length === 0 ? (
+              <EmptyState
+                icon={<DatabaseIcon className="size-6" aria-hidden="true" />}
+                title={t('designer.emptyFields')}
+              />
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow><TableHead>{t('designer.nameColumn')}</TableHead><TableHead>{t('designer.typeColumn')}</TableHead><TableHead>{t('designer.requiredColumn')}</TableHead><TableHead>{t('designer.constraintsColumn')}</TableHead></TableRow>
+                </TableHeader>
+                <TableBody>
+                  {fields.map((field, index) => {
+                    const rowInvalid = Object.keys(validation).some((path) => path.startsWith(`fields[${index}].`))
+                    return (
+                      <TableRow
+                        key={index}
+                        data-invalid={rowInvalid ? 'true' : undefined}
+                        className={cn(rowInvalid && 'bg-[var(--danger-soft)]/50')}
+                      >
+                        <TableCell>
+                          <label className={labelClass} htmlFor={`field-${index}-name`}>{t('designer.fieldName').replace('{i}', String(index + 1))}</label>
+                          <Input id={`field-${index}-name`} value={field.name} disabled={!canEdit}
+                            className="font-mono text-sm"
+                            aria-invalid={errorFor(index, 'name') ? true : undefined}
+                            aria-describedby={describedBy(index, 'name')}
+                            onChange={(event) => update(index, { name: event.target.value })} />
+                          {errorSpan(index, 'name')}
+                        </TableCell>
+                        <TableCell>
+                          <label className={labelClass} htmlFor={`field-${index}-type`}>{t('designer.fieldType').replace('{i}', String(index + 1))}</label>
+                          <select className={controlClass} id={`field-${index}-type`} value={field.type} disabled={!canEdit}
+                            aria-invalid={errorFor(index, 'type') ? true : undefined}
+                            aria-describedby={describedBy(index, 'type')}
+                            onChange={(event) => update(index, { type: event.target.value as FieldType })}>
+                            {(fieldTypes.includes(field.type) ? fieldTypes : [...fieldTypes, field.type])
+                              .map((type) => <option key={type} value={type}>{type}</option>)}
+                          </select>
+                          {errorSpan(index, 'type')}
+                        </TableCell>
+                        <TableCell>
+                          <label className="inline-flex min-h-9 items-center gap-2 text-sm font-medium" htmlFor={`field-${index}-required`}>
+                            <input id={`field-${index}-required`} className="size-4 accent-primary" type="checkbox" checked={field.required} disabled={!canEdit}
+                              onChange={(event) => update(index, { required: event.target.checked })} />
+                            {t('designer.fieldRequired').replace('{i}', String(index + 1))}
+                          </label>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap items-end gap-3">
+                            {(field.type === 'number' || field.type === 'integer') && (
+                              <>{constraint(index, 'min', false)}{constraint(index, 'max', false)}</>
+                            )}
+                            {field.type === 'string' && (
+                              <>{constraint(index, 'minLength', true)}{constraint(index, 'maxLength', true)}</>
+                            )}
+                            {field.type === 'decimal' && (
+                              <>{constraint(index, 'precision', true)}{constraint(index, 'scale', true)}</>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+            )}
           </CardContent>
-        </Card>
+        )}
+      </Card>
+
+      {canEdit && (
+        <>
+          <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 shadow-[var(--shadow-elevated)] backdrop-blur-md">
+            <p className="text-xs text-muted-foreground">{t('studio.unsavedHint')}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {hasActive ? (
+                <Button ref={actionButtonRef} variant="outline" type="button" onClick={() => setPendingAction('discard')} disabled={saving}>
+                  <RotateCcwIcon className="size-4" aria-hidden="true" />
+                  <span>{t('studio.discard')}</span>
+                </Button>
+              ) : (
+                <Button ref={actionButtonRef} variant="destructive" type="button" onClick={() => setPendingAction('delete')} disabled={saving || key.trim() === ''}>
+                  <Trash2Icon className="size-4" aria-hidden="true" />
+                  <span>{t('studio.deleteDraft')}</span>
+                </Button>
+              )}
+              <Button type="button" onClick={() => void save()} disabled={saving || key.trim() === ''} loading={saving}>
+                <SaveIcon className="size-4" aria-hidden="true" />
+                <span>{t('studio.saveDraft')}</span>
+              </Button>
+            </div>
+          </div>
+          <DeleteDraftDialog
+            open={pendingAction !== null}
+            mode={pendingAction ?? 'delete'}
+            definitionLabel={key.trim() ? `DataModel · ${key.trim()}` : undefined}
+            busy={saving}
+            triggerRef={actionButtonRef}
+            onOpenChange={(open) => {
+              if (!open && !saving) setPendingAction(null)
+            }}
+            onConfirm={() => {
+              void (pendingAction === 'discard' ? discard() : deleteDraft())
+            }}
+          />
+        </>
       )}
     </section>
   )

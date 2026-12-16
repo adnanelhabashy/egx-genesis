@@ -2,6 +2,7 @@
 // and owner/Admin revoke. Create and revoke send the BFF's X-CSRF-Token and surface MFA and
 // limit refusals in both languages.
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { CheckIcon, CopyIcon, KeyRoundIcon, PlusIcon } from 'lucide-react'
 import { csrfToken } from '../../csrf'
 import { formatDate } from '../../i18n/format'
 import { useLocale } from '../../i18n/LocaleProvider'
@@ -21,7 +22,9 @@ import {
   DialogTrigger,
 } from '../../ui/components/dialog'
 import { Input } from '../../ui/components/input'
+import { EmptyState, PageHeader } from '../../ui/components/page-header'
 import { Skeleton } from '../../ui/components/skeleton'
+import { StatusBadge } from '../../ui/components/status-badge'
 import {
   Table,
   TableBody,
@@ -164,120 +167,150 @@ export default function TokensScreen({ canAdminister }: TokensScreenProps) {
 
   return (
     <section aria-labelledby="tokens-title" className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="tokens-title" className="text-xl font-semibold tracking-tight">{t('tokens.title')}</h2>
-        <Dialog open={createOpen} onOpenChange={(open) => { setCreateOpen(open); if (!open) setCreated(null) }}>
-          <DialogTrigger asChild>
-            <Button>{t('tokens.create')}</Button>
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{t('tokens.create')}</DialogTitle>
-              <DialogDescription>{t('tokens.createdOnce')}</DialogDescription>
-            </DialogHeader>
-            {created ? (
-              <div className="space-y-3">
-                <Alert><AlertDescription role="status">{t('tokens.createdOnce')}</AlertDescription></Alert>
-                <div className="flex items-center gap-2">
-                  <Input readOnly value={created.token} aria-label={t('tokens.title')} className="font-mono text-xs" />
-                  <Button type="button" variant="outline" onClick={() => void copyCreated()}>
-                    {copied ? t('tokens.copied') : t('tokens.copy')}
-                  </Button>
+      <PageHeader
+        headingId="tokens-title"
+        eyebrow={t('runtime.nav.workspace')}
+        title={t('tokens.title')}
+        description={t('tokens.description')}
+        actions={(
+          <Dialog open={createOpen} onOpenChange={(open) => { setCreateOpen(open); if (!open) setCreated(null) }}>
+            <DialogTrigger asChild>
+              <Button>
+                <PlusIcon className="size-4" aria-hidden="true" />
+                <span>{t('tokens.create')}</span>
+              </Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>{t('tokens.create')}</DialogTitle>
+                <DialogDescription>{t('tokens.createdOnce')}</DialogDescription>
+              </DialogHeader>
+              {created ? (
+                <div className="space-y-4">
+                  <Alert variant="success"><AlertDescription role="status">{t('tokens.createdOnce')}</AlertDescription></Alert>
+                  <div className="flex items-center gap-2">
+                    <Input readOnly value={created.token} aria-label={t('tokens.title')} className="font-mono text-xs" />
+                    <Button type="button" variant="outline" onClick={() => void copyCreated()}>
+                      {copied ? <CheckIcon className="size-4" aria-hidden="true" /> : <CopyIcon className="size-4" aria-hidden="true" />}
+                      <span>{copied ? t('tokens.copied') : t('tokens.copy')}</span>
+                    </Button>
+                  </div>
+                  <DialogFooter>
+                    <Button type="button" onClick={() => { setCreateOpen(false); setCreated(null) }}>{t('tokens.done')}</Button>
+                  </DialogFooter>
                 </div>
-                <DialogFooter>
-                  <Button type="button" onClick={() => { setCreateOpen(false); setCreated(null) }}>{t('tokens.done')}</Button>
-                </DialogFooter>
-              </div>
-            ) : (
-              <form onSubmit={(event) => void create(event)} className="space-y-4">
-                <label className="block space-y-1.5 text-sm font-medium">
-                  <span>{t('tokens.name')}</span>
-                  <Input required maxLength={100} placeholder={t('tokens.namePlaceholder')}
-                    value={name} onChange={(event) => setName(event.target.value)} />
-                </label>
-                <label className="block space-y-1.5 text-sm font-medium">
-                  <span>{t('tokens.lifetimeDays')}</span>
-                  <Input type="number" min={1} max={365} required value={lifetimeDays}
-                    onChange={(event) => setLifetimeDays(event.target.value)} />
-                </label>
-                <fieldset className="space-y-2">
-                  <legend className="text-sm font-medium">{t('tokens.scopes')}</legend>
-                  {SCOPE_OPTIONS.map((scope) => (
-                    <label key={scope} className="flex items-center gap-2 text-sm">
-                      <Checkbox checked={scopes.includes(scope)}
-                        onCheckedChange={(checked) => toggleScope(scope, checked === true)} />
-                      <span>{scope}</span>
-                    </label>
-                  ))}
-                </fieldset>
-                <DialogFooter>
-                  <Button type="submit" disabled={busy || scopes.length === 0}>{t('tokens.create')}</Button>
-                </DialogFooter>
-              </form>
-            )}
-          </DialogContent>
-        </Dialog>
-      </div>
+              ) : (
+                <form onSubmit={(event) => void create(event)} className="space-y-4">
+                  <label className="block space-y-1.5 text-sm font-medium">
+                    <span>{t('tokens.name')}</span>
+                    <Input required maxLength={100} placeholder={t('tokens.namePlaceholder')}
+                      value={name} onChange={(event) => setName(event.target.value)} />
+                  </label>
+                  <label className="block space-y-1.5 text-sm font-medium">
+                    <span>{t('tokens.lifetimeDays')}</span>
+                    <Input type="number" min={1} max={365} required value={lifetimeDays}
+                      onChange={(event) => setLifetimeDays(event.target.value)} />
+                  </label>
+                  <fieldset className="space-y-2">
+                    <legend className="text-sm font-medium">{t('tokens.scopes')}</legend>
+                    {SCOPE_OPTIONS.map((scope) => (
+                      <label key={scope} className="flex items-center gap-2 text-sm">
+                        <Checkbox checked={scopes.includes(scope)}
+                          onCheckedChange={(checked) => toggleScope(scope, checked === true)} />
+                        <span className="font-mono text-xs">{scope}</span>
+                      </label>
+                    ))}
+                  </fieldset>
+                  <DialogFooter>
+                    <Button type="submit" loading={busy} disabled={busy || scopes.length === 0}>{t('tokens.create')}</Button>
+                  </DialogFooter>
+                </form>
+              )}
+            </DialogContent>
+          </Dialog>
+        )}
+      />
 
-      {canAdminister && <p className="text-sm text-muted-foreground">{t('tokens.adminNotice')}</p>}
+      {canAdminister && (
+        <Alert variant="info">
+          <AlertDescription>{t('tokens.adminNotice')}</AlertDescription>
+        </Alert>
+      )}
       {message && <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>}
 
       {tokens === null && message === null && (
-        <div className="space-y-3">
-          <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
-          <Skeleton aria-hidden="true" className="h-10 w-full" />
-        </div>
-      )}
-      {tokens?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('tokens.empty')}</p>}
-      {tokens && tokens.length > 0 && (
         <Card>
-          <CardContent className="pt-6">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('tokens.name')}</TableHead>
-                  <TableHead>{t('tokens.scopes')}</TableHead>
-                  <TableHead>{t('tokens.status')}</TableHead>
-                  <TableHead>{t('tokens.lastUsed')}</TableHead>
-                  <TableHead>{t('tokens.created')}</TableHead>
-                  <TableHead>{t('tokens.expires')}</TableHead>
-                  <TableHead>{t('tokens.actions')}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {tokens.map((token) => {
-                  const expired = new Date(token.expiresAt) <= new Date()
-                  const status: StringKey = token.revokedAt ? 'tokens.revoked' : expired ? 'tokens.expired' : 'tokens.active'
-                  return (
-                    <TableRow key={token.id}>
-                      <TableCell className="font-medium">{token.name}</TableCell>
-                      <TableCell>{token.scopes.join(', ')}</TableCell>
-                      <TableCell>
-                        <Badge variant={token.revokedAt || expired ? 'secondary' : 'default'}>{t(status)}</Badge>
-                      </TableCell>
-                      <TableCell>{token.lastUsedAt ? formatDate(locale, token.lastUsedAt) : t('tokens.neverUsed')}</TableCell>
-                      <TableCell>{formatDate(locale, token.createdAt)}</TableCell>
-                      <TableCell>{formatDate(locale, token.expiresAt)}</TableCell>
-                      <TableCell>
-                        {token.revokedAt ? null : confirmRevokeId === token.id ? (
-                          <div className="flex items-center gap-2">
-                            <Button size="sm" variant="destructive" disabled={busy}
-                              onClick={() => void revoke(token.id)}>{t('tokens.revokeConfirm')}</Button>
-                            <Button size="sm" variant="ghost" disabled={busy}
-                              onClick={() => setConfirmRevokeId(null)}>{t('tokens.cancel')}</Button>
-                          </div>
-                        ) : (
-                          <Button size="sm" variant="outline" disabled={busy || expired}
-                            onClick={() => setConfirmRevokeId(token.id)}>{t('tokens.revoke')}</Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
+          <CardContent className="space-y-3 pt-6">
+            <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
+            <Skeleton aria-hidden="true" className="h-10 w-full" />
+            <Skeleton aria-hidden="true" className="h-10 w-5/6" />
           </CardContent>
         </Card>
+      )}
+
+      {tokens?.length === 0 && (
+        <EmptyState
+          icon={<KeyRoundIcon className="size-6" aria-hidden="true" />}
+          title={t('tokens.empty')}
+        />
+      )}
+
+      {tokens && tokens.length > 0 && (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('tokens.name')}</TableHead>
+              <TableHead>{t('tokens.scopes')}</TableHead>
+              <TableHead>{t('tokens.status')}</TableHead>
+              <TableHead>{t('tokens.lastUsed')}</TableHead>
+              <TableHead>{t('tokens.created')}</TableHead>
+              <TableHead>{t('tokens.expires')}</TableHead>
+              <TableHead className="text-end">{t('tokens.actions')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {tokens.map((token) => {
+              const expired = new Date(token.expiresAt) <= new Date()
+              const status: StringKey = token.revokedAt ? 'tokens.revoked' : expired ? 'tokens.expired' : 'tokens.active'
+              const tone = token.revokedAt ? 'neutral' : expired ? 'warning' : 'success'
+              return (
+                <TableRow key={token.id}>
+                  <TableCell className="font-semibold">{token.name}</TableCell>
+                  <TableCell>
+                    <Badge variant="outline" className="font-mono text-xs">
+                      {token.scopes.join(', ')}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <StatusBadge tone={tone}>{t(status)}</StatusBadge>
+                  </TableCell>
+                  <TableCell className="egx-tabular text-xs text-muted-foreground">
+                    {token.lastUsedAt ? formatDate(locale, token.lastUsedAt) : t('tokens.neverUsed')}
+                  </TableCell>
+                  <TableCell className="egx-tabular text-xs text-muted-foreground">
+                    {formatDate(locale, token.createdAt)}
+                  </TableCell>
+                  <TableCell className="egx-tabular text-xs text-muted-foreground">
+                    {formatDate(locale, token.expiresAt)}
+                  </TableCell>
+                  <TableCell className="text-end">
+                    {token.revokedAt ? null : confirmRevokeId === token.id ? (
+                      <div className="inline-flex items-center gap-2">
+                        <Button size="sm" variant="destructive" disabled={busy}
+                          onClick={() => void revoke(token.id)}>{t('tokens.revokeConfirm')}</Button>
+                        <Button size="sm" variant="ghost" disabled={busy}
+                          onClick={() => setConfirmRevokeId(null)}>{t('tokens.cancel')}</Button>
+                      </div>
+                    ) : (
+                      <Button size="sm" variant="outline" disabled={busy || expired}
+                        onClick={() => setConfirmRevokeId(token.id)}>{t('tokens.revoke')}</Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
       )}
     </section>
   )

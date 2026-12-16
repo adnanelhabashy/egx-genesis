@@ -2,12 +2,15 @@
 // #177's admin task routes; Membership and Application Role grants from #174. Delegations
 // (#84) and tokens (#88-a) stay out until their routes exist.
 import { useCallback, useEffect, useState } from 'react'
+import { ArrowLeftIcon, InboxIcon, UserMinusIcon } from 'lucide-react'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
 import { Alert, AlertDescription } from '../../ui/components/alert'
 import { Button } from '../../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/components/card'
+import { EmptyState, PageHeader } from '../../ui/components/page-header'
 import { Skeleton } from '../../ui/components/skeleton'
+import { StatusBadge, taskStateTone } from '../../ui/components/status-badge'
 import {
   Table,
   TableBody,
@@ -133,29 +136,45 @@ export function OffboardScreen({ userId }: OffboardScreenProps) {
 
   return (
     <section aria-labelledby="admin-offboard-title" className="space-y-6">
-      <h2 id="admin-offboard-title" className="text-xl font-semibold tracking-tight">{t('admin.offboard')}</h2>
+      <PageHeader
+        headingId="admin-offboard-title"
+        eyebrow={t('admin.title')}
+        title={t('admin.offboard')}
+      />
+
       {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
-      {done && <Alert><AlertDescription role="status">{t('admin.offboardDone')}</AlertDescription></Alert>}
+      {done && <Alert variant="success"><AlertDescription role="status">{t('admin.offboardDone')}</AlertDescription></Alert>}
 
       <Card>
-        <CardHeader>
+        <CardHeader className="border-b border-border pb-3">
           <CardTitle><h3 className="text-base font-semibold">{t('admin.tasks')}</h3></CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="pt-5">
           {tasks === null && !error && (
             <div className="space-y-3">
               <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
               <Skeleton aria-hidden="true" className="h-10 w-full" />
             </div>
           )}
-          {tasks?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{t('admin.noTasks')}</p>}
+          {tasks?.length === 0 && (
+            <EmptyState
+              icon={<InboxIcon className="size-6" aria-hidden="true" />}
+              title={t('admin.noTasks')}
+            />
+          )}
           {tasks && tasks.length > 0 && (
             <Table>
               <TableHeader><TableRow><TableHead>{t('admin.name')}</TableHead><TableHead>{t('admin.state')}</TableHead></TableRow></TableHeader>
               <TableBody>
-                {tasks.map(task => (
-                  <TableRow key={task.id}><TableCell className="font-medium">{task.name}</TableCell><TableCell>{task.state}</TableCell></TableRow>
-                ))}
+                {tasks.map(task => {
+                  const tone = taskStateTone(task.state)
+                  return (
+                    <TableRow key={task.id}>
+                      <TableCell className="font-semibold">{task.name}</TableCell>
+                      <TableCell><StatusBadge tone={tone.tone} icon={tone.icon}>{task.state}</StatusBadge></TableCell>
+                    </TableRow>
+                  )
+                })}
               </TableBody>
             </Table>
           )}
@@ -164,13 +183,13 @@ export function OffboardScreen({ userId }: OffboardScreenProps) {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader>
+          <CardHeader className="border-b border-border pb-3">
             <CardTitle><h3 className="text-base font-semibold">{t('admin.membership')}</h3></CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2">
+          <CardContent className="space-y-2 pt-5">
             {rows.filter(row => row.membership).map(row => (
-              <div key={row.application.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
-                <span>{row.application.name}</span>
+              <div key={row.application.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3.5 py-2.5 text-sm">
+                <span className="font-medium">{row.application.name}</span>
                 <Button size="sm" variant="outline" type="button" onClick={() => void revokeMembership(row.application)}>
                   {t('admin.revokeMembership')}
                 </Button>
@@ -180,13 +199,13 @@ export function OffboardScreen({ userId }: OffboardScreenProps) {
         </Card>
 
         <Card>
-          <CardHeader>
+          <CardHeader className="border-b border-border pb-3">
             <CardTitle><h3 className="text-base font-semibold">{t('admin.rolesHeld')}</h3></CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2">
+          <CardContent className="space-y-2 pt-5">
             {rows.map(row => row.roles.map(role => (
-              <div key={`${row.application.id}:${role}`} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
-                <span>{row.application.name}: {role}</span>
+              <div key={`${row.application.id}:${role}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3.5 py-2.5 text-sm">
+                <span className="font-medium">{row.application.name}: {role}</span>
                 <Button size="sm" variant="outline" type="button" disabled={revokedRoles.includes(`${row.application.id}:${role}`)}
                   onClick={() => void revokeRole(row.application, role)}>
                   {t('admin.revokeRole')}
@@ -198,10 +217,10 @@ export function OffboardScreen({ userId }: OffboardScreenProps) {
       </div>
 
       <Card>
-        <CardHeader>
+        <CardHeader className="border-b border-border pb-3">
           <CardTitle><h3 className="text-base font-semibold">{t('admin.reassignTarget')}</h3></CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-4 pt-5">
           <UserGroupPicker items={directory.items} loading={directory.loading}
             error={directory.error ? t(directory.error) : null}
             onQueryChange={query => void directory.search(query)}
@@ -210,7 +229,11 @@ export function OffboardScreen({ userId }: OffboardScreenProps) {
               setToUserId(item.id)
               setToUserName(item.displayName)
             }} />
-          {toUserId && <p className="rounded-md bg-accent px-3 py-2 text-sm text-accent-foreground">{t('admin.picked').replace('{name}', toUserName)}</p>}
+          {toUserId && (
+            <p className="rounded-lg border border-[var(--primary-border)] bg-[var(--primary-soft)] px-3 py-2 text-sm font-medium text-primary">
+              {t('admin.picked').replace('{name}', toUserName)}
+            </p>
+          )}
 
           <label className="block space-y-1.5 text-sm font-medium">
             <span>{t('admin.reason')}</span>
@@ -242,24 +265,35 @@ export function AdminOffboard() {
     <AdminGate>
       {userId ? (
         <div className="space-y-4">
-          <Button type="button" variant="outline" size="sm" onClick={() => setUserId(null)}>{t('admin.back')}</Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setUserId(null)}>
+            <ArrowLeftIcon className="size-4 rtl:rotate-180" aria-hidden="true" />
+            <span>{t('admin.back')}</span>
+          </Button>
           <OffboardScreen userId={userId} />
         </div>
       ) : (
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              <h2 id="admin-leaver-title" className="text-xl font-semibold tracking-tight">{t('admin.leaver')}</h2>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-sm text-muted-foreground">{t('admin.leaverHint')}</p>
-            <UserGroupPicker items={directory.items} loading={directory.loading}
-              error={directory.error ? t(directory.error) : null}
-              onQueryChange={query => void directory.search(query)}
-              onPick={item => { if (item.kind === 'user') setUserId(item.id) }} />
-          </CardContent>
-        </Card>
+        <section className="space-y-6">
+          <PageHeader
+            headingId="admin-leaver-title"
+            eyebrow={t('admin.offboard')}
+            title={t('admin.leaver')}
+            description={t('admin.leaverHint')}
+          />
+          <Card>
+            <CardHeader className="border-b border-border pb-3">
+              <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                <UserMinusIcon className="size-4 text-primary" aria-hidden="true" />
+                <span>{t('admin.search')}</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="pt-5">
+              <UserGroupPicker items={directory.items} loading={directory.loading}
+                error={directory.error ? t(directory.error) : null}
+                onQueryChange={query => void directory.search(query)}
+                onPick={item => { if (item.kind === 'user') setUserId(item.id) }} />
+            </CardContent>
+          </Card>
+        </section>
       )}
     </AdminGate>
   )

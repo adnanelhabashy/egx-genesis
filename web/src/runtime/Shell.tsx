@@ -1,7 +1,13 @@
-import type { ReactNode } from 'react'
-import type { LayoutTemplate } from '../forms/themeTokens'
+import { useEffect, type ReactNode } from 'react'
+import {
+  resolveThemeTokens,
+  shellVariables,
+  type LayoutTemplate,
+  type ThemeTokens,
+} from '../forms/themeTokens'
 import { useLocale } from '../i18n/LocaleProvider'
-import AppShell, { type AppShellNavItem } from '../ui/AppShell'
+import AppShell, { type AppShellNavItem, type AppShellSwitcher } from '../ui/AppShell'
+import { initTheme } from '../ui/theme'
 import PageNav from './PageNav'
 
 export interface MenuItem {
@@ -15,6 +21,9 @@ export interface ShellProps {
   appName: string
   logo?: { contentType: string; base64: string }
   mode: 'light' | 'dark'
+  theme?: ThemeTokens
+  syncDocumentTheme?: boolean
+  onModeToggle?: () => void
   menu: MenuItem[]
   children: ReactNode
   navItems?: AppShellNavItem[]
@@ -22,6 +31,10 @@ export interface ShellProps {
   actions?: ReactNode
   footer?: ReactNode
   userName?: string
+  showBrand?: boolean
+  brandWordmark?: string
+  brandHref?: string
+  appSwitcher?: AppShellSwitcher
   mainLandmark?: boolean
   onNavigate?: (path: string) => (event: { preventDefault: () => void }) => void
 }
@@ -31,6 +44,9 @@ export default function Shell({
   appName,
   logo,
   mode,
+  theme,
+  syncDocumentTheme = false,
+  onModeToggle,
   menu,
   children,
   navItems = [],
@@ -38,10 +54,39 @@ export default function Shell({
   actions,
   footer,
   userName,
+  showBrand,
+  brandWordmark,
+  brandHref,
+  appSwitcher,
   mainLandmark = true,
   onNavigate,
 }: ShellProps) {
   const { locale, t } = useLocale()
+  const resolved = theme ? resolveThemeTokens(theme) : null
+  const vars = theme ? shellVariables(theme, mode) : undefined
+
+  // Sync the Application Theme onto <html> so Radix portals (Select, DropdownMenu, Dialog)
+  // and document canvas match the Application's mode and tokens regardless of OS dark mode.
+  useEffect(() => {
+    if (!syncDocumentTheme || !vars) return
+    const root = document.documentElement
+    const appliedKeys: string[] = []
+    root.classList.toggle('dark', mode === 'dark')
+    root.style.colorScheme = mode
+    for (const [key, value] of Object.entries(vars)) {
+      if (key.startsWith('--') && typeof value === 'string') {
+        root.style.setProperty(key, value)
+        appliedKeys.push(key)
+      }
+    }
+    if (resolved) root.dataset.density = resolved.density
+    return () => {
+      for (const key of appliedKeys) root.style.removeProperty(key)
+      delete root.dataset.density
+      initTheme()
+    }
+  }, [syncDocumentTheme, mode, vars, resolved])
+
   const isPage = (item: MenuItem) => item.path.startsWith('/runtime/pages/')
   const pageLinks = menu.filter(isPage).map((item, index) => ({
     key: item.key,
@@ -55,18 +100,33 @@ export default function Shell({
     onNavigate: onNavigate?.(item.path),
   }))
 
+  const logoElement = logo && logo.base64 && logo.contentType ? (
+    <img
+      src={`data:${logo.contentType};base64,${logo.base64}`}
+      alt=""
+      className="size-8 shrink-0 rounded-md border border-[var(--header-border,var(--border))] bg-background object-contain p-0.5"
+    />
+  ) : undefined
+
   return (
-    <div data-shell={template} className={mode === 'dark' ? 'dark' : undefined}>
+    <div
+      data-shell={template}
+      data-density={resolved?.density}
+      data-elevation={resolved?.elevation}
+      data-header-style={resolved?.headerStyle}
+      className={mode === 'dark' ? 'dark' : undefined}
+      style={vars}
+    >
       <AppShell
         layout={template}
         title={appName}
-        logo={logo && (
-          <img
-            src={`data:${logo.contentType};base64,${logo.base64}`}
-            alt=""
-            className="size-8 shrink-0 rounded-md object-contain"
-          />
-        )}
+        showBrand={showBrand}
+        brandWordmark={brandWordmark}
+        brandHref={brandHref}
+        appSwitcher={appSwitcher}
+        themeMode={theme ? mode : undefined}
+        onThemeToggle={theme ? onModeToggle : undefined}
+        logo={logoElement}
         navLabel={t('common.menu')}
         navItems={[...menuNavItems, ...navItems]}
         navHeader={navHeader ?? (pageLinks.length > 0 ? <PageNav items={pageLinks} /> : undefined)}

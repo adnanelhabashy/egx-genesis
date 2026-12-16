@@ -4,14 +4,16 @@
 // browser evaluator on each change; Publish re-runs them through the .NET evaluator and
 // blocks the Release on disagreement.
 import { useMemo, useState } from 'react'
+import { AlertTriangleIcon, CheckCircle2Icon, PlayIcon, PlusIcon, SparklesIcon, Trash2Icon } from 'lucide-react'
 import { Alert, AlertDescription } from '../ui/components/alert'
-import { Badge } from '../ui/components/badge'
 import { Button } from '../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
+import { EmptyState } from '../ui/components/page-header'
+import { StatusBadge } from '../ui/components/status-badge'
 
-const controlClass = 'h-9 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50'
-const fieldLabelClass = 'inline-flex flex-col gap-1 text-sm font-medium'
-const groupClass = 'space-y-3 rounded-md border border-border p-3'
+const controlClass = 'h-9 rounded-lg border border-[var(--control-border)] bg-background px-2.5 text-sm shadow-[var(--shadow-xs)] outline-none transition-[border-color,box-shadow] duration-150 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-[var(--ring-soft)] disabled:opacity-50'
+const fieldLabelClass = 'inline-flex flex-col gap-1.5 text-xs font-medium text-muted-foreground'
+const groupClass = 'space-y-3 rounded-xl border border-border bg-muted/20 p-4'
 import {
   RULE_KINDS,
   runRuleTest,
@@ -76,12 +78,24 @@ export default function RuleEditor({ rules, fields, onChange }: RuleEditorProps)
   }
 
   return (
-    <section className="mt-8 space-y-4 border-t border-border pt-6" aria-labelledby="egx-rules-title">
-      <div className="space-y-2">
-        <h2 id="egx-rules-title" className="text-lg font-semibold tracking-tight">{t('rules.title')}</h2>
-        <p className="text-sm text-muted-foreground">{t('rules.description')}</p>
+    <section className="mt-8 space-y-5 border-t border-border pt-6" aria-labelledby="egx-rules-title">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-1">
+          <h2 id="egx-rules-title" className="text-lg font-semibold tracking-tight">{t('rules.title')}</h2>
+          <p className="max-w-2xl text-sm text-muted-foreground">{t('rules.description')}</p>
+        </div>
+        <Button type="button" variant="outline" size="sm" onClick={add} disabled={fields.length === 0}>
+          <PlusIcon className="size-4" aria-hidden="true" />
+          <span>{t('rules.add')}</span>
+        </Button>
       </div>
-      {rules.length === 0 && <p className="text-sm text-muted-foreground">{t('rules.empty')}</p>}
+      {rules.length === 0 && (
+        <EmptyState
+          icon={<SparklesIcon className="size-5" aria-hidden="true" />}
+          title={t('rules.empty')}
+          description={fields.length === 0 ? t('rules.addFieldFirst') : undefined}
+        />
+      )}
       {rules.map((rule, index) => (
         <RuleCard
           key={index}
@@ -92,8 +106,6 @@ export default function RuleEditor({ rules, fields, onChange }: RuleEditorProps)
           onRemove={() => remove(index)}
         />
       ))}
-      <Button type="button" variant="outline" onClick={add} disabled={fields.length === 0}>{t('rules.add')}</Button>
-      {fields.length === 0 && <p className="text-sm text-muted-foreground">{t('rules.addFieldFirst')}</p>}
     </section>
   )
 }
@@ -148,7 +160,10 @@ function RuleCard({ rule, fields, errors, onChange, onRemove }: RuleCardProps) {
             {fields.map((field) => <option key={field.key} value={field.key}>{field.label} ({field.key})</option>)}
           </select>
         </label>
-        <Button type="button" variant="destructive" size="sm" onClick={onRemove}>{t('rules.remove')}</Button>
+        <Button type="button" variant="destructive" size="sm" onClick={onRemove}>
+          <Trash2Icon className="size-4" aria-hidden="true" />
+          <span>{t('rules.remove')}</span>
+        </Button>
       </CardHeader>
       <CardContent className="space-y-4">
         {errors.length > 0 && (
@@ -546,9 +561,12 @@ function TestCases({ rule, fields, onChange }: { rule: RuleDefinition; fields: F
               ))}
             </div>
             <p>
-              <Badge variant={outcome.pass ? 'secondary' : 'destructive'}>
+              <StatusBadge
+                tone={outcome.pass ? 'success' : 'destructive'}
+                icon={outcome.pass ? <CheckCircle2Icon aria-hidden="true" /> : <AlertTriangleIcon aria-hidden="true" />}
+              >
                 {outcome.pass ? t('rules.expected') : t('rules.stale')}: {describeExpectation(test.expect, t)}
-              </Badge>
+              </StatusBadge>
             </p>
             <Button size="sm" variant="outline" type="button" onClick={() => remove(index)}>{t('rules.removeTest')}</Button>
           </div>
@@ -556,8 +574,11 @@ function TestCases({ rule, fields, onChange }: { rule: RuleDefinition; fields: F
       })}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" type="button" onClick={addTest}>{t('rules.addTestCase')}</Button>
-        <Button size="sm" variant="outline" type="button" onClick={rerun}>{t('rules.runTests')}</Button>
-        <span role="status" aria-live="polite">{fresh}</span>
+        <Button size="sm" variant="outline" type="button" onClick={rerun}>
+          <PlayIcon className="size-3.5" aria-hidden="true" />
+          <span>{t('rules.runTests')}</span>
+        </Button>
+        <span role="status" aria-live="polite" className="text-xs text-muted-foreground">{fresh}</span>
       </div>
     </fieldset>
   )

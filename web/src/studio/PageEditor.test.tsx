@@ -51,7 +51,8 @@ test('Editor_mirrors_palette_and_drawer', async () => {
   expect(await screen.findByRole('button', { name: 'Text' })).toBeTruthy()
   expect(await screen.findByRole('button', { name: 'Report Viewer' })).toBeTruthy()
 
-  fireEvent.change(screen.getByLabelText('اللغة'), { target: { value: 'en' } })
+  fireEvent.keyDown(screen.getByRole('button', { name: 'اللغة' }), { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: /English/ }))
   await waitFor(() => expect(root.getAttribute('dir')).toBe('ltr'))
   expect(root.getAttribute('lang')).toBe('en')
 })
@@ -165,9 +166,43 @@ test('Save_revision_and_discard', async () => {
   expect((screen.getByLabelText('Text', { exact: true }) as HTMLInputElement).value).toBe('صافي الأرباح المعدل')
 
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
   await waitFor(() => expect(puts).toHaveLength(2))
   expect(puts[1].expectedRevision).toBe(5)
   expect(JSON.parse(puts[1].content)).toEqual(activePage)
   expect(await screen.findByText('الإصدار المنشور')).toBeTruthy()
   expect((screen.getByRole('button', { name: 'Save Draft' }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+test('Page_definition_editor_deletes_unpublished_draft', async () => {
+  const onDeleted = vi.fn()
+  const send = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    if (url.endsWith('/Page/home/active')) return json({ error: 'no_active_version' }, 404)
+    if (url.endsWith('/Page/home') && options?.method === 'DELETE') return new Response(null, { status: 204 })
+    if (url.endsWith('/Page/home')) return json({ content: JSON.stringify(samplePage), revision: 1, canEdit: true })
+    return Promise.reject(new Error(`unexpected ${url}`))
+  })
+  vi.stubGlobal('fetch', send)
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <PageDefinitionEditor application="claims" definitionKey="home" onDeleted={onDeleted} />
+    </LocaleProvider>,
+  )
+
+  const deleteButton = await screen.findByRole('button', { name: 'Delete draft' })
+  expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+  fireEvent.click(deleteButton)
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+  await waitFor(() => expect(send).toHaveBeenCalledWith(
+    '/api/design/applications/claims/definitions/Page/home',
+    expect.objectContaining({
+      method: 'DELETE',
+      headers: { 'X-CSRF-Token': 't' },
+    }),
+  ))
+  await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1))
 })

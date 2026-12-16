@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { ExternalLinkIcon, PlusIcon } from 'lucide-react'
 import { useLocale } from '../i18n/LocaleProvider'
 import { Button } from '../ui/components/button'
 import { Input } from '../ui/components/input'
@@ -28,24 +29,35 @@ export default function NewDefinition({ open }: { open: (kind: string, key: stri
 
   return (
     <form onSubmit={submit} className="flex flex-wrap items-end gap-3" aria-label={t('studio.newDefinition')}>
-      <label className="flex min-w-44 flex-col gap-1 text-sm font-medium">
-        {t('studio.kind')}
-        <select value={kind} onChange={(event) => setKind(event.target.value)}
-          className="h-9 rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+      <label className="flex min-w-48 flex-col gap-1.5 text-sm font-medium">
+        <span>{t('studio.kind')}</span>
+        <select
+          value={kind}
+          onChange={(event) => setKind(event.target.value)}
+          className="h-10 rounded-lg border border-[var(--control-border)] bg-background px-3 text-sm shadow-[var(--shadow-xs)] outline-none transition-[border-color,box-shadow] duration-150 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-[var(--ring-soft)]"
+        >
           {creatableKinds.map((option) => (
             <option key={option} value={option}>{t(`studio.kind.${option}` as never)}</option>
           ))}
         </select>
       </label>
       {!noKey && (
-        <label className="flex min-w-56 flex-1 flex-col gap-1 text-sm font-medium">
-          {t('studio.key')}
-          <Input value={key} onChange={(event) => setKey(event.target.value)} placeholder="invoice"
-            aria-invalid={trimmed !== '' && !valid} />
+        <label className="flex min-w-56 flex-1 flex-col gap-1.5 text-sm font-medium">
+          <span>{t('studio.key')}</span>
+          <Input
+            value={key}
+            onChange={(event) => setKey(event.target.value)}
+            placeholder="invoice"
+            className="font-mono text-sm"
+            aria-invalid={trimmed !== '' && !valid}
+          />
         </label>
       )}
       <Button type="submit" disabled={!valid || (!noKey && trimmed === '')}>
-        {t(kind === 'Workflow' ? 'studio.openElsa' : 'studio.create')}
+        {kind === 'Workflow'
+          ? <ExternalLinkIcon className="size-4" aria-hidden="true" />
+          : <PlusIcon className="size-4" aria-hidden="true" />}
+        <span>{t(kind === 'Workflow' ? 'studio.openElsa' : 'studio.create')}</span>
       </Button>
     </form>
   )

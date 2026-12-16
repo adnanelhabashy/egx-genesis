@@ -3,6 +3,18 @@
 // dependency. Home keeps the active Release's Form by stable key (#211) as its Start
 // section; #178 replaces it with the Entry Points.
 import { useEffect, useState } from 'react'
+import {
+  ArrowRightIcon,
+  ArrowRightLeftIcon,
+  BellIcon,
+  CheckCircle2Icon,
+  CompassIcon,
+  HomeIcon,
+  InboxIcon,
+  KeyRoundIcon,
+  PenToolIcon,
+  ShieldCheckIcon,
+} from 'lucide-react'
 import { csrfToken } from '../csrf'
 import FormRenderer from '../forms/FormRenderer'
 import { isFormSchema, type FormSchema } from '../forms/schema'
@@ -10,7 +22,11 @@ import { defaultTheme, type ThemeTokens } from '../forms/themeTokens'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { Alert, AlertDescription } from '../ui/components/alert'
+import { Badge } from '../ui/components/badge'
 import { Button } from '../ui/components/button'
+import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
+import { EmptyState, PageHeader } from '../ui/components/page-header'
+import { Skeleton } from '../ui/components/skeleton'
 import AdminApp, { AdminPartnerUsers, AdminPartners, AdminReleases } from './admin/AdminApp'
 import { DataSourcesScreen } from './admin/DataSourcesScreen'
 import AuditScreen from './admin/AuditScreen'
@@ -135,10 +151,24 @@ function isMenuItem(value: unknown): value is MenuItem {
     && typeof item.label?.ar === 'string' && typeof item.label?.en === 'string'
 }
 
-function StartSection({ formKey, theme, entryPointKey }: {
+function StartSection({
+  formKey,
+  theme,
+  entryPointKey,
+  userName,
+  appTitle,
+  notifications,
+  onNavigateTasks,
+  onOpenNotification,
+}: {
   formKey: string
   theme: ThemeTokens
   entryPointKey?: string
+  userName?: string
+  appTitle: string
+  notifications: NotificationItem[]
+  onNavigateTasks: (event: { preventDefault: () => void }) => void
+  onOpenNotification: (item: NotificationItem) => void
 }) {
   const { t } = useLocale()
   const [entryPoints, setEntryPoints] = useState<EntryPoint[] | null>(null)
@@ -211,29 +241,127 @@ function StartSection({ formKey, theme, entryPointKey }: {
     return { startId: started.startId, recordId: started.recordId }
   }
 
+  const unreadCount = notifications.filter((item) => !item.readAt).length
+  const recentNotifications = notifications.slice(0, 3)
+
   return (
-    <section aria-labelledby="start-title">
-      <h2 id="start-title">{t('runtime.start')}</h2>
-      {entryPoints !== null && entryPoints.length > 0 && (
-        <StartScreen
-          entryPoints={entryPointKey ? entryPoints.filter((item) => item.key === entryPointKey) : entryPoints}
-          theme={theme}
-          onStart={onStart}
-        />
+    <section aria-labelledby="start-title" className="space-y-6">
+      <PageHeader
+        headingId="start-title"
+        eyebrow={appTitle}
+        title={userName ? t('runtime.welcome').replace('{name}', userName) : t('runtime.home')}
+        description={t('runtime.homeOverview')}
+      />
+
+      {!entryPointKey && (
+        <div className="grid gap-4 md:grid-cols-2">
+          <Card className="transition-[border-color,box-shadow] duration-150 hover:border-[var(--primary-border)] hover:shadow-[var(--shadow-elevated)]">
+            <CardContent className="flex h-full flex-col justify-between gap-4 pt-6">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-foreground">{t('runtime.myTasks')}</p>
+                  <p className="text-xs text-muted-foreground">{t('runtime.tasksSummaryHint')}</p>
+                </div>
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-[var(--primary-border)] bg-[var(--primary-soft)] text-primary">
+                  <InboxIcon className="size-5" aria-hidden="true" />
+                </span>
+              </div>
+              <div>
+                <Button asChild variant="outline" size="sm">
+                  <a href="/tasks" onClick={onNavigateTasks}>
+                    <span>{t('runtime.openTasks')}</span>
+                    <ArrowRightIcon className="size-3.5 rtl:rotate-180" aria-hidden="true" />
+                  </a>
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="space-y-3 pt-6">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <BellIcon className="size-4 text-[var(--gold)]" aria-hidden="true" />
+                  <p className="text-sm font-semibold text-foreground">{t('runtime.recentNotifications')}</p>
+                </div>
+                {unreadCount > 0 && (
+                  <Badge variant="gold" className="egx-tabular">{unreadCount}</Badge>
+                )}
+              </div>
+              {recentNotifications.length === 0 ? (
+                <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <CheckCircle2Icon className="size-3.5 text-[var(--success)]" aria-hidden="true" />
+                  <span>{t('notifications.empty')}</span>
+                </p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {recentNotifications.map((item) => (
+                    <li key={item.id} className="truncate text-xs">
+                      <a
+                        href={item.link}
+                        className="inline-flex items-center gap-1.5 font-medium text-primary underline-offset-4 hover:underline"
+                        onClick={(event) => {
+                          event.preventDefault()
+                          onOpenNotification(item)
+                        }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`size-1.5 shrink-0 rounded-full ${item.readAt ? 'bg-border' : 'bg-[var(--gold)]'}`}
+                        />
+                        <span className="truncate">{item.message}</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       )}
-      {message && (
-        <p role="status" aria-live="polite">
-          {t(message.key)}{message.detail ? ` (${message.detail})` : ''}
-        </p>
-      )}
-      {signIn && (
-        <p>
-          <a href={`/bff/login?returnUrl=${encodeURIComponent(location.pathname)}`}>
-            {t('common.signIn')}
-          </a>
-        </p>
-      )}
-      {form && <FormRenderer schema={form} theme={theme} />}
+
+      <div className="space-y-4">
+        <h3 className="text-base font-semibold tracking-tight text-foreground">{t('runtime.start')}</h3>
+        {entryPoints !== null && entryPoints.length > 0 && (
+          <StartScreen
+            entryPoints={entryPointKey ? entryPoints.filter((item) => item.key === entryPointKey) : entryPoints}
+            theme={theme}
+            onStart={onStart}
+          />
+        )}
+        {message && (
+          message.key === 'common.loading' ? (
+            <Card>
+              <CardContent className="space-y-3 pt-6" role="status" aria-live="polite">
+                <p className="text-sm text-muted-foreground">{t(message.key)}</p>
+                <Skeleton className="h-28 w-full" />
+              </CardContent>
+            </Card>
+          ) : (
+            <EmptyState
+              icon={<CompassIcon className="size-6" aria-hidden="true" />}
+              title={`${t(message.key)}${message.detail ? ` (${message.detail})` : ''}`}
+              action={signIn ? (
+                <Button asChild>
+                  <a href={`/bff/login?returnUrl=${encodeURIComponent(location.pathname)}`}>
+                    {t('common.signIn')}
+                  </a>
+                </Button>
+              ) : undefined}
+            />
+          )
+        )}
+        {form && (
+          <Card>
+            <CardHeader className="border-b border-border pb-3">
+              <CardTitle className="text-sm font-semibold text-muted-foreground">{t('runtime.start')}</CardTitle>
+            </CardHeader>
+            <CardContent className="pt-5">
+              <FormRenderer schema={form} theme={theme} />
+            </CardContent>
+          </Card>
+        )}
+      </div>
     </section>
   )
 }
@@ -247,10 +375,11 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [notificationsMessage, setNotificationsMessage] = useState<StringKey | null>(null)
   const [pages, setPages] = useState<PageLink[]>([])
-  const [navigation, setNavigation] = useState<{ theme: ThemeTokens; menu: MenuItem[] }>({
-    theme: defaultTheme,
+  const [navigation, setNavigation] = useState<{ theme: ThemeTokens | null; menu: MenuItem[] }>({
+    theme: null,
     menu: [],
   })
+  const [modeOverride, setModeOverride] = useState<'light' | 'dark' | null>(null)
 
   // #105: the active Release's Theme and the Menu items the caller may open.
   useEffect(() => {
@@ -261,14 +390,16 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
         if (!active || !response.ok) return
         const body: unknown = await response.json()
         if (typeof body !== 'object' || body === null || !('theme' in body)) return
-        const theme = (body as { theme?: Partial<ThemeTokens> }).theme
+        const theme = (body as { theme?: Partial<ThemeTokens> | null }).theme
         const menu = (body as { menu?: unknown }).menu
+        const validTheme = theme && typeof theme.primary === 'string' && typeof theme.layoutTemplate === 'string'
+          ? (theme as ThemeTokens)
+          : null
         setNavigation({
-          theme: theme && typeof theme.primary === 'string' && typeof theme.layoutTemplate === 'string'
-            ? (theme as ThemeTokens)
-            : defaultTheme,
+          theme: validTheme,
           menu: Array.isArray(menu) ? menu.filter(isMenuItem) : [],
         })
+        setModeOverride(null)
       } catch {
         // Keep the default Theme and the empty menu when navigation cannot be loaded.
       }
@@ -430,8 +561,13 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
       )
       return <StartSection
         formKey={formKey}
-        theme={navigation.theme}
+        theme={activeTheme}
         entryPointKey={entryPointKey ? decodeURIComponent(entryPointKey) : undefined}
+        userName={userName}
+        appTitle={appName}
+        notifications={notifications}
+        onNavigateTasks={navigate('/tasks')}
+        onOpenNotification={openNotification}
       />
     }
     if (path === '/privacy') return <PrivacyPage lang={locale} />
@@ -481,21 +617,44 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           key={taskId}
           taskId={taskId}
           applicationId={context?.applicationId}
-          theme={navigation.theme}
+          theme={activeTheme}
           onReleased={() => { history.pushState(null, '', '/tasks'); setPath('/tasks') }}
         />
       )
     return <p role="alert">{t('error.notFound')}</p>
   }
 
+  const activeTheme = navigation.theme ?? defaultTheme
+  const effectiveMode = modeOverride ?? activeTheme.mode
+  const localizedThemeName = navigation.theme
+    ? (locale === 'ar'
+      ? (navigation.theme.nameArabic || navigation.theme.nameEnglish)
+      : (navigation.theme.nameEnglish || navigation.theme.nameArabic))
+    : undefined
+  const appName = context ? (localizedThemeName || context.name) : 'Genesis'
   const menuHasPages = navigation.menu.some((item) => item.path.startsWith('/runtime/pages/'))
+  const workspaceGroup = t('runtime.nav.workspace')
+  const platformGroup = t('runtime.nav.platform')
   return (
     <Shell
-      template={navigation.theme.layoutTemplate}
+      template={activeTheme.layoutTemplate}
       // The platform domain has no Application: show the platform's name, not the fallback Theme's.
-      appName={context ? context.name : 'Genesis'}
-      logo={context ? navigation.theme.logo : undefined}
-      mode={navigation.theme.mode}
+      appName={appName}
+      showBrand={!context}
+      brandWordmark="Genesis"
+      brandHref="/"
+      appSwitcher={isAdmin || context?.canDesign ? {
+        current: 'workspace',
+        workspaceHref: '/',
+        studioHref: `${platformUrl ?? ''}/studio`,
+      } : undefined}
+      logo={context && navigation.theme ? navigation.theme.logo : undefined}
+      mode={effectiveMode}
+      theme={navigation.theme ?? undefined}
+      syncDocumentTheme={Boolean(context && navigation.theme)}
+      onModeToggle={() =>
+        setModeOverride((current) => ((current ?? activeTheme.mode) === 'dark' ? 'light' : 'dark'))
+      }
       menu={navigation.menu}
       mainLandmark={!pageKey}
       navHeader={menuHasPages ? undefined : <PageNav items={pages} />}
@@ -504,32 +663,50 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
         {
           href: '/',
           label: t('runtime.home'),
+          icon: <HomeIcon />,
+          group: workspaceGroup,
           current: path === '/' || path === '/runtime.html',
           onNavigate: navigate('/'),
         },
         {
           href: '/tasks',
           label: t('runtime.myTasks'),
+          icon: <InboxIcon />,
+          group: workspaceGroup,
           current: path === '/tasks' || path.startsWith('/tasks/'),
           onNavigate: navigate('/tasks'),
         },
         {
           href: '/delegations',
           label: t('runtime.delegations'),
+          icon: <ArrowRightLeftIcon />,
+          group: workspaceGroup,
           current: path === '/delegations',
           onNavigate: navigate('/delegations'),
         },
         {
           href: '/account/tokens',
           label: t('tokens.title'),
+          icon: <KeyRoundIcon />,
+          group: workspaceGroup,
           current: path === '/account/tokens',
           onNavigate: navigate('/account/tokens'),
         },
         // #358: a top-level navigation to the platform domain, not a client route on this host.
         // Links follow the role: Studio for admins and for Creators/Reviewers, Administration for admins only.
         ...(isAdmin || context?.canDesign
-          ? [{ href: `${platformUrl ?? ''}/studio`, label: t('studio.shellTitle') }] : []),
-        ...(isAdmin ? [{ href: `${platformUrl ?? ''}/admin`, label: t('admin.title') }] : []),
+          ? [{
+            href: `${platformUrl ?? ''}/studio`,
+            label: t('studio.shellTitle'),
+            icon: <PenToolIcon />,
+            group: platformGroup,
+          }] : []),
+        ...(isAdmin ? [{
+          href: `${platformUrl ?? ''}/admin`,
+          label: t('admin.title'),
+          icon: <ShieldCheckIcon />,
+          group: platformGroup,
+        }] : []),
       ]}
       actions={(
         <>
