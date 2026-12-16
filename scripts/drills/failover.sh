@@ -134,7 +134,7 @@ echo "patroni=ready"
 
 app_pw() { printf 'egx-%s-drill' "$(openssl rand -hex 8)"; }
 access_pw=$(app_pw) applications_pw=$(app_pw) app_login_pw=$(app_pw) audit_pw=$(app_pw)
-audit_reader_pw=$(app_pw) records_pw=$(app_pw) deploy_pw=$(app_pw) workflows_pw=$(app_pw) retention_pw=$(app_pw)
+audit_reader_pw=$(app_pw) records_pw=$(app_pw) deploy_pw=$(app_pw) workflows_pw=$(app_pw) retention_pw=$(app_pw) ddl_pw=$(app_pw)
 client_secret=$(sed -n '/"clientId": "bff"/,/"secret":/s/.*"secret": "\([^"]*\)".*/\1/p' \
     docker/keycloak/egx-genesis-realm.json)
 admin_secret=$(sed -n '/"clientId": "egx-keycloak-admin"/,/"secret":/s/.*"secret": "\([^"]*\)".*/\1/p' \
@@ -206,6 +206,7 @@ APPLICATIONS_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_applic
 APPLICATIONS_APP_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_app;Password=$app_login_pw;Database=egx_genesis;Target Session Attributes=read-write
 ENDPOINTS_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_app;Password=$app_login_pw;Database=egx_genesis;Target Session Attributes=read-write
 ENDPOINTS_RETENTION_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_retention;Password=$retention_pw;Database=egx_genesis;Target Session Attributes=read-write
+PLATFORM_DDL_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_ddl;Password=$ddl_pw;Database=egx_genesis;Target Session Attributes=read-write
 AUDIT_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_audit;Password=$audit_pw;Database=egx_genesis;Target Session Attributes=read-write
 AUDIT_READER_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_audit_reader;Password=$audit_reader_pw;Database=egx_genesis;Target Session Attributes=read-write
 RECORDS_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_records;Password=$records_pw;Database=egx_genesis;Target Session Attributes=read-write

@@ -148,6 +148,8 @@ public static class WorkerHost
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
+        // #98: Managed Table DDL through the platform-internal Service Identity.
+        app.MapDdlEndpoints();
         if (!string.IsNullOrWhiteSpace(connection))
         {
             app.MapWorkflowRefresh();

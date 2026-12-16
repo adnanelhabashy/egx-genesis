@@ -320,7 +320,7 @@ public static class ReleaseEndpoints
         design.MapPost("/publish", async (string slug, HttpContext context,
             IApplications applications, IRecords records, IAccess access, ActiveReleaseCache cache,
             ActiveRouteCache routes, ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases,
-            IConfiguration configuration, ComponentRegistry pageComponents) =>
+            IConfiguration configuration, ComponentRegistry pageComponents, DdlClient ddl) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -340,6 +340,33 @@ public static class ReleaseEndpoints
                 var errors = await DefinitionValidator.ValidateAsync(
                     application.Id, drafts, records, applications, pageComponents, context.RequestAborted);
                 DefinitionValidator.ThrowIfInvalid(errors);
+
+                // #98: a Managed Table is provisioned by the worker's DDL login before any
+                // Version or Release row is written.
+                var managedDrafts = drafts.Where(draft => draft.Kind == DefinitionKind.DataModel
+                    && DataModelDefinition.StorageMode(draft.Content) == ManagedTables.ManagedStorage).ToArray();
+                if (managedDrafts.Length > 0)
+                {
+                    if (ManagedTables.ValidateSlug(application.Slug) is { } slugError)
+                        throw new ArgumentException(slugError.Message);
+                    foreach (var draft in managedDrafts)
+                    {
+                        var version = await applications.GetNextDataModelVersionAsync(application.Id, draft.Key,
+                            context.RequestAborted);
+                        var applied = await ddl.ApplyAsync(application.Id, draft.Key, version, draft.Content,
+                            context.RequestAborted);
+                        if (applied.Success)
+                            continue;
+                        if (applied.StatusCode is 400 or 409)
+                            throw new ArgumentException(applied.Message ?? applied.Error ?? "Invalid Data Model.");
+                        return Results.Json(new
+                        {
+                            error = "ddl_failed",
+                            message = applied.Message ?? applied.Error
+                                ?? "The DDL worker did not apply the Data Model.",
+                        }, statusCode: StatusCodes.Status502BadGateway);
+                    }
+                }
 
                 var workflows = await workflowReleases.PublishAsync(application.Id, context.RequestAborted);
                 var username = context.User.FindFirst("preferred_username")?.Value ?? "unknown";
@@ -383,6 +410,11 @@ public static class ReleaseEndpoints
             {
                 // A RolePermissions Definition named an Entity or field the Release lacks (#174).
                 return Results.BadRequest(new { error = "invalid_permission", detail = exception.Detail });
+            }
+            catch (ArgumentException exception)
+            {
+                // #98: unsafe identifiers or a Storage Mode change release nothing.
+                return Results.BadRequest(new { error = "invalid_data_model", message = exception.Message });
             }
             catch (InvalidDataModelChangeException exception)
             {

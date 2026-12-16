@@ -142,6 +142,7 @@ export const strings = {
   'designer.entityName': { ar: 'اسم الكيان', en: 'Entity name' },
   'designer.storageMode': { ar: 'وضع التخزين', en: 'Storage Mode' },
   'designer.recordStore': { ar: 'مخزن السجلات', en: 'Record Store' },
+  'designer.managedTable': { ar: 'جدول مُدار', en: 'Managed Table' },
   'designer.addField': { ar: 'إضافة حقل', en: 'Add field' },
   'designer.saving': { ar: 'جارٍ الحفظ…', en: 'Saving…' },
   'designer.readOnly': { ar: 'للقراءة فقط: لا يمكن للمراجع الحفظ.', en: 'Read-only: a Reviewer cannot save.' },

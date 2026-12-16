@@ -90,17 +90,23 @@ public static class DefinitionValidator
                         errors.Add(new DefinitionError(DefinitionKind.Form, draft.Key, error));
                     break;
                 case DefinitionKind.DataModel:
-                    try
+                {
+                    // #98: an invalid or unsafe Data Model rejects Publish with ArgumentException
+                    // (mapped to 400 invalid_data_model) before any Version, DDL or Release row.
+                    var parsed = DataModelDefinition.Parse(draft.Content);
+                    ManagedTables.ValidateIdentifiers(draft.Key, parsed);
+                    var storage = DataModelDefinition.StorageMode(draft.Content);
+                    if (storage == ManagedTables.ManagedStorage)
+                        ManagedTables.ValidateManagedTypes(parsed);
+                    if (await records.GetLatestDefinitionAsync(applicationId, draft.Key, cancellationToken) is { } previous)
                     {
-                        DataModelDefinition.Parse(draft.Content);
-                        if (await records.GetLatestDefinitionAsync(applicationId, draft.Key, cancellationToken) is { } previous)
-                            changes.AddRange(DataModelChanges.Validate(previous, draft.Content));
-                    }
-                    catch (ArgumentException exception)
-                    {
-                        errors.Add(new DefinitionError(DefinitionKind.DataModel, draft.Key, exception.Message));
+                        if (DataModelDefinition.StorageMode(previous) != storage)
+                            throw new ArgumentException(
+                                $"Storage Mode cannot change for Entity \"{draft.Key}\" (only #100).");
+                        changes.AddRange(DataModelChanges.Validate(previous, draft.Content));
                     }
                     break;
+                }
                 case DefinitionKind.RolePermissions:
                 {
                     var structural = ValidateRolePermissions(draft.Content).ToArray();

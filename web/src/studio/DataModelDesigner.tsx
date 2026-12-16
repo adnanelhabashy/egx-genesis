@@ -32,6 +32,7 @@ export interface DataModelDesignerProps {
 
 // The server's field types (DataModelDefinition); a type this list lacks is kept, never replaced.
 type FieldType = string
+type StorageMode = 'record_store' | 'managed'
 type LengthProperty = 'minLength' | 'maxLength' | 'precision' | 'scale'
 type BoundProperty = LengthProperty | 'min' | 'max' | 'minRows' | 'maxRows'
 
@@ -108,6 +109,18 @@ function rowFrom(value: unknown): FieldRow {
 }
 
 // A Draft's content is the server's Data Model shape; anything else is shown, not saved over.
+function storageFrom(content: string | null): StorageMode {
+  if (content === null) return 'record_store'
+  try {
+    const parsed: unknown = JSON.parse(content)
+    return typeof parsed === 'object' && parsed !== null && 'storage' in parsed && parsed.storage === 'managed'
+      ? 'managed'
+      : 'record_store'
+  } catch {
+    return 'record_store'
+  }
+}
+
 function rowsFrom(content: string | null): FieldRow[] | null {
   if (content === null) return []
   try {
@@ -142,8 +155,8 @@ function fieldToJson(field: FieldRow): Record<string, unknown> {
   return json
 }
 
-function toDefinition(fields: FieldRow[]): string {
-  return JSON.stringify({ fields: fields.map(fieldToJson) })
+function toDefinition(fields: FieldRow[], storage: StorageMode): string {
+  return JSON.stringify({ storage, fields: fields.map(fieldToJson) })
 }
 
 // RFC 9457 problem details: the first message per path is what the Creator reads.
@@ -164,6 +177,7 @@ export default function DataModelDesigner({ application, entity, onDeleted }: Da
   const [key, setKey] = useState(entity)
   const [status, setStatus] = useState<Status>({ kind: 'loading' })
   const [fields, setFields] = useState<FieldRow[]>([])
+  const [storage, setStorage] = useState<StorageMode>('record_store')
   const [revision, setRevision] = useState(0)
   const [canEdit, setCanEdit] = useState(false)
   const [saved, setSaved] = useState<string[]>([])
@@ -205,6 +219,7 @@ export default function DataModelDesigner({ application, entity, onDeleted }: Da
       return
     }
     setFields(rows)
+    setStorage(storageFrom(content))
     setRevision(typeof body === 'object' && body !== null
       && 'revision' in body && typeof body.revision === 'number' ? body.revision : 0)
     const editable = typeof body === 'object' && body !== null && 'canEdit' in body && body.canEdit === true
@@ -229,6 +244,7 @@ export default function DataModelDesigner({ application, entity, onDeleted }: Da
         setHasActive(false)
         return
       }
+      setStorage(storageFrom(content))
       const response = await fetch(url(key), {
         method: 'PUT',
         credentials: 'same-origin',
@@ -312,6 +328,7 @@ export default function DataModelDesigner({ application, entity, onDeleted }: Da
   function startNew() {
     setKey('')
     setFields([])
+    setStorage('record_store')
     setRevision(0)
     setHasActive(false)
     setValidation({})
@@ -328,7 +345,7 @@ export default function DataModelDesigner({ application, entity, onDeleted }: Da
         method: 'PUT',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await csrfToken() },
-        body: JSON.stringify({ content: toDefinition(fields), expectedRevision: revision }),
+        body: JSON.stringify({ content: toDefinition(fields, storage), expectedRevision: revision }),
       })
       if (response.status === 403) {
         setNotice(t('designer.forbidden'))
@@ -468,7 +485,11 @@ export default function DataModelDesigner({ application, entity, onDeleted }: Da
             </label>
             <label className="text-sm font-medium">
               <span className="mb-1.5 block text-sm font-medium">{t('designer.storageMode')}</span>
-              <input className={controlClass} value={t('designer.recordStore')} readOnly disabled />
+              <select className={controlClass} value={storage} disabled={!canEdit}
+                onChange={(event) => setStorage(event.target.value as StorageMode)}>
+                <option value="record_store">{t('designer.recordStore')}</option>
+                <option value="managed">{t('designer.managedTable')}</option>
+              </select>
             </label>
           </div>
           {notice && (

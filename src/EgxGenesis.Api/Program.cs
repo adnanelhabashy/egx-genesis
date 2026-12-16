@@ -118,7 +118,20 @@ builder.Services.AddHttpClient(nameof(ReleaseRefreshClient), http => http.Timeou
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 builder.Services.AddHttpClient(WorkflowReleaseClient.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(30))
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+// #98: Managed Table DDL runs in the worker; the API holds only the worker URL and
+// the platform-internal Service Identity, never the DDL connection string.
+builder.Services.AddHttpClient(DdlClient.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 builder.Services.AddHttpClient(nameof(PlatformInternalTokens), http => http.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddSingleton(sp =>
+{
+    var configuration = sp.GetRequiredService<IConfiguration>();
+    var workerUrl = configuration["Platform:WorkerUrl"];
+    return new DdlClient(
+        sp.GetRequiredService<IHttpClientFactory>().CreateClient(DdlClient.HttpClientName),
+        string.IsNullOrWhiteSpace(workerUrl) ? null : new Uri(workerUrl),
+        sp.GetRequiredService<PlatformInternalTokens>().GetAsync);
+});
 builder.Services.AddSingleton<PlatformInternalTokens>();
 builder.Services.AddSingleton(sp => new WorkflowReleaseClient(
     sp.GetRequiredService<IHttpClientFactory>().CreateClient(WorkflowReleaseClient.HttpClientName),
