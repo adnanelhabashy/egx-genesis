@@ -15,8 +15,8 @@ Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It 
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #245, #91, #90. Phase 5 free: #98 (unblocks Lane B's #101), #377 Detail List field type (unblocks #378, #379, #380, #381). Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 034 (030 #87, 031 #244, 032 #89, 033 #80) |
-| B (Hossam) | Checkpoint 5 is due (#79, #80, #82, #243 merged); its section D also needs Lane A's #241 | #186, #206. Phase 5 free: #382 Outcome Comment (takes the next free migration number). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 034 (033 #80; shared numbering) |
+| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #245, #91, #90. Phase 5 free: #98 (unblocks Lane B's #101), #377 Detail List field type (unblocks #378, #379, #380, #381). Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 035 (030 #87, 031 #244, 032 #89, 033 #80, 034 #186) |
+| B (Hossam) | Checkpoint 5 is due (#79, #80, #82, #243 merged); its section D also needs Lane A's #241 | #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #382 Outcome Comment (takes the next free migration number). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 035 (033 #80, 034 #186; shared numbering) |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -131,7 +131,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
-| ~~#86 First published Endpoint~~ | L | #186 Telemetry (can start any time) | M |
+| ~~#86 First published Endpoint~~ | L | ~~#186 Telemetry~~ | M |
 | ~~#87 Idempotency (needs #86)~~ | M | ~~#246 Data Sources, Secret References and the first OpenBao~~ | M |
 | ~~#244 Token store, creation, list and revoke (needs #86)~~ | M | ~~#247 Egress guard for every outbound call (needs #246)~~ | M |
 | #245 Token status cache, Keycloak listener and the 5-minute bound (needs #244) | M | #93 Data Operations (Oracle, PostgreSQL) (needs #246, #247) | L |
