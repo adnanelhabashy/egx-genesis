@@ -13,15 +13,18 @@ public sealed record DataModelValidationError(string Path, string Message);
 public static class DataModelDefinition
 {
     private static readonly string[] FieldTypes =
-        ["string", "number", "integer", "boolean", "date", "datetime", "decimal", "localisedText", "attachment"];
+        ["string", "number", "integer", "boolean", "date", "datetime", "decimal", "localisedText", "attachment", "list"];
+    private static readonly string[] SubFieldTypes =
+        ["string", "number", "integer", "boolean", "date", "datetime", "decimal", "localisedText"];
     private static readonly string[] StringFormats = ["email", "date", "url"];
     private static readonly string[] RequiredLanguageValues = ["both", "ar", "en", "either"];
     // Any other key (e.g. "pattern") would be stored but never enforced.
     private static readonly string[] FieldKeys =
     [
         "name", "type", "required", "default", "min", "max", "minLength", "maxLength", "format",
-        "precision", "scale", "requiredLanguages",
+        "precision", "scale", "requiredLanguages", "minRows", "maxRows", "fields",
     ];
+    private static readonly string[] ListOnlyKeys = ["minRows", "maxRows", "fields"];
 
     /// <summary>The fields of a definition, or ArgumentException with the first
     /// <see cref="Validate"/> error. Records and Publish read models through this.</summary>
@@ -31,21 +34,24 @@ public static class DataModelDefinition
             throw new ArgumentException(error.Message, nameof(definition));
 
         using var document = JsonDocument.Parse(definition);
-        var parsed = new List<DataModelField>();
-        foreach (var field in document.RootElement.GetProperty("fields").EnumerateArray())
-            parsed.Add(new DataModelField(field.GetProperty("name").GetString()!,
-                field.GetProperty("type").GetString()!,
-                field.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.True,
-                field.TryGetProperty("min", out var min) ? min.GetDecimal() : null,
-                field.TryGetProperty("max", out var max) ? max.GetDecimal() : null,
-                field.TryGetProperty("minLength", out var minLength) ? minLength.GetInt32() : null,
-                field.TryGetProperty("maxLength", out var maxLength) ? maxLength.GetInt32() : null,
-                field.TryGetProperty("format", out var format) ? format.GetString() : null,
-                field.TryGetProperty("precision", out var precision) ? precision.GetInt32() : null,
-                field.TryGetProperty("scale", out var scale) ? scale.GetInt32() : null,
-                field.TryGetProperty("requiredLanguages", out var languages) ? languages.GetString() : null));
-        return parsed;
+        return ParseFields(document.RootElement.GetProperty("fields"));
     }
+
+    private static IReadOnlyList<DataModelField> ParseFields(JsonElement fields) =>
+        [.. fields.EnumerateArray().Select(field => new DataModelField(field.GetProperty("name").GetString()!,
+            field.GetProperty("type").GetString()!,
+            field.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.True,
+            field.TryGetProperty("min", out var min) ? min.GetDecimal() : null,
+            field.TryGetProperty("max", out var max) ? max.GetDecimal() : null,
+            field.TryGetProperty("minLength", out var minLength) ? minLength.GetInt32() : null,
+            field.TryGetProperty("maxLength", out var maxLength) ? maxLength.GetInt32() : null,
+            field.TryGetProperty("format", out var format) ? format.GetString() : null,
+            field.TryGetProperty("precision", out var precision) ? precision.GetInt32() : null,
+            field.TryGetProperty("scale", out var scale) ? scale.GetInt32() : null,
+            field.TryGetProperty("requiredLanguages", out var languages) ? languages.GetString() : null,
+            field.TryGetProperty("minRows", out var minRows) ? minRows.GetInt32() : null,
+            field.TryGetProperty("maxRows", out var maxRows) ? maxRows.GetInt32() : null,
+            field.TryGetProperty("fields", out var subFields) ? ParseFields(subFields) : null))];
 
     public static IReadOnlyList<DataModelValidationError> Validate(string definition)
     {
@@ -69,11 +75,18 @@ public static class DataModelDefinition
             ];
 
         var errors = new List<DataModelValidationError>();
+        ValidateFields(fields, "fields", isSubField: false, errors);
+        return errors;
+    }
+
+    private static void ValidateFields(JsonElement fields, string pathPrefix, bool isSubField,
+        List<DataModelValidationError> errors)
+    {
         var names = new HashSet<string>(StringComparer.Ordinal);
         for (var index = 0; index < fields.GetArrayLength(); index++)
         {
             var field = fields[index];
-            var path = $"fields[{index}]";
+            var path = $"{pathPrefix}[{index}]";
             if (field.ValueKind != JsonValueKind.Object
                 || !field.TryGetProperty("name", out var name)
                 || name.ValueKind != JsonValueKind.String
@@ -83,15 +96,19 @@ public static class DataModelDefinition
                 continue;
             }
             var fieldName = name.GetString()!;
+            if (isSubField && fieldName == "_rowId")
+                errors.Add(new DataModelValidationError($"{path}.name",
+                    $"""Field "{fieldName}": "_rowId" is reserved for the server."""));
             if (!names.Add(fieldName))
                 errors.Add(new DataModelValidationError($"{path}.name", $"""Field "{fieldName}" is defined twice."""));
+            var allowedTypes = isSubField ? SubFieldTypes : FieldTypes;
             if (!field.TryGetProperty("type", out var type)
                 || type.ValueKind != JsonValueKind.String
                 || type.GetString() is not { } fieldType
-                || !FieldTypes.Contains(fieldType))
+                || !allowedTypes.Contains(fieldType))
             {
                 errors.Add(new DataModelValidationError($"{path}.type",
-                    $"""Every field needs a "type" of {string.Join(", ", FieldTypes)}."""));
+                    $"""Every {(isSubField ? "sub-field" : "field")} needs a "type" of {string.Join(", ", allowedTypes)}."""));
                 continue;
             }
             if (field.EnumerateObject().Select(property => property.Name)
@@ -106,6 +123,39 @@ public static class DataModelDefinition
                 errors.Add(new DataModelValidationError($"{path}.{key}",
                     $"""Field "{fieldName}": "{key}" is not enforced for a {fieldType} field."""));
             }
+            if (fieldType == "list")
+            {
+                foreach (var key in new[] { "min", "max", "minLength", "maxLength", "precision", "scale", "format", "requiredLanguages" })
+                    if (field.TryGetProperty(key, out _))
+                        NotEnforced(key);
+                var minRows = 0;
+                if (field.TryGetProperty("minRows", out var minRowsJson)
+                    && (minRowsJson.ValueKind != JsonValueKind.Number
+                        || !minRowsJson.TryGetInt32(out minRows) || minRows < 0))
+                {
+                    minRows = 0;
+                    errors.Add(new DataModelValidationError($"{path}.minRows",
+                        $"""Field "{fieldName}": "minRows" must be a whole number of 0 or more."""));
+                }
+                if (!field.TryGetProperty("maxRows", out var maxRowsJson)
+                    || maxRowsJson.ValueKind != JsonValueKind.Number
+                    || !maxRowsJson.TryGetInt32(out var maxRows) || maxRows is < 1 or > 500)
+                    errors.Add(new DataModelValidationError($"{path}.maxRows",
+                        $"""Field "{fieldName}": "maxRows" is required and must be a whole number from 1 to 500."""));
+                else if (minRows > maxRows)
+                    errors.Add(new DataModelValidationError($"{path}.minRows",
+                        $"""Field "{fieldName}": "minRows" must not exceed "maxRows"."""));
+                if (!field.TryGetProperty("fields", out var subFields)
+                    || subFields.ValueKind != JsonValueKind.Array || subFields.GetArrayLength() == 0)
+                    errors.Add(new DataModelValidationError($"{path}.fields",
+                        $"""Field "{fieldName}": a list field needs a non-empty "fields" array."""));
+                else
+                    ValidateFields(subFields, $"{path}.fields", isSubField: true, errors);
+                continue;
+            }
+            foreach (var key in ListOnlyKeys)
+                if (field.TryGetProperty(key, out _))
+                    NotEnforced(key);
             if (fieldType is "date" or "datetime")
             {
                 foreach (var key in new[] { "min", "max", "minLength", "maxLength", "precision", "scale" })
@@ -182,6 +232,5 @@ public static class DataModelDefinition
                 errors.Add(new DataModelValidationError($"{path}.format",
                     $"""Field "{fieldName}": "format" must be one of {string.Join(", ", StringFormats)} on a string field."""));
         }
-        return errors;
     }
 }

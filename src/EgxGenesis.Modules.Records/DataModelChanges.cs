@@ -19,45 +19,56 @@ public static class DataModelChanges
 {
     public static IReadOnlyList<DataModelChangeError> Validate(string previous, string next)
     {
-        var before = DataModelDefinition.Parse(previous);
-        var after = DataModelDefinition.Parse(next);
+        var errors = new List<DataModelChangeError>();
+        CompareFields(DataModelDefinition.Parse(previous), DataModelDefinition.Parse(next),
+            FieldsWithDefault(next), pathPrefix: "", errors);
+        return errors;
+    }
+
+    private static void CompareFields(
+        IReadOnlyList<DataModelField> before, IReadOnlyList<DataModelField> after,
+        HashSet<string> defaults, string pathPrefix, List<DataModelChangeError> errors)
+    {
         var nextByName = after.ToDictionary(field => field.Name, StringComparer.Ordinal);
         var previousNames = before.Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
-        var defaults = FieldsWithDefault(next);
-        var errors = new List<DataModelChangeError>();
 
         foreach (var field in before)
         {
+            var path = pathPrefix + field.Name;
             if (!nextByName.TryGetValue(field.Name, out var updated))
             {
-                errors.Add(Error(field.Name, "removed"));
+                errors.Add(Error(path, "removed"));
                 continue;
             }
             // A type change is the incompatibility; narrowing and required are reported only
             // when the type stays, and required wins when both apply to the same field.
             if (!string.Equals(updated.Type, field.Type, StringComparison.Ordinal))
             {
-                errors.Add(Error(field.Name, "type_changed"));
+                errors.Add(Error(path, "type_changed"));
                 continue;
             }
-            if (!field.Required && updated.Required && !defaults.Contains(field.Name))
+            if (!field.Required && updated.Required && !defaults.Contains(path))
             {
-                errors.Add(Error(field.Name, "required_without_default"));
+                errors.Add(Error(path, "required_without_default"));
                 continue;
             }
             if (Narrowed(field, updated))
-                errors.Add(Error(field.Name, "narrowed"));
+            {
+                errors.Add(Error(path, "narrowed"));
+                continue;
+            }
+            if (field.Fields is { } beforeSubs && updated.Fields is { } afterSubs)
+                CompareFields(beforeSubs, afterSubs, defaults, $"{path}.", errors);
         }
 
         foreach (var field in after)
         {
+            var path = pathPrefix + field.Name;
             if (previousNames.Contains(field.Name))
                 continue;
-            if (field.Required && !defaults.Contains(field.Name))
-                errors.Add(Error(field.Name, "required_without_default"));
+            if (field.Required && !defaults.Contains(path))
+                errors.Add(Error(path, "required_without_default"));
         }
-
-        return errors;
     }
 
     private static DataModelChangeError Error(string field, string rule) =>
@@ -68,10 +79,20 @@ public static class DataModelChanges
     {
         using var document = JsonDocument.Parse(definition);
         var present = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var field in document.RootElement.GetProperty("fields").EnumerateArray())
-            if (field.TryGetProperty("default", out var value) && value.ValueKind != JsonValueKind.Null)
-                present.Add(field.GetProperty("name").GetString()!);
+        CollectDefaults(document.RootElement.GetProperty("fields"), "", present);
         return present;
+    }
+
+    private static void CollectDefaults(JsonElement fields, string pathPrefix, HashSet<string> present)
+    {
+        foreach (var field in fields.EnumerateArray())
+        {
+            var path = pathPrefix + field.GetProperty("name").GetString()!;
+            if (field.TryGetProperty("default", out var value) && value.ValueKind != JsonValueKind.Null)
+                present.Add(path);
+            if (field.TryGetProperty("fields", out var subFields) && subFields.ValueKind == JsonValueKind.Array)
+                CollectDefaults(subFields, $"{path}.", present);
+        }
     }
 
     private static bool Narrowed(DataModelField previous, DataModelField next) =>
@@ -79,7 +100,9 @@ public static class DataModelChanges
         || Inward(previous.MinLength, next.MinLength, smaller: false)
         || Inward(previous.Max, next.Max, smaller: true)
         || Inward(previous.Min, next.Min, smaller: false)
-        || NarrowedDecimal(previous, next);
+        || NarrowedDecimal(previous, next)
+        || Inward(previous.MaxRows, next.MaxRows, smaller: true)
+        || Inward(previous.MinRows ?? 0, next.MinRows ?? 0, smaller: false);
 
     // Every stored decimal must still fit: fewer fraction digits, or less whole-number
     // room, rejects values the previous Version accepted (precision - scale is the room).

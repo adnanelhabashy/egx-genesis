@@ -48,4 +48,40 @@ public sealed class DataModelDefinitionTests
             ]}
             """));
     }
+
+    [Fact]
+    public void List_field_with_sub_fields_parses()
+    {
+        Assert.Empty(DataModelDefinition.Validate(
+            """{"fields":[{"name":"lines","type":"list","maxRows":50,"fields":[{"name":"amount","type":"decimal","precision":12,"scale":2,"required":true}]}]}"""));
+
+        var field = Assert.Single(DataModelDefinition.Parse(
+            """{"fields":[{"name":"lines","type":"list","maxRows":50,"minRows":1,"fields":[{"name":"amount","type":"decimal","precision":12,"scale":2,"required":true}]}]}"""));
+        Assert.Equal("list", field.Type);
+        Assert.Equal(1, field.MinRows);
+        Assert.Equal(50, field.MaxRows);
+        var sub = Assert.Single(field.Fields!);
+        Assert.Equal(("amount", "decimal", true, 12, 2), (sub.Name, sub.Type, sub.Required, sub.Precision, sub.Scale));
+    }
+
+    [Theory]
+    [InlineData("""{"name":"lines","type":"list","fields":[{"name":"amount","type":"number"}]}""", "fields[0].maxRows")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":0,"fields":[{"name":"amount","type":"number"}]}""", "fields[0].maxRows")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":501,"fields":[{"name":"amount","type":"number"}]}""", "fields[0].maxRows")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":2.5,"fields":[{"name":"amount","type":"number"}]}""", "fields[0].maxRows")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":50,"minRows":-1,"fields":[{"name":"amount","type":"number"}]}""", "fields[0].minRows")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":50,"fields":[{"name":"amount","type":"number"}],"min":"1"}""", "fields[0].min")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":50,"fields":[]}""", "fields[0].fields")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":50,"fields":[{"name":"_rowId","type":"string"}]}""", "fields[0].fields[0].name")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":50,"fields":[{"name":"a","type":"number"},{"name":"a","type":"string"}]}""", "fields[0].fields[1].name")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":50,"fields":[{"name":"nested","type":"list","maxRows":5,"fields":[{"name":"x","type":"string"}]}]}""", "fields[0].fields[0].type")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":50,"fields":[{"name":"file","type":"attachment"}]}""", "fields[0].fields[0].type")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":50,"fields":[{"name":"amount","type":"decimal"}]}""", "fields[0].fields[0].precision")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":50,"fields":[{"name":"amount","type":"number","bogus":1}]}""", "fields[0].fields[0].bogus")]
+    [InlineData("""{"name":"lines","type":"list","maxRows":50,"fields":[{"name":"amount","type":"number","min":"0"}]}""", "fields[0].fields[0].min")]
+    public void Invalid_list_field_is_rejected_with_its_path(string fieldJson, string path)
+    {
+        var error = Assert.Single(DataModelDefinition.Validate($$"""{"fields":[{{fieldJson}}]}"""));
+        Assert.Equal(path, error.Path);
+    }
 }
