@@ -22,6 +22,7 @@ public enum DefinitionKind
     Theme,
     Layout,
     Menu,
+    DataOperation,
 }
 
 public sealed record DefinitionKey(DefinitionKind Kind, string Key);

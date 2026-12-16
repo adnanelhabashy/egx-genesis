@@ -759,6 +759,12 @@ export const strings = {
   'runtime.assignableLoadFailed': { ar: 'تعذّر تحميل الأدوار والمستخدمين المتاحين للإسناد.', en: 'Could not load assignable roles and users.' },
   'runtime.reassignSelectedUser': { ar: 'المُسند إليه: {name}', en: 'Assignee: {name}' },
   'runtime.reasonPlaceholder': { ar: 'أدخل سبب إعادة الإسناد…', en: 'Enter a reason for reassigning…' },
+  'dataOperation.settings': { ar: 'إعدادات عملية البيانات', en: 'Data Operation settings' },
+  'dataOperation.dataSource': { ar: 'مصدر البيانات', en: 'Data Source' },
+  'dataOperation.sql': { ar: 'استعلام SQL', en: 'SQL' },
+  'dataOperation.readOnly': { ar: 'للقراءة فقط', en: 'Read only' },
+  'dataOperation.timeout': { ar: 'المهلة (ثوانٍ)', en: 'Timeout (seconds)' },
+  'dataOperation.maxRows': { ar: 'الحد الأقصى للصفوف', en: 'Max rows' },
 } satisfies Record<string, Record<Locale, string>>
 
 export type StringKey = keyof typeof strings

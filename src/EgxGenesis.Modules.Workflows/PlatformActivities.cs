@@ -11,7 +11,7 @@ public sealed record PlatformActivitiesRegistered(IReadOnlyList<Type> Activities
 {
     public static PlatformActivitiesRegistered Instance { get; } =
         new([typeof(HumanTaskActivity), typeof(EvaluateRuleActivity), typeof(GetRecordActivity),
-            typeof(UpdateRecordActivity), typeof(CallEndpointActivity)]);
+            typeof(UpdateRecordActivity), typeof(CallEndpointActivity), typeof(RunDataOperationActivity)]);
 }
 
 public static partial class WorkflowsModuleRegistration
@@ -23,6 +23,7 @@ public static partial class WorkflowsModuleRegistration
         elsa.AddActivity<GetRecordActivity>();
         elsa.AddActivity<UpdateRecordActivity>();
         elsa.AddActivity<CallEndpointActivity>();
+        elsa.AddActivity<RunDataOperationActivity>();
         elsa.Services.AddScoped<IPropertyUIHandler, RoleOptionsProvider>();
         elsa.Services.AddSingleton(PlatformActivitiesRegistered.Instance);
     }

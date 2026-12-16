@@ -311,6 +311,7 @@ app.MapPersonalTokenEndpoints();
 app.MapAdminEndpoints();
 app.MapAdminServiceIdentities();
 app.MapDataSourcesEndpoints();
+app.MapDataOperationEndpoints();
 app.MapPartnerEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();

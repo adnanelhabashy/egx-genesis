@@ -23,6 +23,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | .NET SDK / ASP.NET Core | 10.0.x | MIT | Microsoft build feeds | Backend API and test hosts |
 | Elsa + Elsa.Persistence.EFCore.PostgreSql | 3.7.1 | MIT | nuget.org | Production worker Workflow execution and PostgreSQL persistence (#64, proven in P1 and P3) |
 | Npgsql | 10.0.3 | PostgreSQL | nuget.org | PostgreSQL driver (EgxGenesis.Persistence, Access module BFF session store, Audit module, P1/P8 spikes) |
+| Oracle.ManagedDataAccess.Core | 23.26.401 | Oracle Free Distribution, Hosting, and Use Terms and Conditions (FUTC) — free of charge, not open source; recorded ADR-0050 exception for the Oracle Data Source (ADR-0024) | nuget.org | Oracle Data Source driver for Data Operations (#93) |
 | Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.0 | PostgreSQL | nuget.org | Elsa EF Core provider (transitive) |
 | DistributedLock.Core | 1.0.8 | MIT | nuget.org | P1 Elsa resume-lock contention test (transitive) |
 | Microsoft.OpenApi | 2.13.1 | MIT | nuget.org | OpenAPI 3.1 documents for runtime Endpoints (P8) |
