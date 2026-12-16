@@ -38,7 +38,7 @@ public interface ISubmissions
         string entity, Guid recordId, int submissionNo, CancellationToken cancellationToken = default);
 
     /// <summary>The stored Receipts of a Business Record the caller submitted or may read,
-    /// ordered by Submission number.</summary>
+    /// newest first. An Attachment is kept only while its scan state is Clean (#241).</summary>
     Task<IReadOnlyList<SubmissionReceipt>> ListAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, Guid recordId, int take = 100,
         CancellationToken cancellationToken = default);
@@ -295,7 +295,7 @@ internal sealed class SubmissionsModule(Func<string> connectionString, IPartnerS
                       ON r.application_id = s.application_id AND r.id = s.record_id
                     WHERE s.application_id = $1 AND s.record_id = $2 AND r.entity = $3
                       AND ($4 OR s.submitted_by = $5)
-                    ORDER BY s.submission_no
+                    ORDER BY s.submission_no DESC
                     LIMIT $6
                     """, conn);
                 cmd.Parameters.AddWithValue(applicationId);
@@ -305,10 +305,44 @@ internal sealed class SubmissionsModule(Func<string> connectionString, IPartnerS
                 cmd.Parameters.AddWithValue(actorId.ToString());
                 cmd.Parameters.AddWithValue(take);
                 var rows = new List<SubmissionReceipt>();
-                await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-                while (await reader.ReadAsync(cancellationToken))
-                    rows.Add(ReadReceipt(reader));
-                return (IReadOnlyList<SubmissionReceipt>)rows;
+                await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+                    while (await reader.ReadAsync(cancellationToken))
+                        rows.Add(ReadReceipt(reader));
+
+                // #241: only a Clean Attachment is offered for download, so a Quarantined,
+                // Infected or Failed one is absent from a read, never a disabled row. The id,
+                // size and stored type come from the row the authorized download serves.
+                var ids = rows.SelectMany(FrozenAttachments).Select(entry => entry.Id).Distinct().ToArray();
+                if (ids.Length == 0)
+                    return (IReadOnlyList<SubmissionReceipt>)rows;
+                var clean = new Dictionary<Guid, (long Size, string ContentType)>();
+                await using (var files = new NpgsqlCommand(
+                    """
+                    SELECT id, size_bytes, stored_content_type
+                    FROM records.attachments
+                    WHERE application_id = $1 AND id = ANY($2) AND scan_state = 'Clean'
+                    """, conn))
+                {
+                    files.Parameters.AddWithValue(applicationId);
+                    files.Parameters.AddWithValue(ids);
+                    await using var reader = await files.ExecuteReaderAsync(cancellationToken);
+                    while (await reader.ReadAsync(cancellationToken))
+                        clean[reader.GetGuid(0)] = (reader.GetInt64(1), reader.GetString(2));
+                }
+                return rows.Select(receipt =>
+                {
+                    var attachments = new JsonArray();
+                    foreach (var (item, id) in FrozenAttachments(receipt))
+                        if (clean.TryGetValue(id, out var file))
+                        {
+                            var link = item.DeepClone().AsObject();
+                            link["id"] = id;
+                            link["size"] = file.Size;
+                            link["contentType"] = file.ContentType;
+                            attachments.Add(link);
+                        }
+                    return receipt with { Attachments = attachments };
+                }).ToList();
             }, groups);
         return receipts.Select(receipt => OnlyReadable(receipt, read)).ToList();
     }
@@ -350,6 +384,16 @@ internal sealed class SubmissionsModule(Func<string> connectionString, IPartnerS
                 await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
                 return await reader.ReadAsync(cancellationToken) ? ReadReceipt(reader) : null;
             });
+
+    // The Attachment id behind each frozen entry: the frozen data holds it in the entry's field.
+    private static IEnumerable<(JsonObject Item, Guid Id)> FrozenAttachments(SubmissionReceipt receipt)
+    {
+        foreach (var item in receipt.Attachments)
+            if (item is JsonObject entry && entry["field"]?.GetValue<string>() is { } field
+                && receipt.Data[field]?.GetValueKind() == JsonValueKind.String
+                && Guid.TryParse(receipt.Data[field]!.GetValue<string>(), out var id))
+                yield return (entry, id);
+    }
 
     // ADR-0047: a field the caller holds no read grant for never leaves Records, so the frozen
     // data and Attachments of a Receipt keep only the fields the caller may read now. The

@@ -208,7 +208,7 @@ public static class RecordsEndpoints
     // Runtime records APIs live on the Application's own subdomain (ADR-0020); the host
     // middleware already rejected unregistered slugs, so the platform domain itself is the
     // only host without an Application here.
-    private static async Task<ApplicationInfo?> RuntimeApplicationAsync(
+    internal static async Task<ApplicationInfo?> RuntimeApplicationAsync(
         HttpContext context, IApplications applications)
     {
         var slug = ApplicationHost.SlugOf(context);
@@ -224,6 +224,6 @@ public static class RecordsEndpoints
             FormioSchema.Binding(definition.Content).Entity, entity, StringComparison.Ordinal))
         ?.Content;
 
-    private static string[] Groups(HttpContext context) =>
+    internal static string[] Groups(HttpContext context) =>
         context.User.FindAll("groups").Select(claim => claim.Value).ToArray();
 }

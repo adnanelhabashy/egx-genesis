@@ -490,6 +490,10 @@ export const strings = {
   'record.history.actor': { ar: 'المستخدم', en: 'Actor' },
   'record.history.outcome': { ar: 'النتيجة', en: 'Outcome' },
   'record.history.at': { ar: 'الوقت', en: 'When' },
+  'record.submissions.title': { ar: 'الإرسالات', en: 'Submissions' },
+  'record.submissions.empty': { ar: 'لا توجد إرسالات بعد', en: 'No Submissions yet' },
+  'record.submissions.notFound': { ar: 'السجل غير موجود', en: 'Record not found' },
+  'record.submissions.loadFailed': { ar: 'تعذّر تحميل الإرسالات ({status}).', en: 'Could not load Submissions ({status}).' },
   // Releases screen and host status (#217).
   'releases.title': { ar: 'الإصدارات', en: 'Releases' },
   'releases.empty': { ar: 'لا توجد إصدارات بعد', en: 'No Releases yet' },

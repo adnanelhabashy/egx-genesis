@@ -20,6 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from '../ui/components/table'
+import SubmissionPanel from './SubmissionPanel'
 
 export type RecordPageProps = {
   entity: string
@@ -137,6 +138,8 @@ export default function RecordPage({ entity, id, lang }: RecordPageProps) {
               </dl>
             </CardContent>
           </Card>
+
+          <SubmissionPanel entity={entity} recordId={id} />
 
           <Card>
             <CardHeader className="border-b border-border pb-3">
