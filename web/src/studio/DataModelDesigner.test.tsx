@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { LocaleProvider } from '../i18n/LocaleProvider'
 import DataModelDesigner from './DataModelDesigner'
 
 afterEach(() => {
@@ -42,6 +43,103 @@ test('Designer_saves_four_fields', async () => {
   const body = JSON.parse(String(send.mock.calls.at(-1)![1]!.body))
   expect(JSON.parse(body.content).fields.map((f: { name: string }) => f.name)).toEqual(['amount', 'reason', 'examinerNotes', 'urgent'])
   expect(JSON.parse(body.content).fields.map((f: { type: string }) => f.type)).toEqual(['number', 'string', 'string', 'boolean'])
+})
+
+test('Designer_creates_and_edits_a_detail_list', async () => {
+  const send = vi.fn(async (url: string, _options?: RequestInit) =>
+    url === '/bff/csrf'
+      ? respond(200, { token: 't' })
+      : respond(200, { content: null, revision: 0, canEdit: true }))
+  vi.stubGlobal('fetch', send)
+  render(<DataModelDesigner application="erp" entity="Invoice" />)
+  await waitForSave()
+  addField('lines', 'list')
+  fireEvent.change(screen.getByLabelText('Field 1 min rows'), { target: { value: '1' } })
+  fireEvent.change(screen.getByLabelText('Field 1 max rows'), { target: { value: '50' } })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add sub-field' }))
+  fireEvent.change(screen.getByLabelText('Sub-field 1 name'), { target: { value: 'amount' } })
+  fireEvent.change(screen.getByLabelText('Sub-field 1 type'), { target: { value: 'decimal' } })
+  fireEvent.click(screen.getByLabelText('Sub-field 1 required'))
+  fireEvent.change(screen.getByLabelText('Sub-field 1 precision'), { target: { value: '12' } })
+  fireEvent.change(screen.getByLabelText('Sub-field 1 scale'), { target: { value: '2' } })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add sub-field' }))
+  fireEvent.change(screen.getByLabelText('Sub-field 2 name'), { target: { value: 'note' } })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(send).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: 'PUT' })))
+  const saved = JSON.parse(JSON.parse(String(send.mock.calls.at(-1)![1]!.body)).content).fields
+  expect(saved).toEqual([{
+    name: 'lines', type: 'list', required: false, minRows: 1, maxRows: 50,
+    fields: [
+      { name: 'amount', type: 'decimal', required: true, precision: 12, scale: 2 },
+      { name: 'note', type: 'string', required: false },
+    ],
+  }])
+
+  fireEvent.click(screen.getByRole('button', { name: 'Remove sub-field 2' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(send.mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(2))
+  const afterRemove = JSON.parse(JSON.parse(String(send.mock.calls.at(-1)![1]!.body)).content).fields
+  expect(afterRemove[0].fields).toHaveLength(1)
+})
+
+test('Detail_list_loads_existing_rows_and_marks_nested_server_errors', async () => {
+  const content = JSON.stringify({
+    fields: [{
+      name: 'lines', type: 'list', required: true, maxRows: 10,
+      fields: [{ name: 'sku', type: 'string', required: true, maxLength: 20 }],
+    }],
+  })
+  const send = vi.fn(async (url: string, options?: RequestInit) =>
+    url === '/bff/csrf'
+      ? respond(200, { token: 't' })
+      : options?.method === 'PUT'
+        ? respond(400, {
+            errors: {
+              'fields[0].fields[0].maxLength': ['Field "sku": "maxLength" must be a whole number.'],
+            },
+          })
+        : respond(200, { content, revision: 1, canEdit: true }))
+  vi.stubGlobal('fetch', send)
+  render(<DataModelDesigner application="erp" entity="Invoice" />)
+  await waitForSave()
+  expect((screen.getByLabelText('Field 1 max rows') as HTMLInputElement).value).toBe('10')
+  expect((screen.getByLabelText('Sub-field 1 name') as HTMLInputElement).value).toBe('sku')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  const maxLength = screen.getByLabelText('Sub-field 1 maxLength')
+  await waitFor(() => expect(maxLength.getAttribute('aria-invalid')).toBe('true'))
+  expect(document.getElementById(maxLength.getAttribute('aria-describedby')!)?.textContent)
+    .toContain('Field "sku": "maxLength" must be a whole number.')
+})
+
+test('Detail_list_editor_is_keyboard_accessible_in_Arabic_RTL', async () => {
+  const send = vi.fn(async (url: string, _options?: RequestInit) =>
+    url === '/bff/csrf'
+      ? respond(200, { token: 't' })
+      : respond(200, { content: null, revision: 0, canEdit: true }))
+  vi.stubGlobal('fetch', send)
+  render(
+    <LocaleProvider initialLocale="ar">
+      <DataModelDesigner application="erp" entity="Invoice" />
+    </LocaleProvider>,
+  )
+  await screen.findByRole('button', { name: 'حفظ المسودة' })
+  expect(document.documentElement.dir).toBe('rtl')
+
+  fireEvent.click(screen.getByRole('button', { name: 'إضافة حقل' }))
+  fireEvent.change(screen.getByLabelText(/الحقل 1 النوع/), { target: { value: 'list' } })
+  const maxRows = screen.getByLabelText(/الحد الأقصى للصفوف/)
+  maxRows.focus()
+  expect(document.activeElement).toBe(maxRows)
+  fireEvent.change(maxRows, { target: { value: '25' } })
+
+  const addSub = screen.getByRole('button', { name: 'إضافة حقل فرعي' })
+  addSub.focus()
+  fireEvent.click(addSub)
+  expect(screen.getByLabelText(/الحقل الفرعي 1 الاسم/)).toBeTruthy()
 })
 
 test('Stale_save_shows_conflict', async () => {
