@@ -1,4 +1,5 @@
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Integrations.Connectors;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EgxGenesis.Modules.Integrations;
@@ -92,6 +93,18 @@ public static class IntegrationsModuleRegistration
                 sp.GetRequiredService<IDataSources>(), sp.GetRequiredService<ISecretStore>()));
         services.AddKeyedSingleton<IDataSourceConnector>(DataOperationKind.Sql, (sp, _) =>
             new SqlConnector(sp.GetRequiredService<IEgressGuard>(),
+                sp.GetRequiredService<IDataSources>(), sp.GetRequiredService<ISecretStore>()));
+        // #94: REST, SQL Server and SMTP, resolved by the Operation's kind.
+        services.AddSingleton<ISqlServerConnectionFactory>(new SqlServerConnectionFactory());
+        services.AddKeyedSingleton<IDataSourceConnector>(DataOperationKind.Rest, (sp, _) =>
+            new RestConnector(sp.GetRequiredService<IEgressGuard>(),
+                sp.GetRequiredService<IDataSources>(), sp.GetRequiredService<ISecretStore>()));
+        services.AddKeyedSingleton<IDataSourceConnector>(DataOperationKind.SqlServer, (sp, _) =>
+            new SqlServerConnector(sp.GetRequiredService<IEgressGuard>(),
+                sp.GetRequiredService<IDataSources>(), sp.GetRequiredService<ISecretStore>(),
+                sp.GetRequiredService<ISqlServerConnectionFactory>()));
+        services.AddKeyedSingleton<IDataSourceConnector>(DataOperationKind.Smtp, (sp, _) =>
+            new SmtpConnector(sp.GetRequiredService<IEgressGuard>(),
                 sp.GetRequiredService<IDataSources>(), sp.GetRequiredService<ISecretStore>()));
         return services;
     }

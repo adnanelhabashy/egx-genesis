@@ -34,4 +34,9 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
   </ItemGroup>
 
+  <!-- #94: Api.Tests substitutes ISqlServerConnectionFactory with a fake connection. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="EgxGenesis.Api.Tests" />
+  </ItemGroup>
+
 </Project>
