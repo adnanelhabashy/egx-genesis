@@ -773,12 +773,14 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         IReadOnlyCollection<string> allowedOutcomes, DateTimeOffset? dueAt = null,
         IReadOnlyList<int>? reminderOffsetsMinutes = null, int? escalationAfterMinutes = null,
         IReadOnlyCollection<string>? distinctFromActivityIds = null, string? escalationRole = null,
-        bool isSubmissionPoint = false, CancellationToken cancellationToken = default)
+        bool isSubmissionPoint = false, IReadOnlyCollection<string>? commentRequiredOutcomes = null,
+        CancellationToken cancellationToken = default)
     {
         var id = await inner.OpenTask(applicationId, assigneeId, assignmentRole, assignmentRule, name,
             workflowInstanceId, activityId, activityInstanceId, formKey, formVersion, recordId,
             allowedOutcomes, dueAt, reminderOffsetsMinutes, escalationAfterMinutes,
-            distinctFromActivityIds, escalationRole, isSubmissionPoint, cancellationToken);
+            distinctFromActivityIds, escalationRole, isSubmissionPoint, commentRequiredOutcomes,
+            cancellationToken);
         if (Armed)
             Environment.FailFast("P67: crash between the Human Task row and the Elsa bookmark.");
         return id;
@@ -806,8 +808,10 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
 
     public Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
-        CancellationToken cancellationToken = default, EgxGenesis.Persistence.ApplicationTransaction? transaction = null) =>
-        inner.CompleteTask(applicationId, taskId, actorId, groups, revision, outcome, data, cancellationToken, transaction);
+        string? comment = null, CancellationToken cancellationToken = default,
+        EgxGenesis.Persistence.ApplicationTransaction? transaction = null) =>
+        inner.CompleteTask(applicationId, taskId, actorId, groups, revision, outcome, data, comment,
+            cancellationToken, transaction);
 
     public Task<StepTaskMatch?> FindStepTaskAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid recordId, string activityId,

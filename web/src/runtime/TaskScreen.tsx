@@ -24,6 +24,7 @@ import { Button } from '../ui/components/button'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '../ui/components/card'
 import { Skeleton } from '../ui/components/skeleton'
 import { StatusBadge, taskStateTone } from '../ui/components/status-badge'
+import { Textarea } from '../ui/components/textarea'
 import { taskFormSchema, taskSubmission } from './taskForm'
 import { TaskReassignCard } from './TaskReassignCard'
 import { taskStateKey } from './taskState'
@@ -38,6 +39,12 @@ interface TaskStepInfo {
   formVersion: number
   recordId: string
   allowedOutcomes: string[]
+  commentRequiredOutcomes?: string[]
+}
+
+export interface TaskPreviousCompletion {
+  outcome: string
+  comment: string | null
 }
 
 export interface TaskStep {
@@ -45,7 +52,9 @@ export interface TaskStep {
   formSchema: FormSchema
   record: { id: string; entity: string; revision: number; data: Record<string, unknown> }
   allowedOutcomes: string[]
+  commentRequiredOutcomes?: string[]
   writableFields: string[]
+  previousCompletion?: TaskPreviousCompletion | null
   processing: boolean
 }
 
@@ -79,6 +88,7 @@ function problemMessages(body: unknown): string[] {
 export default function TaskScreen({ taskId, applicationId, theme, onReleased }: TaskScreenProps) {
   const { t } = useLocale()
   const [step, setStep] = useState<TaskStep | null>(null)
+  const [comment, setComment] = useState('')
   const [message, setMessage] = useState<StringKey | null>('common.loading')
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -210,12 +220,21 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
     }
   }
 
+  const commentRequiredOutcomes = step.commentRequiredOutcomes ?? step.task.commentRequiredOutcomes ?? []
+
   const complete = async (outcome: string) => {
+    if (commentRequiredOutcomes.includes(outcome) && comment.trim() === '') {
+      setNotice(t('runtime.commentRequired'))
+      return
+    }
     try {
-      const { response, payload } = await post('complete', { outcome, data: values() })
+      const { response, payload } = await post('complete', { outcome, data: values(), comment })
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
       if (response.status === 409) { await changed(); return }
       if (!response.ok) {
+        const error = (payload as { error?: string } | undefined)?.error
+        if (error === 'comment_required') { setNotice(t('runtime.commentRequired')); return }
+        if (error === 'comment_too_long') { setNotice(t('runtime.commentTooLong')); return }
         setNotice(problemMessages(payload).join(' ') || t('runtime.completeFailed'))
         return
       }
@@ -294,6 +313,21 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
         </Alert>
       )}
 
+      {step.previousCompletion && (
+        <Alert variant="info">
+          <AlertDescription>
+            <p className="font-medium">
+              {t('runtime.previousStepOutcome')}: {outcomeLabel(step.previousCompletion.outcome)}
+            </p>
+            {step.previousCompletion.comment && (
+              <p dir="auto" className="mt-1 whitespace-pre-wrap break-words">
+                {t('runtime.previousStepComment')}: {step.previousCompletion.comment}
+              </p>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+
       {notice && (
         <Alert variant={notice === t('runtime.saved') || notice === t('runtime.reassignDone') ? 'success' : 'warning'}>
           <AlertDescription role="status" aria-live="polite">{notice}</AlertDescription>
@@ -324,6 +358,25 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
                 onReady={(handle) => { form.current = handle }}
               />
             )}
+            <div className="mt-6 space-y-2">
+              <div className="flex items-center gap-1">
+                <label htmlFor="outcome-comment" className="block text-sm font-medium text-foreground">
+                  {t('runtime.outcomeComment')}
+                </label>
+                {commentRequiredOutcomes.length > 0 && (
+                  <span aria-hidden="true" className="text-destructive">*</span>
+                )}
+              </div>
+              <Textarea
+                id="outcome-comment"
+                value={comment}
+                onChange={(event) => setComment(event.target.value)}
+                disabled={busy || completed}
+                aria-required={commentRequiredOutcomes.length > 0}
+                rows={3}
+                dir="auto"
+              />
+            </div>
           </CardContent>
 
           <CardFooter className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/25 px-6 py-4 max-md:sticky max-md:bottom-0 max-md:z-20 max-md:bg-card/95 max-md:shadow-[var(--shadow-elevated)] max-md:backdrop-blur-md">
@@ -363,7 +416,12 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
                   className="max-md:min-h-11"
                 >
                   {index === 0 && <CheckCircle2Icon className="size-4" aria-hidden="true" />}
-                  <span>{outcomeLabel(outcome)}</span>
+                  <span>{outcomeLabel(outcome)}</span>{' '}
+                  {commentRequiredOutcomes.includes(outcome) && (
+                    <span className="text-xs font-normal opacity-80">
+                      ({t('runtime.commentRequiredMarker')})
+                    </span>
+                  )}
                 </Button>
               ))}
             </div>

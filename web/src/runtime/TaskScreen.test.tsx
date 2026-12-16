@@ -257,3 +257,82 @@ test('Assignable_403_shows_clear_error_without_raw_id_input', async () => {
   expect(await screen.findByText('You do not have permission to reassign this task.')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Reassign' })).toBeNull()
 })
+
+// #382: outcomes that require an Outcome Comment are marked, the server rule is mirrored
+// with a localized error before posting, and the comment travels on the completion.
+test('Outcome_comment_is_required_for_chosen_outcomes_and_sent', async () => {
+  const posts: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url === '/bff/csrf')
+      return new Response(JSON.stringify({ token: 'test-token' }), { status: 200 })
+    if (url.includes('/assignable'))
+      return new Response(JSON.stringify({ taskRole: 'approver', roles: ['approver'], role: 'approver', users: [] }), { status: 200 })
+    if (init?.method === 'POST') {
+      posts.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+      return new Response(JSON.stringify({ id: step(false).task.id, revision: 3, state: 'Completed' }), { status: 200 })
+    }
+    return new Response(JSON.stringify({
+      ...step(false),
+      task: { ...step(false).task, state: 'Pending', revision: 2 },
+      allowedOutcomes: ['Accept', 'Return'],
+      commentRequiredOutcomes: ['Return'],
+      previousCompletion: { outcome: 'Return', comment: 'Correct the amount' },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <TaskScreen taskId={step(false).task.id} applicationId={step(false).task.applicationId} />
+    </LocaleProvider>,
+  )
+
+  const comment = await screen.findByLabelText('Outcome comment') as HTMLTextAreaElement
+  expect(comment.getAttribute('aria-required')).toBe('true')
+  expect(screen.getByText(/Previous step outcome: Return/)).toBeTruthy()
+  expect(screen.getByText(/Correct the amount/)).toBeTruthy()
+  const returnButton = screen.getByRole('button', { name: 'Return (comment required)' })
+  expect(screen.queryByRole('button', { name: 'Accept (comment required)' })).toBeNull()
+
+  returnButton.click()
+  expect(await screen.findByText('A comment is required for this outcome.')).toBeTruthy()
+  expect(posts).toHaveLength(0)
+
+  fireEvent.change(comment, { target: { value: 'Fix it' } })
+  returnButton.click()
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0]).toMatchObject({ outcome: 'Return', comment: 'Fix it' })
+})
+
+test('Server_comment_errors_are_shown_localized', async () => {
+  let error = 'comment_required'
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url === '/bff/csrf')
+      return new Response(JSON.stringify({ token: 'test-token' }), { status: 200 })
+    if (url.includes('/assignable'))
+      return new Response(JSON.stringify({ taskRole: 'approver', roles: ['approver'], role: 'approver', users: [] }), { status: 200 })
+    if (init?.method === 'POST')
+      return new Response(JSON.stringify({ error }), { status: 400 })
+    return new Response(JSON.stringify({
+      ...step(false),
+      task: { ...step(false).task, state: 'Pending', revision: 2 },
+      allowedOutcomes: ['Accept', 'Return'],
+      commentRequiredOutcomes: [],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+
+  render(
+    <LocaleProvider initialLocale="ar">
+      <TaskScreen taskId={step(false).task.id} applicationId={step(false).task.applicationId} />
+    </LocaleProvider>,
+  )
+
+  const accept = await screen.findByRole('button', { name: 'Accept' })
+  accept.click()
+  expect(await screen.findByText('التعليق مطلوب لهذه النتيجة.')).toBeTruthy()
+
+  error = 'comment_too_long'
+  accept.click()
+  expect(await screen.findByText('التعليق يتجاوز ٢٠٠٠ حرف.')).toBeTruthy()
+})

@@ -47,6 +47,11 @@ public sealed class HumanTaskActivity : Activity
         UIHint = InputUIHints.DynamicOutcomes)]
     public Input<string[]> AllowedOutcomes { get; set; } = default!;
 
+    /// <summary>The outcomes that require an Outcome Comment (#382). Empty requires none.</summary>
+    [Input(DisplayName = "Comment required outcomes",
+        Description = "Outcomes that require an Outcome Comment; leave empty for none.")]
+    public Input<string[]> CommentRequiredOutcomes { get; set; } = default!;
+
     /// <summary>The Business Record the step reads and writes. Empty uses the instance's
     /// <c>RecordId</c> variable, so one Workflow can step through a record's life-cycle.</summary>
     [Input(DisplayName = "Record id", Description = "The Business Record; defaults to the instance's RecordId.")]
@@ -205,6 +210,13 @@ public sealed class HumanTaskActivity : Activity
             .ToArray();
         if (allowedOutcomes.Length == 0)
             throw new InvalidOperationException("The Human Task needs at least one allowed outcome.");
+        var commentRequiredOutcomes = (CommentRequiredOutcomes is null
+                ? []
+                : context.Get(CommentRequiredOutcomes) ?? [])
+            .Where(outcome => !string.IsNullOrWhiteSpace(outcome))
+            .Select(outcome => outcome.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
         // The resume callback needs the same set after a restart; the input stays on the
         // activity, and the variable survives the bookmark (ADR-0013).
         context.SetDynamicVariable($"step.{context.Activity.Id}.AllowedOutcomes", allowedOutcomes);
@@ -246,7 +258,8 @@ public sealed class HumanTaskActivity : Activity
                 context.WorkflowExecutionContext.Id, context.Activity.Id, context.Id,
                 formKey.Trim(), form.Version, recordId, allowedOutcomes,
                 dueAt, reminderOffsets, escalationAfter, distinctFrom, escalationRole, isSubmissionPoint,
-                context.CancellationToken);
+                commentRequiredOutcomes: commentRequiredOutcomes,
+                cancellationToken: context.CancellationToken);
         }
         // The Admin's instance list shows the step the instance waits on (#74).
         await workflows.MarkInstanceAsync(applicationId, context.WorkflowExecutionContext.Id,

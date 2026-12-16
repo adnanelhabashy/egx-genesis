@@ -72,6 +72,10 @@ public class PlatformActivitiesTests
             inputs[nameof(HumanTaskActivity.FormKey)].Description);
         Assert.Equal("Allowed outcomes", inputs[nameof(HumanTaskActivity.AllowedOutcomes)].DisplayName);
         Assert.Equal(InputUIHints.DynamicOutcomes, inputs[nameof(HumanTaskActivity.AllowedOutcomes)].UIHint);
+        Assert.Equal("Comment required outcomes",
+            inputs[nameof(HumanTaskActivity.CommentRequiredOutcomes)].DisplayName);
+        Assert.Equal("Outcomes that require an Outcome Comment; leave empty for none.",
+            inputs[nameof(HumanTaskActivity.CommentRequiredOutcomes)].Description);
         Assert.Equal("Record id", inputs[nameof(HumanTaskActivity.RecordId)].DisplayName);
         Assert.Contains(descriptor.Outputs, output => output.Name == nameof(HumanTaskActivity.CompletedBy));
         Assert.Contains(descriptor.Outputs, output => output.Name == nameof(HumanTaskActivity.Outcome));
