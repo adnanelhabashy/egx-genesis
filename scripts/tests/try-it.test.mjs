@@ -179,6 +179,10 @@ test("service clients get only their realm-management roles and provisioning is 
       res.end(JSON.stringify(state.profile));
       return;
     }
+    if (url.pathname === "/admin/realms/egx-genesis/users" && url.searchParams.get("username") === "sara.adel") {
+      res.end("[]"); // the department convergence skips a seeded user the realm does not hold yet
+      return;
+    }
     if (url.pathname === "/admin/realms/egx-genesis/users" && url.searchParams.get("username") === "amira.hassan") {
       res.end(JSON.stringify([state.amira]));
       return;
@@ -248,7 +252,8 @@ test("service clients get only their realm-management roles and provisioning is 
     assert.deepEqual(state.amira.attributes.manager,
       ["CN=Ahmed Mahmoud,OU=Disclosure,DC=egx,DC=local"]);
     assert.ok(state.profile.attributes.some((attribute) => attribute.name === "manager"));
-    assert.equal(state.profilePuts, 1);
+    assert.ok(state.profile.attributes.some((attribute) => attribute.name === "department"));
+    assert.equal(state.profilePuts, 2); // manager, then department, each declared once; the second run adds none
     assert.equal(state.userPuts, 1);
   } finally {
     server.closeAllConnections();

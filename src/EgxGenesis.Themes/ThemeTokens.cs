@@ -10,13 +10,16 @@ public sealed record ThemeLogo(string ContentType, string Base64);
 public sealed record ThemeDefinition(
     string NameArabic, string NameEnglish, ThemeLogo Logo,
     string Primary, string Secondary, string Background, string Text,
-    string Font, string CornerRadius, string Density, string Mode, string LayoutTemplate)
+    string Font, string CornerRadius, string Density, string Mode, string LayoutTemplate,
+    string Accent = "#b8893b", string Surface = "#ffffff",
+    string Elevation = "soft", string HeaderStyle = "plain")
 {
     public static ThemeDefinition Default { get; } = new(
         "الإفصاح", "Disclosure",
         new ThemeLogo("image/png", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
         "#0f766e", "#b45309", "#ffffff", "#111827",
-        "Noto Sans Arabic", "0.5rem", "regular", "light", "sidebar");
+        "Noto Sans Arabic", "0.5rem", "regular", "light", "sidebar",
+        "#b8893b", "#ffffff", "soft", "plain");
 
     public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -39,6 +42,7 @@ public static partial class ThemeTokens
     {
         "nameArabic", "nameEnglish", "logo", "primary", "secondary", "background",
         "text", "font", "cornerRadius", "density", "mode", "layoutTemplate",
+        "accent", "surface", "elevation", "headerStyle",
     };
 
     private static readonly HashSet<string> KnownLogoProperties = new(StringComparer.Ordinal)
@@ -85,10 +89,32 @@ public static partial class ThemeTokens
                 if (secondary < 3.0)
                     errors.Add($"secondary/background contrast {secondary:F2}:1 is below WCAG 2.2 AA 3.0:1.");
             }
+            if (TryParseHex(definition.Accent, out _))
+            {
+                var accent = ContrastRatio(definition.Accent, definition.Background);
+                if (accent < 3.0)
+                    errors.Add($"accent/background contrast {accent:F2}:1 is below WCAG 2.2 AA 3.0:1.");
+            }
         }
         if (!TryParseHex(definition.Primary, out _) || !TryParseHex(definition.Secondary, out _))
             errors.Add("invalid_token: primary and secondary must be #RGB or #RRGGBB hex values.");
+        if (!TryParseHex(definition.Accent, out _))
+            errors.Add("invalid_token: accent must be a #RGB or #RRGGBB hex value.");
         errors.AddRange(ValidatePalette(definition.Text, definition.Background));
+        if (!TryParseHex(definition.Surface, out _))
+        {
+            errors.Add("invalid_token: surface must be a #RGB or #RRGGBB hex value.");
+        }
+        else if (TryParseHex(definition.Text, out _))
+        {
+            var surface = ContrastRatio(definition.Text, definition.Surface);
+            if (surface < 4.5)
+                errors.Add($"text/surface contrast {surface:F2}:1 is below WCAG 2.2 AA 4.5:1.");
+        }
+        if (definition.Elevation is not ("flat" or "soft" or "lifted"))
+            errors.Add("invalid_token: elevation must be flat, soft or lifted.");
+        if (definition.HeaderStyle is not ("plain" or "brand" or "tinted"))
+            errors.Add("invalid_token: headerStyle must be plain, brand or tinted.");
 
         if (!BundledFonts.Contains(definition.Font, StringComparer.Ordinal))
             errors.Add("font_not_bundled");

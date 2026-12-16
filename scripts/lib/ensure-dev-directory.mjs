@@ -213,4 +213,29 @@ if (managerDn) {
     }
   }
 }
+// Same drop for "department": the Admin screens show it next to a person's name, so declare it
+// and converge it for every seeded user that carries one.
+{
+  const profile = await admin("/users/profile")
+  if (!profile.attributes.some((attribute) => attribute.name === "department")) {
+    profile.attributes.push({
+      name: "department",
+      displayName: "department",
+      multivalued: true,
+      permissions: { view: ["admin", "user"], edit: ["admin"] },
+    })
+    await admin("/users/profile", { method: "PUT", body: JSON.stringify(profile) })
+  }
+  for (const seeded of realmFile.users) {
+    const department = seeded.attributes?.department?.[0]
+    if (!department) continue
+    const [user] = await admin(`/users?username=${encodeURIComponent(seeded.username)}&exact=true`)
+    if (user && user.attributes?.department?.[0] !== department) {
+      await admin(`/users/${user.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ ...user, attributes: { ...user.attributes, department: [department] } }),
+      })
+    }
+  }
+}
 console.log(manager.id)

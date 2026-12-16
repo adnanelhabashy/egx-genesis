@@ -20,6 +20,11 @@ public interface IDirectory
     /// relay worker resolves it at send time; it is never stored on the outbox (#82).</summary>
     Task<string?> FindEmailByIdAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<DirectoryUser>> SearchAsync(string query, int take, CancellationToken cancellationToken = default);
+
+    /// <summary>One user's display facts (name, username, department) for admin screens; null when unknown.</summary>
+    Task<DirectoryUser?> FindUserByIdAsync(Guid userId, CancellationToken cancellationToken = default)
+        => Task.FromResult<DirectoryUser?>(null);
+
     /// <summary>Directory groups by name, for the Admin picker (#215). Keycloak's
     /// <c>view-users</c> role also permits the group search, so the service account stays
     /// least-privileged.</summary>
@@ -27,7 +32,7 @@ public interface IDirectory
         CancellationToken cancellationToken = default);
 }
 
-public sealed record DirectoryUser(Guid Id, string Username, string? Name);
+public sealed record DirectoryUser(Guid Id, string Username, string? Name, string? Department = null);
 
 /// <summary>A directory group. The platform's grants name groups, and the session's
 /// <c>groups</c> claim carries group names (ADR-0015), so the name is the identity.</summary>
@@ -82,6 +87,28 @@ public sealed class DirectoryService(
         return string.IsNullOrWhiteSpace(email) ? null : email;
     }
 
+    public async Task<DirectoryUser?> FindUserByIdAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        using var document = await UserAsync(userId, cancellationToken);
+        return document is null ? null : ToUser(document.RootElement);
+    }
+
+    private static DirectoryUser ToUser(JsonElement user)
+    {
+        var name = string.Join(' ', new[] { Text(user, "firstName"), Text(user, "lastName") }
+            .Where(part => !string.IsNullOrWhiteSpace(part)));
+        // Keycloak stores custom attributes as string arrays; the realm's department attribute
+        // is the same one the session's "department" claim comes from (DirectoryProfile).
+        string? department = null;
+        if (user.TryGetProperty("attributes", out var attributes) && attributes.ValueKind == JsonValueKind.Object
+            && attributes.TryGetProperty("department", out var value) && value.ValueKind == JsonValueKind.Array
+            && value.EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.String } first
+            && !string.IsNullOrWhiteSpace(first.GetString()))
+            department = first.GetString();
+        return new DirectoryUser(Guid.Parse(user.GetProperty("id").GetString()!),
+            Text(user, "username") ?? "", string.IsNullOrWhiteSpace(name) ? null : name, department);
+    }
+
     private async Task<JsonDocument?> UserAsync(Guid userId, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{AdminBase}/users/{userId}");
@@ -127,12 +154,7 @@ public sealed class DirectoryService(
 
         var users = new List<DirectoryUser>();
         foreach (var user in document.RootElement.EnumerateArray())
-        {
-            var name = string.Join(' ', new[] { Text(user, "firstName"), Text(user, "lastName") }
-                .Where(part => !string.IsNullOrWhiteSpace(part)));
-            users.Add(new DirectoryUser(Guid.Parse(user.GetProperty("id").GetString()!),
-                Text(user, "username") ?? "", string.IsNullOrWhiteSpace(name) ? null : name));
-        }
+            users.Add(ToUser(user));
         return users;
     }
 

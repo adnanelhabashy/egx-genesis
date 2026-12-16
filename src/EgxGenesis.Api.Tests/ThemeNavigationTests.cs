@@ -44,7 +44,7 @@ public sealed class ThemeNavigationTests(BffLoginFixture fixture) : IClassFixtur
         await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.EntryPoint, "review-request",
             """{"formKey":"main","workflowKey":"review-request","recordEntity":"Request"}""", 0);
         await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.Theme, "theme",
-            """{"nameArabic":"الإفصاح","nameEnglish":"Disclosure","logo":{"contentType":"image/png","base64":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="},"primary":"#1d4ed8","secondary":"#b45309","background":"#ffffff","text":"#111827","font":"Noto Sans Arabic","cornerRadius":"0.5rem","density":"regular","mode":"light","layoutTemplate":"topbar"}""",
+            """{"nameArabic":"الإفصاح","nameEnglish":"Disclosure","logo":{"contentType":"image/png","base64":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="},"primary":"#1d4ed8","secondary":"#b45309","background":"#ffffff","text":"#111827","font":"Noto Sans Arabic","cornerRadius":"0.5rem","density":"regular","mode":"light","layoutTemplate":"topbar","accent":"#0f766e","surface":"#f8fafc","elevation":"lifted","headerStyle":"brand"}""",
             0);
         await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.Menu, "menu",
             """
@@ -80,6 +80,10 @@ public sealed class ThemeNavigationTests(BffLoginFixture fixture) : IClassFixtur
         var root = JsonDocument.Parse(await navigation.Content.ReadAsStringAsync()).RootElement;
         Assert.Equal("#1d4ed8", root.GetProperty("theme").GetProperty("primary").GetString());
         Assert.Equal("topbar", root.GetProperty("theme").GetProperty("layoutTemplate").GetString());
+        Assert.Equal("#0f766e", root.GetProperty("theme").GetProperty("accent").GetString());
+        Assert.Equal("#f8fafc", root.GetProperty("theme").GetProperty("surface").GetString());
+        Assert.Equal("lifted", root.GetProperty("theme").GetProperty("elevation").GetString());
+        Assert.Equal("brand", root.GetProperty("theme").GetProperty("headerStyle").GetString());
         Assert.Equal("/entry-points/submit-request", root.GetProperty("landingPage").GetString());
         var items = root.GetProperty("menu").EnumerateArray().ToArray();
         Assert.Equal(new[] { "submit", "examiners" }, items.Select(item => item.GetProperty("key").GetString()));

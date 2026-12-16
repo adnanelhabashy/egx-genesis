@@ -204,6 +204,53 @@ public static class TaskInboxEndpoints
             });
         }).RequireAuthorization(sessionRequired);
 
+        // People the Reassign dialog may offer: holders of the requested Application Role (or
+        // the task's own role), minus the task's current assignee, claimant and Distinct-Actor
+        // exclusions. Same permission as reassign; another Application's task is 404.
+        app.MapGet("/api/tasks/{id:guid}/assignable", async (Guid id, Guid? applicationId, string? role,
+            HttpContext context, IWorkflows workflows, IAccess access) =>
+        {
+            if (applicationId is null || applicationId.Value == Guid.Empty)
+                return Results.BadRequest(new { error = "invalid_query" });
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            if (!await CanReassignAsync(context, applicationId.Value, access))
+                return Results.Forbid();
+
+            var roles = await access.ListRoleNamesAsync(applicationId.Value, context.RequestAborted);
+            var selected = role is not null && roles.Contains(role, StringComparer.Ordinal) ? role : null;
+            var assignment = await workflows.ListAssignableHoldersAsync(applicationId.Value, id, actorId,
+                Groups(context), selected, context.RequestAborted);
+            if (assignment is null)
+                return Results.NotFound(new { error = "unknown_task" });
+
+            // Names are display sugar: an unconfigured or unreachable directory falls back to the id.
+            var users = assignment.Holders.Count == 0
+                ? Array.Empty<AssignableUser>()
+                : await Task.WhenAll(assignment.Holders.Take(200).Select(ResolveUserAsync));
+            return Results.Ok(new
+            {
+                taskRole = assignment.TaskRole,
+                roles,
+                role = assignment.Role,
+                users = users.OrderBy(user => user.DisplayName, StringComparer.Ordinal).ToArray(),
+            });
+
+            async Task<AssignableUser> ResolveUserAsync(Guid userId)
+            {
+                DirectoryUser? user = null;
+                try
+                {
+                    var directory = context.RequestServices.GetService<IDirectory>();
+                    if (directory is not null)
+                        user = await directory.FindUserByIdAsync(userId, context.RequestAborted);
+                }
+                catch (Exception) when (!context.RequestAborted.IsCancellationRequested) { }
+                return new AssignableUser(userId, user?.Name ?? user?.Username ?? userId.ToString(),
+                    user?.Username ?? "", user?.Department);
+            }
+        }).RequireAuthorization(sessionRequired);
+
         app.MapPost("/api/tasks/{id:guid}/complete", async (Guid id, CompleteHumanTaskRequest request,
             HttpContext context, IWorkflows workflows) =>
         {
@@ -537,3 +584,4 @@ public sealed record ReassignHumanTaskRequest(Guid ApplicationId, int Revision, 
 public sealed record ForceReleaseTaskRequest(Guid ApplicationId, int Revision, string Reason);
 public sealed record BulkReassignTasksRequest(Guid ApplicationId, Guid[] TaskIds, Guid? AssigneeId,
     string? AssignmentRole, string Reason);
+internal sealed record AssignableUser(Guid Id, string DisplayName, string Username, string? Department);
