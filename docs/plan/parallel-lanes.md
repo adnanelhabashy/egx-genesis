@@ -16,7 +16,7 @@ Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It 
 | Lane | First | Also free |
 |---|---|---|
 | A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #245, #91 (#97 waits on #245, #402 and Lane B). Phase 5 free: #99 and #117 (#98 merged), #402 API docs page, #378, #379, #380 and #381 (#377 merged; #381 also needed #98). Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 038 (030 #87, 031 #244, 032 #89, 033 #80, 034 #186, 035 #98, 036 #382, 037 #163) |
-| B (Hossam) | Checkpoint 5 is due (#79, #80, #82, #243 merged); section D's #241 is merged too | Phase 4 free: #94 Connectors (in progress, takes 038), #233 Lookups and #96 Partner Endpoint gateway (#93 merged). Plugin kinds free: #236, #237, #238 (#163 merged). #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #101 Grids (#98 merged), #400 Step Field Access (takes the next free migration number). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 038 (033 #80, 034 #186, 035 #98, 036 #382, 037 #163; #93 took none; shared numbering) |
+| B (Hossam) | Checkpoint 5 is due (#79, #80, #82, #243 merged); section D's #241 is merged too | Phase 4 free: #95 Retries and Incidents (#94 merged), #233 Lookups and #96 Partner Endpoint gateway (#93 merged). Plugin kinds free: #236, #237, #238 (#163 merged). #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #101 Grids (#98 merged), #400 Step Field Access (takes the next free migration number). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 038 (033 #80, 034 #186, 035 #98, 036 #382, 037 #163; #93 and #94 took none; shared numbering) |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -135,15 +135,15 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#87 Idempotency (needs #86)~~ | M | ~~#246 Data Sources, Secret References and the first OpenBao~~ | M |
 | ~~#244 Token store, creation, list and revoke (needs #86)~~ | M | ~~#247 Egress guard for every outbound call (needs #246)~~ | M |
 | #245 Token status cache, Keycloak listener and the 5-minute bound (needs #244) | M | ~~#93 Data Operations (Oracle, PostgreSQL) (needs #246, #247)~~ | L |
-| ~~#89 Service Identities (needs #86)~~ | M | #94 REST, SQL Server, SMTP Connectors (needs ~~#93~~, ~~#246~~, ~~#247~~) | M |
-| #91 Asynchronous Endpoints (needs #86, #87, #244) | M | #95 Retries and Incidents (needs ~~#93~~, #94) | L |
+| ~~#89 Service Identities (needs #86)~~ | M | ~~#94 REST, SQL Server, SMTP Connectors (needs ~~#93~~, ~~#246~~, ~~#247~~)~~ | M |
+| #91 Asynchronous Endpoints (needs #86, #87, #244) | M | #95 Retries and Incidents (needs ~~#93~~, ~~#94~~) | L |
 | ~~#90 Step Endpoints~~ | L | #96 Partner Endpoint gateway (needs ~~#86~~, ~~#89~~, ~~#90~~, ~~#244~~) | M |
 |  |  | #233 Lookup Definition and Publish rules (needs ~~#93~~) | M |
 |  |  | #234 Options route, cache and outage behaviour (needs #96, #233) | M |
 |  |  | #235 Lookup renderer and server-side value check (needs #233, #234) | M |
 |  |  | #159 Dependent Lookups (needs #233, #234, #235) | M |
 |  |  | #160 Type-ahead Lookups (needs #159, #233, #234, #235) | M |
-|  |  | #97 API and integration demo (needs ~~#87~~, ~~#90~~, ~~#93~~, #94, #95, ~~#244~~, #245, #402) | S |
+|  |  | #97 API and integration demo (needs ~~#87~~, ~~#90~~, ~~#93~~, ~~#94~~, #95, ~~#244~~, #245, #402) | S |
 
 ## Phase 5: Builders and data (A 33 · B 27)
 
