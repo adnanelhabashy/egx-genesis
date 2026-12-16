@@ -101,8 +101,10 @@ public sealed class SmtpConnector(IEgressGuard egress, IDataSources dataSources,
                 return OperationResult.Refused("missing_input");
         }
 
-        // A CR or LF in a header value would smuggle extra SMTP commands or headers.
-        if ((to + subject + body).Contains('\r') || (to + subject + body).Contains('\n'))
+        // A CR or LF in a header value would smuggle extra SMTP commands or headers; the
+        // body is MimeKit's to encode, and line breaks are normal there (#94 review).
+        if (to.Contains('\r') || to.Contains('\n')
+            || subject.Contains('\r') || subject.Contains('\n'))
             return OperationResult.Refused("crlf_header");
 
         if (!InternetAddressList.TryParse(to, out var addresses) || !addresses.Mailboxes.Any())
@@ -138,10 +140,10 @@ public sealed class SmtpConnector(IEgressGuard egress, IDataSources dataSources,
             {
                 Timeout = operation.TimeoutSeconds * 1000,
             };
-            // shortcut: no STARTTLS upgrade; the relay is reached on the guard-checked plain
-            // stream — upgrade when a pilot relay requires TLS.
-            await client.ConnectAsync(stream, settings.Host, settings.Port, SecureSocketOptions.None,
-                timeoutCts.Token);
+            // STARTTLS is taken when the relay offers it on the guard-checked stream; only
+            // a relay without any TLS is sent clear (the test sink has none).
+            await client.ConnectAsync(stream, settings.Host, settings.Port,
+                SecureSocketOptions.StartTlsWhenAvailable, timeoutCts.Token);
             try
             {
                 await client.AuthenticateAsync(System.Text.Encoding.UTF8,

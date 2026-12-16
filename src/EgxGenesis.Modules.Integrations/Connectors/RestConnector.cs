@@ -75,18 +75,25 @@ public sealed class RestConnector(IEgressGuard egress, IDataSources dataSources,
         if (!RestSourceSettings.TryParse(source.Settings, out var settings, out var settingsError))
             return OperationResult.InvalidResult(settingsError!);
         // The request target is fixed: scheme, host, port and basePath come from the Data
-        // Source; each input fills exactly one path-segment placeholder. An input that
-        // carries /, .., ? or # can never change the path structure.
+        // Source; each input fills exactly one path-segment placeholder. The check runs on
+        // the formatted value for every input type: an empty value, a lone ., an inner ..
+        // or /, \, ? or # can never change the path structure (#94 review — System.Uri
+        // would turn \ into / for http/https).
         var pathTemplate = operation.Path ?? "";
         foreach (var name in DataOperationValidator.Placeholders(pathTemplate))
         {
             if (input is null || !input.TryGetValue(name, out var raw))
                 return OperationResult.Refused("missing_input");
-            if (raw is string text
-                && (text.Contains('/') || text.Contains("..") || text.Contains('?') || text.Contains('#')))
+            var segment = OperationTemplates.Format(raw);
+            if (segment.Length == 0 || segment == "." || segment.Contains("..")
+                || segment.Contains('/') || segment.Contains('\\')
+                || segment.Contains('?') || segment.Contains('#'))
                 return OperationResult.Refused("invalid_input");
         }
-        if (!OperationTemplates.TryFill(pathTemplate, input, out var filledPath, out _))
+        // Every placeholder value is percent-encoded, so %2F, spaces and ; stay inside one
+        // segment; the query values are escaped when they are appended.
+        if (!OperationTemplates.TryFill(pathTemplate, input, out var filledPath, out _,
+                raw => Uri.EscapeDataString(OperationTemplates.Format(raw))))
             return OperationResult.Refused("missing_input");
         if (BuildUri(settings!, operation, filledPath) is not { } target)
             return OperationResult.InvalidResult("Data Operation path is invalid.");

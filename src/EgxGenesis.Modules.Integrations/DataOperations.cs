@@ -425,7 +425,9 @@ public static class DataOperationValidator
         var used = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (field, template) in templates)
         {
-            if (template.Contains('\r') || template.Contains('\n'))
+            // The SMTP body may carry line breaks (MimeKit encodes it, #94 review); every
+            // other template becomes a header or a path and refuses a CR or LF.
+            if (field != "body" && (template.Contains('\r') || template.Contains('\n')))
                 yield return new DataOperationError("crlf_header", field,
                     $"{field} must not contain a CR or LF.");
             foreach (var name in Placeholders(template))
@@ -778,11 +780,13 @@ internal static class SqlServerWriteScan
 }
 
 /// <summary>Fills the <c>{name}</c> placeholders of a kind's templates from the run input
-/// (#94). Inputs are typed by their declared type; a missing input refuses the run.</summary>
+/// (#94). Inputs are typed by their declared type; a missing input refuses the run. The
+/// optional <paramref name="format"/> transform applies to each placeholder's value — the
+/// REST path uses it to percent-encode one segment (#94 review).</summary>
 internal static class OperationTemplates
 {
     public static bool TryFill(string template, IReadOnlyDictionary<string, object?>? input,
-        out string filled, out string? missing)
+        out string filled, out string? missing, Func<object?, string>? format = null)
     {
         var builder = new StringBuilder(template.Length);
         filled = "";
@@ -806,7 +810,7 @@ internal static class OperationTemplates
                     missing = name;
                     return false;
                 }
-                builder.Append(Format(raw));
+                builder.Append(format is null ? Format(raw) : format(raw));
                 index = end + 1;
                 continue;
             }

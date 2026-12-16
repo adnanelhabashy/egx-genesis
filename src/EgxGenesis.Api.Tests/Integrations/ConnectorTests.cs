@@ -9,6 +9,7 @@ using EgxGenesis.Modules.Integrations.Connectors;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +21,13 @@ namespace EgxGenesis.Api.Tests;
 public sealed class ConnectorTests
 {
     private static readonly Guid App = Guid.NewGuid();
+
+    private const string RestOrdersDefinition = """
+        {"dataSource":"crm","kind":"rest","method":"GET","path":"/customers/{id}/orders",
+         "inputs":[{"name":"id","type":"string"}],
+         "outputs":[{"name":"total","type":"number","pointer":"/total"}],
+         "timeoutSeconds":30,"maxRows":100}
+        """;
 
     // ---------------------------------------------------------------- REST (#94 step 2)
 
@@ -43,21 +51,38 @@ public sealed class ConnectorTests
     [InlineData("open?status=own")]
     [InlineData("open#fragment")]
     [InlineData("open/own")]
+    [InlineData("a\\b")]
+    [InlineData(".")]
     public async Task Rest_input_cannot_change_path_host_or_query(string inputValue)
     {
         await using var server = await LoopbackServer.StartAsync(app =>
             app.MapGet("/customers/{id}/orders", () => Results.Json(new { total = 9 })));
 
-        var result = await ConnectorHarness.RunRestAsync(server.Url, """
-            {"dataSource":"crm","kind":"rest","method":"GET","path":"/customers/{id}/orders",
-             "inputs":[{"name":"id","type":"string"}],
-             "outputs":[{"name":"total","type":"number","pointer":"/total"}],
-             "timeoutSeconds":30,"maxRows":100}
-            """, new Dictionary<string, object?> { ["id"] = inputValue });
+        var result = await ConnectorHarness.RunRestAsync(server.Url, RestOrdersDefinition,
+            new Dictionary<string, object?> { ["id"] = inputValue });
 
         Assert.Equal(OperationOutcome.Refused, result.Outcome);
         Assert.Equal("invalid_input", result.ErrorCode);
         Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task Rest_path_input_is_percent_encoded()
+    {
+        await using var server = await LoopbackServer.StartAsync(app =>
+            app.MapGet("/customers/{id}/orders", () => Results.Json(new { total = 9 })));
+
+        var encoded = await ConnectorHarness.RunRestAsync(server.Url, RestOrdersDefinition,
+            new Dictionary<string, object?> { ["id"] = "a%2Fb" });
+        var spaced = await ConnectorHarness.RunRestAsync(server.Url, RestOrdersDefinition,
+            new Dictionary<string, object?> { ["id"] = "a b" });
+
+        Assert.True(encoded.Outcome == OperationOutcome.Ok, $"{encoded.Outcome}: {encoded.ErrorCode}");
+        Assert.True(spaced.Outcome == OperationOutcome.Ok, $"{spaced.Outcome}: {spaced.ErrorCode}");
+        // Each input stays one percent-encoded path segment: the server sees a%252Fb and
+        // a%20b, never a raw slash or space.
+        Assert.Equal("/customers/a%252Fb/orders", server.Requests[0].RawPath);
+        Assert.Equal("/customers/a%20b/orders", server.Requests[1].RawPath);
     }
 
     [Fact]
@@ -400,6 +425,34 @@ public sealed class ConnectorTests
         Assert.Equal(0, sink.Connections);
     }
 
+    [Fact]
+    public async Task Smtp_multiline_body_is_sent()
+    {
+        await using var sink = new SmtpSink();
+        var connector = await MakeSmtpConnectorAsync(sink);
+
+        // Line breaks are normal in a body: MimeKit encodes it, the CR/LF refusal covers
+        // only the header values to and subject.
+        var sent = await connector.ExecuteAsync(App, SmtpOperation() with
+        {
+            Body = "Line one.\r\nLine two.",
+        }, new Dictionary<string, object?> { ["recipient"] = "client@egx.test", ["orderNo"] = "A-1" },
+            CancellationToken.None);
+
+        Assert.True(sent.Outcome == OperationOutcome.Ok, $"{sent.Outcome}: {sent.ErrorCode}");
+        Assert.Contains("Line one.", sink.Transcript.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Line two.", sink.Transcript.ToString(), StringComparison.Ordinal);
+
+        var refused = await connector.ExecuteAsync(App, SmtpOperation() with
+        {
+            Subject = "Order A-1\r\nBcc: x@elsewhere.test",
+        }, new Dictionary<string, object?> { ["recipient"] = "client@egx.test", ["orderNo"] = "A-1" },
+            CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Refused, refused.Outcome);
+        Assert.Equal("crlf_header", refused.ErrorCode);
+    }
+
     // ------------------------------------------------- Test action and Publish (#94 step 5)
 
     private static readonly string[] KindDefinitions =
@@ -598,7 +651,8 @@ public sealed class ConnectorTests
             public readonly List<RecordedRequest> Requests = [];
         }
 
-        public sealed record RecordedRequest(string Method, string Path, string? Authorization, string Body);
+        public sealed record RecordedRequest(
+            string Method, string Path, string RawPath, string? Authorization, string Body);
 
         private readonly WebApplication app;
         private readonly State state;
@@ -621,9 +675,13 @@ public sealed class ConnectorTests
             app.Use(async (context, next) =>
             {
                 using var reader = new StreamReader(context.Request.Body);
+                // RawPath is the request target as it arrived, encoding intact — the
+                // decoded Path would hide what the wire carried.
                 state.Requests.Add(new RecordedRequest(
                     context.Request.Method,
                     context.Request.Path + context.Request.QueryString,
+                    context.Features.Get<IHttpRequestFeature>()?.RawTarget
+                        ?? (context.Request.Path + context.Request.QueryString).ToString(),
                     context.Request.Headers["Authorization"].ToString(),
                     await reader.ReadToEndAsync(context.RequestAborted)));
                 await next();
