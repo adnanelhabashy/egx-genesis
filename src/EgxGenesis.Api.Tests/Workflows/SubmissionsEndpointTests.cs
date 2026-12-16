@@ -26,6 +26,17 @@ public sealed class SubmissionsEndpointTests(AuditActionFixture db) : IClassFixt
         await AdminExecuteAsync(
             "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, $2)",
             applicationId, Reviewer);
+        // Deny by default: the Reviewer sees the record's `note` field only with a read grant.
+        await AdminExecuteAsync(
+            "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, 'reader')", applicationId);
+        await AdminExecuteAsync(
+            """
+            INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+            VALUES ($1, 'reader', 'read', 'Disclosure', ''), ($1, 'reader', 'read', 'Disclosure', 'note')
+            """, applicationId);
+        await AdminExecuteAsync(
+            "INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee) VALUES ($1, 'reader', 'user', $2)",
+            applicationId, Reviewer.ToString());
         await AdminExecuteAsync(
             """
             INSERT INTO records.business_records

@@ -230,6 +230,39 @@ public sealed class SubmissionsTests(SharedTablesFixture db) : IClassFixture<Sha
     }
 
     [Fact]
+    public async Task Receipt_hides_fields_the_caller_cannot_read()
+    {
+        await db.ResetDataAsync();
+        var seed = await SeedSubmissionPointAsync(AppA, Actor);
+        var attachmentId = Guid.NewGuid();
+        await AdminExecuteAsync(
+            """
+            INSERT INTO records.attachments
+                (id, application_id, record_id, field, file_name, stored_content_type, size_bytes,
+                 sha256, scan_state, storage_key, uploaded_by)
+            VALUES ($1, $2, $3, 'deed', 'deed.pdf', 'application/pdf', 10, $4, 'Clean', $5, $6)
+            """, attachmentId, AppA, seed.RecordId, new string('a', 64), $"clean/{AppA:N}/{attachmentId:N}", Actor);
+        await AdminExecuteAsync(
+            "UPDATE records.business_records SET data = $1::jsonb WHERE id = $2",
+            $$"""{"note":"Filed","deed":"{{attachmentId}}"}""", seed.RecordId);
+        var completed = await Workflows().CompleteTask(AppA, seed.TaskId, Actor, [], 1, HumanTaskOutcomes.Accept);
+        Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
+
+        // The clerk role may read `note` but not `deed` (SeedAccessAsync); the Receipt keeps
+        // the same boundary for the submitter and for another reader.
+        foreach (var caller in new[] { Actor, Examiner })
+        {
+            var receipt = (await Submissions().GetAsync(AppA, caller, [], Entity, seed.RecordId, 1))!;
+            Assert.Equal("Filed", receipt.Data["note"]!.GetValue<string>());
+            Assert.False(receipt.Data.ContainsKey("deed"));
+            Assert.Empty(receipt.Attachments);
+            Assert.Equal(completed.Receipt!.ContentSha256, receipt.ContentSha256);
+            var listed = Assert.Single(await Submissions().ListAsync(AppA, caller, [], Entity, seed.RecordId));
+            Assert.False(listed.Data.ContainsKey("deed"));
+        }
+    }
+
+    [Fact]
     public async Task Receipt_foreign_partner_is_404()
     {
         await db.ResetDataAsync();
@@ -426,6 +459,7 @@ public sealed class SubmissionsTests(SharedTablesFixture db) : IClassFixture<Sha
             INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
             VALUES ($1, 'clerk', 'read', $2, ''),
                    ($1, 'clerk', 'read', $2, 'note'),
+                   ($1, 'clerk', 'read', $2, 'examiner'),
                    ($1, 'clerk', 'write', $2, 'note')
             ON CONFLICT DO NOTHING
             """, applicationId, Entity);

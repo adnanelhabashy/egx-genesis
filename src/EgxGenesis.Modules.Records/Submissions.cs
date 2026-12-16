@@ -263,10 +263,13 @@ internal sealed class SubmissionsModule(Func<string> connectionString, IPartnerS
                 return await reader.ReadAsync(cancellationToken) ? ReadReceipt(reader) : null;
             }, groups);
 
-        if (receipt is null || string.Equals(receipt.SubmittedBy, actorId.ToString(), StringComparison.Ordinal))
-            return receipt;
+        if (receipt is null)
+            return null;
         var read = await records.GetAsync(applicationId, actorId, groups, entity, recordId, cancellationToken);
-        return read.Outcome == RecordOutcome.Ok ? receipt : null;
+        var submitter = string.Equals(receipt.SubmittedBy, actorId.ToString(), StringComparison.Ordinal);
+        if (read.Outcome != RecordOutcome.Ok && !submitter)
+            return null;
+        return OnlyReadable(receipt, read);
     }
 
     public async Task<IReadOnlyList<SubmissionReceipt>> ListAsync(Guid applicationId, Guid actorId,
@@ -279,7 +282,7 @@ internal sealed class SubmissionsModule(Func<string> connectionString, IPartnerS
         var read = await records.GetAsync(applicationId, actorId, groups, entity, recordId, cancellationToken);
         var canRead = read.Outcome == RecordOutcome.Ok;
         var partner = await partnerScope.ResolveAsync(applicationId, actorId, groups, cancellationToken);
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
+        var receipts = await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
             async conn =>
             {
                 await using var cmd = new NpgsqlCommand(
@@ -307,6 +310,7 @@ internal sealed class SubmissionsModule(Func<string> connectionString, IPartnerS
                     rows.Add(ReadReceipt(reader));
                 return (IReadOnlyList<SubmissionReceipt>)rows;
             }, groups);
+        return receipts.Select(receipt => OnlyReadable(receipt, read)).ToList();
     }
 
     public async Task<bool> HasSubmissionsAsync(Guid applicationId, Guid actorId,
@@ -346,6 +350,23 @@ internal sealed class SubmissionsModule(Func<string> connectionString, IPartnerS
                 await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
                 return await reader.ReadAsync(cancellationToken) ? ReadReceipt(reader) : null;
             });
+
+    // ADR-0047: a field the caller holds no read grant for never leaves Records, so the frozen
+    // data and Attachments of a Receipt keep only the fields the caller may read now. The
+    // content hash still covers the whole snapshot.
+    private static SubmissionReceipt OnlyReadable(SubmissionReceipt receipt, RecordReadResult read)
+    {
+        var readable = read.Record?.Data ?? [];
+        var data = new JsonObject();
+        foreach (var (key, value) in receipt.Data)
+            if (readable.ContainsKey(key))
+                data[key] = value?.DeepClone();
+        var attachments = new JsonArray();
+        foreach (var item in receipt.Attachments)
+            if (item?["field"]?.GetValue<string>() is { } field && readable.ContainsKey(field))
+                attachments.Add(item.DeepClone());
+        return receipt with { Data = data, Attachments = attachments };
+    }
 
     private static SubmissionReceipt ReadReceipt(NpgsqlDataReader reader) =>
         new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetInt32(3),
