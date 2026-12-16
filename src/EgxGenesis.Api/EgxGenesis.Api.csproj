@@ -15,6 +15,7 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Integrations\EgxGenesis.Modules.Integrations.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Endpoints\EgxGenesis.Modules.Endpoints.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Observability\EgxGenesis.Observability.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- Built-in OIDC handler for the BFF (ADR-0025, ADR-0050; replaces Duende.BFF). -->

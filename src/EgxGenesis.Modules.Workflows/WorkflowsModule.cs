@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
@@ -1078,8 +1079,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                               WHERE application_id = $1 AND user_id = $2)
                 RETURNING task.application_id, task.id, task.outcome, task.on_behalf_of
             ), queued AS (
-                INSERT INTO workflows.resume_outbox (application_id, human_task_id, outcome)
-                SELECT application_id, id, outcome FROM completed
+                INSERT INTO workflows.resume_outbox (application_id, human_task_id, outcome, traceparent)
+                SELECT application_id, id, outcome, $6 FROM completed
                 RETURNING human_task_id
             ), logged AS (
                 INSERT INTO workflows.human_task_events
@@ -1119,6 +1120,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         complete.Parameters.AddWithValue(taskId);
         complete.Parameters.AddWithValue(outcome);
         complete.Parameters.AddWithValue(revision);
+        complete.Parameters.AddWithValue(Activity.Current?.Id ?? (object)DBNull.Value);
         return (string?)await complete.ExecuteScalarAsync(cancellationToken);
     }
 

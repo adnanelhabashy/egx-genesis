@@ -32,4 +32,8 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Integrations\EgxGenesis.Modules.Integrations.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\EgxGenesis.Observability\EgxGenesis.Observability.csproj" />
+  </ItemGroup>
+
 </Project>

@@ -13,6 +13,7 @@ using EgxGenesis.Modules.Integrations;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Rules;
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Observability;
 using EgxGenesis.Pages;
 using EgxGenesis.Persistence;
 using PersistenceSecretStore = EgxGenesis.Persistence.ISecretStore;
@@ -22,6 +23,7 @@ var builder = WebApplication.CreateBuilder(args);
 // The default builder adds the Windows Event Log provider; it throws once disposed, and Elsa's
 // timers can log after shutdown, which crashed the test process on Windows. Nothing reads it.
 builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);
+builder.Services.AddPlatformTelemetry(builder.Configuration, "egx-api");
 
 // Behind the load balancer (ADR-0044) the browser's scheme and client address arrive in
 // X-Forwarded-* headers. They are honoured only from the proxies named in configuration: with

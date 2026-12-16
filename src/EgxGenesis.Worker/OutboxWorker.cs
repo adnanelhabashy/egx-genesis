@@ -1,6 +1,7 @@
 using System.Text.Json;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Audit;
+using EgxGenesis.Observability;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -51,7 +52,10 @@ internal sealed class OutboxWorker(
     {
         var batch = await ClaimAsync(cancellationToken);
         if (batch.Count == 0)
+        {
+            await UpdateBacklogMetricsAsync(cancellationToken);
             return 0;
+        }
 
         await using var scope = scopes.CreateAsyncScope();
         var sender = scope.ServiceProvider.GetRequiredService<IRelaySender>();
@@ -105,8 +109,25 @@ internal sealed class OutboxWorker(
                 await RetryAsync(message.Id, cancellationToken);
             }
         }
+        await UpdateBacklogMetricsAsync(cancellationToken);
         return batch.Count;
     }
+
+    private Task UpdateBacklogMetricsAsync(CancellationToken cancellationToken) =>
+        WorkerScopeAsync(async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT count(*),
+                       coalesce(extract(epoch FROM now() - min(created_at)), 0)::double precision
+                FROM audit.outbox_messages
+                WHERE state IN ('Pending', 'Claimed')
+                """, conn);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+                PlatformMetrics.SetOutboxBacklog(reader.GetInt64(0), reader.GetDouble(1));
+            return 0;
+        }, cancellationToken);
 
     private async Task<IReadOnlyList<ClaimedMessage>> ClaimAsync(CancellationToken cancellationToken)
     {

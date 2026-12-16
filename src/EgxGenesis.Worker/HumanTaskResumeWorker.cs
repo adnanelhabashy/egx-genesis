@@ -1,4 +1,5 @@
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Observability;
 
 namespace EgxGenesis.Worker;
 
@@ -23,6 +24,7 @@ internal sealed class HumanTaskResumeWorker(
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
+                PlatformMetrics.ResumeFailures.Add(1);
                 logger.LogWarning(exception, "Human Task resume reconciliation failed; the next pass retries.");
             }
         } while (await timer.WaitForNextTickAsync(stoppingToken));

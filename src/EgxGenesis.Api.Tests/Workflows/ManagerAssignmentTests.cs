@@ -202,7 +202,8 @@ public sealed class ManagerAssignmentTests(SharedTablesFixture db) : IClassFixtu
             var warning = Assert.Single(logs.Messages, message =>
                 message.StartsWith("Warning:", StringComparison.Ordinal)
                 && message.Contains("requester's manager", StringComparison.Ordinal));
-            Assert.Contains("Manager One", warning);
+            Assert.Contains("will escalate", warning);
+            Assert.DoesNotContain("Manager One", warning);
             Assert.DoesNotContain("OU=EGX", warning);
             Assert.DoesNotContain(realm.DirectoryClientSecret!, warning);
         }

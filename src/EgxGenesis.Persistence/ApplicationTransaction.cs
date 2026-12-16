@@ -12,14 +12,19 @@ public sealed class ApplicationTransaction : IAsyncDisposable
         "egx_rules", "egx_integrations", "egx_endpoints",
     ];
 
-    internal ApplicationTransaction(NpgsqlConnection connection, NpgsqlTransaction transaction)
+    internal ApplicationTransaction(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid? applicationId = null)
     {
         Connection = connection;
         Transaction = transaction;
+        ApplicationId = applicationId;
     }
 
     public NpgsqlConnection Connection { get; }
     public NpgsqlTransaction Transaction { get; }
+
+    /// <summary>The Application scope's uuid, for correlated logs and traces (#220, #186).</summary>
+    public Guid? ApplicationId { get; }
 
     internal ApplicationScope.ScopeSlot? AmbientPrevious { get; set; }
 

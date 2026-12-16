@@ -55,6 +55,22 @@ public static class AuditForwarder
         return rows.Count;
     }
 
+    /// <summary>The occurred_at of the last record in the external store, for the
+    /// <c>egx.audit.forward_lag_seconds</c> metric (#186). Null when nothing is forwarded yet.</summary>
+    public static async Task<DateTimeOffset?> LastForwardedAtAsync(
+        string forwardPath, CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(forwardPath))
+            return null;
+        var lastLine = (await File.ReadAllLinesAsync(forwardPath, cancellationToken))
+            .LastOrDefault(line => line.Length > 0);
+        if (lastLine is null)
+            return null;
+        using var doc = JsonDocument.Parse(lastLine);
+        return doc.RootElement.TryGetProperty("OccurredAt", out var value)
+            && value.TryGetDateTimeOffset(out var occurredAt) ? occurredAt : null;
+    }
+
     private static async Task<long> LastForwardedSeqAsync(string forwardPath, CancellationToken cancellationToken)
     {
         if (!File.Exists(forwardPath))

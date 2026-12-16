@@ -7,6 +7,7 @@ using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Audit;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Observability;
 using EgxGenesis.Persistence;
 using Microsoft.AspNetCore.Http;
 
@@ -287,12 +288,14 @@ public sealed class EndpointDispatcher(
             IdempotencyOutcome.Claimed => null,
             IdempotencyOutcome.Replayed => new CapturedResult(claim.StatusCode!.Value, claim.ContentType,
                 Encoding.UTF8.GetBytes(claim.Body!)),
-            IdempotencyOutcome.KeyReused => EndpointProblems.Write(context, StatusCodes.Status422UnprocessableEntity,
-                "idempotency_key_reused", "Unprocessable Content",
-                "The Idempotency-Key was reused with a different payload."),
-            IdempotencyOutcome.InProgress => EndpointProblems.Write(context, StatusCodes.Status409Conflict,
-                "request_in_progress", "Conflict",
-                "A request with this Idempotency-Key is still in progress."),
+            IdempotencyOutcome.KeyReused => Conflict(
+                EndpointProblems.Write(context, StatusCodes.Status422UnprocessableEntity,
+                    "idempotency_key_reused", "Unprocessable Content",
+                    "The Idempotency-Key was reused with a different payload.")),
+            IdempotencyOutcome.InProgress => Conflict(
+                EndpointProblems.Write(context, StatusCodes.Status409Conflict,
+                    "request_in_progress", "Conflict",
+                    "A request with this Idempotency-Key is still in progress.")),
             IdempotencyOutcome.InvalidKey => EndpointProblems.Write(context, StatusCodes.Status400BadRequest,
                 "invalid_idempotency_key", "Bad request",
                 "Idempotency-Key must be 1 to 128 letters, digits, underscores or hyphens."),
@@ -306,6 +309,12 @@ public sealed class EndpointDispatcher(
                 "forbidden", "Forbidden", "The caller is not permitted."),
             _ => throw new InvalidOperationException($"Unknown idempotency outcome {claim.Outcome}."),
         };
+    }
+
+    private static IResult Conflict(IResult result)
+    {
+        PlatformMetrics.IdempotencyConflicts.Add(1);
+        return result;
     }
 
     private static async Task<(int Status, string? ContentType, byte[] Body)> CaptureAsync(

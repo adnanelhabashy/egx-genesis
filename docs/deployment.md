@@ -79,6 +79,7 @@ deployment's secret provider and never committed (ADR-0039).
 | `EGX_ASSETS_DIR` | shared filesystem directory mounted on every host, separate from the key ring. Bundle containers publish content-hashed assets here before serving HTML. Keep assets for HTML still in use, including rollback versions. Studio and Runtime use separate directories |
 | `EDGE_KNOWN_PROXIES`, `EDGE_KNOWN_NETWORKS` | the load balancer, the only source of trusted `X-Forwarded-*` headers. Empty means every forwarded header is ignored |
 | `EDGE_GATEWAY_SOURCES` | the internet gateway, the only source whose `X-Egx-Edge: gateway` header is read (`Edge:GatewaySources`). Comma-separated CIDRs; empty means the header is ignored everywhere |
+| `OpenTelemetry:OtlpEndpoint` | the OTLP gRPC collector endpoint, e.g. `http://otel-collector:4317`. Empty registers no exporter, so every host starts and serves with no collector (ADR-0010); a configured collector that is down never blocks a request. The API, worker and Studio identify themselves as `egx-api`, `egx-worker` and `egx-studio` |
 | `EGX_REGISTRY`, `EGX_IMAGE_TAG` | where the images come from; unset uses local images |
 | `EGX_BIND_ADDRESS`, `API_PORT`, `RUNTIME_PORT`, `STUDIO_PORT` | the private host address and ports reachable by the load balancer. Ports default to 8080, 8081 and 8082. The default bind is loopback; for multiple hosts use a private interface. Allow the load balancer and private peer hosts to reach the API port. Restrict the bundle ports to the load balancer |
 
