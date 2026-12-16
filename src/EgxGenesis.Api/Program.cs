@@ -309,6 +309,7 @@ app.UseMiddleware<CsrfMiddleware>();
 app.MapBffEndpoints();
 app.MapPersonalTokenEndpoints();
 app.MapAdminEndpoints();
+app.MapAdminPlugins();
 app.MapAdminServiceIdentities();
 app.MapDataSourcesEndpoints();
 app.MapDataOperationEndpoints();

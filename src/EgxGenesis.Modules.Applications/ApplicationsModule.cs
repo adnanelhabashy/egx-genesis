@@ -8,6 +8,7 @@ using EgxGenesis.Modules.Audit;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Pages;
 using EgxGenesis.Persistence;
+using EgxGenesis.Plugins;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NpgsqlTypes;
@@ -32,6 +33,14 @@ public sealed record DefinitionPin(DefinitionKind Kind, string Key, int Version)
 
 /// <summary>A Definition Draft whose revision is not yet in definition_versions (#210).</summary>
 public sealed record DraftDefinition(DefinitionKind Kind, string Key, string Content, int DraftRevision);
+
+/// <summary>A Code Plugin pinned by a Release, by id and version (ADR-0056, #163).</summary>
+public sealed record PluginPin(string Id, string Version);
+
+/// <summary>A plugin enabled for one Application.</summary>
+public sealed record EnabledPlugin(string PluginId, string PluginVersion);
+
+public sealed class UnknownPluginException(string pluginId) : Exception($"unknown_plugin: {pluginId}");
 
 /// <summary>A Definition Version resolved from a Release's manifest (#210).</summary>
 public sealed record ActiveDefinition(DefinitionKind Kind, string Key, int Version, string Content);
@@ -102,8 +111,14 @@ public interface IApplications
     Task<int?> PublishAsync(Guid applicationId, Guid actorId, string actorName,
         IReadOnlyList<DraftDefinition> drafts,
         IReadOnlyList<WorkflowReleasePin> workflows,
+        IReadOnlyList<PluginPin>? plugins = null,
         CancellationToken cancellationToken = default,
         Func<int, IReadOnlyList<EndpointDefinition>, string>? openApiBuilder = null);
+
+    Task<IReadOnlyList<EnabledPlugin>> GetEnabledPluginsAsync(Guid applicationId,
+        CancellationToken cancellationToken = default);
+    Task SetPluginEnabledAsync(Guid applicationId, Guid actorId, string pluginId, bool enabled,
+        CancellationToken cancellationToken = default);
 
     /// <summary>The active Release's exact Workflow Versions, empty when it has none.</summary>
     Task<IReadOnlyList<WorkflowReleasePin>> GetActiveReleaseWorkflowsAsync(Guid applicationId,
@@ -206,7 +221,8 @@ public interface IApplications
 // configuration.
 internal sealed class ApplicationsModule(
     Func<string> connectionString, IRecords records, Func<string>? appConnectionString = null,
-    IAccess? access = null, IOutbox? outbox = null, ComponentRegistry? pageComponents = null) : IApplications
+    IAccess? access = null, IOutbox? outbox = null, ComponentRegistry? pageComponents = null,
+    PluginRegistry? plugins = null) : IApplications
 {
     private readonly DefinitionsModule definitions = new(connectionString);
     private readonly ComponentRegistry pages = pageComponents ?? ComponentRegistry.BuiltIn;
@@ -288,6 +304,7 @@ internal sealed class ApplicationsModule(
     public async Task<int?> PublishAsync(Guid applicationId, Guid actorId, string actorName,
         IReadOnlyList<DraftDefinition> drafts,
         IReadOnlyList<WorkflowReleasePin> workflows,
+        IReadOnlyList<PluginPin>? plugins = null,
         CancellationToken cancellationToken = default,
         Func<int, IReadOnlyList<EndpointDefinition>, string>? openApiBuilder = null)
     {
@@ -396,7 +413,7 @@ internal sealed class ApplicationsModule(
 
             await using var insertRelease = new NpgsqlCommand(
                 """
-                INSERT INTO applications.releases (application_id, release_no, manifest, openapi, published_by)
+                INSERT INTO applications.releases (application_id, release_no, manifest, openapi, published_by, plugins)
                 SELECT $1, next.n, jsonb_build_object(
                     'schemaVersion', 2,
                     'definitions', (
@@ -407,7 +424,7 @@ internal sealed class ApplicationsModule(
                               WHERE application_id = $1
                               ORDER BY kind, key, version DESC) latest),
                     'workflows', $3::jsonb),
-                    $4::jsonb, $2
+                    $4::jsonb, $2, $5::jsonb
                 FROM (SELECT coalesce(max(release_no), 0) + 1 AS n
                       FROM applications.releases WHERE application_id = $1) next
                 RETURNING release_no
@@ -422,6 +439,11 @@ internal sealed class ApplicationsModule(
             insertRelease.Parameters.Add(new NpgsqlParameter
             {
                 Value = (object?)openApi ?? DBNull.Value,
+                NpgsqlDbType = NpgsqlDbType.Jsonb,
+            });
+            insertRelease.Parameters.Add(new NpgsqlParameter
+            {
+                Value = JsonSerializer.Serialize(plugins ?? [], new JsonSerializerOptions(JsonSerializerDefaults.Web)),
                 NpgsqlDbType = NpgsqlDbType.Jsonb,
             });
             releaseNo = (int)(await insertRelease.ExecuteScalarAsync(cancellationToken))!;
@@ -710,6 +732,85 @@ internal sealed class ApplicationsModule(
         return permission.TryGetProperty("grantees", out var many)
             && many.ValueKind == JsonValueKind.Array
             && many.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.String && item.GetString() == grantee);
+    }
+
+    public Task<IReadOnlyList<EnabledPlugin>> GetEnabledPluginsAsync(Guid applicationId,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT plugin_id, plugin_version
+                FROM applications.enabled_plugins
+                WHERE application_id = $1
+                ORDER BY plugin_id
+                """, conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            var enabled = new List<EnabledPlugin>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                enabled.Add(new EnabledPlugin(reader.GetString(0), reader.GetString(1)));
+            return (IReadOnlyList<EnabledPlugin>)enabled;
+        });
+
+    public async Task SetPluginEnabledAsync(Guid applicationId, Guid actorId, string pluginId, bool enabled,
+        CancellationToken cancellationToken = default)
+    {
+        var plugin = (plugins?.Plugins ?? []).FirstOrDefault(candidate =>
+                string.Equals(candidate.Manifest.Id, pluginId, StringComparison.Ordinal))
+            ?? throw new UnknownPluginException(pluginId);
+        var version = plugin.Manifest.Version;
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal,
+            async conn =>
+            {
+                if (enabled)
+                {
+                    await using var insert = new NpgsqlCommand(
+                        """
+                        INSERT INTO applications.enabled_plugins
+                            (application_id, plugin_id, plugin_version, enabled_by)
+                        VALUES ($1, $2, $3, $4)
+                        ON CONFLICT (application_id, plugin_id) DO UPDATE
+                        SET plugin_version = EXCLUDED.plugin_version,
+                            enabled_by = EXCLUDED.enabled_by,
+                            enabled_at = now()
+                        """, conn);
+                    insert.Parameters.AddWithValue(applicationId);
+                    insert.Parameters.AddWithValue(pluginId);
+                    insert.Parameters.AddWithValue(version);
+                    insert.Parameters.AddWithValue(actorId);
+                    await insert.ExecuteNonQueryAsync(cancellationToken);
+                }
+                else
+                {
+                    await using var delete = new NpgsqlCommand(
+                        "DELETE FROM applications.enabled_plugins WHERE application_id = $1 AND plugin_id = $2",
+                        conn);
+                    delete.Parameters.AddWithValue(applicationId);
+                    delete.Parameters.AddWithValue(pluginId);
+                    await delete.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                try
+                {
+                    await using var audit = new NpgsqlCommand(
+                        """
+                        SELECT audit.append($1, $2::text,
+                            jsonb_build_object('application', $3, 'plugin', $4, 'version', $5))
+                        """, conn);
+                    audit.Parameters.AddWithValue(enabled ? "plugin.enabled" : "plugin.disabled");
+                    audit.Parameters.AddWithValue(actorId.ToString());
+                    audit.Parameters.AddWithValue(applicationId.ToString());
+                    audit.Parameters.AddWithValue(pluginId);
+                    audit.Parameters.AddWithValue(version);
+                    await audit.ExecuteScalarAsync(cancellationToken);
+                }
+                catch (NpgsqlException exception)
+                {
+                    throw new AuditUnavailableException(exception);
+                }
+                return true;
+            });
     }
 
     public async Task<IReadOnlyList<WorkflowReleasePin>> GetActiveReleaseWorkflowsAsync(Guid applicationId,
@@ -1375,11 +1476,37 @@ public static class ApplicationsModuleRegistration
         this IServiceCollection services, Func<IServiceProvider, string> connectionString,
         Func<IServiceProvider, string?>? appConnectionString = null, ComponentRegistry? pageComponents = null)
     {
+        var plugins = PluginRegistry.Discover(Path.Combine(AppContext.BaseDirectory, "plugins"));
+        services.AddSingleton(plugins);
+        services.AddSingleton<IPluginRegistry>(sp =>
+            new ApplicationPluginRegistry(plugins, sp.GetRequiredService<IApplications>()));
         services.AddSingleton<IApplications>(sp => new ApplicationsModule(
             () => connectionString(sp), sp.GetRequiredService<IRecords>(),
             appConnectionString is null ? null : () => appConnectionString(sp) ?? connectionString(sp),
-            sp.GetService<IAccess>(), sp.GetService<IOutbox>(), pageComponents));
+            sp.GetService<IAccess>(), sp.GetService<IOutbox>(), pageComponents, plugins));
         services.AddSingleton<IDefinitions>(sp => new DefinitionsModule(() => connectionString(sp)));
         return services;
+    }
+}
+
+// The single enablement contract (#163): known plugins by kind, and the Application's enabled
+// plugins filtered to that kind from applications.enabled_plugins.
+internal sealed class ApplicationPluginRegistry(PluginRegistry plugins, IApplications applications) : IPluginRegistry
+{
+    public IReadOnlySet<string> Known(PluginKind kind) =>
+        plugins.Plugins
+            .Where(plugin => plugin.Manifest.Contributes(kind))
+            .Select(plugin => plugin.Manifest.Id)
+            .ToHashSet(StringComparer.Ordinal);
+
+    public async Task<IReadOnlySet<string>> EnabledAsync(Guid applicationId, PluginKind kind,
+        CancellationToken cancellationToken = default)
+    {
+        var known = Known(kind);
+        var enabled = await applications.GetEnabledPluginsAsync(applicationId, cancellationToken);
+        return enabled
+            .Select(plugin => plugin.PluginId)
+            .Where(known.Contains)
+            .ToHashSet(StringComparer.Ordinal);
     }
 }

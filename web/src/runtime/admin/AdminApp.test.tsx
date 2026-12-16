@@ -54,6 +54,7 @@ test('AdminApp_states', async () => {
   type Call = { method: string; url: string; body?: Record<string, unknown> }
   const calls: Call[] = []
   let memberships: { userId: string; creator: boolean; reviewer: boolean }[] = []
+  let pluginEnabled = false
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     const body: Record<string, unknown> | undefined = init?.body ? JSON.parse(String(init.body)) : undefined
@@ -65,6 +66,13 @@ test('AdminApp_states', async () => {
     if (url === '/api/admin/applications/hr/memberships') return json({ memberships, groups: [] })
     if (url === '/api/admin/applications/hr/roles')
       return json({ roles: [{ name: 'examiner', permissions: [] }] })
+    if (url === `/api/admin/applications/${application.id}/plugins` && method === 'GET') {
+      return json({ plugins: [{ id: 'egx.audit-note', version: '1.0.0', licence: 'MIT', enabled: pluginEnabled }] })
+    }
+    if (url === `/api/admin/applications/${application.id}/plugins/egx.audit-note` && method === 'PUT') {
+      pluginEnabled = body?.enabled === true
+      return new Response(null, { status: 204 })
+    }
     if (url.startsWith('/api/admin/directory?'))
       return json({ items: [{ kind: 'user', id: adminUserId, displayName: 'Sara Adel', username: 'sara.adel' }] })
     if (url === `/api/admin/applications/hr/memberships/${adminUserId}` && method === 'PUT') {
@@ -119,4 +127,13 @@ test('AdminApp_states', async () => {
   // Revoking Membership removes the row.
   fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
   expect(await screen.findByText('No memberships yet.')).toBeTruthy()
+
+  // Code Plugins list with their licence and toggle through the Admin API.
+  expect(await screen.findByText('egx.audit-note')).toBeTruthy()
+  expect(screen.getByText('MIT')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Enable egx.audit-note' }))
+  await waitFor(() => expect(calls.some(call => call.method === 'PUT'
+    && call.url === `/api/admin/applications/${application.id}/plugins/egx.audit-note`
+    && JSON.stringify(call.body) === '{"enabled":true}')).toBe(true))
+  expect(await screen.findByRole('button', { name: 'Disable egx.audit-note' })).toBeTruthy()
 })

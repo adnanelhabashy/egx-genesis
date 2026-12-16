@@ -1,0 +1,9 @@
+{
+  "id": "egx.audit-note",
+  "version": "1.0.0",
+  "licence": "MIT",
+  "minimumPlatformVersion": "1.0.0",
+  "contributions": [
+    { "kind": "activity", "type": "EgxGenesis.SamplePlugin.AuditNoteActivity" }
+  ]
+}

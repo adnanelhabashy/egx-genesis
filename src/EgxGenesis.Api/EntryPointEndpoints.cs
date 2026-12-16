@@ -48,6 +48,11 @@ public static class EntryPointEndpoints
                 return Results.Json(new { startId = outcome.StartId, recordId = outcome.RecordId },
                     statusCode: StatusCodes.Status202Accepted);
             }
+            catch (PluginDisabledException disabled)
+            {
+                return Results.Json(new { error = "plugin_disabled", plugin = disabled.PluginId },
+                    statusCode: StatusCodes.Status409Conflict);
+            }
             catch (EntryPointStartRefusedException refused)
             {
                 return refused.Reason switch

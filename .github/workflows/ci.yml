@@ -27,6 +27,10 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: scripts/build.sh
+      - name: Plugin licence gate
+        run: |
+          shopt -s nullglob
+          scripts/check-plugin-licences.sh samples/*/plugin.json plugins/*/plugin.json
       # PRs run the fast suite; main also runs the Phase 0 spikes.
       - run: scripts/test.sh ${{ github.event_name == 'push' && '--all' || '' }}
 

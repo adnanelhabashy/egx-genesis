@@ -6,6 +6,7 @@ using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Audit;
 using EgxGenesis.Modules.Records;
+using EgxGenesis.Plugins;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -1777,7 +1778,7 @@ public static partial class WorkflowsModuleRegistration
         services.AddSingleton(sp => new EntryPointStarts(() => connectionString(sp),
             appConnectionString is null ? null : () => appConnectionString(sp),
             sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
-            sp.GetService<IPartnerScope>(), sp));
+            sp.GetService<IPartnerScope>(), sp.GetService<PluginRegistry>(), sp));
         services.AddSingleton<IEntryPointStarts>(sp => sp.GetRequiredService<EntryPointStarts>());
         services.AddSingleton<IWorkflowStartProcessor>(sp => sp.GetRequiredService<EntryPointStarts>());
         services.AddSingleton<IEntryPointSchedule>(sp => sp.GetRequiredService<EntryPointStarts>());

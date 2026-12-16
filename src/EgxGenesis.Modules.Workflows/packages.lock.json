@@ -1175,6 +1175,7 @@
           "EgxGenesis.Modules.Records": "[1.0.0, )",
           "EgxGenesis.Pages": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
+          "EgxGenesis.Plugins": "[1.0.0, )",
           "EgxGenesis.Themes": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"
         }
@@ -1236,6 +1237,12 @@
         "dependencies": {
           "Microsoft.Extensions.Configuration.Abstractions": "[10.0.15, )",
           "Npgsql": "[10.0.3, )"
+        }
+      },
+      "egxgenesis.plugins": {
+        "type": "Project",
+        "dependencies": {
+          "Elsa": "[3.7.1, )"
         }
       },
       "egxgenesis.rules": {

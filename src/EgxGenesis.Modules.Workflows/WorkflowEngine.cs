@@ -17,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Medallion.Threading.Postgres;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Plugins;
 using Microsoft.EntityFrameworkCore;
 using Quartz;
 
@@ -28,6 +29,7 @@ public static class WorkflowEngineRegistration
         TimeSpan? lockAcquisitionTimeout = null)
     {
         // Human Tasks belong to the platform (ADR-0013). Elsa's User Tasks feature is never registered.
+        var plugins = PluginRegistry.Discover(Path.Combine(AppContext.BaseDirectory, "plugins"));
         services.AddElsa(elsa =>
         {
             elsa.UseTenants();
@@ -35,6 +37,7 @@ public static class WorkflowEngineRegistration
             elsa.UseScheduling(scheduling => scheduling.UseQuartzScheduler());
             elsa.UseQuartz(quartz => quartz.UsePostgreSql(connection, useClustering: true));
             elsa.AddPlatformActivities();
+            elsa.AddPluginActivities(plugins);
         });
         // The pinned Quartz provider always registers a startup migration. The deployment
         // applies migrations separately so the worker's database role can stay DML-only.
@@ -50,12 +53,14 @@ public static class WorkflowEngineRegistration
     public static void AddWorkflowDesignHost(this IServiceCollection services, string connection,
         Action<IModule> configure)
     {
+        var plugins = PluginRegistry.Discover(Path.Combine(AppContext.BaseDirectory, "plugins"));
         services.AddElsa(elsa =>
         {
             UsePersistentWorkflows(elsa, connection, distributed: false);
             // Registers Timer/Cron activity types so Publish can reject scheduled starts (#210).
             elsa.UseScheduling(_ => { });
             elsa.AddPlatformActivities();
+            elsa.AddPluginActivities(plugins);
             configure(elsa);
         });
         services.AddScoped<IWorkflowReleasePublisher, WorkflowReleasePublisher>();

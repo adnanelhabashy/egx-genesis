@@ -5,6 +5,7 @@ using System.Text.Json;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
+using EgxGenesis.Plugins;
 using EgxGenesis.Persistence;
 using Elsa.Common.Multitenancy;
 using Elsa.Workflows.Management;
@@ -49,6 +50,13 @@ public sealed class EntryPointStartRefusedException(StartRefusal reason,
     public IReadOnlyList<RecordError> Errors { get; } = errors ?? [];
 }
 
+/// <summary>A new start of a Workflow that uses a disabled Code Plugin is refused with 409
+/// (ADR-0056, #163). Running instances keep the already-registered Activity.</summary>
+public sealed class PluginDisabledException(string pluginId) : Exception($"plugin_disabled: {pluginId}")
+{
+    public string PluginId { get; } = pluginId;
+}
+
 public interface IEntryPointStarts
 {
     Task<StartOutcome> ReserveAsync(Guid applicationId, Guid actorId,
@@ -86,7 +94,8 @@ public interface IEntryPointSchedule
 
 internal sealed class EntryPointStarts(Func<string> connectionString, Func<string?>? appConnectionString,
     IRecords? records, IApplications? applications, IAccess? access, IPartnerScope? partnerScope,
-    IServiceProvider services) : IEntryPointStarts, IWorkflowStartProcessor, IEntryPointSchedule
+    PluginRegistry? plugins, IServiceProvider services) : IEntryPointStarts, IWorkflowStartProcessor,
+    IEntryPointSchedule
 {
     private const string ReservedToStarting =
         """
@@ -155,6 +164,7 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
         if (!await Access().CanAsync(applicationId, actorId, groups, "start",
                 $"Workflow.{entryPoint!.WorkflowKey}", cancellationToken))
             throw new EntryPointStartRefusedException(StartRefusal.Denied);
+        await EnsurePluginsEnabledAsync(applicationId, releaseNo, entryPoint.WorkflowKey, cancellationToken);
 
         var partner = partnerOverride
             ?? (transaction is null
@@ -624,6 +634,42 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
             Array.Reverse(startId, 6, 2);
         }
         return new Guid(startId);
+    }
+
+    // #163 / ADR-0056: a new start is refused when the target Workflow uses an Activity from a
+    // plugin this Application has not enabled. Running instances keep their registered Activity.
+    private async Task EnsurePluginsEnabledAsync(Guid applicationId, int releaseNo, string workflowKey,
+        CancellationToken cancellationToken)
+    {
+        if (plugins is null)
+            return;
+        var pin = (await Applications().GetReleaseWorkflowsAsync(applicationId, releaseNo, cancellationToken))
+            .FirstOrDefault(candidate => candidate.DefinitionId == workflowKey);
+        if (pin is null)
+            return;
+        var content = await ApplicationScope.RunAsync(ConnectionString(), applicationId, null,
+            PartnerScope.Internal, async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(
+                    """
+                    SELECT "StringData" FROM "Elsa"."WorkflowDefinitions"
+                    WHERE "TenantId" = $1 AND "Id" = $2
+                    """, conn);
+                cmd.Parameters.AddWithValue(applicationId.ToString());
+                cmd.Parameters.AddWithValue(pin.VersionId);
+                return await cmd.ExecuteScalarAsync(cancellationToken) as string;
+            });
+        if (string.IsNullOrWhiteSpace(content))
+            return;
+        var enabled = (await Applications().GetEnabledPluginsAsync(applicationId, cancellationToken))
+            .Select(plugin => plugin.PluginId)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var activityType in PluginActivities.TypesIn(content))
+        {
+            if (plugins.TryGetPlugin(activityType, out var plugin)
+                && !enabled.Contains(plugin.Manifest.Id))
+                throw new PluginDisabledException(plugin.Manifest.Id);
+        }
     }
 
     private static EntryPointStartRefusedException Invalid(params RecordError[] errors) =>

@@ -38,7 +38,7 @@ public sealed class SharedTablesFixture : IAsyncLifetime
                 workflows.instance_restarts, workflows.record_write_outcomes, access.application_memberships,
                 access.group_memberships, access.role_grants, access.role_permissions, access.application_roles,
                 access.delegations, access.service_grants, access.service_identities, access.partner_users, access.partners, access.personal_tokens,
-                applications.drafts, applications.releases, applications.definitions, applications.definition_versions,
+                applications.drafts, applications.releases, applications.enabled_plugins, applications.definitions, applications.definition_versions,
                 applications.review_notes, applications.review_submissions,
                 audit.notifications, audit.outbox_messages,
                 integrations.data_sources, endpoints.idempotency CASCADE

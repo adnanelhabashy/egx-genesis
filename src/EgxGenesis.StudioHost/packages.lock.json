@@ -1374,6 +1374,7 @@
           "EgxGenesis.Modules.Records": "[1.0.0, )",
           "EgxGenesis.Pages": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
+          "EgxGenesis.Plugins": "[1.0.0, )",
           "EgxGenesis.Themes": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"
         }
@@ -1424,6 +1425,7 @@
           "EgxGenesis.Modules.Rules": "[1.0.0, )",
           "EgxGenesis.Observability": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
+          "EgxGenesis.Plugins": "[1.0.0, )",
           "Elsa": "[3.7.1, )",
           "Elsa.Persistence.EFCore.PostgreSql": "[3.7.1, )",
           "Elsa.Scheduling": "[3.7.1, )",
@@ -1454,8 +1456,21 @@
           "Npgsql": "[10.0.3, )"
         }
       },
+      "egxgenesis.plugins": {
+        "type": "Project",
+        "dependencies": {
+          "Elsa": "[3.7.1, )"
+        }
+      },
       "egxgenesis.rules": {
         "type": "Project"
+      },
+      "egxgenesis.sampleplugin": {
+        "type": "Project",
+        "dependencies": {
+          "EgxGenesis.Modules.Audit": "[1.0.0, )",
+          "EgxGenesis.Plugins": "[1.0.0, )"
+        }
       },
       "egxgenesis.themes": {
         "type": "Project"

@@ -108,6 +108,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         ["applications.drafts", "applications",
             "INSERT INTO applications.drafts (application_id, content, updated_by) VALUES ($1, 'draft', gen_random_uuid())"],
         ["applications.releases", "applications", ReleaseSeed],
+        ["applications.enabled_plugins", "applications",
+            "INSERT INTO applications.enabled_plugins (application_id, plugin_id, plugin_version, enabled_by) VALUES ($1, 'egx.audit-note', '1.0.0', gen_random_uuid())"],
         ["applications.definitions", "applications", DefinitionSeed],
         ["applications.definition_versions", "applications", DefinitionVersionSeed],
         ["applications.review_notes", "applications",

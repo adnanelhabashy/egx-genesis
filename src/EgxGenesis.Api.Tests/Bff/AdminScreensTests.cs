@@ -78,6 +78,9 @@ public sealed class AdminScreensTests(BffLoginFixture fixture) : IClassFixture<B
             ("PUT", "/api/admin/applications/{slug}/roles/{roleName}/grants/{granteeType}/{grantee}"),
             ("DELETE", "/api/admin/applications/{slug}/roles/{roleName}/grants/{granteeType}/{grantee}"),
             ("GET", "/api/admin/directory"),
+            // MapGroup("/api/admin/applications/{id}/plugins") + MapGet("") keeps the trailing slash.
+            ("GET", "/api/admin/applications/{applicationId:guid}/plugins/"),
+            ("PUT", "/api/admin/applications/{applicationId:guid}/plugins/{pluginId}"),
             // MapGroup("/api/admin/tasks") + MapGet("") keeps the group's trailing slash.
             ("GET", "/api/admin/tasks/"),
             ("POST", "/api/admin/tasks/{id:guid}/force-release"),
