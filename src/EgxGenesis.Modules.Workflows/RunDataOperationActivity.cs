@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Integrations;
 using Elsa.Extensions;
 using Elsa.Workflows;
@@ -55,8 +54,11 @@ public sealed class RunDataOperationActivity : Activity
         var actorId = InstanceGuid(context, "RequesterId");
         if (actorId == Guid.Empty) actorId = InstanceGuid(context, "ActorId");
         var groups = InstanceGroups(context);
+        // The instance runs the exact Definition Version its Release pins (ADR-0006): the
+        // same releaseNo that resolved the Workflow's own definitions.
+        var releaseNo = InstanceInt(context, "ReleaseNo");
         var result = await context.GetRequiredService<IIntegrations>().RunAsync(
-            applicationId, key.Trim(), values, actorId, groups, context.CancellationToken);
+            applicationId, key.Trim(), values, actorId, groups, context.CancellationToken, releaseNo);
         if (result.Outcome != OperationOutcome.Ok)
             throw new InvalidOperationException(
                 $"Data Operation \"{key}\" failed: {result.ErrorCode ?? result.Message ?? result.Outcome.ToString()}.");
@@ -65,15 +67,13 @@ public sealed class RunDataOperationActivity : Activity
         if (result.Rows.Count > 0)
         {
             var first = result.Rows[0];
-            var declared = await TryDeclaredOutputsAsync(context, applicationId, key.Trim(), context.CancellationToken);
-            if (declared is { Count: > 0 })
+            // RunAsync resolved the pinned Definition and returns its declared outputs;
+            // without any, the first row's columns become the outputs.
+            foreach (var output in result.DeclaredOutputs ?? [])
             {
-                foreach (var output in declared)
-                {
-                    if (first.TryGetValue(output.Column, out var value)
-                        || first.TryGetValue(output.Name, out value))
-                        outputs[output.Name] = Plain(value);
-                }
+                if (first.TryGetValue(output.Column, out var value)
+                    || first.TryGetValue(output.Name, out value))
+                    outputs[output.Name] = Plain(value);
             }
             if (outputs.Count == 0)
             {
@@ -83,30 +83,6 @@ public sealed class RunDataOperationActivity : Activity
         foreach (var (name, value) in outputs) context.SetVariable(name, value);
         context.Set(Outputs, outputs);
         await context.CompleteActivityAsync();
-    }
-
-    private static async Task<IReadOnlyList<DataOperationOutput>?> TryDeclaredOutputsAsync(
-        ActivityExecutionContext context, Guid applicationId, string key, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var applications = context.GetService<IApplications>();
-            if (applications is null) return null;
-            var releaseNo = InstanceInt(context, "ReleaseNo");
-            var definition = releaseNo is { } number
-                ? await applications.GetDefinitionVersionAsync(applicationId, DefinitionKind.DataOperation,
-                    key, number, cancellationToken)
-                : await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.DataOperation,
-                    key, cancellationToken);
-            if (definition is null) return null;
-            return DataOperationDefinition.TryParse(definition.Content, out var operation, out _)
-                ? operation!.Outputs
-                : null;
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            return null;
-        }
     }
 
     private static object? ReadVariable(ActivityExecutionContext context, string name)

@@ -6,22 +6,30 @@ namespace EgxGenesis.Modules.Integrations;
 // Indicative interface (ADR-0001); signatures are refined on the module's own ticket.
 public interface IIntegrations
 {
+    /// <summary>Runs the Data Operation. When <paramref name="releaseNo"/> is set, the
+    /// pinned Release's exact Definition Version runs (ADR-0006): a newer Publish never
+    /// changes the SQL under a running instance. Null runs the active definition (Test
+    /// route; Lookups #158).</summary>
     Task<OperationResult> RunAsync(
         Guid applicationId, string key, IReadOnlyDictionary<string, object?> input,
-        Guid actorId, IReadOnlyCollection<string> groups, CancellationToken ct);
+        Guid actorId, IReadOnlyCollection<string> groups, CancellationToken ct,
+        int? releaseNo = null);
 }
 
 internal sealed class IntegrationsModule(IServiceProvider services) : IIntegrations
 {
     public async Task<OperationResult> RunAsync(Guid applicationId, string key,
         IReadOnlyDictionary<string, object?> input, Guid actorId, IReadOnlyCollection<string> groups,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, int? releaseNo = null)
     {
         _ = actorId;
         _ = groups;
         var applications = services.GetRequiredService<IApplications>();
-        var definition = await applications.GetActiveDefinitionAsync(applicationId,
-            DefinitionKind.DataOperation, key, cancellationToken);
+        var definition = releaseNo is { } release
+            ? await applications.GetDefinitionVersionAsync(applicationId, DefinitionKind.DataOperation,
+                key, release, cancellationToken)
+            : await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.DataOperation,
+                key, cancellationToken);
         if (definition is null)
             return OperationResult.Refused("unknown_data_operation");
         if (!DataOperationDefinition.TryParse(definition.Content, out var operation, out var error))
@@ -38,9 +46,14 @@ internal sealed class IntegrationsModule(IServiceProvider services) : IIntegrati
 
         var connector = services.GetRequiredKeyedService<IDataSourceConnector>(operation.Kind);
         var result = await connector.ExecuteAsync(applicationId, operation, input, cancellationToken);
-        if (result.Outcome == OperationOutcome.Ok && result.Rows.Count > operation.MaxRows)
-            return result with { Rows = result.Rows.Take(operation.MaxRows).ToArray() };
-        return result;
+        if (result.Outcome != OperationOutcome.Ok)
+            return result;
+        // The outputs the Activity maps are the pinned Version's declared outputs, resolved
+        // here in the same read as the Definition (#93 review).
+        var trimmed = result.Rows.Count > operation.MaxRows
+            ? result with { Rows = result.Rows.Take(operation.MaxRows).ToArray() }
+            : result;
+        return trimmed with { DeclaredOutputs = operation.Outputs };
     }
 }
 

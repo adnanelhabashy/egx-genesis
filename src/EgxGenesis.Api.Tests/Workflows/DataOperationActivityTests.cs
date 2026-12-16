@@ -24,10 +24,12 @@ public sealed class DataOperationActivityTests(SharedTablesFixture _) : IClassFi
     {
         var integrations = new RecordingIntegrations
         {
-            Respond = _ => OperationResult.Ok(
+            // The real RunAsync returns the pinned Definition's declared outputs; the fake
+            // mirrors that contract for the same definition saved below.
+            Respond = _ => new OperationResult(OperationOutcome.Ok,
             [
                 new Dictionary<string, object?> { ["id"] = "a1", ["status"] = "open" },
-            ]),
+            ], DeclaredOutputs: [new DataOperationOutput("orderId", "string", "id")]),
         };
         await using var provider = Provider(integrations);
         var applications = provider.GetRequiredService<IApplications>();
@@ -53,6 +55,7 @@ public sealed class DataOperationActivityTests(SharedTablesFixture _) : IClassFi
         Assert.Equal(1, integrations.Calls);
         Assert.Equal(application.Id, integrations.ApplicationId);
         Assert.Equal(key, integrations.Key);
+        Assert.Equal(releaseNo, integrations.ReleaseNo);
         Assert.Equal("open", integrations.Input!["status"]);
         Assert.Equal("a1", context.GetVariable<object>("orderId"));
         var outputs = Assert.IsAssignableFrom<IDictionary<string, object?>>(context.Get(activity.Outputs));
@@ -122,15 +125,17 @@ public sealed class DataOperationActivityTests(SharedTablesFixture _) : IClassFi
         public int Calls { get; private set; }
         public Guid ApplicationId { get; private set; }
         public string? Key { get; private set; }
+        public int? ReleaseNo { get; private set; }
         public IReadOnlyDictionary<string, object?>? Input { get; private set; }
 
         public Task<OperationResult> RunAsync(Guid applicationId, string key,
             IReadOnlyDictionary<string, object?> input, Guid actorId, IReadOnlyCollection<string> groups,
-            CancellationToken ct)
+            CancellationToken ct, int? releaseNo = null)
         {
             Calls++;
             ApplicationId = applicationId;
             Key = key;
+            ReleaseNo = releaseNo;
             Input = input;
             return Task.FromResult(Respond(input));
         }

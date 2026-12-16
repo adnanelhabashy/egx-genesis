@@ -279,7 +279,9 @@ internal static class SqlTokenizer
             var current = sql[index];
             if (current == '\'')
             {
-                var end = SkipQuoted(sql, index, '\'');
+                // PostgreSQL escape string E'…' / e'…' honours backslash pairs; a plain
+                // string does not (#93 review): E'\'' closes at the fourth character.
+                var end = SkipQuoted(sql, index, '\'', IsEscapeString(sql, index));
                 Copy(sql, index, end, output);
                 index = end;
                 continue;
@@ -363,11 +365,16 @@ internal static class SqlTokenizer
         return output.ToString();
     }
 
-    private static int SkipQuoted(string sql, int start, char quote)
+    private static int SkipQuoted(string sql, int start, char quote, bool escape = false)
     {
         var index = start + 1;
         while (index < sql.Length)
         {
+            if (escape && sql[index] == '\\' && index + 1 < sql.Length)
+            {
+                index += 2;
+                continue;
+            }
             if (sql[index] == quote)
             {
                 if (index + 1 < sql.Length && sql[index + 1] == quote)
@@ -381,6 +388,13 @@ internal static class SqlTokenizer
         }
         return sql.Length;
     }
+
+    /// <summary>The quote opens a PostgreSQL escape string when the character before it is a
+    /// lone E or e, not the tail of a longer identifier (<c>abE'…'</c> is not one).</summary>
+    private static bool IsEscapeString(string sql, int quoteIndex) =>
+        quoteIndex > 0
+        && sql[quoteIndex - 1] is 'E' or 'e'
+        && (quoteIndex < 2 || !IsIdentifierPart(sql[quoteIndex - 2]));
 
     private static int SkipBlockComment(string sql, int start)
     {
@@ -446,7 +460,8 @@ public sealed record OperationResult(
     OperationOutcome Outcome,
     IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows,
     string? ErrorCode = null,
-    string? Message = null)
+    string? Message = null,
+    IReadOnlyList<DataOperationOutput>? DeclaredOutputs = null)
 {
     public static OperationResult Ok(IReadOnlyList<IReadOnlyDictionary<string, object?>> rows) =>
         new(OperationOutcome.Ok, rows);

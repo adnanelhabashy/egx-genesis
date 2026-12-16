@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
+using EgxGenesis.Forms;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Integrations;
+using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EgxGenesis.Api.Tests;
@@ -17,6 +19,7 @@ public sealed class DataOperationTests
     [Theory]
     [InlineData("select id from orders where name = :name || 'x'")]
     [InlineData("select id from orders where name = :name || :suffix")]
+    [InlineData("select E'\\'' || :suffix")]
     public void Concatenated_sql_is_rejected(string sql)
     {
         var operation = new DataOperation(
@@ -51,6 +54,9 @@ public sealed class DataOperationTests
         yield return [Valid() with { Sql = "select 1", Inputs = [new("status", "string")] },
             false, new[] { "unknown_input" }];
         yield return [Valid() with { Sql = "select 1; delete from orders" },
+            false, new[] { "multiple_statements" }];
+        // An escape string's \' pair ends the string, so the ; after E'\'' is top level.
+        yield return [Valid() with { Sql = "select E'\\'' ; select 1" },
             false, new[] { "multiple_statements" }];
         yield return [Valid() with { Outputs = [new DataOperationOutput("id", "string", "")] },
             false, new[] { "output_column_missing" }];
@@ -105,6 +111,52 @@ public sealed class DataOperationTests
         Assert.Contains(publishError.Errors, message => message.Contains("read_only_mismatch",
             StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Pinned_release_runs_its_own_definition()
+    {
+        var applications = new FakeApplications(
+            Definition("select 2 as active"), versionThree: Definition("select 3 as pinned"));
+        var source = new DataSource(Guid.NewGuid(), Guid.NewGuid(), "orders-read", "Orders", "postgres",
+            "read_only", false, "bao://secret/data/applications/x/orders-read",
+            ["db.internal:5432"], "{}");
+        var connector = new RecordingConnector();
+        var services = new ServiceCollection();
+        services.AddIntegrationsModule(_ => "Host=127.0.0.1;Database=unused",
+            _ => new InMemorySecretStore());
+        services.AddSingleton<IDataSources>(new FakeDataSources(source));
+        services.AddSingleton<IApplications>(applications);
+        services.AddKeyedSingleton<IDataSourceConnector>(DataOperationKind.Sql, (_, _) => connector);
+        await using var provider = services.BuildServiceProvider();
+        var integrations = provider.GetRequiredService<IIntegrations>();
+
+        // A running instance pins Release 3: it runs Release 3's SQL even though a newer
+        // active Release (5) changed it, and gets Release 3's declared outputs back.
+        var pinned = await integrations.RunAsync(Guid.NewGuid(), "orders-read",
+            new Dictionary<string, object?>(), Guid.NewGuid(), [], CancellationToken.None, releaseNo: 3);
+
+        Assert.Equal(OperationOutcome.Ok, pinned.Outcome);
+        Assert.Equal(3, applications.VersionRequested);
+        Assert.False(applications.ActiveRequested);
+        Assert.Equal("select 3 as pinned", connector.Operation!.Sql);
+        Assert.NotNull(pinned.DeclaredOutputs);
+        Assert.Equal("v", Assert.Single(pinned.DeclaredOutputs!).Name);
+
+        // Without a pin (Test route, Lookups #158), the active definition runs.
+        var active = await integrations.RunAsync(Guid.NewGuid(), "orders-read",
+            new Dictionary<string, object?>(), Guid.NewGuid(), [], CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Ok, active.Outcome);
+        Assert.True(applications.ActiveRequested);
+        Assert.Equal("select 2 as active", connector.Operation!.Sql);
+    }
+
+    private static string Definition(string sql) =>
+        $$"""
+        {"dataSource":"orders-read","kind":"sql","sql":"{{sql}}","inputs":[],
+         "outputs":[{"name":"v","type":"string","column":"v"}],
+         "readOnly":true,"idempotent":true,"timeoutSeconds":30,"maxRows":100}
+        """;
 }
 
 /// <summary>#93: the Oracle and PostgreSQL kinds both parse and the PostgreSQL connector binds
@@ -230,4 +282,90 @@ internal sealed class FakeEgressGuard(IPAddress? address, string? reason = null)
 
     public ValueTask<Stream> ConnectAsync(DataSource dataSource, string host, int port,
         CancellationToken cancellationToken) => throw new NotSupportedException();
+}
+
+/// <summary>#93 review: proves RunAsync resolves the pinned Release's Definition Version
+/// through <see cref="IApplications.GetDefinitionVersionAsync"/> instead of the active one.
+/// Every other member is refused: the module resolves nothing else here.</summary>
+internal sealed class FakeApplications(string activeContent, string? versionThree = null) : IApplications
+{
+    public int? VersionRequested { get; private set; }
+    public bool ActiveRequested { get; private set; }
+
+    Task<ActiveDefinition?> IApplications.GetDefinitionVersionAsync(Guid applicationId, DefinitionKind kind,
+        string key, int version, CancellationToken cancellationToken)
+    {
+        VersionRequested = version;
+        ActiveDefinition? definition =
+            versionThree is not null && version == 3
+                ? new ActiveDefinition(kind, key, version, versionThree)
+                : null;
+        return Task.FromResult(definition);
+    }
+
+    Task<ActiveDefinition?> IApplications.GetActiveDefinitionAsync(Guid applicationId, DefinitionKind kind,
+        string key, CancellationToken cancellationToken)
+    {
+        ActiveRequested = true;
+        return Task.FromResult<ActiveDefinition?>(new ActiveDefinition(kind, key, 5, activeContent));
+    }
+
+    Task<Draft> IApplications.SaveDraftAsync(Guid applicationId, Guid actorId, DefinitionKind kind, string key,
+        string content, int expectedRevision, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<Draft?> IApplications.GetDraftAsync(Guid applicationId, DefinitionKey key,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<IReadOnlyList<DraftDefinition>> IApplications.GetChangedDraftsAsync(Guid applicationId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<int> IApplications.GetNextDataModelVersionAsync(Guid applicationId, string entity,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<IReadOnlyList<string>> IApplications.GetRoleKeysAsync(Guid applicationId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<int?> IApplications.PublishAsync(Guid applicationId, Guid actorId, string actorName,
+        IReadOnlyList<DraftDefinition> drafts, IReadOnlyList<WorkflowReleasePin> workflows,
+        CancellationToken cancellationToken, Func<int, IReadOnlyList<EndpointDefinition>, string>? openApiBuilder) =>
+        throw new NotSupportedException();
+    Task<IReadOnlyList<WorkflowReleasePin>> IApplications.GetActiveReleaseWorkflowsAsync(Guid applicationId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<IReadOnlyList<WorkflowReleasePin>> IApplications.GetReleaseWorkflowsAsync(Guid applicationId, int releaseNo,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<IReadOnlyList<ActiveDefinition>> IApplications.GetActiveDefinitionsAsync(Guid applicationId,
+        DefinitionKind? kind, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<ActiveDefinition?> IApplications.GetReleaseDefinitionAsync(Guid applicationId, int releaseNo,
+        DefinitionKind kind, string key, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<IReadOnlyList<ActiveDefinition>> IApplications.GetReleaseDefinitionsAsync(Guid applicationId,
+        int releaseNo, DefinitionKind? kind, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<string?> IApplications.GetReleaseOpenApiAsync(Guid applicationId, int releaseNo,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<ReviewState> IApplications.GetReviewAsync(Guid applicationId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task IApplications.ReturnAsync(Guid applicationId, Guid reviewerId, DefinitionKind kind, string key, string note,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task IApplications.SubmitAsync(Guid applicationId, Guid creatorId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<bool> IApplications.RollbackAsync(Guid applicationId, int releaseNo,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<ApplicationTransaction> IApplications.BeginAsync(Guid applicationId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<RollbackResult> IApplications.RollbackAsync(Guid applicationId, int releaseNo,
+        ApplicationTransaction transaction, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<IReadOnlyList<ReleaseInfo>> IApplications.ListReleasesAsync(Guid applicationId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<int?> IApplications.GetActiveReleaseNoAsync(Guid applicationId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<ActiveRelease?> IApplications.GetActiveReleaseAsync(Guid applicationId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<IReadOnlyDictionary<Guid, ActiveRelease>> IApplications.GetActiveReleasesAsync(
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<ApplicationInfo?> IApplications.GetAsync(Guid applicationId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<ApplicationInfo?> IApplications.FindBySlugAsync(string slug,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<IReadOnlyList<ApplicationInfo>> IApplications.ListAsync(
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<ApplicationInfo?> IApplications.CreateAsync(string slug, string name,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<ApplicationInfo?> IApplications.RenameAsync(Guid applicationId, string slug,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<bool> IApplications.SetExternalAsync(Guid applicationId, bool external,
+        ApplicationTransaction transaction, CancellationToken cancellationToken) => throw new NotSupportedException();
 }
