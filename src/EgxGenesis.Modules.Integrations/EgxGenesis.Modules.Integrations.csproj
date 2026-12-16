@@ -19,11 +19,15 @@
     <!-- Data Sources and Secret References (#246) live in the module's own schema;
          Npgsql is allowlisted for this module in ModuleRules. -->
     <PackageReference Include="Npgsql" Version="10.0.3" />
+    <!-- Oracle Data Source (#93): ADR-0050 recorded exception, free of charge; row in dependency-register. -->
+    <PackageReference Include="Oracle.ManagedDataAccess.Core" Version="23.26.401" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
+    <!-- IDataOperationValidator seam (#93) and the published Data Operation Definition. -->
+    <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
   </ItemGroup>
 
 </Project>

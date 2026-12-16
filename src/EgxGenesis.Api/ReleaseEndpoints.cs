@@ -320,7 +320,8 @@ public static class ReleaseEndpoints
         design.MapPost("/publish", async (string slug, HttpContext context,
             IApplications applications, IRecords records, IAccess access, ActiveReleaseCache cache,
             ActiveRouteCache routes, ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases,
-            IConfiguration configuration, ComponentRegistry pageComponents, DdlClient ddl) =>
+            IConfiguration configuration, ComponentRegistry pageComponents, DdlClient ddl,
+            IDataOperationValidator dataOperations) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -338,7 +339,8 @@ public static class ReleaseEndpoints
                 // Every changed Draft is validated before any Elsa Version is published (#210).
                 var drafts = await applications.GetChangedDraftsAsync(application.Id, context.RequestAborted);
                 var errors = await DefinitionValidator.ValidateAsync(
-                    application.Id, drafts, records, applications, pageComponents, context.RequestAborted);
+                    application.Id, drafts, records, applications, pageComponents, context.RequestAborted,
+                    dataOperations);
                 DefinitionValidator.ThrowIfInvalid(errors);
 
                 // #98: a Managed Table is provisioned by the worker's DDL login before any
@@ -394,6 +396,7 @@ public static class ReleaseEndpoints
                         DefinitionKind.Workflow => "invalid_workflow",
                         DefinitionKind.EntryPoint => "entry_point_invalid",
                         DefinitionKind.Theme => "invalid_theme",
+                        DefinitionKind.DataOperation => "invalid_data_operation",
                         _ => "invalid_definition",
                     },
                     kind = exception.Kind.ToString(),

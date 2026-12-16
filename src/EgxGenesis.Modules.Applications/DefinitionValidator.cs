@@ -34,7 +34,8 @@ public static class DefinitionValidator
 {
     public static async Task<IReadOnlyList<DefinitionError>> ValidateAsync(Guid applicationId,
         IReadOnlyList<DraftDefinition> drafts, IRecords records, IApplications applications,
-        ComponentRegistry? pageComponents = null, CancellationToken cancellationToken = default)
+        ComponentRegistry? pageComponents = null, CancellationToken cancellationToken = default,
+        IDataOperationValidator? dataOperations = null)
     {
         // A Page is checked before the Elsa call and before any row: an unknown Component, a
         // forbidden prop or a role the Release does not define activates nothing (#203).
@@ -154,6 +155,17 @@ public static class DefinitionValidator
                 case DefinitionKind.Menu:
                     if (MenuDefinition.Validate(draft.Content) is { } menuError)
                         errors.Add(new DefinitionError(DefinitionKind.Menu, draft.Key, menuError));
+                    break;
+                case DefinitionKind.DataOperation:
+                    if (dataOperations is null)
+                    {
+                        errors.Add(new DefinitionError(DefinitionKind.DataOperation, draft.Key,
+                            "Data Operation validation is not configured."));
+                        break;
+                    }
+                    foreach (var error in await dataOperations.ValidateAsync(applicationId, draft.Content,
+                                 cancellationToken))
+                        errors.Add(new DefinitionError(DefinitionKind.DataOperation, draft.Key, error));
                     break;
                 case DefinitionKind.Workflow:
                     if (HasScheduledStart(draft.Content))

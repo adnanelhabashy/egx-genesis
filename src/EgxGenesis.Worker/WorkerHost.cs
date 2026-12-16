@@ -60,7 +60,17 @@ public static class WorkerHost
                 ?? throw new InvalidOperationException("Workflows:ConnectionString is required (Human Tasks, ADR-0013)."),
                 sp => sp.GetRequiredService<IConfiguration>()["Applications:AppConnectionString"])
             .AddRulesModule()
-            .AddIntegrationsModule()
+            .AddIntegrationsModule(
+                sp => sp.GetRequiredService<IConfiguration>()["Integrations:ConnectionString"]
+                    ?? throw new InvalidOperationException(
+                        "Integrations:ConnectionString is required (Data Operations, #93)."),
+                sp => new OpenBaoSecretStore(
+                    new Uri(sp.GetRequiredService<IConfiguration>()["Integrations:OpenBao:Url"]
+                        ?? "http://127.0.0.1:8200"),
+                    sp.GetRequiredService<IConfiguration>()["Integrations:OpenBao:Token"] ?? "",
+                    TimeProvider.System,
+                    int.TryParse(sp.GetRequiredService<IConfiguration>()["Integrations:SecretCacheSeconds"],
+                        out var cacheSeconds) ? cacheSeconds : 30))
             .AddEndpointsModule(sp => sp.GetRequiredService<IConfiguration>()["Endpoints:ConnectionString"]
                 ?? throw new InvalidOperationException("Endpoints:ConnectionString is required (Endpoint idempotency, #87)."))
             .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
