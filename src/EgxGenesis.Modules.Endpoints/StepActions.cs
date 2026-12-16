@@ -284,7 +284,7 @@ internal sealed class StepActions(
         }
 
         var completion = await workflows.CompleteTask(applicationId, match.TaskId, actorId, groups, revision, outcome,
-            data, cancellationToken, transaction);
+            data, cancellationToken: cancellationToken, transaction: transaction);
 
         return completion.Status switch
         {
