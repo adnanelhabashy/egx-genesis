@@ -16,7 +16,8 @@ namespace EgxGenesis.Modules.Endpoints;
 public enum RuntimeCallerKind { User, Service }
 
 public sealed record RuntimeCaller(Guid ApplicationId, RuntimeCallerKind Kind, Guid CallerId,
-    string[] Groups, Guid? PartnerId = null, bool CrossPartner = false, PartnerScope? PartnerScope = null);
+    string[] Groups, Guid? PartnerId = null, bool CrossPartner = false, PartnerScope? PartnerScope = null,
+    string? Username = null, string? TokenId = null);
 
 public interface IEndpointTargets
 {
@@ -113,10 +114,12 @@ public sealed class EndpointDispatcher(
                 "forbidden", "Forbidden", "The caller holds no invoke grant on this Endpoint.");
 
         var partner = await partnerScope.ResolveAsync(table.ApplicationId, actorId, groups, ct);
-        var caller = new RuntimeCaller(table.ApplicationId, RuntimeCallerKind.User, actorId, groups, partner.PartnerId);
+        var caller = new RuntimeCaller(table.ApplicationId, RuntimeCallerKind.User, actorId, groups, partner.PartnerId,
+            Username: context.User.FindFirst("preferred_username")?.Value,
+            TokenId: context.User.FindFirst("token_id")?.Value);
 
         string? idempotencyKey = null;
-        if (match.Entry.Idempotent)
+        if (match.Entry.Idempotent || match.Entry.Mode is EndpointMode.Start or EndpointMode.Step)
         {
             idempotencyKey = context.Request.Headers["Idempotency-Key"].ToString();
             if (string.IsNullOrEmpty(idempotencyKey))
@@ -141,8 +144,11 @@ public sealed class EndpointDispatcher(
                     ["\u0000method"] = match.Entry.Method.Method,
                     ["\u0000route"] = match.Entry.PathTemplate,
                 };
+                var endpointKey = match.Entry.Mode == EndpointMode.Step && values.TryGetValue("id", out var stepRecordId)
+                    ? $"{match.Entry.EndpointKey}:{stepRecordId}"
+                    : match.Entry.EndpointKey;
                 request = new IdempotencyRequest(table.ApplicationId, "user", actorId.ToString(),
-                    match.Entry.EndpointKey, idempotencyKey, bodyText, partner.PartnerId, fingerprintValues);
+                    endpointKey, idempotencyKey, bodyText, partner.PartnerId, fingerprintValues);
                 if (await ClaimAsync(context, transaction, request, ct) is { } claimed)
                     return claimed;
             }
@@ -179,6 +185,9 @@ public sealed class EndpointDispatcher(
         RouteEntry route, IReadOnlyDictionary<string, string> values, JsonElement body,
         ServiceIdentity service, CancellationToken ct)
     {
+        if (route.Mode is EndpointMode.Start or EndpointMode.Step)
+            return StepActions.ServiceRefusedResult();
+
         var services = identityServices
             ?? throw new InvalidOperationException("Service Identity support is not registered (#89).");
         if (!await services.IsGrantedAsync(service.Id, table.ApplicationId, route.EndpointKey, ct))
@@ -504,11 +513,17 @@ public sealed class RecordsEndpointTarget(IApplications applications, IRecords r
         StatusCodes.Status422UnprocessableEntity, "body_invalid", "Invalid body", detail));
 }
 
-public sealed class CompositeEndpointTargets(WorkflowEndpointTarget workflows, RecordsEndpointTarget records) : IEndpointTargets
+internal sealed class CompositeEndpointTargets(
+    WorkflowEndpointTarget workflows,
+    RecordsEndpointTarget records,
+    StepActions steps) : IEndpointTargets
 {
     public Task<IResult> ExecuteAsync(RouteEntry route, IReadOnlyDictionary<string, string> values,
         JsonElement body, RuntimeCaller caller, ApplicationTransaction transaction, CancellationToken ct) =>
-        route.Mode == EndpointMode.Workflow
-            ? workflows.ExecuteAsync(route, values, body, caller, transaction, ct)
-            : records.ExecuteAsync(route, values, body, caller, transaction, ct);
+        route.Mode switch
+        {
+            EndpointMode.Workflow => workflows.ExecuteAsync(route, values, body, caller, transaction, ct),
+            EndpointMode.Start or EndpointMode.Step => steps.ExecuteHttpAsync(route, values, body, caller, transaction, ct),
+            _ => records.ExecuteAsync(route, values, body, caller, transaction, ct),
+        };
 }

@@ -534,9 +534,16 @@ public static class TaskInboxEndpoints
 
     // RFC 9457 validation problem for data the Form, the Data Model or field permissions refuse.
     private static IResult InvalidStepData(IReadOnlyList<RecordError>? errors) =>
-        Results.ValidationProblem((errors ?? [])
-            .GroupBy(error => error.Field)
-            .ToDictionary(group => group.Key, group => group.Select(error => error.Message).ToArray()));
+        Results.Problem(
+            type: "https://egx.example/problems/validation",
+            title: "The step data is invalid",
+            statusCode: StatusCodes.Status422UnprocessableEntity,
+            extensions: new Dictionary<string, object?>
+            {
+                ["errors"] = (errors ?? [])
+                    .GroupBy(error => error.Field)
+                    .ToDictionary(group => group.Key, group => group.Select(error => error.Message).ToArray()),
+            });
 
     private static IResult ActionFailure(HumanTaskActionResult result) =>
         result.Status switch

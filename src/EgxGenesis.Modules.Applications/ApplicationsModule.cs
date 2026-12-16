@@ -16,8 +16,16 @@ namespace EgxGenesis.Modules.Applications;
 
 public sealed record ApplicationInfo(Guid Id, string Slug, string Name, int ApiMajor = 1, bool External = false);
 
+/// <summary>A runtime Step Endpoint derived from a published <c>HumanTaskActivity</c> (#90).</summary>
+public sealed record WorkflowStepEndpointSpec(string WorkflowKey, string ActivityId, string Action, string FormKey)
+{
+    public string ActionSlug => Action.Trim().ToLowerInvariant();
+    public string EndpointKey => $"{WorkflowKey}.{ActivityId}.{ActionSlug}";
+}
+
 /// <summary>An exact Elsa Workflow Version pinned by a Release.</summary>
-public sealed record WorkflowReleasePin(string DefinitionId, int Version, string VersionId);
+public sealed record WorkflowReleasePin(string DefinitionId, int Version, string VersionId,
+    IReadOnlyList<WorkflowStepEndpointSpec>? StepEndpoints = null);
 
 /// <summary>An immutable Definition Version pinned by a Release Manifest v2 (#210).</summary>
 public sealed record DefinitionPin(DefinitionKind Kind, string Key, int Version);
@@ -265,6 +273,9 @@ internal sealed class ApplicationsModule(
         CancellationToken cancellationToken = default,
         Func<int, IReadOnlyList<EndpointDefinition>, string>? openApiBuilder = null)
     {
+        var effectiveDrafts = await MaterializeStepEndpointDraftsAsync(
+            applicationId, actorId, drafts, workflows, cancellationToken);
+
         await using var scope = await ApplicationScope.BeginAsync(
             appConnectionString?.Invoke() ?? ConnectionString(), "egx_applications", applicationId, null,
             PartnerScope.Internal, cancellationToken);
@@ -283,7 +294,7 @@ internal sealed class ApplicationsModule(
         if (slug is null)
             return null;
 
-        if (drafts.Count == 0 && workflows.Count == 0)
+        if (effectiveDrafts.Count == 0 && workflows.Count == 0)
         {
             await using var active = new NpgsqlCommand(
                 "SELECT 1 FROM applications.applications WHERE id = $1 AND active_release IS NOT NULL", conn, tx);
@@ -294,15 +305,15 @@ internal sealed class ApplicationsModule(
 
         // #203: a Page is only stored when its Components and roles fit the Release; this runs
         // before any Version or Release row so a direct caller activates nothing on failure.
-        if (drafts.Any(draft => draft.Kind == DefinitionKind.Page))
+        if (effectiveDrafts.Any(draft => draft.Kind == DefinitionKind.Page))
         {
-            var pageErrors = DefinitionValidator.ValidatePages(drafts,
+            var pageErrors = DefinitionValidator.ValidatePages(effectiveDrafts,
                 await ReadRoleKeysAsync(conn, tx, applicationId, cancellationToken), pages);
             if (pageErrors.Count > 0)
                 throw new InvalidPageSchemaException(pageErrors);
         }
 
-        foreach (var draft in drafts)
+        foreach (var draft in effectiveDrafts)
         {
             scope.SetRole("egx_applications");
             int version;
@@ -434,7 +445,7 @@ internal sealed class ApplicationsModule(
         scope.SetRole("egx_applications");
 
         // Workflow principals are granted after materialisation: their roles exist only now (#174).
-        foreach (var workflow in drafts.Where(draft => draft.Kind == DefinitionKind.Workflow))
+        foreach (var workflow in effectiveDrafts.Where(draft => draft.Kind == DefinitionKind.Workflow))
         {
             await GrantWorkflowPrincipalAsync(applicationId, workflow.Key, scope, cancellationToken);
             scope.SetRole("egx_applications");
@@ -1227,6 +1238,108 @@ internal sealed class ApplicationsModule(
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
             return null;
+        }
+    }
+
+    private async Task<IReadOnlyList<DraftDefinition>> MaterializeStepEndpointDraftsAsync(
+        Guid applicationId, Guid actorId, IReadOnlyList<DraftDefinition> drafts,
+        IReadOnlyList<WorkflowReleasePin> workflows, CancellationToken cancellationToken)
+    {
+        var specs = new Dictionary<string, WorkflowStepEndpointSpec>(StringComparer.Ordinal);
+        foreach (var workflow in drafts.Where(d => d.Kind == DefinitionKind.Workflow))
+            foreach (var spec in DefinitionValidator.ExtractStepEndpoints(workflow.Key, workflow.Content))
+                specs.TryAdd(spec.EndpointKey, spec);
+        foreach (var workflow in workflows)
+            foreach (var spec in workflow.StepEndpoints ?? [])
+                specs.TryAdd(spec.EndpointKey, spec);
+        if (specs.Count == 0)
+            return drafts;
+
+        var effective = drafts.ToList();
+        foreach (var spec in specs.Values.OrderBy(s => s.EndpointKey, StringComparer.Ordinal))
+        {
+            var activeForm = await definitions.GetActiveVersionAsync(
+                applicationId, new(DefinitionKind.Form, spec.FormKey), cancellationToken);
+            var formDrafted = effective.Any(d =>
+                d.Kind == DefinitionKind.Form && string.Equals(d.Key, spec.FormKey, StringComparison.Ordinal));
+            var formVersion = (formDrafted ? (activeForm?.Version ?? 0) + 1 : activeForm?.Version ?? 1)
+                .ToString(CultureInfo.InvariantCulture);
+
+            var key = spec.EndpointKey;
+            var existingIndex = effective.FindIndex(d =>
+                d.Kind == DefinitionKind.Endpoint && string.Equals(d.Key, key, StringComparison.Ordinal));
+            var existingDraft = await definitions.GetDraftAsync(
+                applicationId, new(DefinitionKind.Endpoint, key), cancellationToken);
+            var existingContent = existingIndex >= 0
+                ? effective[existingIndex].Content
+                : existingDraft?.Content ?? (await definitions.GetActiveVersionAsync(
+                    applicationId, new(DefinitionKind.Endpoint, key), cancellationToken))?.Content;
+
+            var method = "POST";
+            var path = $"{spec.WorkflowKey}/{{id:guid}}/{spec.ActivityId}/{spec.ActionSlug}";
+            if (existingContent is not null)
+            {
+                try
+                {
+                    using var existingDoc = JsonDocument.Parse(existingContent);
+                    var parsed = EndpointDefinition.Parse(key, existingDoc.RootElement);
+                    method = parsed.Method.Method;
+                    path = parsed.PathTemplate.TrimStart('/');
+                }
+                catch (Exception exception) when (exception is JsonException or EndpointDefinitionException)
+                {
+                }
+            }
+
+            var content = JsonSerializer.Serialize(new
+            {
+                path,
+                method,
+                mode = "step",
+                target = new
+                {
+                    workflowKey = spec.WorkflowKey,
+                    activityId = spec.ActivityId,
+                    action = spec.Action,
+                    formKey = spec.FormKey,
+                    formVersion,
+                },
+                @async = false,
+                idempotent = true,
+            });
+
+            if (existingDraft is null || !JsonContentEquals(existingDraft.Content, content))
+            {
+                var saved = await SaveDraftAsync(applicationId, actorId, DefinitionKind.Endpoint,
+                    key, content, existingDraft?.Revision ?? 0, cancellationToken);
+                var updated = new DraftDefinition(DefinitionKind.Endpoint, key, content, saved.Revision);
+                if (existingIndex >= 0)
+                    effective[existingIndex] = updated;
+                else
+                    effective.Add(updated);
+            }
+            else if (existingIndex < 0)
+            {
+                var activeEndpoint = await definitions.GetActiveVersionAsync(
+                    applicationId, new(DefinitionKind.Endpoint, key), cancellationToken);
+                if (activeEndpoint is null || activeEndpoint.DraftRevision != existingDraft.Revision)
+                    effective.Add(new DraftDefinition(DefinitionKind.Endpoint, key, existingDraft.Content, existingDraft.Revision));
+            }
+        }
+        return effective;
+    }
+
+    private static bool JsonContentEquals(string left, string right)
+    {
+        try
+        {
+            return System.Text.Json.Nodes.JsonNode.DeepEquals(
+                System.Text.Json.Nodes.JsonNode.Parse(left),
+                System.Text.Json.Nodes.JsonNode.Parse(right));
+        }
+        catch (JsonException)
+        {
+            return string.Equals(left, right, StringComparison.Ordinal);
         }
     }
 

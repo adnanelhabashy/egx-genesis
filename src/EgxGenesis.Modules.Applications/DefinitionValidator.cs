@@ -76,6 +76,9 @@ public static class DefinitionValidator
         }
         foreach (var endpoint in drafts.Where(draft => draft.Kind == DefinitionKind.Endpoint))
             endpointKeys.Add(endpoint.Key);
+        foreach (var workflow in drafts.Where(draft => draft.Kind == DefinitionKind.Workflow))
+            foreach (var step in ExtractStepEndpoints(workflow.Key, workflow.Content))
+                endpointKeys.Add(step.EndpointKey);
 
         foreach (var draft in drafts.OrderBy(draft => draft.Kind).ThenBy(draft => draft.Key, StringComparer.Ordinal))
         {
@@ -722,6 +725,50 @@ public static class DefinitionValidator
         element.TryGetProperty(property, out var value)
         && value.ValueKind == JsonValueKind.String
         && !string.IsNullOrWhiteSpace(value.GetString());
+
+    /// <summary>Extracts Step Endpoint specs for every <c>HumanTaskActivity</c> with
+    /// <c>Endpoint = true</c> in a Workflow Definition JSON (#90).</summary>
+    public static IReadOnlyList<WorkflowStepEndpointSpec> ExtractStepEndpoints(string workflowKey, string? content)
+    {
+        if (string.IsNullOrWhiteSpace(workflowKey) || string.IsNullOrWhiteSpace(content))
+            return [];
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("root", out var wrapped) && wrapped.ValueKind == JsonValueKind.Object)
+                root = wrapped;
+
+            var tasks = new List<JsonElement>();
+            FindHumanTaskActivities(root, tasks);
+            var specs = new List<WorkflowStepEndpointSpec>();
+            foreach (var task in tasks)
+            {
+                if (!BoolValue(task, "endpoint"))
+                    continue;
+                var activityId = StringValue(task, "id");
+                var formKey = InputLiteral(task, "formKey");
+                if (string.IsNullOrWhiteSpace(activityId) || string.IsNullOrWhiteSpace(formKey))
+                    continue;
+                foreach (var outcome in ArrayValue(task, "allowedOutcomes").Distinct(StringComparer.OrdinalIgnoreCase))
+                    specs.Add(new WorkflowStepEndpointSpec(workflowKey, activityId, outcome.Trim(), formKey));
+            }
+            return specs;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static bool BoolValue(JsonElement activity, string name) =>
+        InputJson(activity, name) switch
+        {
+            { ValueKind: JsonValueKind.True } => true,
+            { ValueKind: JsonValueKind.String } value => bool.TryParse(value.GetString(), out var flag) && flag,
+            _ => false,
+        };
 
     public static bool HasScheduledStart(string content)
     {

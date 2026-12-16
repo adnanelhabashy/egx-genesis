@@ -806,8 +806,13 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
 
     public Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
+        CancellationToken cancellationToken = default, EgxGenesis.Persistence.ApplicationTransaction? transaction = null) =>
+        inner.CompleteTask(applicationId, taskId, actorId, groups, revision, outcome, data, cancellationToken, transaction);
+
+    public Task<StepTaskMatch?> FindStepTaskAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid recordId, string activityId,
         CancellationToken cancellationToken = default) =>
-        inner.CompleteTask(applicationId, taskId, actorId, groups, revision, outcome, data, cancellationToken);
+        inner.FindStepTaskAsync(applicationId, actorId, groups, recordId, activityId, cancellationToken);
 
     public Task<HumanTaskStep?> GetTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default) =>

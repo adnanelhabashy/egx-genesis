@@ -45,6 +45,13 @@ public static class EndpointsModuleRegistration
                 connectionString is null
                     ? () => throw new InvalidOperationException("Endpoints:ConnectionString is required (ADR-0053).")
                     : () => connectionString(sp)))
+            .AddSingleton<StepActions>(sp => new StepActions(
+                sp.GetRequiredService<IApplications>(),
+                sp.GetRequiredService<EgxGenesis.Modules.Workflows.IWorkflows>(),
+                sp.GetRequiredService<EgxGenesis.Modules.Workflows.IEntryPointStarts>(),
+                sp.GetRequiredService<EgxGenesis.Modules.Records.IRecords>(),
+                sp.GetService<EgxGenesis.Modules.Audit.IAudit>()))
+            .AddSingleton<IStepActions>(sp => sp.GetRequiredService<StepActions>())
             .AddSingleton<WorkflowEndpointTarget>()
             .AddSingleton<RecordsEndpointTarget>()
             .AddSingleton<IEndpointTargets, CompositeEndpointTargets>();

@@ -1,7 +1,9 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using System.Text.Json;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Audit;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 
@@ -42,15 +44,43 @@ public static class TokenAuthentication
             if (principal is null || application is null || application.Id != principal.ApplicationId)
                 return AuthenticateResult.Fail("Invalid or expired Personal API Token.");
 
+            var username = await ResolveUsernameAsync(principal.UserId);
             var claims = new List<Claim>
             {
                 new("sub", principal.UserId.ToString()),
+                new("preferred_username", username),
                 new("token_id", principal.TokenId.ToString()),
                 new("application_roles_hash", principal.ApplicationRolesHash),
             };
             claims.AddRange(principal.Scopes.Select(scope => new Claim("scope", scope)));
             var identity = new ClaimsIdentity(claims, Scheme.Name);
             return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name));
+        }
+
+        private async Task<string> ResolveUsernameAsync(Guid userId)
+        {
+            if (Context.RequestServices.GetService<IAuditSearch>() is { } auditSearch)
+            {
+                var logins = await auditSearch.SearchAsync(
+                    new AuditQuery(null, userId.ToString(), "login", null, null, 1, null),
+                    Context.RequestAborted);
+                if (logins.Items.Count > 0
+                    && logins.Items[0].Details.TryGetValue("username", out var usernameEl)
+                    && usernameEl.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(usernameEl.GetString()))
+                {
+                    return usernameEl.GetString()!;
+                }
+            }
+            var configuration = Context.RequestServices.GetService<IConfiguration>();
+            if (!string.IsNullOrWhiteSpace(configuration?["Directory:KeycloakAdminUrl"])
+                && Context.RequestServices.GetService<IDirectory>() is { } directory)
+            {
+                var user = await directory.FindUserByIdAsync(userId, Context.RequestAborted);
+                if (!string.IsNullOrWhiteSpace(user?.Username))
+                    return user.Username;
+            }
+            return userId.ToString();
         }
 
         protected override Task HandleChallengeAsync(AuthenticationProperties properties)
