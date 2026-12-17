@@ -131,6 +131,10 @@ _Avoid_: Proxy, substitute
 A per-step setting (ADR-0049) requiring the person acting on a Human Task to differ from the person who acted on named earlier steps (e.g. EGX Examiner L2 must not be L1). A runtime check; unrelated to Publishing, which has no four-eyes rule.
 _Avoid_: Four-eyes (that's the rejected design-time rule)
 
+**Step Field Access**:
+The per-field Read, Write or Hidden setting a Creator configures on a Human Task step (ADR-0058). It is snapshotted on the task at creation and only narrows the Application Role's field permissions, never widens them; a Hidden field never reaches that step's actor.
+_Avoid_: field permission (that is the Application Role's grant), conditional visibility rule
+
 **Submission Point**:
 A Workflow step marked so that completing it freezes a numbered Form Submission and issues a Submission Receipt.
 
