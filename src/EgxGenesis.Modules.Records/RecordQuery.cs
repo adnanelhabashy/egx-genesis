@@ -19,3 +19,11 @@ public sealed record RecordQuery(
 public sealed record RecordQueryResult(RecordOutcome Outcome,
     IReadOnlyList<BusinessRecord>? Records = null, long Total = 0,
     string? Error = null, string? ErrorField = null);
+
+public sealed record RecordAggregate(string Function, string? GroupBy = null,
+    string? ValueField = null, IReadOnlyList<RecordFilter>? Filters = null);
+
+public sealed record RecordAggregateRow(string? Group, decimal? Value);
+
+public sealed record RecordAggregateResult(RecordOutcome Outcome,
+    IReadOnlyList<RecordAggregateRow>? Rows = null, string? Error = null, string? ErrorField = null);

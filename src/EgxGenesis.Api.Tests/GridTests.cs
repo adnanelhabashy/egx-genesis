@@ -116,8 +116,246 @@ public sealed class GridTests : IClassFixture<SharedTablesFixture>
         Assert.Equal(RecordOutcome.Ok, result.Outcome);
         var record = Assert.Single(result.Records!);
         Assert.Equal(mine, record.Id);
+        Assert.Equal(1L, result.Total);
         Assert.Equal(10m, record.Data["amount"]!.GetValue<decimal>());
         Assert.False(record.Data.ContainsKey("reason"));
         Assert.False(record.Data.ContainsKey("examinerNotes"));
+    }
+
+    [Theory]
+    [InlineData("eq", "=")]
+    [InlineData("neq", "<>")]
+    [InlineData("lt", "<")]
+    [InlineData("lte", "<=")]
+    [InlineData("gt", ">")]
+    [InlineData("gte", ">=")]
+    [InlineData("contains", "strpos(records.arabic_normalize((data ->> $3)), records.arabic_normalize($4)) > 0")]
+    [InlineData("starts_with", "starts_with(records.arabic_normalize((data ->> $3)), records.arabic_normalize($4))")]
+    public void Query_builder_units(string op, string expected)
+    {
+        var fields = DataModelDefinition.Parse(DisclosureModel);
+        var built = RecordQueryBuilder.Build(fields, ["amount", "reason", "examinerNotes"],
+            new RecordQuery(Filters: [new RecordFilter("reason", op, "fees")]),
+            ManagedTables.RecordStoreStorage, "records.business_records", AppA, "Disclosure");
+
+        Assert.Null(built.Error);
+        var sql = built.Sql!.Sql;
+        Assert.Contains("count(*) OVER() AS total", sql);
+        Assert.Contains("ORDER BY id ASC", sql);
+        Assert.Contains("LIMIT $5 OFFSET $6", sql);
+        if (op is "eq" or "neq" or "lt" or "lte" or "gt" or "gte")
+            Assert.Contains($"(data ->> $3) {expected} $4", sql);
+        else
+            Assert.Contains(expected, sql);
+        Assert.Equal("reason", built.Sql.Parameters[2].Value);
+        Assert.Equal("fees", built.Sql.Parameters[3].Value);
+        Assert.Equal(50, built.Sql.Parameters[4].Value);
+        Assert.Equal(0, built.Sql.Parameters[5].Value);
+    }
+
+    [Theory]
+    [InlineData("sort-desc", "ORDER BY records.arabic_normalize((data ->> $3)) DESC NULLS LAST, id ASC LIMIT $4 OFFSET $5")]
+    [InlineData("sort-arabic", "records.arabic_normalize(coalesce((data -> $3) ->> 'ar', (data -> $3) ->> 'en')) ASC NULLS LAST")]
+    [InlineData("search", "strpos(records.arabic_normalize((data ->> $4)), records.arabic_normalize($3)) > 0")]
+    [InlineData("managed-filter", "FROM \"app_alpha\".\"Disclosure\" WHERE application_id = $1 AND (\"amount\" >= $2) ORDER BY \"amount\" DESC NULLS LAST, id ASC LIMIT $3 OFFSET $4")]
+    [InlineData("managed-search", "strpos(records.arabic_normalize(\"reason\"), records.arabic_normalize($2)) > 0")]
+    public void Query_builder_builds_sort_search_and_managed(string scenario, string expected)
+    {
+        var fields = DataModelDefinition.Parse(
+            """
+            {"fields": [
+              {"name": "amount", "type": "number"},
+              {"name": "reason", "type": "string"},
+              {"name": "title", "type": "localisedText", "requiredLanguages": "either"},
+              {"name": "examinerNotes", "type": "string"}
+            ]}
+            """);
+        var readable = new HashSet<string>(["amount", "reason", "title"]);
+        var (query, storage, target, entity) = scenario switch
+        {
+            "sort-desc" => (new RecordQuery(Sort: [new RecordSort("reason", true)], Take: 10, Skip: 5),
+                ManagedTables.RecordStoreStorage, "records.business_records", "Disclosure"),
+            "sort-arabic" => (new RecordQuery(Sort: [new RecordSort("title")], Take: 10),
+                ManagedTables.RecordStoreStorage, "records.business_records", "Disclosure"),
+            "search" => (new RecordQuery(Search: "أحمد"),
+                ManagedTables.RecordStoreStorage, "records.business_records", "Disclosure"),
+            "managed-filter" => (new RecordQuery(
+                    Filters: [new RecordFilter("amount", "gte", "10")], Sort: [new RecordSort("amount", true)], Take: 10),
+                ManagedTables.ManagedStorage, "\"app_alpha\".\"Disclosure\"", "Disclosure"),
+            _ => (new RecordQuery(Search: "فees"),
+                ManagedTables.ManagedStorage, "\"app_alpha\".\"Disclosure\"", "Disclosure"),
+        };
+
+        var built = RecordQueryBuilder.Build(fields, readable, query, storage, target, AppA, entity);
+
+        Assert.Null(built.Error);
+        Assert.Contains(expected, built.Sql!.Sql);
+        if (scenario == "search")
+        {
+            // Both readable text fields are searched; the hidden one is not.
+            Assert.Contains("(data ->> $4)", built.Sql.Sql);
+            Assert.Contains("(data -> $5) ->> 'ar'", built.Sql.Sql);
+            Assert.DoesNotContain("examinerNotes", built.Sql.Sql);
+        }
+        if (scenario == "managed-search")
+        {
+            Assert.Contains("strpos(records.arabic_normalize(\"title_ar\")", built.Sql.Sql);
+            Assert.Contains("strpos(records.arabic_normalize(\"title_en\")", built.Sql.Sql);
+            Assert.DoesNotContain("strpos(records.arabic_normalize(\"amount\")", built.Sql.Sql);
+            Assert.DoesNotContain("arabic_normalize(\"examinerNotes\")", built.Sql.Sql);
+        }
+    }
+
+    [Theory]
+    [InlineData("op", "reason", "like", "fees", "invalid_filter")]
+    [InlineData("hidden", "examinerNotes", "eq", "secret", "unreadable_field")]
+    [InlineData("unknown", "bogus", "eq", "x", "invalid_filter")]
+    [InlineData("value", "amount", "eq", "not-a-number", "invalid_filter")]
+    public void Query_builder_rejects_invalid_filters(string kind, string field, string op, string value,
+        string expectedError)
+    {
+        _ = kind;
+        var fields = DataModelDefinition.Parse(DisclosureModel);
+        var built = RecordQueryBuilder.Build(fields, ["amount", "reason"],
+            new RecordQuery(Filters: [new RecordFilter(field, op, value)]),
+            ManagedTables.RecordStoreStorage, "records.business_records", AppA, "Disclosure");
+
+        Assert.Null(built.Sql);
+        Assert.Equal(RecordOutcome.Invalid, built.Error!.Outcome);
+        Assert.Equal(expectedError, built.Error.Error);
+        Assert.Equal(field, built.Error.ErrorField);
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(101, null)]
+    [InlineData(50, "examinerNotes")]
+    public void Query_builder_rejects_take_and_hidden_sort(int take, string? sortField)
+    {
+        var fields = DataModelDefinition.Parse(DisclosureModel);
+        var query = new RecordQuery(
+            Sort: sortField is null ? null : [new RecordSort(sortField)],
+            Take: take);
+        var built = RecordQueryBuilder.Build(fields, ["amount", "reason"], query,
+            ManagedTables.RecordStoreStorage, "records.business_records", AppA, "Disclosure");
+
+        Assert.Null(built.Sql);
+        if (sortField is null)
+            Assert.Equal("take_out_of_range", built.Error!.Error);
+        else
+        {
+            Assert.Equal("unreadable_field", built.Error!.Error);
+            Assert.Equal(sortField, built.Error.ErrorField);
+        }
+    }
+
+    [Fact]
+    public async Task Filter_and_search_on_hidden_column_is_400()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SeedPartnerAsync(AppA, PartnerA, readFields: ["amount", "reason"],
+            writeFields: ["amount", "reason", "examinerNotes"]);
+        await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"amount": 10, "reason": "visible", "examinerNotes": "topsecret"}""");
+
+        var byFilter = await records.QueryAsync(AppA, PartnerA, NoGroups, "Disclosure", 1,
+            new RecordQuery(Filters: [new RecordFilter("examinerNotes", "contains", "secret")]));
+        Assert.Equal(RecordOutcome.Invalid, byFilter.Outcome);
+        Assert.Equal("unreadable_field", byFilter.Error);
+        Assert.Equal("examinerNotes", byFilter.ErrorField);
+
+        var bySort = await records.QueryAsync(AppA, PartnerA, NoGroups, "Disclosure", 1,
+            new RecordQuery(Sort: [new RecordSort("examinerNotes")]));
+        Assert.Equal(RecordOutcome.Invalid, bySort.Outcome);
+        Assert.Equal("unreadable_field", bySort.Error);
+        Assert.Equal("examinerNotes", bySort.ErrorField);
+
+        // Search never touches a hidden field: the secret matches nothing, while a readable
+        // field still matches.
+        var hiddenSearch = await records.QueryAsync(AppA, PartnerA, NoGroups, "Disclosure", 1,
+            new RecordQuery(Search: "topsecret"));
+        Assert.Equal(RecordOutcome.Ok, hiddenSearch.Outcome);
+        Assert.Empty(hiddenSearch.Records!);
+        var visibleSearch = await records.QueryAsync(AppA, PartnerA, NoGroups, "Disclosure", 1,
+            new RecordQuery(Search: "visible"));
+        Assert.Single(visibleSearch.Records!);
+    }
+
+    [Fact]
+    public async Task Second_entity_queries()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SaveModelAsync(AppA, "Complaint", 1,
+            """{"fields": [{"name": "amount", "type": "number"}, {"name": "reason", "type": "string"}]}""");
+        await SeedPartnerAsync(AppA, PartnerA, readFields: ["amount", "reason"],
+            writeFields: ["amount", "reason", "examinerNotes"]);
+        await SeedPartnerAsync(AppA, PartnerA, readFields: ["amount", "reason"],
+            entity: "Complaint", writeFields: ["amount", "reason"]);
+        var disclosureId = await SeedRecordForPartnerAsync(AppA, PartnerA, """{"amount": 10, "reason": "d"}""");
+        var complaintId = await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"amount": 20, "reason": "c"}""", entity: "Complaint");
+
+        var disclosures = await records.QueryAsync(AppA, PartnerA, NoGroups, "Disclosure", 1,
+            new RecordQuery(Filters: [new RecordFilter("reason", "eq", "d")]));
+        var complaints = await records.QueryAsync(AppA, PartnerA, NoGroups, "Complaint", 1,
+            new RecordQuery(Filters: [new RecordFilter("reason", "eq", "c")]));
+
+        Assert.Equal(disclosureId, Assert.Single(disclosures.Records!).Id);
+        Assert.Equal(complaintId, Assert.Single(complaints.Records!).Id);
+        Assert.Equal(1L, disclosures.Total);
+        Assert.Equal(1L, complaints.Total);
+    }
+
+    [Fact]
+    public async Task Managed_storage_applies_the_same_query_contract()
+    {
+        await db.ResetDataAsync();
+        const string managedModel =
+            """
+            {"storage": "managed", "fields": [
+              {"name": "amount", "type": "number", "required": true},
+              {"name": "reason", "type": "string", "required": true},
+              {"name": "examinerNotes", "type": "string"}
+            ]}
+            """;
+        await SaveModelAsync(AppA, "Disclosure", 1, managedModel);
+        await using (var ddl = new NpgsqlConnection(PostgresTestSettings.DdlConnectionString))
+        {
+            await ddl.OpenAsync();
+            await ManagedTables.CreateAsync(ddl, AppA, "alpha", "Disclosure", 1, managedModel);
+        }
+        await SeedPartnerAsync(AppA, PartnerA, readFields: ["amount", "reason"],
+            writeFields: ["amount", "reason", "examinerNotes"]);
+        await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"amount": 10, "reason": "fees", "examinerNotes": "secret"}""");
+        await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"amount": 30, "reason": "fees", "examinerNotes": "secret"}""");
+        await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"amount": 20, "reason": "other", "examinerNotes": "secret"}""");
+
+        var result = await records.QueryAsync(AppA, PartnerA, NoGroups, "Disclosure", 1,
+            new RecordQuery(
+                Filters: [new RecordFilter("reason", "eq", "fees")],
+                Sort: [new RecordSort("amount", true)],
+                Take: 1,
+                Skip: 1));
+
+        Assert.Equal(RecordOutcome.Ok, result.Outcome);
+        Assert.Equal(2L, result.Total);
+        Assert.Equal(10m, Assert.Single(result.Records!).Data["amount"]!.GetValue<decimal>());
+        Assert.False(result.Records![0].Data.ContainsKey("examinerNotes"));
+
+        var hidden = await records.QueryAsync(AppA, PartnerA, NoGroups, "Disclosure", 1,
+            new RecordQuery(Filters: [new RecordFilter("examinerNotes", "eq", "secret")]));
+        Assert.Equal(RecordOutcome.Invalid, hidden.Outcome);
+        Assert.Equal("unreadable_field", hidden.Error);
+        Assert.Equal("examinerNotes", hidden.ErrorField);
+
+        var invalid = await records.QueryAsync(AppA, PartnerA, NoGroups, "Disclosure", 1,
+            new RecordQuery(Filters: [new RecordFilter("amount", "like", "1")]));
+        Assert.Equal(RecordOutcome.Invalid, invalid.Outcome);
+        Assert.Equal("invalid_filter", invalid.Error);
     }
 }
