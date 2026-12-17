@@ -13,7 +13,9 @@ internal static class IncidentFeeds
     {
         var applicationId = ApplicationId(context);
         if (applicationId == Guid.Empty) return;
-        var incidents = context.GetService<IIncidents>();
+        IIncidents? incidents;
+        try { incidents = context.GetService<IIncidents>(); }
+        catch (InvalidOperationException) { return; }
         if (incidents is null) return;
         var instanceId = context.WorkflowExecutionContext.Id;
         var activityId = context.Activity.Id;

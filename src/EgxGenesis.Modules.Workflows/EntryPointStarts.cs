@@ -505,7 +505,10 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
     private async Task OpenStartIncidentAsync(Guid applicationId, Guid startId,
         CancellationToken cancellationToken)
     {
-        if (services.GetService<IIncidents>() is not { } incidents) return;
+        IIncidents? incidents;
+        try { incidents = services.GetService<IIncidents>(); }
+        catch (InvalidOperationException) { return; }
+        if (incidents is null) return;
         try
         {
             await incidents.OpenAsync(applicationId, new IncidentSource(

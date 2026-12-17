@@ -123,7 +123,7 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
 
     private async Task OpenResumeIncidentAsync(ResumeRequest request, CancellationToken cancellationToken)
     {
-        if (services.GetService<IIncidents>() is not { } incidents) return;
+        if (Incidents() is not { } incidents) return;
         try
         {
             await incidents.OpenAsync(request.ApplicationId, new IncidentSource(
@@ -146,8 +146,11 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
     // bookmark. The latest action row decides whether the Activity re-runs or continues.
     private async Task ProcessIncidentResumesAsync(CancellationToken cancellationToken)
     {
-        if (services.GetService<IIncidentResumes>() is not { } resumes) return;
-        foreach (var request in await resumes.ClaimResumesAsync(BatchSize, cancellationToken))
+        if (IncidentResumes() is not { } resumes) return;
+        IReadOnlyList<IncidentResumeRequest> claimed;
+        try { claimed = await resumes.ClaimResumesAsync(BatchSize, cancellationToken); }
+        catch (InvalidOperationException) { return; }
+        foreach (var request in claimed)
         {
             ITenantScope? tenant = null;
             try
@@ -219,6 +222,20 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
             if (await command.ExecuteScalarAsync(cancellationToken) is string found) return found;
         }
         return raw;
+    }
+
+    // Hosts built without the Integrations connection (tests that run only Workflows) have
+    // no Incident sink; the resume loop still works without claiming Incident resumes.
+    private IIncidents? Incidents()
+    {
+        try { return services.GetService<IIncidents>(); }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private IIncidentResumes? IncidentResumes()
+    {
+        try { return services.GetService<IIncidentResumes>(); }
+        catch (InvalidOperationException) { return null; }
     }
 
     private static string? SourceSegment(string sourceKey, string kind, int index)
