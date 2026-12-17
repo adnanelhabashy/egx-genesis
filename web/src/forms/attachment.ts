@@ -16,7 +16,7 @@ interface AttachmentFieldBase {
   options?: { recordId?: string; startId?: string; entity?: string; lang?: Locale }
   refs: Record<string, HTMLElement | HTMLElement[] | undefined>
   loadRefs(element: HTMLElement, refs: Record<string, 'single' | 'multiple'>): void
-  addEventListener(elements: HTMLElement[] | undefined, event: string,
+  addEventListener(element: HTMLElement | undefined, event: string,
     callback: (event?: Event) => void): void
   updateValue(value: unknown, flags?: Record<string, unknown>): boolean
   attach(element: HTMLElement): Promise<unknown>
@@ -121,11 +121,11 @@ class AttachmentComponent extends TextFieldBase {
     const attached = super.attach(element)
     const fileInput = this.ref('fileInput')
     const panel = this.ref('panel')
-    this.addEventListener(fileInput ? [fileInput] : undefined, 'change', () => {
+    this.addEventListener(fileInput, 'change', () => {
       const file = fileInput instanceof HTMLInputElement ? fileInput.files?.[0] : undefined
       if (file) void this.startUpload(file)
     })
-    this.addEventListener(panel ? [panel] : undefined, 'click', (event) => {
+    this.addEventListener(panel, 'click', (event) => {
       const target = event?.target as HTMLElement | undefined
       if (!target?.closest('[data-attachment-retry]')) return
       if (this.lastFile) void this.startUpload(this.lastFile)

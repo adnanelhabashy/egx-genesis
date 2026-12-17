@@ -58,7 +58,7 @@ type Status =
   | { kind: 'ready' }
   | { kind: 'error'; message: string }
 
-const fieldTypes: FieldType[] = ['string', 'number', 'integer', 'decimal', 'boolean', 'date', 'datetime', 'localisedText', 'list']
+const fieldTypes: FieldType[] = ['string', 'number', 'integer', 'decimal', 'boolean', 'date', 'datetime', 'localisedText', 'attachment', 'list']
 // ADR-0057: sub-fields cannot be a nested list or an attachment in v1.
 const subFieldTypes: FieldType[] = ['string', 'number', 'integer', 'decimal', 'boolean', 'date', 'datetime', 'localisedText']
 const shownProperties = ['name', 'type', 'required', 'min', 'max', 'minLength', 'maxLength', 'precision', 'scale', 'minRows', 'maxRows', 'fields']

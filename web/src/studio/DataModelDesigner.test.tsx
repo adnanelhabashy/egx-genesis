@@ -45,6 +45,21 @@ test('Designer_saves_four_fields', async () => {
   expect(JSON.parse(body.content).fields.map((f: { type: string }) => f.type)).toEqual(['number', 'string', 'string', 'boolean'])
 })
 
+test('Designer_offers_and_saves_an_attachment_field', async () => {
+  const send = vi.fn(async (url: string, _options?: RequestInit) =>
+    url === '/bff/csrf'
+      ? respond(200, { token: 't' })
+      : respond(200, { content: null, revision: 0, canEdit: true }))
+  vi.stubGlobal('fetch', send)
+  render(<DataModelDesigner application="hr" entity="Request" />)
+  await waitForSave()
+  addField('quotation', 'attachment')
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(send).toHaveBeenCalledWith('/api/design/applications/hr/definitions/DataModel/Request', expect.objectContaining({ method: 'PUT' })))
+  const body = JSON.parse(String(send.mock.calls.at(-1)![1]!.body))
+  expect(JSON.parse(body.content).fields).toEqual([expect.objectContaining({ name: 'quotation', type: 'attachment' })])
+})
+
 test('Designer_creates_and_edits_a_detail_list', async () => {
   const send = vi.fn(async (url: string, _options?: RequestInit) =>
     url === '/bff/csrf'
