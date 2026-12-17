@@ -276,6 +276,7 @@ until docker exec "$database" pg_isready -h 127.0.0.1 -U egx -d egx_genesis >/de
     (( SECONDS < deadline )) || fail "PostgreSQL did not initialize"
     sleep 1
 done
+host h1 run --rm --no-deps worker migrate
 host h1 run --rm --no-deps \
     -e 'Workflows__ConnectionString=Host=postgres;Port=5432;Username=egx;Password=throwaway;Database=egx_genesis' \
     worker migrate-workflows

@@ -14,6 +14,8 @@ Creators design reports in the Studio (dev and test only, ADR-0035); reports are
 
 - The Telerik licence key file and NuGet feed credentials are never committed to GitHub or stored in the repository (ADR-0039); they live on developer machines and in CI secrets. Telerik packages come from an internal mirror (ADR-0010).
 - EGX's licence must cover both developers and must allow embedding the web report designer in EGX Genesis; confirmed on its own ticket before design work starts.
+- Licence renewal date: 2029-04-15
+- Partner Users are licensed.
 - The report viewer must work offline and in Arabic RTL (Phase 0 test P9).
 
 ## Considered Options

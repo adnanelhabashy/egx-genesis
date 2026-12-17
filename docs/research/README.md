@@ -12,3 +12,4 @@ Evidence behind the ADRs: sources, licence checks, versions and rejected alterna
 | [runtime-endpoints](runtime-endpoints.md) | ADR-0008, ADR-0042 |
 | [schema-migrations](schema-migrations.md) | ADR-0005, ADR-0009, ADR-0018 |
 | [ui-licensing](ui-licensing.md) | ADR-0043 |
+| [telerik-designer-feasibility](telerik-designer-feasibility.md) | ADR-0051 |

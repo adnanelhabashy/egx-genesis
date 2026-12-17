@@ -41,6 +41,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | Microsoft.AspNetCore.Mvc.Testing | 10.0.15 | MIT | nuget.org | API smoke tests |
 | Microsoft.Extensions.TimeProvider.Testing | 10.0.0 | MIT | nuget.org | FakeTimeProvider for BFF session revalidation, idle-timeout and cleanup tests (#192) |
 | xunit | 2.9.3 | Apache-2.0 | nuget.org | .NET tests |
+| Xunit.SkippableFact | 1.5.0 | MIT | nuget.org | [SkippableFact] tests skipped without the Telerik mirror (#118) |
 | xunit.runner.visualstudio | 3.1.x | Apache-2.0 | nuget.org | xunit VSTest adapter |
 | Microsoft.NET.Test.Sdk | 17.14.x | MIT | nuget.org | .NET test runner |
 | coverlet.collector | 6.0.4 | MIT | nuget.org | .NET coverage |
@@ -219,7 +220,8 @@ listed above before the plugin is added.
 | Dependency | Version | Licence | Source (mirror) | Used for |
 |---|---|---|---|---|
 | Keycloak (production) | 26.8.x (pin exact patch at deploy) | Apache-2.0 | quay.io → Harbor | Identity provider; community build, not Red Hat subscription (ADR-0050) |
-| Telerik Reporting | pinned from EGX licence at mirror | Commercial — ADR-0051 exception (EGX-owned); key never in repo (ADR-0039) | Telerik NuGet feed → internal mirror | Reports on Reporting Views; FastReport OSS (MIT) is the recorded fallback |
+| Telerik Reporting (Telerik.Reporting, Telerik.Reporting.Services.AspNetCore, Telerik.WebReportDesigner.Services, Telerik.WebReportDesigner.Blazor, Telerik.ReportViewer.Blazor, Telerik.Reporting.OpenXmlRendering) | 20.3.26.1216 | Commercial — ADR-0051 exception (EGX-owned, renewal 2029-04-15); key never in repo (ADR-0039) | Telerik NuGet feed → internal mirror | Reports on Reporting Views; REST service, web report designer, viewer and XLSX export |
+| Telerik.Licensing | 1.12.2 | Commercial — Telerik Reporting dependency (ADR-0051 exception) | nuget.org | Telerik Reporting licence validation (transitive) |
 | SkiaSharp | pinned at add | MIT | nuget.org | Image processing if needed (ADR-0050) |
 | PDFsharp + MigraDoc | pinned at add | MIT | nuget.org | PDF receipts if needed; Arabic text check first |
 | Mapperly / Corvus.JsonSchema / YARP | pinned at add | Apache-2.0 / Apache-2.0 / MIT | nuget.org / npmjs | Mapping / JSON Schema / BFF proxy, only if needed (ADR-0050) |
