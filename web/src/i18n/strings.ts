@@ -704,6 +704,7 @@ export const strings = {
   'rolePerms.action.read': { ar: 'قراءة', en: 'Read' },
   'rolePerms.action.create': { ar: 'إنشاء', en: 'Create' },
   'rolePerms.action.write': { ar: 'كتابة', en: 'Write' },
+  'rolePerms.action.hidden': { ar: 'مخفي', en: 'Hidden' },
   'rolePerms.action.start': { ar: 'بدء', en: 'Start' },
   'rolePerms.action.invoke': { ar: 'استدعاء', en: 'Invoke' },
   'rolePerms.action.view': { ar: 'عرض النماذج', en: 'View forms' },

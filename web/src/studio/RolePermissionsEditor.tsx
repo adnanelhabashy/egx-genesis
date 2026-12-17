@@ -207,6 +207,11 @@ export function RolePermissionsEditor({
     setPermissions((c) => (c.some((item) => grantId(item) === id) ? c.filter((item) => grantId(item) !== id) : [...c, target]))
   }
 
+  function hideField(entity: string, field: string) {
+    draft.clearFeedback()
+    setPermissions((c) => c.filter((g) => !(g.entity === entity && g.field === field && (g.action === 'read' || g.action === 'write'))))
+  }
+
   function applyPreset(preset: PresetId) {
     draft.clearFeedback()
     const preservedUnknown = metadataLoaded
@@ -394,6 +399,11 @@ export function RolePermissionsEditor({
                           <div key={field} className="flex flex-wrap items-center justify-between gap-2 py-1">
                             <span className="font-mono text-xs text-foreground">{field}</span>
                             <div className="flex items-center gap-2">
+                              <ToggleChip
+                                label={t('rolePerms.action.hidden')} ariaLabel={`${model.key}.${field} ${t('rolePerms.action.hidden')}`}
+                                pressed={!hasGrant('read', model.key, field) && !hasGrant('write', model.key, field)} disabled={disabled}
+                                onToggle={() => hideField(model.key, field)}
+                              />
                               <ToggleChip
                                 label={t('rolePerms.action.read')} ariaLabel={`${model.key}.${field} ${t('rolePerms.action.read')}`}
                                 pressed={hasGrant('read', model.key, field)} disabled={disabled} onToggle={() => toggleGrant('read', model.key, field)}

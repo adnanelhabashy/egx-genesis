@@ -929,3 +929,26 @@
     height: 2.75rem;
   }
 }
+
+/* Settings-dialog tables (Custom Properties, data grids): Bootstrap/Form.io paint them white. */
+.egx-form-dialog .table,
+.egx-form-dialog .table > :not(caption) > * > *,
+.egx-form-dialog .formio-component-datagrid,
+.egx-form-dialog .datagrid-table,
+.egx-form-dialog .datagrid-table td,
+.egx-form-dialog .datagrid-table th,
+.egx-form-dialog .formio-component-datagrid .table-responsive {
+  --bs-table-bg: transparent;
+  --bs-table-color: var(--egx-text);
+  --bs-table-striped-bg: transparent;
+  --bs-table-hover-bg: var(--egx-accent-soft);
+  background-color: transparent;
+  color: var(--egx-text);
+  border-color: var(--egx-border);
+}
+
+.egx-form-dialog .datagrid-table {
+  border: 1px solid var(--egx-border);
+  border-radius: var(--egx-radius);
+  overflow: hidden;
+}
