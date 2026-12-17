@@ -61,7 +61,7 @@ public sealed class ComponentRegistry
         new("action", 1, "page.action", Schema(
             """{"type":"object","required":["label"],"properties":{"label":{"type":"string"},"url":{"type":"url"}}}""")),
         new("grid", 1, "page.grid", Schema(
-            """{"type":"object","properties":{"entity":{"type":"string"},"columns":{"type":"array"},"filters":{"type":"array"},"label":{"type":"string"}}}""")),
+            """{"type":"object","properties":{"entity":{"type":"string"},"columns":{"type":"array"},"sort":{"type":"array"},"filters":{"type":"array"},"pageSize":{"type":"number"},"label":{"type":"string"}}}""")),
         new("form", 1, "page.form", Schema(
             """{"type":"object","required":["form"],"properties":{"form":{"type":"string"}}}""")),
         new("kpi", 1, "page.kpi", Schema(

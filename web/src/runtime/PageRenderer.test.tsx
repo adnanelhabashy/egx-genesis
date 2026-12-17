@@ -7,6 +7,7 @@ import defaultRenderers from './defaultRenderers'
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 const fixture: PageDefinition = {
@@ -25,13 +26,19 @@ const fixture: PageDefinition = {
   roles: ['Examiner'],
 }
 
-test('Renders_schema_fixture', () => {
+test('Renders_schema_fixture', async () => {
+  const fetchMock = vi.fn(async () => new Response('[]', {
+    status: 200,
+    headers: { 'X-Total-Count': '0' },
+  }))
+  vi.stubGlobal('fetch', fetchMock)
   render(<PageRenderer schema={fixture} renderers={defaultRenderers} />)
 
   expect(screen.getByRole('main')).toBeTruthy()
   expect(screen.getByRole('heading', { level: 1, name: 'Examiners' })).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('/disclosures')
-  expect(screen.getByRole('note').textContent).toContain('grid')
+  expect(await screen.findByText('No rows to display.')).toBeTruthy()
+  expect(fetchMock).toHaveBeenCalledWith('/api/records/Disclosure?take=50', expect.anything())
   expect(screen.getByText('Detail line')).toBeTruthy()
 })
 
