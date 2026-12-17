@@ -23,6 +23,7 @@ public enum DefinitionKind
     Layout,
     Menu,
     DataOperation,
+    Lookup,
 }
 
 public sealed record DefinitionKey(DefinitionKind Kind, string Key);

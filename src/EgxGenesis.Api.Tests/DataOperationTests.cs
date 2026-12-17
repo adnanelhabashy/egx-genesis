@@ -101,8 +101,8 @@ public sealed class DataOperationTests
              "readOnly":true,"idempotent":true,"timeoutSeconds":30,"maxRows":100}
             """;
         var drafts = new[] { new DraftDefinition(DefinitionKind.DataOperation, "orders-read", content, 1) };
-        var errors = await DefinitionValidator.ValidateAsync(Guid.NewGuid(), drafts, null!, null!,
-            dataOperations: seam);
+        var errors = await DefinitionValidator.ValidateAsync(Guid.NewGuid(), drafts, null!,
+            new FakeApplications(""), dataOperations: seam);
 
         var publishError = Assert.Throws<DefinitionValidationException>(
             () => DefinitionValidator.ThrowIfInvalid(errors));
@@ -323,6 +323,8 @@ internal sealed class FakeApplications(string activeContent, (string Content, in
         CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<IReadOnlyList<DraftDefinition>> IApplications.GetChangedDraftsAsync(Guid applicationId,
         CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<IReadOnlyList<DraftDefinition>> IApplications.GetDraftsAsync(Guid applicationId, DefinitionKind kind,
+        CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<DraftDefinition>>([]);
     Task<int> IApplications.GetNextDataModelVersionAsync(Guid applicationId, string entity,
         CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<IReadOnlyList<string>> IApplications.GetRoleKeysAsync(Guid applicationId,
