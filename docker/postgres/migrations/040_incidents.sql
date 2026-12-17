@@ -35,7 +35,11 @@ CREATE POLICY isolation ON integrations.incidents
 -- resume_outbox worker; without app.resume_worker the setting is unset and the policy
 -- matches nothing, so the Application isolation above still fails closed.
 DROP POLICY IF EXISTS incident_resume_worker ON integrations.incidents;
-CREATE POLICY incident_resume_worker ON integrations.incidents
+DROP POLICY IF EXISTS incident_resume_worker_select ON integrations.incidents;
+CREATE POLICY incident_resume_worker_select ON integrations.incidents FOR SELECT
+    USING (current_setting('app.resume_worker', true) = 'on');
+DROP POLICY IF EXISTS incident_resume_worker_update ON integrations.incidents;
+CREATE POLICY incident_resume_worker_update ON integrations.incidents FOR UPDATE
     USING (current_setting('app.resume_worker', true) = 'on')
     WITH CHECK (current_setting('app.resume_worker', true) = 'on');
 
