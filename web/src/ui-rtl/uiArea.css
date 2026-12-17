@@ -13,30 +13,6 @@
   margin-bottom: 0.75rem;
 }
 
-.p9-grid {
-  border-collapse: collapse;
-  width: 100%;
-  max-width: 46rem;
-}
-
-.p9-grid th,
-.p9-grid td {
-  border: 1px solid #d4d4d8;
-  padding: 0.4rem 0.7rem;
-  text-align: start;
-}
-
-.p9-grid th button {
-  all: unset;
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.p9-grid th button:focus-visible {
-  outline: 2px solid #0f766e;
-  outline-offset: 3px;
-}
-
 .p9-chart {
   width: 100%;
   max-width: 46rem;
