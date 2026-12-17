@@ -235,7 +235,7 @@ public sealed class ReportingViews(
 
 public sealed record ReportingViewDefinition(string Entity, string Role, IReadOnlyList<string> Fields)
 {
-    public static readonly Regex Identifier = new("^[A-Za-z][A-Za-z0-9_]{0,62}$", RegexOptions.CultureInvariant);
+    private static readonly Regex Identifier = new("^[A-Za-z][A-Za-z0-9_]{0,62}$", RegexOptions.CultureInvariant);
     private static readonly string[] ReservedFields = ["id", "data_model_version"];
     private static readonly string[] AllowedKeys = ["entity", "role", "fields"];
 
