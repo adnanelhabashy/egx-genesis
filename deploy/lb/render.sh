@@ -2,9 +2,12 @@
 # Renders the load balancer configuration from EGX_HOSTS, validates it, then runs HAProxy.
 # Runs inside the load balancer container, as the image's unprivileged haproxy account.
 #
-#   EGX_HOSTS           "name=api-address,runtime-address[,studio-address] ..." (required)
-#   EGX_STUDIO_ENABLED  true routes /studio/ as well; dev and test only (ADR-0035)
-#   EGX_SOCKET          admin socket path inside the container
+#   EGX_HOSTS                     "name=api-address,runtime-address[,studio-address] ..." (required)
+#   EGX_STUDIO_ENABLED            true routes /studio/ as well; dev and test only (ADR-0035)
+#   EGX_SOCKET                    admin socket path inside the container
+#   EGX_GATEWAY_SOURCES           internet gateway sources trusted for X-Forwarded-* (ADR-0027)
+#   EGX_PARTNER_GATEWAY_SOURCES   partner gateway sources (#96): keep X-Egx-Partner-Gateway only
+#                                 from these addresses; empty strips the header everywhere
 #
 # The addresses are where this load balancer reaches each host's published ports, so the file
 # carries no hostnames or addresses of its own (ADR-0039).
@@ -15,6 +18,7 @@ set -f
 socket=${EGX_SOCKET:-/tmp/egx-haproxy-admin.sock}
 studio_enabled=${EGX_STUDIO_ENABLED:-false}
 gateway_sources=${EGX_GATEWAY_SOURCES:-}
+partner_gateway_sources=$(printf '%s' "${EGX_PARTNER_GATEWAY_SOURCES:-}" | tr ',' ' ')
 config=/tmp/haproxy.cfg
 
 api_servers=""
@@ -60,10 +64,20 @@ done
 
 forwarding='    http-request del-header X-Forwarded-Proto
     http-request set-header X-Forwarded-For %[src]'
-if [ -n "$gateway_sources" ]; then
-    forwarding="    acl trusted_gateway src $gateway_sources
+trusted_sources=${gateway_sources:+$gateway_sources }
+trusted_sources="$trusted_sources$partner_gateway_sources"
+if [ -n "$trusted_sources" ]; then
+    forwarding="    acl trusted_gateway src $trusted_sources
     http-request del-header X-Forwarded-Proto unless trusted_gateway
     http-request set-header X-Forwarded-For %[src] unless trusted_gateway"
+fi
+
+# ADR-0019 / #96: only the partner gateway segment may mark its calls; every other source's
+# header is discarded, so an internal caller cannot claim to be a Partner system.
+partner_forwarding='    http-request del-header X-Egx-Partner-Gateway'
+if [ -n "$partner_gateway_sources" ]; then
+    partner_forwarding="    acl trusted_partner_gateway src $partner_gateway_sources
+    http-request del-header X-Egx-Partner-Gateway unless trusted_partner_gateway"
 fi
 
 if [ "$studio_enabled" = true ]; then
@@ -106,6 +120,7 @@ frontend egx
     acl is_internal path,url_dec -m reg -i ^/internal(/|\$)
     http-request deny deny_status 404 if is_internal
 $forwarding
+$partner_forwarding
     # Which host answered, for operators and for the two-host proof.
     http-response set-header X-Egx-Served-By %s
     acl is_runtime path /runtime

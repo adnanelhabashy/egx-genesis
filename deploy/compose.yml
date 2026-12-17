@@ -64,6 +64,10 @@ services:
       Edge__KnownNetworks: ${EDGE_KNOWN_NETWORKS:-}
       # X-Egx-Edge is read only from the internet gateway (#76, ADR-0027); empty ignores it.
       Edge__GatewaySources: ${EDGE_GATEWAY_SOURCES:-}
+      # ADR-0042 / #96: per-Partner runtime quota split across PARTNER_GATEWAY_NODES API hosts.
+      PartnerGateway__QuotaPerWindow: ${PARTNER_GATEWAY_QUOTA_PER_WINDOW:-100000}
+      PartnerGateway__WindowSeconds: ${PARTNER_GATEWAY_WINDOW_SECONDS:-60}
+      PartnerGateway__Nodes: ${PARTNER_GATEWAY_NODES:-1}
       # ADR-0045: Publish refreshes every host directly and reports success only when all
       # confirm. Hosts is every host's private API address; the platform-internal Service
       # Identity authenticates the host-to-host refresh calls (#89, ADR-0032).

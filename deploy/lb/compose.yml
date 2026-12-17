@@ -16,6 +16,7 @@ services:
       EGX_STUDIO_ENABLED: ${EGX_STUDIO_ENABLED:-false}
       EGX_SOCKET: ${EGX_SOCKET:-/tmp/egx-haproxy-admin.sock}
       EGX_GATEWAY_SOURCES: ${EGX_GATEWAY_SOURCES:-}
+      EGX_PARTNER_GATEWAY_SOURCES: ${EGX_PARTNER_GATEWAY_SOURCES:-}
     volumes:
       - ./render.sh:/opt/egx/render.sh:ro
     ports:

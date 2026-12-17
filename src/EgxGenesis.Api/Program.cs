@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -167,14 +168,31 @@ builder.Services.AddPersonalTokenAuthentication();
 builder.Services.AddServiceIdentityAuthentication(builder.Configuration);
 // #86: bearer-only dispatcher; cookie sessions are never forwarded to it.
 builder.Services.AddRuntimeBearer();
+builder.Services.AddPartnerGateway(builder.Configuration);
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     // #79: 60 uploads per minute per user; the code is part of the contract, so the
     // rejection answers the same shape as the other Attachment refusals.
+    // #96: /api/runtime rejections are the Partner quota and answer { error }, Retry-After and
+    // one Warning per 429 without ever logging the Authorization header or token text.
     options.OnRejected = async (context, cancellationToken) =>
     {
         context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        if (context.HttpContext.Request.Path.StartsWithSegments("/api/runtime"))
+        {
+            context.HttpContext.Response.Headers["Retry-After"] =
+                PartnerGateway.WindowSeconds(builder.Configuration).ToString(CultureInfo.InvariantCulture);
+            var partnerId = context.HttpContext.Items.TryGetValue(PartnerGateway.PartnerIdItemKey, out var value)
+                ? value?.ToString() ?? ""
+                : "";
+            context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger(PartnerGateway.LogCategory)
+                .LogWarning("Partner {PartnerId} rate limited on {Method} {Path}",
+                    partnerId, context.HttpContext.Request.Method, context.HttpContext.Request.Path.Value);
+            await context.HttpContext.Response.WriteAsJsonAsync(new { error = "rate_limited" }, cancellationToken);
+            return;
+        }
         await context.HttpContext.Response.WriteAsJsonAsync(new { code = "rate_limited" }, cancellationToken);
     };
     options.AddPolicy(AttachmentEndpoints.UploadPolicy, httpContext =>
@@ -295,6 +313,9 @@ if (!app.Environment.IsDevelopment() && !string.IsNullOrWhiteSpace(productionDis
 app.UseAuthentication();
 app.UseRuntimeProblems();
 app.UseAuthorization();
+// ADR-0019 / #96: the partner gateway check resolves the Partner before the rate limiter
+// partitions on it; internal /api/runtime callers keep #86's behaviour.
+app.UsePartnerGateway();
 // ADR-0053 / #181: an audit.append failure rolls the action back; answer 500 RFC 9457 naming
 // the audit without leaking the exception message or SQL.
 app.Use(async (context, next) =>

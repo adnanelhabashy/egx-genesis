@@ -8,6 +8,7 @@ ADR-0044), deployed one host at a time by plain, idempotent scripts.
 | `deploy/compose.yml` | every application host | API + BFF, worker, Runtime bundle, Studio bundle (dev and test only) |
 | `deploy/lb/compose.yml` | the load balancer host | HAProxy, configured by `deploy/lb/render.sh` (ADR-0052) |
 | `deploy/gateway/compose.yml` | the internet edge | nginx with ModSecurity and OWASP CRS v4, TLS terminated here; configured by `deploy/gateway/render.sh` (ADR-0027, #76) |
+| `deploy/gateway/partner/render.sh` | the partner edge segment | renders the deny-by-default partner Endpoint gateway; proxies only `/api/runtime/` (ADR-0019, ADR-0042, #96) |
 | `scripts/deploy.sh` | CI or an operator | host-by-host rollout; calls `deploy/deploy-host.sh` per host |
 | `scripts/two-host-smoke.sh` | CI and developers | proves failover, host-by-host deploy and idempotency on one engine |
 
@@ -79,6 +80,8 @@ deployment's secret provider and never committed (ADR-0039).
 | `EGX_ASSETS_DIR` | shared filesystem directory mounted on every host, separate from the key ring. Bundle containers publish content-hashed assets here before serving HTML. Keep assets for HTML still in use, including rollback versions. Studio and Runtime use separate directories |
 | `EDGE_KNOWN_PROXIES`, `EDGE_KNOWN_NETWORKS` | the load balancer, the only source of trusted `X-Forwarded-*` headers. Empty means every forwarded header is ignored |
 | `EDGE_GATEWAY_SOURCES` | the internet gateway, the only source whose `X-Egx-Edge: gateway` header is read (`Edge:GatewaySources`). Comma-separated CIDRs; empty means the header is ignored everywhere |
+| `EGX_PARTNER_GATEWAY_SOURCES` | the partner gateway hosts' addresses as the load balancer sees them (not the partner client networks), the only source whose `X-Egx-Partner-Gateway: 1` header the load balancer keeps (`deploy/lb/compose.yml`). Space- or comma-separated CIDRs; empty strips the header everywhere |
+| `PARTNER_GATEWAY_QUOTA_PER_WINDOW`, `PARTNER_GATEWAY_WINDOW_SECONDS`, `PARTNER_GATEWAY_NODES` | per-Partner Runtime quota split across API hosts (ADR-0042, `PartnerGateway__QuotaPerWindow`/`WindowSeconds`/`Nodes`): each node allows `quota / nodes`, minimum 1. Defaults 100000, 60 and 1 |
 | `OpenTelemetry:OtlpEndpoint` | the OTLP gRPC collector endpoint, e.g. `http://otel-collector:4317`. Empty registers no exporter, so every host starts and serves with no collector (ADR-0010); a configured collector that is down never blocks a request. The API, worker and Studio identify themselves as `egx-api`, `egx-worker` and `egx-studio` |
 | `EGX_REGISTRY`, `EGX_IMAGE_TAG` | where the images come from; unset uses local images |
 | `EGX_BIND_ADDRESS`, `API_PORT`, `RUNTIME_PORT`, `STUDIO_PORT` | the private host address and ports reachable by the load balancer. Ports default to 8080, 8081 and 8082. The default bind is loopback; for multiple hosts use a private interface. Allow the load balancer and private peer hosts to reach the API port. Restrict the bundle ports to the load balancer |
@@ -139,6 +142,44 @@ To deploy Studio in a test environment, set `ASPNETCORE_ENVIRONMENT=Test` and
 `COMPOSE_PROFILES=studio` on each host, and enable `EGX_STUDIO_ENABLED=true` with a Studio address
 for every host in the load balancer inventory. The Studio image accepts only `Development` or
 `Test`.
+
+### The partner gateway (ADR-0019, ADR-0042, #96)
+
+Partner systems reach Endpoints only over EGX's leased lines/site-to-site VPNs through a gateway
+in a separate network segment that forwards approved calls to the internal load balancer.
+`deploy/gateway/partner/render.sh` renders `deploy/gateway/partner/nginx.conf.template` to a
+complete `nginx.conf`; the deployment command is:
+
+```bash
+sh deploy/gateway/partner/render.sh > /etc/nginx/nginx.conf && nginx -t -c /etc/nginx/nginx.conf
+```
+
+| Key | Purpose |
+|---|---|
+| `EGX_GATEWAY_UPSTREAM` | the internal load balancer, `host:port` |
+| `EGX_GATEWAY_SOURCES` | allowed partner network CIDRs, comma-separated; one `allow` per source followed by `deny all` |
+| `EGX_GATEWAY_CERT`, `EGX_GATEWAY_KEY` | TLS certificate and key paths inside the container |
+| `EGX_GATEWAY_IP_RATE`, `EGX_GATEWAY_IP_BURST` | per-client-IP nginx rate (e.g. `30r/s`) and burst integer (ADR-0042's flood guard) |
+
+The rendered server binds `8443 ssl` with TLS 1.2/1.3 and is deny-by-default: only
+`location /api/runtime/` proxies to `EGX_GATEWAY_UPSTREAM` (with the per-IP `limit_req`); the
+catch-all answers 404. The BFF, Admin API, Studio, Elsa Studio and `/internal` have no route.
+Every proxied call carries `X-Egx-Partner-Gateway: 1`, replacing any value the caller sent. The
+load balancer keeps that header only from `EGX_PARTNER_GATEWAY_SOURCES` (wired in
+`deploy/lb/compose.yml` and `deploy/lb/render.sh`) and deletes it from every other source.
+
+The API enforces the per-Partner quota divided across `PARTNER_GATEWAY_NODES` API hosts
+(ADR-0042): a `/api/runtime` request past the window answers 429 with `Retry-After` equal to
+`PARTNER_GATEWAY_WINDOW_SECONDS`, body `{ "error": "rate_limited" }`, and one Warning per 429
+from category `EgxGenesis.Api.PartnerRateLimiting` that never includes the `Authorization`
+header or token text. A gateway-marked caller must resolve to a Partner User in
+`access.partner_users` (otherwise 403 `partner_required`) or a Service Identity bound to a
+Partner (otherwise 403 `service_identity_forbidden`); a Partner-bound Service Identity may call
+the Endpoints it is granted. Partner scoping applies to every gateway call (ADR-0022), and a
+record owned by another Partner answers 404 `record_not_found`. Internal `/api/runtime` callers
+without the gateway marker keep #86's behaviour. `node --test scripts/tests/partner.test.mjs`
+renders the gateway and checks its allowlist, source guards and the load balancer's header
+stripping.
 
 ### Ending sessions (OIDC back-channel logout and revalidation)
 
