@@ -67,6 +67,8 @@ services:
     command: server -dir=/data -s3 -s3.port=8333
     ports:
       - "127.0.0.1:8333:8333"
+      - "127.0.0.1:8888:8888" # Filer UI (browse stored files)
+      - "127.0.0.1:9333:9333" # Master UI
     volumes:
       - seaweedfs-data:/data
     healthcheck:

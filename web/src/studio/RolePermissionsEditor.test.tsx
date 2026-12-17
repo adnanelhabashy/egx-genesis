@@ -185,3 +185,30 @@ test('RolePermissions_preserves_unknown_entities_and_fields_and_copy_from_role',
     expect(screen.getByRole('button', { name: 'Disclosure Create' }).getAttribute('aria-pressed')).toBe('true'))
   expect(puts).toHaveLength(1)
 })
+
+test('RolePermissions_hidden_chip_removes_field_read_and_write', async () => {
+  const puts = stubFetch(JSON.stringify({
+    permissions: [
+      { action: 'read', entity: 'Disclosure', field: 'title' },
+      { action: 'write', entity: 'Disclosure', field: 'title' },
+      { action: 'read', entity: 'Disclosure', field: 'examinerNotes' },
+    ],
+  }))
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <RolePermissionsEditor application="claims" definitionKey="reviewer" />
+    </LocaleProvider>,
+  )
+
+  fireEvent.click(await screen.findByRole('button', { name: /Disclosure\s*Fields \(2\)/ }))
+  expect((await screen.findByRole('button', { name: 'Disclosure.title Hidden' })).getAttribute('aria-pressed')).toBe('false')
+  fireEvent.click(screen.getByRole('button', { name: 'Disclosure.title Hidden' }))
+  expect(screen.getByRole('button', { name: 'Disclosure.title Hidden' }).getAttribute('aria-pressed')).toBe('true')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(puts).toHaveLength(1))
+  expect(JSON.parse(String(puts[0].content))).toEqual({
+    permissions: [{ action: 'read', entity: 'Disclosure', field: 'examinerNotes' }],
+  })
+})

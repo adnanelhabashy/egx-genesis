@@ -929,3 +929,160 @@
     height: 2.75rem;
   }
 }
+
+/* Settings-dialog tables (Custom Properties, data grids): Bootstrap/Form.io paint them white. */
+.egx-form-dialog .table,
+.egx-form-dialog .table > :not(caption) > * > *,
+.egx-form-dialog .formio-component-datagrid,
+.egx-form-dialog .datagrid-table,
+.egx-form-dialog .datagrid-table td,
+.egx-form-dialog .datagrid-table th,
+.egx-form-dialog .formio-component-datagrid .table-responsive {
+  --bs-table-bg: transparent;
+  --bs-table-color: var(--egx-text);
+  --bs-table-striped-bg: transparent;
+  --bs-table-hover-bg: var(--egx-accent-soft);
+  background-color: transparent;
+  color: var(--egx-text);
+  border-color: var(--egx-border);
+}
+
+.egx-form-dialog .datagrid-table {
+  border: 1px solid var(--egx-border);
+  border-radius: var(--egx-radius);
+  overflow: hidden;
+}
+
+/* ── Settings dialog polish: icons, tags input, tabs, rows ───────────────────────────── */
+/* The dialog sits outside .form-area, so it needs the mask-icon base rule too. */
+.egx-form-dialog .bi {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  vertical-align: -0.17em;
+  flex-shrink: 0;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+.egx-form-dialog .bi-plus,
+.egx-form-dialog .bi-plus-lg {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E");
+}
+
+.egx-form-dialog .bi-circle-xmark,
+.egx-form-dialog .bi-x-circle,
+.egx-form-dialog .bi-x {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='m15 9-6 6M9 9l6 6'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='m15 9-6 6M9 9l6 6'/%3E%3C/svg%3E");
+}
+
+/* Row remove button: quiet until hovered, then danger. */
+.egx-form-dialog .datagrid-table .btn-secondary,
+.egx-form-dialog .datagrid-table .btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--egx-muted-text);
+  background: transparent;
+  border: 1px solid var(--egx-border);
+  transition: color 150ms ease-out, border-color 150ms ease-out, background-color 150ms ease-out;
+}
+
+.egx-form-dialog .datagrid-table .btn-secondary:hover,
+.egx-form-dialog .datagrid-table .btn-danger:hover {
+  color: var(--egx-danger);
+  border-color: var(--egx-danger);
+  background: color-mix(in srgb, var(--egx-danger) 10%, transparent);
+}
+
+/* Add Another: ghost gold-rimmed action instead of a loud block. */
+.egx-form-dialog .formio-component-datagrid > .btn,
+.egx-form-dialog .formio-button-add-row .btn,
+.egx-form-dialog [ref='datagrid-custom-addRow'],
+.egx-form-dialog [ref$='-addRow'] .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Tags input (Choices.js): transparent shell, tidy caret, teal chips. */
+.egx-form-dialog .choices,
+.egx-form-dialog .choices__inner,
+.egx-form-dialog .choices__input,
+.egx-form-dialog .choices__list--dropdown,
+.egx-form-dialog .choices__list[aria-expanded] {
+  background-color: var(--egx-input-bg);
+  color: var(--egx-text);
+  border-color: var(--egx-control-border);
+}
+
+.egx-form-dialog .choices__inner {
+  min-height: 2.75rem;
+  border-radius: var(--egx-radius);
+  padding: 0.375rem 0.625rem;
+}
+
+.egx-form-dialog .choices__input {
+  width: auto;
+  min-width: 6rem;
+  background: transparent;
+  caret-color: var(--egx-accent);
+  margin: 0;
+  padding: 0.25rem 0;
+}
+
+.egx-form-dialog .choices__list--multiple .choices__item {
+  border: 1px solid var(--egx-accent-border);
+  border-radius: 999px;
+  background: var(--egx-accent-soft);
+  color: var(--egx-accent);
+  font-size: 0.8125rem;
+  padding: 0.125rem 0.625rem;
+}
+
+/* Tabs: segmented rail with a gold-rimmed active pill. */
+.egx-form-dialog .component-edit-container .nav-tabs {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--egx-border);
+  border-radius: calc(var(--egx-radius) + 4px);
+  background: color-mix(in srgb, var(--egx-surface) 70%, var(--egx-input-bg));
+}
+
+.egx-form-dialog .component-edit-container .nav-tabs .nav-link {
+  border: 1px solid transparent;
+  border-radius: var(--egx-radius);
+  padding: 0.4375rem 0.875rem;
+}
+
+.egx-form-dialog .component-edit-container .nav-tabs .nav-link.active {
+  border-color: var(--egx-accent-border);
+  background: var(--egx-accent-soft);
+  box-shadow: 0 0 0 1px var(--egx-gold-soft);
+}
+
+.egx-form-dialog .component-edit-tabs .card-header {
+  border-bottom: 0;
+}
+
+/* Field labels read as a quiet caption above each control. */
+.egx-form-dialog .component-edit-tabs label.col-form-label,
+.egx-form-dialog .component-edit-tabs .form-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--egx-muted-text);
+  margin-block-end: 0.375rem;
+}
+
+.egx-form-dialog .component-edit-tabs .form-group,
+.egx-form-dialog .component-edit-tabs .formio-component {
+  margin-block-end: 1rem;
+}
