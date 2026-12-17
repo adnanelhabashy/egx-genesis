@@ -10,6 +10,7 @@ using EgxGenesis.Plugins;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace EgxGenesis.Modules.Workflows;
 
@@ -124,6 +125,7 @@ public interface IWorkflows
         int? escalationAfterMinutes = null, IReadOnlyCollection<string>? distinctFromActivityIds = null,
         string? escalationRole = null, bool isSubmissionPoint = false,
         IReadOnlyCollection<string>? commentRequiredOutcomes = null,
+        IReadOnlyDictionary<string, string>? fieldAccess = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>Stores a Human Task whose Assignment could not be resolved — no manager, an
@@ -267,6 +269,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         IReadOnlyCollection<string>? distinctFromActivityIds = null,
         string? escalationRole = null, bool isSubmissionPoint = false,
         IReadOnlyCollection<string>? commentRequiredOutcomes = null,
+        IReadOnlyDictionary<string, string>? fieldAccess = null,
         CancellationToken cancellationToken = default)
     {
         assignmentRole = string.IsNullOrWhiteSpace(assignmentRole) ? null : assignmentRole;
@@ -355,9 +358,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                          excluded_actor_ids, escalation_role, form_key, form_version, record_id,
                          allowed_outcomes, partner_owner_id, on_behalf_of, due_at,
                          reminder_offsets_minutes, escalation_after_minutes, submission_point,
-                         comment_required_outcomes)
+                         comment_required_outcomes, field_access)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-                            $19, $20, $21, $22, $23)
+                            $19, $20, $21, $22, $23, $24)
                     ON CONFLICT (application_id, workflow_instance_id, activity_id)
                         WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
                     DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id,
@@ -409,6 +412,11 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 : DBNull.Value);
             cmd.Parameters.AddWithValue(isSubmissionPoint);
             cmd.Parameters.AddWithValue(commentRequired);
+            cmd.Parameters.Add(new NpgsqlParameter
+            {
+                Value = JsonSerializer.Serialize(fieldAccess ?? (IReadOnlyDictionary<string, string>)new Dictionary<string, string>()),
+                NpgsqlDbType = NpgsqlDbType.Jsonb,
+            });
             var taskId = (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
             // #83: one timer per configured reminder and one for the escalation, in the same
             // transaction as the task. A replayed Activity inserts the same rows and no more.

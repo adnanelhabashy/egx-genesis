@@ -774,13 +774,14 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         IReadOnlyList<int>? reminderOffsetsMinutes = null, int? escalationAfterMinutes = null,
         IReadOnlyCollection<string>? distinctFromActivityIds = null, string? escalationRole = null,
         bool isSubmissionPoint = false, IReadOnlyCollection<string>? commentRequiredOutcomes = null,
+        IReadOnlyDictionary<string, string>? fieldAccess = null,
         CancellationToken cancellationToken = default)
     {
         var id = await inner.OpenTask(applicationId, assigneeId, assignmentRole, assignmentRule, name,
             workflowInstanceId, activityId, activityInstanceId, formKey, formVersion, recordId,
             allowedOutcomes, dueAt, reminderOffsetsMinutes, escalationAfterMinutes,
             distinctFromActivityIds, escalationRole, isSubmissionPoint, commentRequiredOutcomes,
-            cancellationToken);
+            fieldAccess, cancellationToken);
         if (Armed)
             Environment.FailFast("P67: crash between the Human Task row and the Elsa bookmark.");
         return id;

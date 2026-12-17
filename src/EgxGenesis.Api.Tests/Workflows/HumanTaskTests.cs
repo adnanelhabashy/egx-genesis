@@ -339,6 +339,31 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
         Assert.Equal("42501", delete.SqlState);
     }
 
+    [Fact]
+    public async Task Field_access_is_stored_on_the_task()
+    {
+        await db.ResetDataAsync();
+        var taskId = await Workflows().OpenTask(AppA, Actor, null, "user", "Review disclosure",
+            "instance-sfa", "activity-1", "execution-1", "review", 1, RecordId, ["Accept"],
+            fieldAccess: new Dictionary<string, string>
+            {
+                ["amount"] = "read",
+                ["note"] = "write",
+                ["salary"] = "hidden",
+            });
+
+        var stored = await db.AdminQuerySingleAsync<string>(
+            $"SELECT field_access::text FROM workflows.human_tasks WHERE id = '{taskId}'");
+        using var doc = System.Text.Json.JsonDocument.Parse(stored);
+        Assert.Equal("read", doc.RootElement.GetProperty("amount").GetString());
+        Assert.Equal("write", doc.RootElement.GetProperty("note").GetString());
+        Assert.Equal("hidden", doc.RootElement.GetProperty("salary").GetString());
+
+        var plain = await OpenTask(AppA, Actor, null, "user", "Plain step", "instance-plain", "activity-1", "execution-1");
+        Assert.Equal("{}", await db.AdminQuerySingleAsync<string>(
+            $"SELECT field_access::text FROM workflows.human_tasks WHERE id = '{plain}'"));
+    }
+
     private IWorkflows Workflows()
     {
         var services = new ServiceCollection();

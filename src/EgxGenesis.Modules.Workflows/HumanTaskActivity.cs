@@ -52,6 +52,13 @@ public sealed class HumanTaskActivity : Activity
         Description = "Outcomes that require an Outcome Comment; leave empty for none.")]
     public Input<string[]> CommentRequiredOutcomes { get; set; } = default!;
 
+    /// <summary>Per-field access on this step (#400): field key to <c>read</c>, <c>write</c> or
+    /// <c>hidden</c>. A field not in the map keeps the Application Role's rights; the step only
+    /// ever narrows those rights.</summary>
+    [Input(DisplayName = "Field access",
+        Description = "Field key to read, write or hidden. Fields not listed keep the role's rights.")]
+    public Input<Dictionary<string, string>> FieldAccess { get; set; } = default!;
+
     /// <summary>The Business Record the step reads and writes. Empty uses the instance's
     /// <c>RecordId</c> variable, so one Workflow can step through a record's life-cycle.</summary>
     [Input(DisplayName = "Record id", Description = "The Business Record; defaults to the instance's RecordId.")]
@@ -222,6 +229,7 @@ public sealed class HumanTaskActivity : Activity
         context.SetDynamicVariable($"step.{context.Activity.Id}.AllowedOutcomes", allowedOutcomes);
 
         var isSubmissionPoint = IsSubmissionPoint is not null && context.Get(IsSubmissionPoint);
+        var fieldAccess = FieldAccess is null ? null : context.Get(FieldAccess);
         var workflows = context.GetRequiredService<IWorkflows>();
         if (requesterManager)
             resolvedAssignee = await RequesterManagerAsync(context, applicationId);
@@ -259,6 +267,7 @@ public sealed class HumanTaskActivity : Activity
                 formKey.Trim(), form.Version, recordId, allowedOutcomes,
                 dueAt, reminderOffsets, escalationAfter, distinctFrom, escalationRole, isSubmissionPoint,
                 commentRequiredOutcomes: commentRequiredOutcomes,
+                fieldAccess: fieldAccess,
                 cancellationToken: context.CancellationToken);
         }
         // The Admin's instance list shows the step the instance waits on (#74).
