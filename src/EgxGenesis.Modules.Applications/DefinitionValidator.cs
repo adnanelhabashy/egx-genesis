@@ -75,6 +75,31 @@ public static class DefinitionValidator
                          applicationId, DefinitionKind.Endpoint, cancellationToken))
                 endpointKeys.Add(endpoint.Key);
         }
+        if (drafts.Any(draft => draft.Kind == DefinitionKind.ReportingView))
+        {
+            var viewsByKey = (await applications.GetActiveDefinitionsAsync(
+                    applicationId, DefinitionKind.ReportingView, cancellationToken))
+                .ToDictionary(view => view.Key, view => view.Content, StringComparer.Ordinal);
+            foreach (var draft in drafts.Where(draft => draft.Kind == DefinitionKind.ReportingView))
+            {
+                if (ReportingViewDefinition.Validate(draft.Content, out var candidate) is { } invalid)
+                    throw new ReportingViewValidationException(invalid.Code, invalid.Message);
+                if (!models.ContainsKey(candidate!.Entity)
+                    && await records.GetFieldDefinitionsAsync(applicationId, candidate.Entity,
+                        cancellationToken) is null)
+                    throw new ReportingViewValidationException("reporting_view_invalid_field",
+                        $"""entity "{candidate.Entity}" is not a Data Model in this Release.""");
+                viewsByKey[draft.Key] = draft.Content;
+            }
+            var byTarget = new Dictionary<(string Entity, string Role), string>();
+            foreach (var (key, content) in viewsByKey)
+            {
+                ReportingViewDefinition.Validate(content, out var view);
+                if (!byTarget.TryAdd((view!.Entity, view.Role), key))
+                    throw new ReportingViewValidationException("reporting_view_duplicate",
+                        $"""Reporting Views "{byTarget[(view.Entity, view.Role)]}" and "{key}" both target {view.Entity} for role "{view.Role}".""");
+            }
+        }
         foreach (var endpoint in drafts.Where(draft => draft.Kind == DefinitionKind.Endpoint))
             endpointKeys.Add(endpoint.Key);
         foreach (var workflow in drafts.Where(draft => draft.Kind == DefinitionKind.Workflow))

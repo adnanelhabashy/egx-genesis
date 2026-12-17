@@ -417,6 +417,10 @@ public static class ReleaseEndpoints
                 // A RolePermissions Definition named an Entity or field the Release lacks (#174).
                 return Results.BadRequest(new { error = "invalid_permission", detail = exception.Detail });
             }
+            catch (ReportingViewValidationException exception)
+            {
+                return Results.BadRequest(new { error = exception.Code, message = exception.Message });
+            }
             catch (ArgumentException exception)
             {
                 // #98: unsafe identifiers or a Storage Mode change release nothing.
