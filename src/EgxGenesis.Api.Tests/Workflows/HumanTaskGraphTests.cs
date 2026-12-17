@@ -48,6 +48,45 @@ public sealed class HumanTaskGraphTests(SharedTablesFixture db) : IClassFixture<
         Assert.Equal(1, await applications.GetActiveReleaseNoAsync(App));
     }
 
+    [Fact]
+    public async Task Publish_refuses_unknown_field_access_key()
+    {
+        await db.ResetDataAsync();
+        await SeedReleaseAsync();
+        var applications = Applications();
+        await applications.SaveDraftAsync(App, Actor, DefinitionKind.Workflow, "intake",
+            Workflow(formKey: "review", fieldAccess: """{"unknown":"read"}"""), 0);
+
+        var drafts = await applications.GetChangedDraftsAsync(App);
+        var errors = await DefinitionValidator.ValidateAsync(App, drafts, Records(), applications);
+        var error = Assert.Throws<DefinitionValidationException>(() => DefinitionValidator.ThrowIfInvalid(errors));
+
+        Assert.Equal(DefinitionKind.Workflow, error.Kind);
+        Assert.Equal("intake", error.Key);
+        Assert.Contains(error.Errors, item => item.Contains("field_access_unknown_field", StringComparison.Ordinal)
+            && item.Contains("task-1", StringComparison.Ordinal)
+            && item.Contains("unknown", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("""{"note":"owner"}""", "field_access_invalid_value")]
+    [InlineData("""{"note":"hidden"}""", "field_access_hidden_required")]
+    public async Task Publish_refuses_invalid_or_unfillable_hidden_field_access(string fieldAccess, string code)
+    {
+        await db.ResetDataAsync();
+        await SeedReleaseAsync();
+        var applications = Applications();
+        await applications.SaveDraftAsync(App, Actor, DefinitionKind.Workflow, "intake",
+            Workflow(formKey: "review", fieldAccess: fieldAccess), 0);
+
+        var drafts = await applications.GetChangedDraftsAsync(App);
+        var errors = await DefinitionValidator.ValidateAsync(App, drafts, Records(), applications);
+        var error = Assert.Throws<DefinitionValidationException>(() => DefinitionValidator.ThrowIfInvalid(errors));
+
+        Assert.Contains(error.Errors, item => item.Contains(code, StringComparison.Ordinal)
+            && item.Contains("note", StringComparison.Ordinal));
+    }
+
     private IApplications Applications() => Provider().GetRequiredService<IApplications>();
     private IRecords Records() => Provider().GetRequiredService<IRecords>();
 
@@ -77,7 +116,7 @@ public sealed class HumanTaskGraphTests(SharedTablesFixture db) : IClassFixture<
                 (application_id, kind, key, version, draft_revision, content, published_by)
             VALUES ($1, 'Form', 'review', 1, 0, $2::jsonb, $3)
             """, App,
-            """{"title":"v1","entity":"Disclosure","components":[{"type":"textfield","key":"note","label":"Note"}]}""",
+            """{"title":"v1","entity":"Disclosure","components":[{"type":"textfield","key":"note","label":"Note","validate":{"required":true}}]}""",
             Actor);
         await ExecuteAsync(admin,
             """
@@ -104,7 +143,7 @@ public sealed class HumanTaskGraphTests(SharedTablesFixture db) : IClassFixture<
     // The Studio model: an Input is {"typeName":..., "expression":{"type":"Literal","value":...}}.
     private static string Workflow(string formKey, string? assignee = "17617617-0000-0000-0000-0000000000b0",
         string? role = null, string? rule = "user", string? distinct = null, string[]? outcomes = null,
-        string[]? ports = null)
+        string[]? ports = null, string? fieldAccess = null)
     {
         outcomes ??= ["Accept"];
         ports ??= outcomes;
@@ -134,6 +173,9 @@ public sealed class HumanTaskGraphTests(SharedTablesFixture db) : IClassFixture<
                 + JsonSerializer.Serialize(distinct) + "}}");
             inputs.Add("\"escalationRole\":{\"typeName\":\"String\",\"expression\":{\"type\":\"Literal\",\"value\":\"examiner\"}}");
         }
+        if (fieldAccess is not null)
+            inputs.Add("\"fieldAccess\":{\"typeName\":\"Dictionary`2\",\"expression\":{\"type\":\"Literal\",\"value\":"
+                + fieldAccess + "}}");
         return "{\"root\":{\"type\":\"Elsa.Flowchart\",\"activities\":[{\"type\":\"EgxGenesis.Modules.Workflows.HumanTaskActivity\",\"id\":\"task-1\","
             + string.Join(",", inputs) + "},{\"type\":\"Elsa.Finish\",\"id\":\"end\"}],\"connections\":["
             + connections + "]}}";
