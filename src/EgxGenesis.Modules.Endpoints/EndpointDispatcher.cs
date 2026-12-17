@@ -422,7 +422,7 @@ public sealed class RecordsEndpointTarget(IApplications applications, IRecords r
             case "list":
             {
                 var model = await ModelAsync(route.ApplicationId, entity, ct);
-                var result = await records.QueryAsync(route.ApplicationId, caller.CallerId, caller.Groups, entity, model.Version, ct, transaction);
+                var result = await records.QueryAsync(route.ApplicationId, caller.CallerId, caller.Groups, entity, model.Version, new RecordQuery(), ct, transaction);
                 if (result.Outcome != RecordOutcome.Ok)
                     throw Forbidden();
                 return Results.Ok(result.Records!.Select(record => new

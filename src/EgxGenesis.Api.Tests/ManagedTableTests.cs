@@ -107,9 +107,9 @@ public sealed class ManagedTableTests : IClassFixture<SharedTablesFixture>
         Assert.Equal(RecordOutcome.Ok, createdA.Outcome);
         Assert.Equal(RecordOutcome.Ok, createdB.Outcome);
 
-        var forA = await records.QueryAsync(AppA, ActorA, NoGroups, "Disclosure", 1);
+        var forA = await records.QueryAsync(AppA, ActorA, NoGroups, "Disclosure", 1, new RecordQuery());
         Assert.Equal(10m, Assert.Single(forA.Records!).Data["amount"]!.GetValue<decimal>());
-        var forB = await records.QueryAsync(AppA, ActorB, NoGroups, "Disclosure", 1);
+        var forB = await records.QueryAsync(AppA, ActorB, NoGroups, "Disclosure", 1, new RecordQuery());
         Assert.Equal(20m, Assert.Single(forB.Records!).Data["amount"]!.GetValue<decimal>());
 
         // Raw egx_records scope without a Partner mode fails closed; a matching Partner sees one row.
@@ -156,7 +156,7 @@ public sealed class ManagedTableTests : IClassFixture<SharedTablesFixture>
             var created = await records.CreateAsync(AppA, ActorA, NoGroups, entity, 1,
                 """{"amount": 500, "reason": "ok", "copies": 2, "urgent": true}""");
             var read = await records.GetAsync(AppA, ActorA, NoGroups, entity, created.Id!.Value);
-            var list = await records.QueryAsync(AppA, ActorA, NoGroups, entity, 1);
+            var list = await records.QueryAsync(AppA, ActorA, NoGroups, entity, 1, new RecordQuery());
             var stale = await records.UpdateAsync(AppA, ActorA, NoGroups, entity, created.Id.Value, 9,
                 """{"amount": 600}""", 1);
             var updated = await records.UpdateAsync(AppA, ActorA, NoGroups, entity, created.Id.Value, 1,

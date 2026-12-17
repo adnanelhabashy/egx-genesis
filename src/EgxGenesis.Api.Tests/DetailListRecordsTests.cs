@@ -91,7 +91,7 @@ public sealed class DetailListRecordsTests : IClassFixture<SharedTablesFixture>
         Assert.Equal("10.50", rows[0]!["amount"]!.GetValue<string>());
         Assert.Equal("20", rows[1]!["amount"]!.GetValue<string>());
 
-        var queried = await records.QueryAsync(AppA, UserU, NoGroups, "Invoice", 1);
+        var queried = await records.QueryAsync(AppA, UserU, NoGroups, "Invoice", 1, new RecordQuery());
         Assert.Equal(ids, Assert.Single(queried.Records!).Data["lines"]!.AsArray()
             .Select(row => row!["_rowId"]!.GetValue<string>()).ToArray());
     }
@@ -221,7 +221,7 @@ public sealed class DetailListRecordsTests : IClassFixture<SharedTablesFixture>
             Assert.False(row.AsObject().ContainsKey("note"));
         });
 
-        var queried = await records.QueryAsync(AppA, partner, NoGroups, "Invoice", 1);
+        var queried = await records.QueryAsync(AppA, partner, NoGroups, "Invoice", 1, new RecordQuery());
         Assert.All(Assert.Single(queried.Records!).Data["lines"]!.AsArray(), row =>
         {
             Assert.True(row!.AsObject().ContainsKey("sku"));

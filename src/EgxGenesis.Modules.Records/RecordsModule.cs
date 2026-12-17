@@ -35,8 +35,8 @@ public interface IRecords
     /// <summary>The Entity's Business Records with unreadable fields stripped (ADR-0047),
     /// under the Data Model Version the caller resolved from the active Release (#211).</summary>
     Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
-        string entity, int dataModelVersion, CancellationToken cancellationToken = default,
-        ApplicationTransaction? tx = null);
+        string entity, int dataModelVersion, RecordQuery query,
+        CancellationToken cancellationToken = default, ApplicationTransaction? tx = null);
 
     /// <summary>One Business Record of the Entity with unreadable fields stripped (ADR-0047).</summary>
     Task<RecordReadResult> GetAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
@@ -105,8 +105,6 @@ public sealed record RecordWriteResult(
 public sealed record BusinessRecord(Guid Id, int DataModelVersion, JsonObject Data, int Revision);
 
 public sealed record RecordReadResult(RecordOutcome Outcome, BusinessRecord? Record = null);
-
-public sealed record RecordQueryResult(RecordOutcome Outcome, IReadOnlyList<BusinessRecord>? Records = null);
 
 // Runs as egx_records under the target Application's scope (001_shared_tables.sql). Access
 // evaluates permissions (ADR-0047); the connection string is read lazily so composing the
@@ -292,7 +290,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     }
 
     public async Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId,
-        IReadOnlyCollection<string> groups, string entity, int dataModelVersion,
+        IReadOnlyCollection<string> groups, string entity, int dataModelVersion, RecordQuery query,
         CancellationToken cancellationToken = default, ApplicationTransaction? tx = null)
     {
         if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
@@ -302,16 +300,16 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         {
             tx.SetRole("egx_records");
             return await QueryInTransactionAsync(tx.Connection, tx.Transaction, applicationId, actorId,
-                groups, entity, dataModelVersion, cancellationToken);
+                groups, entity, dataModelVersion, query, cancellationToken);
         }
         return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
             (conn, _) => QueryInTransactionAsync(conn, null, applicationId, actorId, groups, entity,
-                dataModelVersion, cancellationToken));
+                dataModelVersion, query, cancellationToken));
     }
 
     private async Task<RecordQueryResult> QueryInTransactionAsync(NpgsqlConnection conn,
         NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
-        IReadOnlyCollection<string> groups, string entity, int dataModelVersion,
+        IReadOnlyCollection<string> groups, string entity, int dataModelVersion, RecordQuery query,
         CancellationToken cancellationToken)
     {
         var versionModel = await VersionModelAsync(conn, transaction, applicationId, entity, dataModelVersion,
@@ -365,7 +363,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                     stripped[key] = StripSubs(value, visibleSubs.TryGetValue(key, out var subs) ? subs : null);
             records.Add(new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped, reader.GetInt32(3)));
         }
-        return new RecordQueryResult(RecordOutcome.Ok, records);
+        return new RecordQueryResult(RecordOutcome.Ok, records, records.Count);
     }
 
     private static JsonNode? StripSubs(JsonNode? value, HashSet<string>? readableSubs)
@@ -850,7 +848,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                     stripped[key] = value?.DeepClone();
             records.Add(new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped, reader.GetInt32(2)));
         }
-        return new RecordQueryResult(RecordOutcome.Ok, records);
+        return new RecordQueryResult(RecordOutcome.Ok, records, records.Count);
     }
 
     private async Task<RecordReadResult> GetManagedAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,

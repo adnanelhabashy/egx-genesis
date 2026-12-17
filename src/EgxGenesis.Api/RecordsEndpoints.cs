@@ -78,7 +78,7 @@ public static class RecordsEndpoints
                     return Results.NotFound(new { error = "unknown_entity" });
 
                 var result = await records.QueryAsync(application.Id, actorId, Groups(context), entity,
-                    model.Version, context.RequestAborted);
+                    model.Version, new RecordQuery(), context.RequestAborted);
                 return result.Outcome switch
                 {
                     RecordOutcome.Ok => Results.Ok(result.Records!.Select(record =>
