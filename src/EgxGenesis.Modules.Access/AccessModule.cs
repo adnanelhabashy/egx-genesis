@@ -29,6 +29,16 @@ public interface IAccess
     Task<bool> CanEndpointAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
         string endpointKey, CancellationToken cancellationToken = default);
 
+    /// <summary>True when the actor — directly or through one of their directory groups —
+    /// holds Application Role <paramref name="roleName"/> and has Membership in the Application (#117).</summary>
+    Task<bool> HasRoleAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+        string roleName, CancellationToken cancellationToken = default);
+
+    /// <summary>Field names of <paramref name="entity"/> that <paramref name="roleName"/> holds
+    /// an explicit action <c>read</c> grant for; an entity-level grant alone opens no field (#117).</summary>
+    Task<IReadOnlyList<string>> ReadableFieldsAsync(Guid applicationId, string roleName,
+        string entity, CancellationToken cancellationToken = default);
+
     string ScopeFilter(Guid actorId, string entity);
 
     /// <summary>The Application Role names defined in one Application, sorted (GLOSSARY).</summary>
@@ -215,6 +225,56 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
             cmd.Parameters.AddWithValue(actorId);
             return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
         });
+
+    public async Task<bool> HasRoleAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string roleName, CancellationToken cancellationToken = default) =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM access.role_grants g
+                    WHERE g.application_id = $1 AND g.role_name = $2
+                      AND ((g.grantee_type = 'user' AND g.grantee = $3)
+                        OR (g.grantee_type = 'group' AND g.grantee = ANY($4)))
+                      AND (EXISTS (
+                              SELECT 1 FROM access.application_memberships m
+                              WHERE m.application_id = $1 AND m.user_id = $5)
+                           OR EXISTS (
+                              SELECT 1 FROM access.group_memberships gm
+                              WHERE gm.application_id = $1 AND gm.group_name = ANY($4))))
+                """,
+                conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(roleName);
+            cmd.Parameters.AddWithValue(actorId.ToString());
+            cmd.Parameters.AddWithValue(groups.ToArray());
+            cmd.Parameters.AddWithValue(actorId);
+            return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+        });
+
+    public async Task<IReadOnlyList<string>> ReadableFieldsAsync(Guid applicationId, string roleName,
+        string entity, CancellationToken cancellationToken = default) =>
+        await ApplicationScope.RunAsync<IReadOnlyList<string>>(ConnectionString(), applicationId, null,
+            PartnerScope.Internal, async conn =>
+            {
+                var fields = new List<string>();
+                await using var cmd = new NpgsqlCommand(
+                    """
+                    SELECT field FROM access.role_permissions
+                    WHERE application_id = $1 AND role_name = $2 AND action = 'read'
+                      AND entity = $3 AND field <> ''
+                    ORDER BY field
+                    """,
+                    conn);
+                cmd.Parameters.AddWithValue(applicationId);
+                cmd.Parameters.AddWithValue(roleName);
+                cmd.Parameters.AddWithValue(entity);
+                await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                    fields.Add(reader.GetString(0));
+                return fields;
+            });
 
     // "Entity", "Entity.Field" or "Entity.List.SubField" (ADR-0057); anything else is denied.
     private static bool TryParseResource(string resource, out string entity, out string field)

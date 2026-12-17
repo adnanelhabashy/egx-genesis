@@ -47,6 +47,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             """],
         ["records.submission_counters", "records",
             "INSERT INTO records.submission_counters (application_id, last_no) VALUES ($1, 0)"],
+        ["records.reporting_views", "records",
+            "INSERT INTO records.reporting_views (application_id, release_no, definition_key, entity, role_name, view_name, columns) VALUES ($1, 1, 'clerk-report', 'Disclosure', 'clerk', 'v_11111111111111111111111111111111_1_ab12cd34ef56', ARRAY['amount'])"],
         ["workflows.human_tasks", "workflows",
             "INSERT INTO workflows.human_tasks (id, application_id, assignee_id) VALUES (gen_random_uuid(), $1, NULL)"],
         ["workflows.human_task_events", "workflows",
@@ -135,13 +137,14 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
     // "0 rows changed". access.delegations has no DELETE grant either: revocation is an
     // UPDATE (revoked_at, #84). The Entry Point start ledger is SELECT, INSERT, UPDATE (#178):
     // a start is never deleted. A Record Activity's write outcome is append-only (SELECT,
-    // INSERT — #249): the stored outcome is the one truth a replay returns. They run over the
+    // INSERT — #249): the stored outcome is the one truth a replay returns. records.reporting_views
+    // has no UPDATE grant (SELECT, INSERT, DELETE — #117). They run over the
     // mutable tables; the *_AreImmutable tests (and DefinitionsTests.Versions_are_insert_only)
     // prove the grant denial explicitly.
     public static IEnumerable<object[]> MutableTables =>
         Tables.Where(t => (string)t[0] is not
             ("applications.releases" or "applications.definition_versions"
-                or "records.data_model_versions" or "records.form_submissions"
+                or "records.data_model_versions" or "records.form_submissions" or "records.reporting_views"
                 or "records.submission_counters" or "workflows.human_task_events"
                 or "access.delegations" or "workflows.workflow_starts"
                 or "workflows.workflow_instances" or "workflows.instance_cancel_requests"

@@ -199,5 +199,9 @@ public class PlatformActivitiesTests
             CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<MembershipList> ListMembershipsAsync(Guid applicationId,
             CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> HasRoleAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+            string roleName, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IReadOnlyList<string>> ReadableFieldsAsync(Guid applicationId, string roleName,
+            string entity, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 }

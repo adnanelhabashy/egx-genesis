@@ -330,7 +330,7 @@ public static class ReleaseEndpoints
             IApplications applications, IRecords records, IAccess access, ActiveReleaseCache cache,
             ActiveRouteCache routes, ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases,
             IConfiguration configuration, ComponentRegistry pageComponents, DdlClient ddl,
-            IDataOperationValidator dataOperations) =>
+            IDataOperationValidator dataOperations, IReportingViews reportingViews) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -426,6 +426,10 @@ public static class ReleaseEndpoints
                 // A RolePermissions Definition named an Entity or field the Release lacks (#174).
                 return Results.BadRequest(new { error = "invalid_permission", detail = exception.Detail });
             }
+            catch (ReportingViewValidationException exception)
+            {
+                return Results.BadRequest(new { error = exception.Code, message = exception.Message });
+            }
             catch (ArgumentException exception)
             {
                 // #98: unsafe identifiers or a Storage Mode change release nothing.
@@ -452,6 +456,12 @@ public static class ReleaseEndpoints
             if (releaseNo is null)
                 return Results.Conflict(new { error = "no_draft", message = "Save a Draft before Publishing." });
 
+            // #117: the Release and #174's role_permissions have committed, so the views see them.
+            var viewFailure = await CreateReportingViewsAsync(application.Id, actorId, releaseNo.Value,
+                reportingViews, applications, context.RequestAborted);
+            if (viewFailure is not null)
+                return viewFailure;
+
             return await RefreshHostsAsync(application.Id, releaseNo.Value, applications, cache, routes, refresh,
                 configuration, context.RequestAborted)
                 ?? Results.Ok(new { release = releaseNo.Value });
@@ -459,7 +469,8 @@ public static class ReleaseEndpoints
 
         design.MapPost("/rollback", async (string slug, RollbackRequest body, HttpContext context,
             IApplications applications, IAccess access, IAudit audit, ActiveReleaseCache cache,
-            ActiveRouteCache routes, ReleaseRefreshClient refresh, IConfiguration configuration) =>
+            ActiveRouteCache routes, ReleaseRefreshClient refresh, IConfiguration configuration,
+            IReportingViews reportingViews) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -492,6 +503,19 @@ public static class ReleaseEndpoints
                     ["username"] = context.User.FindFirst("preferred_username")?.Value ?? "unknown",
                 }), context.RequestAborted);
             await scope.Transaction.CommitAsync(context.RequestAborted);
+
+            // #117: drop the superseded Releases' views, then recreate the target Release's views.
+            foreach (var release in (await applications.ListReleasesAsync(application.Id, context.RequestAborted))
+                         .Where(release => release.ReleaseNo > body.ReleaseNo))
+            {
+                if (await reportingViews.RemoveAsync(application.Id, release.ReleaseNo,
+                        context.RequestAborted) is { Outcome: ReportingViewOutcome.DdlFailed })
+                    return Results.Json(new { error = "ddl_failed", message = "The DDL worker did not drop a Reporting View." },
+                        statusCode: StatusCodes.Status502BadGateway);
+            }
+            if (await CreateReportingViewsAsync(application.Id, actorId, body.ReleaseNo,
+                    reportingViews, applications, context.RequestAborted) is { } recreateFailure)
+                return recreateFailure;
 
             return await RefreshHostsAsync(application.Id, body.ReleaseNo, applications, cache, routes, refresh,
                 configuration, context.RequestAborted)
@@ -534,6 +558,23 @@ public static class ReleaseEndpoints
             .RequireAuthorization(ServiceIdentityAuthentication.Policy);
 
         return app;
+    }
+
+    private static async Task<IResult?> CreateReportingViewsAsync(Guid applicationId, Guid actorId,
+        int releaseNo, IReportingViews reportingViews, IApplications applications,
+        CancellationToken cancellationToken)
+    {
+        foreach (var view in await applications.GetReleaseDefinitionsAsync(applicationId, releaseNo,
+                     DefinitionKind.ReportingView, cancellationToken))
+        {
+            var created = await reportingViews.CreateAsync(applicationId, actorId, releaseNo, view.Key,
+                view.Content, cancellationToken);
+            if (created.Outcome == ReportingViewOutcome.DdlFailed)
+                return Results.Json(new { error = "ddl_failed",
+                    message = $"The DDL worker did not create Reporting View \"{view.Key}\"." },
+                    statusCode: StatusCodes.Status502BadGateway);
+        }
+        return null;
     }
 
     // This host confirms itself; every configured peer must confirm too, or the operation
