@@ -1,0 +1,38 @@
+# The Partner Endpoint gateway (ADR-0019, ADR-0042, issue #96): TLS and the per-IP guard
+# in a separate network segment. deploy/gateway/partner/render.sh fills the @TOKENS@ from its
+# environment and prints the complete nginx.conf.
+#
+# Deny by default: only /api/runtime/ is proxied to the internal load balancer. The BFF,
+# Admin API, Studio, Elsa Studio and the host-to-host /internal surface have no route at all.
+events {}
+
+http {
+    upstream egx_lb {
+        server @UPSTREAM@;
+    }
+
+    limit_req_zone $binary_remote_addr zone=partner_ip:10m rate=@IP_RATE@;
+
+    server {
+        listen 8443 ssl;
+        ssl_certificate @CERT@;
+        ssl_certificate_key @KEY@;
+        ssl_protocols TLSv1.2 TLSv1.3;
+
+@ALLOW@
+        deny all;
+
+        location /api/runtime/ {
+            limit_req zone=partner_ip burst=@IP_BURST@ nodelay;
+            proxy_pass http://egx_lb;
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Egx-Partner-Gateway 1;
+        }
+
+        location / {
+            return 404;
+        }
+    }
+}
