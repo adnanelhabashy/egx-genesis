@@ -47,6 +47,23 @@ public static class DefinitionValidator
                 throw new InvalidPageSchemaException(pageErrors);
         }
 
+        var lookups = new Dictionary<string, string>(StringComparer.Ordinal);
+        var operations = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (drafts.Any(draft => draft.Kind is DefinitionKind.Lookup or DefinitionKind.Form or DefinitionKind.DataOperation))
+        {
+            foreach (var draft in await applications.GetDraftsAsync(applicationId, DefinitionKind.Lookup, cancellationToken))
+                lookups[draft.Key] = draft.Content;
+            foreach (var draft in drafts.Where(draft => draft.Kind == DefinitionKind.Lookup))
+                lookups[draft.Key] = draft.Content;
+            if (lookups.Count > 0)
+            {
+                foreach (var draft in await applications.GetDraftsAsync(applicationId, DefinitionKind.DataOperation, cancellationToken))
+                    operations[draft.Key] = draft.Content;
+                foreach (var draft in drafts.Where(draft => draft.Kind == DefinitionKind.DataOperation))
+                    operations[draft.Key] = draft.Content;
+            }
+        }
+
         var errors = new List<DefinitionError>();
         var changes = new List<DataModelChangeError>();
         // A Release's RolePermissions may name only Entities and fields that Release carries;
@@ -114,6 +131,11 @@ public static class DefinitionValidator
                     foreach (var error in await ValidateFormAsync(applicationId, draft.Content, changedModels,
                                  records, cancellationToken))
                         errors.Add(new DefinitionError(DefinitionKind.Form, draft.Key, error));
+                    foreach (var lookupKey in FormioSchema.Lookups(draft.Content).Values
+                                 .Distinct(StringComparer.Ordinal))
+                        if (!lookups.ContainsKey(lookupKey))
+                            errors.Add(new DefinitionError(DefinitionKind.Form, draft.Key,
+                                $"lookup \"{lookupKey}\": no Lookup Definition in the Release"));
                     break;
                 case DefinitionKind.DataModel:
                 {
@@ -208,6 +230,8 @@ public static class DefinitionValidator
                     break;
             }
         }
+        foreach (var (lookupKey, content) in lookups.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+            errors.AddRange(ValidateLookup(lookupKey, content, operations));
         // One pass, before Elsa and before any row: a non-additive model activates nothing.
         if (changes.Count > 0)
             throw new InvalidDataModelChangeException(changes);
@@ -270,6 +294,65 @@ public static class DefinitionValidator
         }
 
         return FormRules.Validate(content).Select(error => $"rules: {error}").ToArray();
+    }
+
+    // #233: every Lookup in the Release binds a read-only Data Operation whose typed output
+    // Names include the value and both label columns.
+    private static IEnumerable<DefinitionError> ValidateLookup(string lookupKey, string content,
+        IReadOnlyDictionary<string, string> operations)
+    {
+        var errors = LookupDefinition.Validate(content);
+        if (errors.Count > 0)
+        {
+            foreach (var error in errors)
+                yield return new DefinitionError(DefinitionKind.Lookup, lookupKey,
+                    $"lookup \"{lookupKey}\": {error}");
+            yield break;
+        }
+
+        var definition = LookupDefinition.Parse(content);
+        if (!operations.TryGetValue(definition.OperationKey, out var operationContent))
+        {
+            yield return new DefinitionError(DefinitionKind.Lookup, lookupKey,
+                $"lookup \"{lookupKey}\": Data Operation \"{definition.OperationKey}\" is not in the Release");
+            yield break;
+        }
+
+        var (readOnly, outputs) = DataOperationShape(operationContent);
+        if (!readOnly)
+            yield return new DefinitionError(DefinitionKind.Lookup, lookupKey,
+                $"lookup \"{lookupKey}\": Data Operation \"{definition.OperationKey}\" is not read-only");
+        foreach (var column in new[] { definition.ValueColumn, definition.LabelAr, definition.LabelEn }
+                     .Distinct(StringComparer.Ordinal))
+            if (!outputs.Contains(column))
+                yield return new DefinitionError(DefinitionKind.Lookup, lookupKey,
+                    $"lookup \"{lookupKey}\": Data Operation \"{definition.OperationKey}\" has no output \"{column}\"");
+    }
+
+    // Reads only the Data Operation fields a Lookup checks; Integrations validates the rest (#93).
+    private static (bool ReadOnly, HashSet<string> Outputs) DataOperationShape(string content)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return (false, new HashSet<string>(StringComparer.Ordinal));
+            var readOnly = !root.TryGetProperty("readOnly", out var flag) || flag.ValueKind == JsonValueKind.True;
+            var outputs = new HashSet<string>(StringComparer.Ordinal);
+            if (root.TryGetProperty("outputs", out var array) && array.ValueKind == JsonValueKind.Array)
+                foreach (var item in array.EnumerateArray())
+                    if (item.ValueKind == JsonValueKind.Object
+                        && item.TryGetProperty("name", out var name)
+                        && name.ValueKind == JsonValueKind.String
+                        && name.GetString() is { Length: > 0 } output)
+                        outputs.Add(output);
+            return (readOnly, outputs);
+        }
+        catch (JsonException)
+        {
+            return (false, new HashSet<string>(StringComparer.Ordinal));
+        }
     }
 
     private static IEnumerable<string> ValidateRolePermissions(string content)

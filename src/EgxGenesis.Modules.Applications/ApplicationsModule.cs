@@ -93,6 +93,11 @@ public interface IApplications
     Task<IReadOnlyList<DraftDefinition>> GetChangedDraftsAsync(Guid applicationId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Every Definition Draft of one kind from the definitions table, including
+    /// unchanged ones already published (#233).</summary>
+    Task<IReadOnlyList<DraftDefinition>> GetDraftsAsync(Guid applicationId, DefinitionKind kind,
+        CancellationToken cancellationToken = default);
+
     /// <summary>The next Data Model Version number Publish will append (issue #98's DDL route).</summary>
     Task<int> GetNextDataModelVersionAsync(Guid applicationId, string entity,
         CancellationToken cancellationToken = default);
@@ -262,6 +267,26 @@ internal sealed class ApplicationsModule(
                 if (DefinitionKinds.TryParse(reader.GetString(0), out var kind))
                     drafts.Add(new DraftDefinition(kind, reader.GetString(1), reader.GetString(2), reader.GetInt32(3)));
             }
+            return (IReadOnlyList<DraftDefinition>)drafts;
+        });
+
+    public Task<IReadOnlyList<DraftDefinition>> GetDraftsAsync(Guid applicationId, DefinitionKind kind,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT key, draft_content::text, draft_revision
+                FROM applications.definitions
+                WHERE application_id = $1 AND kind = $2
+                ORDER BY key
+                """, conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(kind.ToString());
+            var drafts = new List<DraftDefinition>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                drafts.Add(new DraftDefinition(kind, reader.GetString(0), reader.GetString(1), reader.GetInt32(2)));
             return (IReadOnlyList<DraftDefinition>)drafts;
         });
 

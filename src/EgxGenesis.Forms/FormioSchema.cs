@@ -87,6 +87,50 @@ public static class FormioSchema
         return new FormBinding(entity, keys);
     }
 
+    /// <summary>Every Form field bound to a Lookup: component key → Lookup key. Only select,
+    /// radio and selectboxes may carry the binding (#233).</summary>
+    public static IReadOnlyDictionary<string, string> Lookups(string content)
+    {
+        var lookups = new Dictionary<string, string>(StringComparer.Ordinal);
+        JsonNode? form;
+        try
+        {
+            form = JsonNode.Parse(content, documentOptions: new JsonDocumentOptions { MaxDepth = 64 });
+        }
+        catch (JsonException)
+        {
+            return lookups;
+        }
+        if (form is JsonObject root)
+            CollectLookups(root["components"], lookups);
+        return lookups;
+    }
+
+    private static void CollectLookups(JsonNode? node, Dictionary<string, string> lookups)
+    {
+        switch (node)
+        {
+            case JsonObject component:
+                if (component["type"] is JsonValue typeValue
+                    && typeValue.TryGetValue<string>(out var type)
+                    && (type is "select" or "radio" or "selectboxes")
+                    && component["key"] is JsonValue keyValue
+                    && keyValue.TryGetValue<string>(out var key)
+                    && key.Trim().Length > 0
+                    && component["lookup"] is JsonValue lookupValue
+                    && lookupValue.TryGetValue<string>(out var lookup)
+                    && !string.IsNullOrWhiteSpace(lookup))
+                    lookups[key] = lookup.Trim();
+                foreach (var (_, value) in component)
+                    CollectLookups(value, lookups);
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                    CollectLookups(item, lookups);
+                break;
+        }
+    }
+
     /// <summary>Every input component's key and Form.io type. Rules are validated against
     /// this map and the server tags submitted data by the same types (ADR-0007).</summary>
     public static IReadOnlyDictionary<string, string> ComponentTypes(string content)
@@ -426,6 +470,16 @@ public static class FormioSchema
                     && sourceValue.TryGetValue<string>(out var source)
                     && source != "values")
                     errors.Add($"{path}.dataSrc: data source '{source}' is not supported");
+
+                if (component.TryGetPropertyValue("lookup", out var lookup))
+                {
+                    if (type is not ("select" or "radio" or "selectboxes"))
+                        errors.Add($"{path}.lookup: binding is only allowed on select, radio and selectboxes");
+                    else if (lookup is not JsonValue lookupValue
+                             || !lookupValue.TryGetValue<string>(out var lookupKey)
+                             || string.IsNullOrWhiteSpace(lookupKey))
+                        errors.Add($"{path}.lookup: lookup must be a non-empty string");
+                }
 
                 foreach (var (key, value) in component)
                 {
