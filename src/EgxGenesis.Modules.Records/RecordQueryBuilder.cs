@@ -425,10 +425,10 @@ public static class RecordQueryBuilder
                 : ScalarExpression(field);
             return function switch
             {
-                "sum" => $"sum({value})",
-                "avg" => $"avg({value})",
-                "min" => $"min({value})",
-                "max" => $"max({value})",
+                "sum" => $"sum({value})::numeric",
+                "avg" => $"avg({value})::numeric",
+                "min" => $"min({value})::numeric",
+                "max" => $"max({value})::numeric",
                 _ => throw new InvalidOperationException($"Unknown aggregate function \"{function}\"."),
             };
         }

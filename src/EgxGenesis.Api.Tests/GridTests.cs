@@ -358,6 +358,96 @@ public sealed class GridTests : IClassFixture<SharedTablesFixture>
             new RecordQuery(Filters: [new RecordFilter("amount", "like", "1")]));
         Assert.Equal(RecordOutcome.Invalid, invalid.Outcome);
         Assert.Equal("invalid_filter", invalid.Error);
+
+        var aggregate = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("sum", ValueField: "amount"));
+        Assert.Equal(60m, Assert.Single(aggregate.Rows!).Value);
+    }
+
+    [Fact]
+    public async Task Aggregate_counts_all_permitted_rows()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SeedPartnerAsync(AppA, PartnerA, readFields: ["amount", "reason"],
+            writeFields: ["amount", "reason", "examinerNotes"]);
+        await SeedPartnerAsync(AppA, PartnerB, readFields: ["amount", "reason"],
+            writeFields: ["amount", "reason", "examinerNotes"]);
+        await SeedRecordForPartnerAsync(AppA, PartnerA, """{"amount": 10, "reason": "a"}""");
+        await SeedRecordForPartnerAsync(AppA, PartnerA, """{"amount": 30, "reason": "b"}""");
+        await SeedRecordForPartnerAsync(AppA, PartnerB, """{"amount": 100, "reason": "a"}""");
+
+        var count = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("count"));
+        Assert.Equal(RecordOutcome.Ok, count.Outcome);
+        var countRow = Assert.Single(count.Rows!);
+        Assert.Null(countRow.Group);
+        Assert.Equal(2m, countRow.Value);
+
+        var sum = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("sum", ValueField: "amount"));
+        Assert.Equal(40m, Assert.Single(sum.Rows!).Value);
+        var avg = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("avg", ValueField: "amount"));
+        Assert.Equal(20m, Assert.Single(avg.Rows!).Value);
+        var min = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("min", ValueField: "amount"));
+        Assert.Equal(10m, Assert.Single(min.Rows!).Value);
+        var max = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("max", ValueField: "amount"));
+        Assert.Equal(30m, Assert.Single(max.Rows!).Value);
+
+        var grouped = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("count", GroupBy: "reason"));
+        Assert.Equal([("a", 1m), ("b", 1m)],
+            grouped.Rows!.Select(row => (row.Group!, row.Value!.Value)).ToArray());
+
+        var filtered = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("sum", ValueField: "amount",
+                Filters: [new RecordFilter("reason", "eq", "a")]));
+        Assert.Equal(10m, Assert.Single(filtered.Rows!).Value);
+
+        // count ignores ValueField, even a hidden one; any other function needs a numeric one.
+        var countHiddenValue = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("count", ValueField: "examinerNotes"));
+        Assert.Equal(2m, Assert.Single(countHiddenValue.Rows!).Value);
+        var invalidFunction = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("median", ValueField: "amount"));
+        Assert.Equal(RecordOutcome.Invalid, invalidFunction.Outcome);
+        Assert.Equal("invalid_aggregate", invalidFunction.Error);
+        var missingValue = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("sum"));
+        Assert.Equal(RecordOutcome.Invalid, missingValue.Outcome);
+        Assert.Equal("invalid_aggregate", missingValue.Error);
+    }
+
+    [Fact]
+    public async Task Aggregate_hidden_field_is_400()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SeedPartnerAsync(AppA, PartnerA, readFields: ["amount"],
+            writeFields: ["amount", "reason", "examinerNotes"]);
+        await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"amount": 10, "reason": "ok", "examinerNotes": "secret"}""");
+
+        var hiddenValue = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("sum", ValueField: "examinerNotes"));
+        Assert.Equal(RecordOutcome.Invalid, hiddenValue.Outcome);
+        Assert.Equal("unreadable_field", hiddenValue.Error);
+        Assert.Equal("examinerNotes", hiddenValue.ErrorField);
+
+        var hiddenGroup = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("count", GroupBy: "examinerNotes"));
+        Assert.Equal(RecordOutcome.Invalid, hiddenGroup.Outcome);
+        Assert.Equal("unreadable_field", hiddenGroup.Error);
+        Assert.Equal("examinerNotes", hiddenGroup.ErrorField);
+
+        var hiddenFilter = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("count", Filters: [new RecordFilter("examinerNotes", "eq", "secret")]));
+        Assert.Equal(RecordOutcome.Invalid, hiddenFilter.Outcome);
+        Assert.Equal("unreadable_field", hiddenFilter.Error);
+        Assert.Equal("examinerNotes", hiddenFilter.ErrorField);
     }
 
     [Theory]

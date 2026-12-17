@@ -43,6 +43,12 @@ public interface IRecords
         string entity, Guid id, CancellationToken cancellationToken = default,
         ApplicationTransaction? tx = null);
 
+    /// <summary>Count, sum, avg, min or max over every row the caller may see (#101, #104),
+    /// optionally grouped by one readable field (at most 200 groups).</summary>
+    Task<RecordAggregateResult> AggregateAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, RecordAggregate aggregate,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Merges submitted fields into a Business Record after checking its revision and
     /// validating against the asking Release's Data Model Version (ADR-0009 amendment).</summary>
     /// <param name="auditPath">The path that wrote the record in the <c>record.updated</c>
@@ -379,6 +385,60 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             total = (long)(await countCommand.ExecuteScalarAsync(cancellationToken))!;
         }
         return new RecordQueryResult(RecordOutcome.Ok, records, total);
+    }
+
+    public async Task<RecordAggregateResult> AggregateAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, RecordAggregate aggregate,
+        CancellationToken cancellationToken = default)
+    {
+        if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
+            return new RecordAggregateResult(RecordOutcome.Denied);
+        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
+            (conn, _) => AggregateInTransactionAsync(conn, null, applicationId, actorId, groups, entity,
+                aggregate, cancellationToken));
+    }
+
+    private async Task<RecordAggregateResult> AggregateInTransactionAsync(NpgsqlConnection conn,
+        NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, RecordAggregate aggregate,
+        CancellationToken cancellationToken)
+    {
+        var versionModel = await LatestVersionAsync(conn, applicationId, entity, cancellationToken, transaction);
+        if (versionModel is null)
+            return new RecordAggregateResult(RecordOutcome.UnknownEntity);
+        var (_, fields, storage) = versionModel.Value;
+        var visible = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in fields)
+            if (await access.CanAsync(applicationId, actorId, groups, "read",
+                    $"{entity}.{field.Name}", cancellationToken))
+                visible.Add(field.Name);
+
+        string targetSql;
+        if (storage == ManagedTables.ManagedStorage)
+        {
+            var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
+            if (target is null)
+                return new RecordAggregateResult(RecordOutcome.UnknownEntity);
+            targetSql = QualifiedTarget(target.Value);
+        }
+        else
+        {
+            targetSql = "records.business_records";
+        }
+        var built = RecordQueryBuilder.BuildAggregate(fields, visible, aggregate, storage, targetSql,
+            applicationId, storage == ManagedTables.ManagedStorage ? null : entity);
+        if (built.Error is not null)
+            return built.Error;
+        var rows = new List<RecordAggregateRow>();
+        await using var cmd = new NpgsqlCommand(built.Sql!.Sql, conn, transaction);
+        foreach (var parameter in built.Sql.Parameters)
+            cmd.Parameters.Add(parameter);
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+            rows.Add(new RecordAggregateRow(
+                reader.IsDBNull(0) ? null : reader.GetString(0),
+                reader.IsDBNull(1) ? null : reader.GetDecimal(1)));
+        return new RecordAggregateResult(RecordOutcome.Ok, rows);
     }
 
     private static JsonNode? StripSubs(JsonNode? value, HashSet<string>? readableSubs)
