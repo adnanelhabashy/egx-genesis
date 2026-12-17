@@ -3,9 +3,12 @@
 // afterwards. The completion body carries only the writable field, and the home reaches
 // every screen by link (no URL typing).
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import { expect } from "playwright/test";
 import { offlineReport, withDistServer, withOfflineBrowser, withOfflineBrowsers } from "./offline-browser.mjs";
+
+const require = createRequire(import.meta.url);
 
 const applicationId = "11111111-1111-1111-1111-111111111111";
 const taskId = "5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f";
@@ -191,6 +194,93 @@ test("Runtime_shell_navigates_and_completes_task", { timeout: 90_000 }, async ()
       assert.equal(bRequests.claim, 0);
     });
 
+    assert.deepEqual(offline.externalRequests, [], "external network was attempted");
+    assert.deepEqual(offline.pageErrors, [], "a page error was thrown");
+    const failures = offline.sameOriginFailures.filter((failure) => !failure.url.endsWith("/favicon.ico"));
+    assert.deepEqual(failures, [], "a same-origin request failed");
+  });
+});
+
+// #400: Step Field Access in Arabic RTL — a Read field is disabled, a Hidden field is absent,
+// and the writable field is filled and submitted using the keyboard only.
+test("Step_field_access_rtl", { timeout: 90_000 }, async () => {
+  await withDistServer(async (origin) => {
+    const offline = offlineReport();
+    await withOfflineBrowser(origin, offline, async (page) => {
+      const store = createStore();
+      store.state = "Claimed";
+      store.claimedBy = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+      const sent = [];
+      page.route("**/bff/preferences", (route) => route.fulfill(json({ language: "ar" })));
+      page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
+      page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
+      page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/context", (route) => route.fulfill(json({
+        applicationId, slug: "hr", name: "الموارد البشرية", partnerMode: "internal", canDesign: false,
+      })));
+      page.route("**/api/runtime/navigation", (route) => route.fulfill(json({ theme: null, menu: [], landingPage: null })));
+      page.route(`**/api/tasks/${taskId}**`, (route) => {
+        if (route.request().method() === "POST") {
+          sent.push(JSON.parse(route.request().postData() ?? "{}"));
+          return route.fulfill(json({ id: taskId, revision: 2, outcome: "Accept", state: "Completed", processing: false }));
+        }
+        return route.fulfill(json({
+          task: {
+            id: taskId, applicationId, name: "مراجعة الإفصاح", revision: 1, state: "Claimed",
+            formKey: "disclosure.review", formVersion: 1, recordId, allowedOutcomes: ["Accept"],
+          },
+          formSchema: {
+            display: "form",
+            entity: "Disclosure",
+            components: [
+              { type: "number", key: "amount", label: "المبلغ" },
+              { type: "textfield", key: "note", label: "ملاحظة المراجع" },
+            ],
+          },
+          record: {
+            id: recordId, entity: "Disclosure", revision: 1, dataModelVersion: 1,
+            data: { amount: 1200, note: "" },
+          },
+          allowedOutcomes: ["Accept"],
+          writableFields: ["note"],
+          processing: false,
+        }));
+      });
+
+      await page.goto(`${origin}/tasks/${taskId}`);
+      await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+      const inputs = page.locator(".egx-renderer input");
+      await expect(inputs).toHaveCount(2);
+      await expect(inputs.nth(0)).toBeDisabled();
+      await expect(inputs.nth(1)).toBeEnabled();
+      await expect(page.getByText("الراتب")).toHaveCount(0);
+
+      // Keyboard only: Tab past the disabled amount reaches the note, type, then Tab to Accept.
+      await page.locator("body").press("Tab");
+      const noteInput = page.locator("#note, input[name='data[note]']").first();
+      for (let step = 0; step < 15 && !(await noteInput.evaluate((el) => el === document.activeElement)); step++) {
+        await page.keyboard.press("Tab");
+      }
+      await expect(noteInput).toBeFocused();
+      await page.keyboard.type("تمت المراجعة");
+      for (let step = 0; step < 15; step++) {
+        const label = await page.evaluate(() => document.activeElement?.textContent ?? "");
+        if (label.includes("Accept")) break;
+        await page.keyboard.press("Tab");
+      }
+      await expect(page.getByRole("button", { name: "Accept" })).toBeFocused();
+      await page.keyboard.press("Enter");
+
+      await expect.poll(() => sent.length).toBe(1);
+      assert.deepEqual(sent[0].data, { note: "تمت المراجعة" });
+
+      await page.addScriptTag({ path: require.resolve("axe-core/axe.min.js") });
+      const axe = await page.evaluate(async () => window.axe.run(
+        document.querySelector("section[aria-labelledby='task-title']"),
+        { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] } },
+      ));
+      assert.deepEqual(axe.violations, []);
+    });
     assert.deepEqual(offline.externalRequests, [], "external network was attempted");
     assert.deepEqual(offline.pageErrors, [], "a page error was thrown");
     const failures = offline.sameOriginFailures.filter((failure) => !failure.url.endsWith("/favicon.ico"));

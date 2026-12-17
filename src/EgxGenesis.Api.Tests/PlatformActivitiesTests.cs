@@ -96,6 +96,8 @@ public class PlatformActivitiesTests
         Assert.Equal("Escalation role", inputs[nameof(HumanTaskActivity.EscalationRole)].DisplayName);
         Assert.Equal("The Application Role that receives the task when nobody is eligible.",
             inputs[nameof(HumanTaskActivity.EscalationRole)].Description);
+        Assert.Equal("Field access", inputs[nameof(HumanTaskActivity.FieldAccess)].DisplayName);
+        Assert.Equal(StepFieldAccess.Hint, inputs[nameof(HumanTaskActivity.FieldAccess)].UIHint);
 
         var tenants = services.GetRequiredService<ITenantAccessor>();
         var optionsResolver = services.GetRequiredService<IPropertyUIHandlerResolver>();
@@ -123,6 +125,20 @@ public class PlatformActivitiesTests
             }
         }
         Assert.Equal([applicationA, applicationB, applicationA, applicationB], access.RequestedApplications);
+    }
+
+    [Fact]
+    public void Studio_registers_the_step_field_access_editor()
+    {
+        var services = new ServiceCollection();
+        EgxGenesis.StudioHost.StudioWorkflowsRegistration.AddStudioWorkflows(services);
+        using var provider = services.BuildServiceProvider();
+        var handler = Assert.Single(provider.GetServices<Elsa.Studio.Contracts.IUIHintHandler>()
+            .OfType<EgxGenesis.StudioHost.StepFieldAccessUIHintHandler>());
+
+        Assert.True(handler.GetSupportsUIHint(StepFieldAccess.Hint));
+        Assert.False(handler.GetSupportsUIHint(InputUIHints.DropDown));
+        Assert.NotNull(handler.DisplayInputEditor(new Elsa.Studio.Models.DisplayInputEditorContext()));
     }
 
     private sealed class RoleAccess(IReadOnlyDictionary<Guid, string[]> roles) : IAccess

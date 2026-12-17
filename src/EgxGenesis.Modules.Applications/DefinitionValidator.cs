@@ -382,11 +382,18 @@ public static class DefinitionValidator
             // A referenced key may be a changed Draft of this Publish or the Version the
             // Release already carries.
             var forms = new HashSet<string>(StringComparer.Ordinal);
+            var formContents = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var form in await applications.GetActiveDefinitionsAsync(applicationId,
                          DefinitionKind.Form, cancellationToken))
+            {
                 forms.Add(form.Key);
+                formContents[form.Key] = form.Content;
+            }
             foreach (var form in drafts.Where(draft => draft.Kind == DefinitionKind.Form))
+            {
                 forms.Add(form.Key);
+                formContents[form.Key] = form.Content;
+            }
             var roles = new HashSet<string>(StringComparer.Ordinal);
             foreach (var role in await applications.GetActiveDefinitionsAsync(applicationId,
                          DefinitionKind.RolePermissions, cancellationToken))
@@ -418,6 +425,8 @@ public static class DefinitionValidator
                     errors.Add($"Human Task \"{id}\": FormKey is required.");
                 else if (!forms.Contains(formKey))
                     errors.Add($"Human Task \"{id}\": Form \"{formKey}\" is not a Form Definition in this Release.");
+                else
+                    ValidateStepFieldAccess(task, id, formKey, formContents[formKey], errors);
 
                 var assignee = InputLiteral(task, "assigneeId");
                 var assignmentRole = InputLiteral(task, "assignmentRole");
@@ -446,6 +455,98 @@ public static class DefinitionValidator
                             $"Human Task \"{id}\": DistinctFrom step \"{stepId}\" is not a Human Task step in this Workflow.");
             }
             return errors;
+        }
+    }
+
+    // #400: a step's Field access narrows the role's grants. Every key must be a field of the
+    // step's Form, every value read/write/hidden, and a required field the Form does not
+    // prefill cannot be hidden (otherwise the step could never be completed).
+    private static void ValidateStepFieldAccess(JsonElement task, string id, string formKey,
+        string formContent, List<string> errors)
+    {
+        if (InputJson(task, "fieldAccess") is not { } raw)
+            return;
+        JsonDocument? parsed = null;
+        JsonElement map = raw;
+        if (raw.ValueKind == JsonValueKind.String)
+        {
+            try
+            {
+                parsed = JsonDocument.Parse(raw.GetString() ?? "");
+                map = parsed.RootElement;
+            }
+            catch (JsonException)
+            {
+                map = default;
+            }
+        }
+        using (parsed)
+        {
+            if (map.ValueKind != JsonValueKind.Object)
+            {
+                errors.Add($"Human Task \"{id}\": field_access_invalid_value — FieldAccess must be a JSON object of field key to read, write or hidden. / مهمة \"{id}\": يجب أن تكون صلاحية الحقول كائناً JSON يربط مفاتيح الحقول بقيم read أو write أو hidden.");
+                return;
+            }
+            var requirements = FormFieldRequirements(formContent);
+            foreach (var entry in map.EnumerateObject())
+            {
+                if (!requirements.TryGetValue(entry.Name, out var requirement))
+                {
+                    errors.Add($"Human Task \"{id}\": field_access_unknown_field — \"{entry.Name}\" is not a field on Form \"{formKey}\". / مهمة \"{id}\": الحقل \"{entry.Name}\" غير موجود في النموذج \"{formKey}\".");
+                    continue;
+                }
+                if (entry.Value.ValueKind != JsonValueKind.String
+                    || entry.Value.GetString() is not ("read" or "write" or "hidden"))
+                {
+                    errors.Add($"Human Task \"{id}\": field_access_invalid_value — \"{entry.Name}\" must be read, write or hidden. / مهمة \"{id}\": قيمة الحقل \"{entry.Name}\" يجب أن تكون read أو write أو hidden.");
+                    continue;
+                }
+                if (entry.Value.GetString() == "hidden" && requirement.Required && !requirement.Prefilled)
+                    errors.Add($"Human Task \"{id}\": field_access_hidden_required — required field \"{entry.Name}\" is hidden and Form \"{formKey}\" does not prefill it. / مهمة \"{id}\": الحقل المطلوب \"{entry.Name}\" مخفي ولا يملؤه النموذج \"{formKey}\" مسبقاً.");
+            }
+        }
+    }
+
+    private static Dictionary<string, (bool Required, bool Prefilled)> FormFieldRequirements(string content)
+    {
+        var result = new Dictionary<string, (bool, bool)>(StringComparer.Ordinal);
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            Walk(document.RootElement, result);
+        }
+        catch (JsonException)
+        {
+            // Unparseable Forms are reported by ValidateFormAsync.
+        }
+        return result;
+
+        static void Walk(JsonElement node, Dictionary<string, (bool, bool)> fields)
+        {
+            if (node.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in node.EnumerateArray())
+                    Walk(item, fields);
+                return;
+            }
+            if (node.ValueKind != JsonValueKind.Object)
+                return;
+            if (node.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+                && !FormioSchema.IsLayout(type.GetString()!)
+                && node.TryGetProperty("key", out var key) && key.ValueKind == JsonValueKind.String
+                && key.GetString() is { Length: > 0 } fieldKey)
+            {
+                var required = node.TryGetProperty("validate", out var validate)
+                    && validate.ValueKind == JsonValueKind.Object
+                    && validate.TryGetProperty("required", out var flag)
+                    && flag.ValueKind == JsonValueKind.True;
+                var prefilled = node.TryGetProperty("defaultValue", out var value)
+                    && value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+                    && !(value.ValueKind == JsonValueKind.String && string.IsNullOrEmpty(value.GetString()));
+                fields[fieldKey] = (required, prefilled);
+            }
+            foreach (var property in node.EnumerateObject())
+                Walk(property.Value, fields);
         }
     }
 

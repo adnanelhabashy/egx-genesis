@@ -162,7 +162,7 @@ public static class RecordsEndpoints
         // missing number is the same 404.
         app.MapGet("/api/records/{entity}/{id:guid}/submissions/{submissionNo:int}",
             async (string entity, Guid id, int submissionNo, HttpContext context,
-                IApplications applications, ISubmissions submissions) =>
+                IApplications applications, ISubmissions submissions, IWorkflows workflows) =>
             {
                 if (await RuntimeApplicationAsync(context, applications) is not { } application)
                     return Results.NotFound(new { error = "not_an_application_host" });
@@ -170,9 +170,12 @@ public static class RecordsEndpoints
                     return Results.Forbid();
                 var receipt = await submissions.GetAsync(application.Id, actorId, Groups(context), entity, id,
                     submissionNo, context.RequestAborted);
-                return receipt is null
-                    ? Results.NotFound(new { error = "submission_not_found" })
-                    : Results.Ok(receipt);
+                if (receipt is null)
+                    return Results.NotFound(new { error = "submission_not_found" });
+                if (receipt.HumanTaskId is { } stepId)
+                    receipt = receipt.WithoutFields(await workflows.StepHiddenFieldsAsync(application.Id,
+                        stepId, context.RequestAborted));
+                return Results.Ok(receipt);
             })
             .RequireAuthorization(sessionRequired);
 

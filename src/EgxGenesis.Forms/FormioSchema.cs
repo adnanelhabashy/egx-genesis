@@ -192,6 +192,54 @@ public static class FormioSchema
     /// <summary>Whether the component type is a layout node or button that carries no data key.</summary>
     public static bool IsLayout(string type) => LayoutTypes.Contains(type);
 
+    /// <summary>The Form schema with the named input components removed at any depth (#400).
+    /// Layout containers and buttons are kept.</summary>
+    public static string WithoutFields(string content, IReadOnlySet<string> keys)
+    {
+        if (keys.Count == 0)
+            return content;
+        if (JsonNode.Parse(content) is not JsonObject root)
+            return content;
+        root["components"] = WithoutHidden(root["components"], keys);
+        return root.ToJsonString();
+    }
+
+    private static JsonNode? WithoutHidden(JsonNode? node, IReadOnlySet<string> keys)
+    {
+        switch (node)
+        {
+            case JsonObject component:
+                if (component["type"] is JsonValue typeValue
+                    && typeValue.TryGetValue<string>(out var type)
+                    && !LayoutTypes.Contains(type)
+                    && component["key"] is JsonValue keyValue
+                    && keyValue.TryGetValue<string>(out var key)
+                    && keys.Contains(key))
+                    return null;
+                foreach (var (name, value) in component.ToList())
+                {
+                    var kept = WithoutHidden(value, keys);
+                    if (kept is null)
+                        component.Remove(name);
+                    else if (!ReferenceEquals(kept, value))
+                        component[name] = kept;
+                }
+                return component;
+            case JsonArray array:
+                for (var index = array.Count - 1; index >= 0; index--)
+                {
+                    var kept = WithoutHidden(array[index], keys);
+                    if (kept is null)
+                        array.RemoveAt(index);
+                    else if (!ReferenceEquals(kept, array[index]))
+                        array[index] = kept;
+                }
+                return array;
+            default:
+                return node;
+        }
+    }
+
     /// <summary>Constraints where a bound Form component is looser than its Data Model field
     /// (ADR-0017): a Form may only be stricter than the Data Model, never looser.</summary>
     public static IReadOnlyList<string> LooserThanModel(

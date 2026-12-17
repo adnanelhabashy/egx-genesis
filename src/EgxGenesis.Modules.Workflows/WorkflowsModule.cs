@@ -10,6 +10,7 @@ using EgxGenesis.Plugins;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace EgxGenesis.Modules.Workflows;
 
@@ -63,6 +64,8 @@ public enum TaskCompletionStatus
     CommentTooLong,
     /// <summary>A submitted field is not a bound component of the pinned Form Version (#176).</summary>
     FieldNotOnForm,
+    /// <summary>A submitted field is not writable for the caller at this step (#400).</summary>
+    FieldNotWritable,
     /// <summary>The submitted data violates the Form, the Data Model or field permissions.</summary>
     Invalid,
     /// <summary>The Business Record changed since the step read it; reload and retry.</summary>
@@ -76,7 +79,7 @@ public sealed record HumanTaskCompletion(TaskCompletionStatus Status, int Revisi
 public sealed record StepTaskMatch(Guid TaskId, int Revision, string ActivityId,
     string[] AllowedOutcomes, bool IsOpen, bool MatchesActivity, Guid? RecordId);
 
-public enum TaskActionStatus { Applied, NotFound, Denied, StaleRevision, Invalid, Excluded, FieldNotOnForm, RecordConflict }
+public enum TaskActionStatus { Applied, NotFound, Denied, StaleRevision, Invalid, Excluded, FieldNotOnForm, FieldNotWritable, RecordConflict }
 public sealed record HumanTaskActionResult(TaskActionStatus Status, int Revision, string? Field = null,
     IReadOnlyList<RecordError>? Errors = null, string? State = null);
 
@@ -124,6 +127,7 @@ public interface IWorkflows
         int? escalationAfterMinutes = null, IReadOnlyCollection<string>? distinctFromActivityIds = null,
         string? escalationRole = null, bool isSubmissionPoint = false,
         IReadOnlyCollection<string>? commentRequiredOutcomes = null,
+        IReadOnlyDictionary<string, string>? fieldAccess = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>Stores a Human Task whose Assignment could not be resolved — no manager, an
@@ -159,6 +163,11 @@ public interface IWorkflows
     /// unknown task and a task the caller may not see are indistinguishable.</summary>
     Task<HumanTaskStep?> GetTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
+
+    /// <summary>The keys marked <c>hidden</c> on a step (#400), so the Receipt route can omit
+    /// them from the frozen Submission snapshot after Records has authorized the caller.</summary>
+    Task<IReadOnlySet<string>> StepHiddenFieldsAsync(Guid applicationId, Guid taskId,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Completes the step: the task's <c>Completed</c> state, its resume request and
     /// the Business Record write commit in one PostgreSQL transaction (ADR-0013, ADR-0053).
@@ -267,6 +276,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         IReadOnlyCollection<string>? distinctFromActivityIds = null,
         string? escalationRole = null, bool isSubmissionPoint = false,
         IReadOnlyCollection<string>? commentRequiredOutcomes = null,
+        IReadOnlyDictionary<string, string>? fieldAccess = null,
         CancellationToken cancellationToken = default)
     {
         assignmentRole = string.IsNullOrWhiteSpace(assignmentRole) ? null : assignmentRole;
@@ -355,9 +365,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                          excluded_actor_ids, escalation_role, form_key, form_version, record_id,
                          allowed_outcomes, partner_owner_id, on_behalf_of, due_at,
                          reminder_offsets_minutes, escalation_after_minutes, submission_point,
-                         comment_required_outcomes)
+                         comment_required_outcomes, field_access)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-                            $19, $20, $21, $22, $23)
+                            $19, $20, $21, $22, $23, $24)
                     ON CONFLICT (application_id, workflow_instance_id, activity_id)
                         WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
                     DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id,
@@ -409,6 +419,11 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 : DBNull.Value);
             cmd.Parameters.AddWithValue(isSubmissionPoint);
             cmd.Parameters.AddWithValue(commentRequired);
+            cmd.Parameters.Add(new NpgsqlParameter
+            {
+                Value = JsonSerializer.Serialize(fieldAccess ?? (IReadOnlyDictionary<string, string>)new Dictionary<string, string>()),
+                NpgsqlDbType = NpgsqlDbType.Jsonb,
+            });
             var taskId = (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
             // #83: one timer per configured reminder and one for the escalation, in the same
             // transaction as the task. A replayed Activity inserts the same rows and no more.
@@ -741,6 +756,11 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return new HumanTaskCompletion(TaskCompletionStatus.FieldNotOnForm, row.Revision,
                 Field: offForm,
                 FieldErrors: new Dictionary<string, string[]> { [offForm] = ["field_not_on_step_form"] });
+        if (await FirstFieldNotWritableAsync(applicationId, actorId, groups, data.Value, binding, row,
+                form.Content, cancellationToken) is { } notWritable)
+            return new HumanTaskCompletion(TaskCompletionStatus.FieldNotWritable, row.Revision,
+                Field: notWritable,
+                FieldErrors: new Dictionary<string, string[]> { [notWritable] = ["field_not_writable_on_step"] });
 
         var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, row.RecordId!.Value,
             cancellationToken);
@@ -945,11 +965,21 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (read.Outcome != RecordOutcome.Ok || read.Record is null)
             return null;
 
+        var hidden = binding.Keys
+            .Where(key => row.FieldAccess.GetValueOrDefault(key) == StepFieldAccess.Hidden)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var key in hidden)
+            read.Record.Data.Remove(key);
+
         var writable = new List<string>();
         foreach (var key in binding.Keys)
-            if (await Access().CanAsync(applicationId, actorId, groups, "write", $"{binding.Entity}.{key}",
-                    cancellationToken))
+        {
+            var resource = $"{binding.Entity}.{key}";
+            var roleRead = await Access().CanAsync(applicationId, actorId, groups, "read", resource, cancellationToken);
+            var roleWrite = await Access().CanAsync(applicationId, actorId, groups, "write", resource, cancellationToken);
+            if (StepFieldAccess.Effective(roleRead, roleWrite, row.FieldAccess.GetValueOrDefault(key)).Write)
                 writable.Add(key);
+        }
         var facts = row.State == "Completed" && row.CompletedBy is { } completedBy
             && row.CompletedAt is { } completedAt && row.Outcome is { } completedOutcome
             ? new HumanTaskCompletedFacts(completedBy, completedOutcome, completedAt)
@@ -958,8 +988,28 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             new HumanTaskStepInfo(row.Id, row.ApplicationId, row.Name, row.Revision, row.State,
                 row.AssignmentRule, row.AssigneeId, row.AssignmentRole, row.ClaimedBy, row.FormKey!,
                 row.FormVersion!.Value, row.RecordId.Value, row.AllowedOutcomes, row.CommentRequiredOutcomes),
-            form.Content, read.Record, binding.Entity, writable, facts, processing, previous);
+            FormioSchema.WithoutFields(form.Content, hidden), read.Record, binding.Entity, writable, facts,
+            processing, previous);
     }
+
+    public async Task<IReadOnlySet<string>> StepHiddenFieldsAsync(Guid applicationId, Guid taskId,
+        CancellationToken cancellationToken = default) =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal,
+            async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(
+                    "SELECT field_access::text FROM workflows.human_tasks WHERE application_id = $1 AND id = $2",
+                    conn);
+                cmd.Parameters.AddWithValue(applicationId);
+                cmd.Parameters.AddWithValue(taskId);
+                var json = await cmd.ExecuteScalarAsync(cancellationToken) as string;
+                return (IReadOnlySet<string>)(json is null
+                    ? new HashSet<string>(StringComparer.Ordinal)
+                    : JsonSerializer.Deserialize<Dictionary<string, string>>(json)!
+                        .Where(entry => entry.Value == StepFieldAccess.Hidden)
+                        .Select(entry => entry.Key)
+                        .ToHashSet(StringComparer.Ordinal));
+            });
 
     public async Task<HumanTaskActionResult> SaveTaskProgress(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, JsonElement data,
@@ -995,6 +1045,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (FirstFieldNotOnForm(data, binding, form.Content) is { } offForm)
             return new HumanTaskActionResult(TaskActionStatus.FieldNotOnForm, row.Revision,
                 Field: offForm);
+        if (await FirstFieldNotWritableAsync(applicationId, actorId, groups, data, binding, row,
+                form.Content, cancellationToken) is { } notWritable)
+            return new HumanTaskActionResult(TaskActionStatus.FieldNotWritable, row.Revision, Field: notWritable);
 
         var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, row.RecordId!.Value,
             cancellationToken);
@@ -1147,6 +1200,26 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         return null;
     }
 
+    // Step Field Access (#400): a submitted field must be Write for this actor at this step.
+    // Records still re-checks role grants inside the write transaction.
+    private async Task<string?> FirstFieldNotWritableAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, JsonElement data, FormBinding binding, StepRow row,
+        string formContent, CancellationToken cancellationToken)
+    {
+        var buttons = FormioSchema.ButtonKeys(formContent);
+        foreach (var property in data.EnumerateObject())
+        {
+            if (buttons.Contains(property.Name, StringComparer.Ordinal))
+                continue;
+            var resource = $"{binding.Entity}.{property.Name}";
+            var roleRead = await Access().CanAsync(applicationId, actorId, groups, "read", resource, cancellationToken);
+            var roleWrite = await Access().CanAsync(applicationId, actorId, groups, "write", resource, cancellationToken);
+            if (!StepFieldAccess.Effective(roleRead, roleWrite, row.FieldAccess.GetValueOrDefault(property.Name)).Write)
+                return property.Name;
+        }
+        return null;
+    }
+
     private static HumanTaskCompletion InvalidCompletion(int revision, IReadOnlyList<RecordError> errors) =>
         new(TaskCompletionStatus.Invalid, revision, Errors: errors,
             FieldErrors: errors.GroupBy(error => error.Field)
@@ -1259,7 +1332,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy, string? Outcome,
         Guid? CompletedBy, DateTimeOffset? CompletedAt, Guid[] Excluded, string? EscalationRole,
         string? FormKey, int? FormVersion, Guid? RecordId, string[] AllowedOutcomes, bool Member, bool RoleHolder,
-        bool SubmissionPoint, string[] CommentRequiredOutcomes);
+        bool SubmissionPoint, string[] CommentRequiredOutcomes,
+        IReadOnlyDictionary<string, string> FieldAccess);
 
     private static async Task<StepRow?> ReadStepAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
         Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups, bool lockRow,
@@ -1278,7 +1352,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                              AND g.role_name = task.assignment_role
                              AND ((g.grantee_type = 'user' AND g.grantee = $2::text)
                                OR (g.grantee_type = 'group' AND g.grantee = ANY($4)))),
-                   task.submission_point, task.comment_required_outcomes
+                   task.submission_point, task.comment_required_outcomes, task.field_access::text
             FROM workflows.human_tasks task
             WHERE task.application_id = $1 AND task.id = $3
             {(lockRow ? "FOR UPDATE" : "")}
@@ -1299,7 +1373,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             (Guid[])row.GetValue(12), row.IsDBNull(13) ? null : row.GetString(13),
             row.IsDBNull(14) ? null : row.GetString(14), row.IsDBNull(15) ? null : row.GetInt32(15),
             row.IsDBNull(16) ? null : row.GetGuid(16), (string[])row.GetValue(17),
-            row.GetBoolean(18), row.GetBoolean(19), row.GetBoolean(20), (string[])row.GetValue(21));
+            row.GetBoolean(18), row.GetBoolean(19), row.GetBoolean(20), (string[])row.GetValue(21),
+            JsonSerializer.Deserialize<Dictionary<string, string>>(row.GetString(22)) ?? []);
     }
 
     // The cross-Application Task Inbox: the actor's Memberships are read through the

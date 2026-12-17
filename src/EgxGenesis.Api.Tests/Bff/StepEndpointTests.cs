@@ -192,6 +192,31 @@ public sealed class StepEndpointTests(BffLoginFixture fixture) : IClassFixture<B
     }
 
     [Fact]
+    public async Task Step_endpoint_honours_field_access()
+    {
+        var seed = await SeedPublishedStepAppAsync(formContent: SimpleFormJson, modelContent: SimpleModelJson,
+            fieldAccess: """{"amount":"read"}""");
+        using var client = fixture.Factory.CreateClient();
+
+        using var response = await SendRuntimeAsync(
+            client,
+            seed.AppOrigin,
+            HttpMethod.Post,
+            $"/api/runtime/{seed.Slug}/v1/disclosures/{seed.RecordId}/review/accept",
+            seed.PersonalToken,
+            idempotencyKey: "sfa-endpoint-1",
+            body: new { revision = 1, outcome = "Accept", data = new { amount = 900, note = "via api" } });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var errors = await ReadErrorsAsync(response);
+        Assert.Equal(["field_not_writable_on_step"], errors["amount"]);
+        Assert.Equal("Pending:1", await ScalarAsync<string>(
+            "SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = $1", seed.TaskId));
+        Assert.Equal(500, await ScalarAsync<int>(
+            "SELECT (data->>'amount')::int FROM records.business_records WHERE id = $1", seed.RecordId));
+    }
+
+    [Fact]
     public async Task Disallowed_outcome_400()
     {
         var seed = await SeedPublishedStepAppAsync(formContent: SimpleFormJson, modelContent: SimpleModelJson);
@@ -547,7 +572,8 @@ public sealed class StepEndpointTests(BffLoginFixture fixture) : IClassFixture<B
     private async Task<SeededStepApp> SeedPublishedStepAppAsync(
         string formContent,
         string modelContent,
-        Guid? partnerId = null)
+        Guid? partnerId = null,
+        string fieldAccess = "{}")
     {
         using var admin = await LoginAsync("sara.adel", "sara-dev-only", PlatformOrigin);
         var slug = "s" + Guid.NewGuid().ToString("N")[..12];
@@ -609,10 +635,12 @@ public sealed class StepEndpointTests(BffLoginFixture fixture) : IClassFixture<B
             """
             INSERT INTO workflows.human_tasks
                 (id, application_id, assignee_id, name, state, workflow_instance_id, activity_id,
-                 activity_instance_id, form_key, form_version, record_id, allowed_outcomes, partner_owner_id)
+                 activity_instance_id, form_key, form_version, record_id, allowed_outcomes, partner_owner_id,
+                 field_access)
             VALUES ($1, $2, $3, 'Review disclosure', 'Pending', $4, 'activity-1', 'exec-1',
-                    'disclosure-step', 1, $5, '{Accept,Return}', $6)
-            """, taskId, applicationId, actorId, $"inst-{taskId:N}", recordId, (object?)partnerId ?? DBNull.Value);
+                    'disclosure-step', 1, $5, '{Accept,Return}', $6, $7::jsonb)
+            """, taskId, applicationId, actorId, $"inst-{taskId:N}", recordId, (object?)partnerId ?? DBNull.Value,
+            fieldAccess);
 
         var tokens = fixture.Factory.Services.GetRequiredService<IPersonalTokens>();
         var createdToken = await tokens.CreateAsync(applicationId, actorId, "step-api-token",

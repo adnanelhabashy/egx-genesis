@@ -28,6 +28,29 @@ public class FormioSchemaTests
         Assert.Empty(FormioSchema.UnsupportedFeatures(form));
     }
 
+    [Fact]
+    public void WithoutFields_removes_nested_inputs_and_keeps_layout()
+    {
+        const string form = """
+            {"title":"Review","components":[
+              {"type":"panel","key":"panel","components":[
+                {"type":"columns","key":"cols","columns":[
+                  {"components":[{"type":"number","key":"salary"}]},
+                  {"components":[{"type":"textfield","key":"note"}]}
+                ]}
+              ]},
+              {"type":"button","key":"submit","action":"submit"}
+            ]}
+            """;
+
+        var result = System.Text.Json.JsonDocument.Parse(
+            FormioSchema.WithoutFields(form, new HashSet<string> { "salary" })).RootElement;
+        Assert.Equal(["note"], FormioSchema.Binding(result.GetRawText()).Keys);
+        Assert.Equal("Review", result.GetProperty("title").GetString());
+        Assert.Contains("panel", result.GetRawText());
+        Assert.Contains("submit", result.GetRawText());
+    }
+
     [Theory]
     [InlineData("""{"components":[{"type":"html","key":"x","html":"<b>hi</b>"}]}""", "component 'html'")]
     [InlineData("""{"components":[{"type":"file","key":"x"}]}""", "component 'file'")]

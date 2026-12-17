@@ -303,6 +303,9 @@ internal sealed class StepActions(
                     new Dictionary<string, string[]> { ["outcome"] = ["disallowed_outcome"] }),
                 DisallowedOutcome: true,
                 AllowedOutcomes: completion.AllowedOutcomes ?? match.AllowedOutcomes),
+            TaskCompletionStatus.FieldNotWritable => new StepExecutionOutcome(
+                new StepActionResult(StepActionStatus.Invalid, match.TaskId, completion.Revision, outcome,
+                    new Dictionary<string, string[]> { [completion.Field!] = ["field_not_writable_on_step"] })),
             _ => new StepExecutionOutcome(
                 new StepActionResult(StepActionStatus.Invalid, match.TaskId, completion.Revision, outcome,
                     completion.FieldErrors

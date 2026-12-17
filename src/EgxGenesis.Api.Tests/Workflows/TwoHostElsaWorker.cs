@@ -774,13 +774,14 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         IReadOnlyList<int>? reminderOffsetsMinutes = null, int? escalationAfterMinutes = null,
         IReadOnlyCollection<string>? distinctFromActivityIds = null, string? escalationRole = null,
         bool isSubmissionPoint = false, IReadOnlyCollection<string>? commentRequiredOutcomes = null,
+        IReadOnlyDictionary<string, string>? fieldAccess = null,
         CancellationToken cancellationToken = default)
     {
         var id = await inner.OpenTask(applicationId, assigneeId, assignmentRole, assignmentRule, name,
             workflowInstanceId, activityId, activityInstanceId, formKey, formVersion, recordId,
             allowedOutcomes, dueAt, reminderOffsetsMinutes, escalationAfterMinutes,
             distinctFromActivityIds, escalationRole, isSubmissionPoint, commentRequiredOutcomes,
-            cancellationToken);
+            fieldAccess, cancellationToken);
         if (Armed)
             Environment.FailFast("P67: crash between the Human Task row and the Elsa bookmark.");
         return id;
@@ -821,6 +822,10 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
     public Task<HumanTaskStep?> GetTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default) =>
         inner.GetTaskAsync(applicationId, taskId, actorId, groups, cancellationToken);
+
+    public Task<IReadOnlySet<string>> StepHiddenFieldsAsync(Guid applicationId, Guid taskId,
+        CancellationToken cancellationToken = default) =>
+        inner.StepHiddenFieldsAsync(applicationId, taskId, cancellationToken);
 
     public Task<HumanTaskActionResult> SaveTaskProgress(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, JsonElement data,
