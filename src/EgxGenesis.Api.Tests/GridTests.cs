@@ -1,4 +1,5 @@
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -357,5 +358,75 @@ public sealed class GridTests : IClassFixture<SharedTablesFixture>
             new RecordQuery(Filters: [new RecordFilter("amount", "like", "1")]));
         Assert.Equal(RecordOutcome.Invalid, invalid.Outcome);
         Assert.Equal("invalid_filter", invalid.Error);
+    }
+
+    [Theory]
+    [InlineData("""{"entity":"Disclosure","columns":[{"field":"amount","header":"Amount"},{"field":"bogus","header":"Bogus"}]}""", "bogus")]
+    [InlineData("""{"entity":"Disclosure","columns":[{"field":"amount","header":"A"},{"field":"amount","header":"B"}]}""", "defined twice")]
+    [InlineData("""{"entity":"Disclosure","columns":[{"field":"amount","header":"A"}],"sort":[{"field":"examinerNotesX"}]}""", "examinerNotesX")]
+    [InlineData("""{"entity":"Disclosure","columns":[{"field":"amount","header":"A"}],"filters":[{"field":"examinerNotesX","op":"eq","value":"x"}]}""", "examinerNotesX")]
+    [InlineData("""{"entity":"Disclosure","columns":[{"field":"amount","header":"A"}],"filters":[{"field":"amount","op":"like","value":"1"}]}""", "like")]
+    [InlineData("""{"entity":"Disclosure","columns":[{"field":"amount","header":"A"}],"pageSize":0}""", "pageSize")]
+    [InlineData("""{"entity":"Disclosure","columns":[{"field":"amount","header":"A"}],"pageSize":101}""", "pageSize")]
+    [InlineData("""{"entity":"Disclosure","columns":[]}""", "at least one column")]
+    [InlineData("""{"entity":"Disclosure","columns":[{"field":"amount"}]}""", "header")]
+    [InlineData("not json", "JSON")]
+    public void Grid_definition_rejects_unknown_field(string content, string expected)
+    {
+        var error = Assert.Throws<ArgumentException>(() =>
+            GridDefinitions.Parse(content, ["amount", "reason", "examinerNotes"]));
+        Assert.Contains(expected, error.Message);
+    }
+
+    [Fact]
+    public void Grid_definition_parses_defaults_and_filters()
+    {
+        var grid = GridDefinitions.Parse(
+            """
+            {"entity":"Disclosure",
+             "columns":[{"field":"amount","header":"المبلغ"},{"field":"reason","header":"السبب"}],
+             "sort":[{"field":"amount","descending":true}],
+             "filters":[{"field":"reason","op":"eq","value":"fees"}],
+             "pageSize":25}
+            """, ["amount", "reason", "examinerNotes"]);
+
+        Assert.Equal("Disclosure", grid.Entity);
+        Assert.Equal(["amount", "reason"], grid.Columns.Select(column => column.Field));
+        Assert.Equal("المبلغ", grid.Columns[0].Header);
+        Assert.True(Assert.Single(grid.Sort).Descending);
+        Assert.Equal("fees", Assert.Single(grid.Filters!).Value);
+        Assert.Equal(25, grid.PageSize);
+        var defaults = GridDefinitions.Parse(
+            """{"entity":"Disclosure","columns":[{"field":"amount","header":"A"}]}""", ["amount"]);
+        Assert.Equal(50, defaults.PageSize);
+        Assert.Empty(defaults.Sort);
+        Assert.Null(defaults.Filters);
+    }
+
+    [Fact]
+    public async Task Grid_definition_validates_against_the_release_model()
+    {
+        await db.ResetDataAsync();
+        var services = new ServiceCollection();
+        services.AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"));
+        services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
+        services.AddApplicationsModule(_ => SharedTablesFixture.ConnectionStringFor("applications"),
+            _ => SharedTablesFixture.ConnectionStringFor("app"));
+        await using var provider = services.BuildServiceProvider();
+        var applications = provider.GetRequiredService<IApplications>();
+        var recordsModule = provider.GetRequiredService<IRecords>();
+        var application = (await applications.CreateAsync(
+            "grid" + Guid.NewGuid().ToString("N")[..10], "Grids"))!;
+        var actor = Guid.NewGuid();
+        await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.DataModel, "Disclosure",
+            DisclosureModel, 0);
+        await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.Grid, "list",
+            """{"entity":"Disclosure","columns":[{"field":"amount","header":"Amount"},{"field":"bogus","header":"Bogus"}]}""", 0);
+
+        var drafts = await applications.GetChangedDraftsAsync(application.Id);
+        var errors = await DefinitionValidator.ValidateAsync(application.Id, drafts, recordsModule, applications);
+
+        Assert.Contains(errors, error => error.Kind == DefinitionKind.Grid && error.Key == "list"
+            && error.Message.Contains("bogus"));
     }
 }
