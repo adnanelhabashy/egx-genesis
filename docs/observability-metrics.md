@@ -13,5 +13,5 @@ OpenTelemetry (`OpenTelemetry:OtlpEndpoint`, see [deployment](deployment.md)). A
 | egx.audit.chain_breaks | Counter | Audit hash-chain breaks found by the audit job. |
 | egx.audit.forward_lag_seconds | ObservableGauge | Seconds between now and the last forwarded audit record's `occurred_at`. |
 | egx.idempotency.conflicts | Counter | Idempotency-Key conflicts: key reused with a different payload or request still in progress. |
-
-The two `egx.incident.*` series belong to #95 and are published when it merges.
+| egx.incident.open | ObservableGauge | Current open Incidents, tagged `application`. |
+| egx.incident.oldest_age_seconds | ObservableGauge | Seconds since the oldest open Incident was opened, tagged `application`. |

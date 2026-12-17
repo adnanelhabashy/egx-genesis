@@ -33,6 +33,19 @@ public sealed class EvaluateRuleActivity : Activity
 
     protected override async ValueTask ExecuteAsync(ActivityExecutionContext context)
     {
+        try
+        {
+            await ExecuteCoreAsync(context);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            await IncidentFeeds.OpenActivityFaultAsync(context);
+            throw;
+        }
+    }
+
+    private async ValueTask ExecuteCoreAsync(ActivityExecutionContext context)
+    {
         // Application and Release are Workflow inputs on the first execution and variables
         // after a resume (#178), exactly as HumanTaskActivity resolves ApplicationId.
         var applicationId = InstanceGuid(context, "ApplicationId");

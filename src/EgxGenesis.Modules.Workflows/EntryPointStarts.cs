@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Integrations;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Plugins;
 using EgxGenesis.Persistence;
@@ -387,6 +388,7 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
                 "Entry Point start {StartId} of Application {ApplicationId} failed; the record is kept.",
                 startId, applicationId);
             await MarkFailedAsync(applicationId, requesterId, startId, cancellationToken);
+            await OpenStartIncidentAsync(applicationId, startId, cancellationToken);
         }
         return true;
     }
@@ -499,6 +501,23 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
                 }
                 return true;
             });
+
+    private async Task OpenStartIncidentAsync(Guid applicationId, Guid startId,
+        CancellationToken cancellationToken)
+    {
+        if (services.GetService<IIncidents>() is not { } incidents) return;
+        try
+        {
+            await incidents.OpenAsync(applicationId, new IncidentSource(
+                "start_failed", $"start:{startId}", null, null, null, 1,
+                "start_failed", "start_failed"), cancellationToken);
+        }
+        catch (Exception incidentError) when (incidentError is not OperationCanceledException)
+        {
+            Logger().LogWarning(incidentError,
+                "Could not open the start_failed Incident for {StartId}.", startId);
+        }
+    }
 
     private Task MarkFailedAsync(Guid applicationId, Guid requesterId, Guid startId,
         CancellationToken cancellationToken) =>

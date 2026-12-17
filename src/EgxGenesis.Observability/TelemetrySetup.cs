@@ -26,6 +26,7 @@ public static class TelemetrySetup
     {
         AddLogScope(services);
         PlatformMetrics.Ensure();
+        IncidentMetrics.Ensure();
 
         var configured = configuration[OtlpEndpointKey];
         var endpoint = string.IsNullOrWhiteSpace(configured) ? null : new Uri(configured, UriKind.Absolute);

@@ -63,5 +63,11 @@ CREATE POLICY isolation ON integrations.incident_actions
     USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
     WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
 
+-- The resume worker reads the latest action to know whether a data_operation Incident
+-- asks for retry or resolve; without the worker scope this matches nothing.
+DROP POLICY IF EXISTS incident_action_worker ON integrations.incident_actions;
+CREATE POLICY incident_action_worker ON integrations.incident_actions FOR SELECT
+    USING (current_setting('app.resume_worker', true) = 'on');
+
 GRANT SELECT, INSERT ON integrations.incident_actions TO egx_integrations;
 REVOKE UPDATE, DELETE ON integrations.incident_actions FROM egx_integrations;

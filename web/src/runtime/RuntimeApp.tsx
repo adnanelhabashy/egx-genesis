@@ -30,6 +30,7 @@ import { EmptyState, PageHeader } from '../ui/components/page-header'
 import { Skeleton } from '../ui/components/skeleton'
 import AdminApp, { AdminPartnerUsers, AdminPartners, AdminReleases } from './admin/AdminApp'
 import { DataSourcesScreen } from './admin/DataSourcesScreen'
+import { IncidentsPage } from './admin/IncidentsScreen'
 import AuditScreen from './admin/AuditScreen'
 import { AdminOffboard } from './admin/OffboardScreen'
 import TokensScreen from './account/TokensScreen'
@@ -73,6 +74,7 @@ const PAGE_PATH = /^(?:\/runtime)?\/pages\/([^/]+)$/
 const ENTRY_POINT_PATH = /^\/runtime\/entry-points\/([^/]+)$/
 const RELEASES_PATH = /^\/admin\/applications\/([^/]+)\/releases$/
 const DATA_SOURCES_PATH = /^\/admin\/applications\/([^/]+)\/data-sources$/
+const INCIDENTS_PATH = /^\/admin\/applications\/([^/]+)\/incidents$/
 const PARTNER_PATH = /^\/admin\/partners\/([^/]+)$/
 
 function readNotifications(body: unknown): NotificationItem[] | undefined {
@@ -589,6 +591,8 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
     const dataSources = DATA_SOURCES_PATH.exec(path)
     if (dataSources)
       return <DataSourcesScreen applicationId={decodeURIComponent(dataSources[1])} canManage={isAdmin} />
+    const incidents = INCIDENTS_PATH.exec(path)
+    if (incidents) return <IncidentsPage applicationSlug={decodeURIComponent(incidents[1])} />
     if (path === '/tasks')
       return (
         <TaskInbox

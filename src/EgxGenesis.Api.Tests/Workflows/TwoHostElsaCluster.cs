@@ -732,6 +732,8 @@ internal sealed class ClusterHost : IAsyncDisposable
         start.Environment["Records__ConnectionString"] = moduleConnection;
         start.Environment["Applications__ConnectionString"] = applicationsConnection ?? moduleConnection;
         start.Environment["Applications__AppConnectionString"] = applicationsConnection ?? moduleConnection;
+        // #95: Workflow feeds open Incidents through IIncidents on its own Integrations connection.
+        start.Environment["Integrations__ConnectionString"] = moduleConnection;
         if (applicationsConnection is not null)
             start.Environment["Platform__ReleaseSyncInterval"] = "00:00:01";
 
