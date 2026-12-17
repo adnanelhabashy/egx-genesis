@@ -56,7 +56,8 @@ public sealed class HumanTaskActivity : Activity
     /// <c>hidden</c>. A field not in the map keeps the Application Role's rights; the step only
     /// ever narrows those rights.</summary>
     [Input(DisplayName = "Field access",
-        Description = "Field key to read, write or hidden. Fields not listed keep the role's rights.")]
+        Description = "Field key to read, write or hidden. Fields not listed keep the role's rights.",
+        UIHint = StepFieldAccess.Hint)]
     public Input<Dictionary<string, string>> FieldAccess { get; set; } = default!;
 
     /// <summary>The Business Record the step reads and writes. Empty uses the instance's

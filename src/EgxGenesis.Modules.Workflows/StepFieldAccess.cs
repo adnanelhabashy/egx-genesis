@@ -7,6 +7,7 @@ public static class StepFieldAccess
     public const string Read = "read";
     public const string Write = "write";
     public const string Hidden = "hidden";
+    public const string Hint = "step-field-access";
 
     public static (bool Read, bool Write) Effective(bool roleRead, bool roleWrite, string? stepAccess) =>
         stepAccess switch

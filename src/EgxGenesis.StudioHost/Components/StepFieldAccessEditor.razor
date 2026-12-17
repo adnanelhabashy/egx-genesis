@@ -1,0 +1,123 @@
+@using System.Text.Json
+@using Elsa.Common.Multitenancy
+@using Elsa.Studio.Models
+@using EgxGenesis.Forms
+@using EgxGenesis.Modules.Applications
+@using EgxGenesis.Modules.Workflows
+@using MudBlazor
+@inject IApplications Applications
+@inject ITenantAccessor Tenants
+
+@if (fields.Count == 0)
+{
+    <MudText Typo="Typo.body2" Color="Color.Secondary">
+        Select a Form on this Human Task to choose per-field access (Role default, Read, Write or Hidden).
+    </MudText>
+}
+else
+{
+    <MudTable T="FormField" Items="fields" Dense="true" Bordered="true" Striped="true" Class="egx-step-field-access">
+        <HeaderContent>
+            <MudTh>Field</MudTh>
+            <MudTh>Access</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Field">
+                <div>@context.Label</div>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">@context.Key</MudText>
+            </MudTd>
+            <MudTd DataLabel="Access">
+                <MudSelect T="string" Value="@GetAccess(context.Key)" ValueChanged="@(value => SetAccessAsync(context.Key, value))"
+                           Disabled="@EditorContext.IsReadOnly" Dense="true" Variant="Variant.Outlined"
+                           aria-label="@($"Field access for {context.Key}")">
+                    <MudSelectItem Value="@("")">Role default</MudSelectItem>
+                    <MudSelectItem Value="@(StepFieldAccess.Read)">Read</MudSelectItem>
+                    <MudSelectItem Value="@(StepFieldAccess.Write)">Write</MudSelectItem>
+                    <MudSelectItem Value="@(StepFieldAccess.Hidden)">Hidden</MudSelectItem>
+                </MudSelect>
+            </MudTd>
+        </RowTemplate>
+    </MudTable>
+}
+
+@code {
+    [CascadingParameter]
+    public DisplayInputEditorContext EditorContext { get; set; } = default!;
+
+    private List<FormField> fields = [];
+    private Dictionary<string, string> access = new(StringComparer.Ordinal);
+    private string? loadedFormKey;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var formKey = ReadFormKey();
+        if (formKey == loadedFormKey)
+            return;
+        loadedFormKey = formKey;
+        fields = [];
+        access = ReadAccess();
+        if (string.IsNullOrWhiteSpace(formKey) || !Guid.TryParse(Tenants.Tenant?.Id, out var applicationId))
+            return;
+
+        var content = (await Applications.GetDraftAsync(applicationId, new(DefinitionKind.Form, formKey)))?.Content
+            ?? (await Applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.Form, formKey))?.Content;
+        if (content is null)
+            return;
+        fields = FormioSchema.Binding(content).Keys
+            .Select(key => new FormField(key, key))
+            .ToList();
+    }
+
+    private string GetAccess(string key) => access.GetValueOrDefault(key) ?? "";
+
+    private async Task SetAccessAsync(string key, string value)
+    {
+        var next = new Dictionary<string, string>(access, StringComparer.Ordinal);
+        if (string.IsNullOrEmpty(value))
+            next.Remove(key);
+        else
+            next[key] = value;
+        access = next;
+        await EditorContext.UpdateValueAsync(next.Count == 0 ? null : next);
+    }
+
+    private string? ReadFormKey()
+    {
+        if (EditorContext.Activity is null)
+            return null;
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(EditorContext.Activity));
+        if (!document.RootElement.TryGetProperty("formKey", out var input))
+            return null;
+        if (input.ValueKind == JsonValueKind.String)
+            return input.GetString();
+        return input.ValueKind == JsonValueKind.Object
+            && input.TryGetProperty("expression", out var expression)
+            && expression.TryGetProperty("value", out var literal)
+            && literal.ValueKind == JsonValueKind.String
+                ? literal.GetString()
+                : null;
+    }
+
+    private Dictionary<string, string> ReadAccess()
+    {
+        var raw = EditorContext.GetObjectValueOrDefault();
+        if (string.IsNullOrWhiteSpace(raw))
+            return new(StringComparer.Ordinal);
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            var element = document.RootElement;
+            if (element.ValueKind == JsonValueKind.String)
+                element = JsonDocument.Parse(element.GetString() ?? "{}").RootElement.Clone();
+            return element.ValueKind == JsonValueKind.Object
+                ? JsonSerializer.Deserialize<Dictionary<string, string>>(element.GetRawText()) ?? new(StringComparer.Ordinal)
+                : new(StringComparer.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return new(StringComparer.Ordinal);
+        }
+    }
+
+    private sealed record FormField(string Key, string Label);
+}
