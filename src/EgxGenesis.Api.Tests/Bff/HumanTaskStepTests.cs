@@ -100,6 +100,87 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
     }
 
     [Fact]
+    public async Task Write_to_read_only_step_field_is_refused()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync(fieldAccess: """{"note":"read"}""");
+
+        using var completed = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            outcome = "Accept",
+            data = new { note = "Refused" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, completed.StatusCode);
+        var body = JsonDocument.Parse(await completed.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("field_not_writable_on_step", body.GetProperty("error").GetString());
+        Assert.Equal(Note, body.GetProperty("field").GetString());
+
+        using var saved = await SendAsync(browser, seed.TaskId, "save", new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            data = new { note = "Draft refused" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, saved.StatusCode);
+        Assert.Equal("Pending:1", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+        Assert.Equal("Filed:1", await LoadRecordStateAsync(seed.RecordId));
+    }
+
+    [Fact]
+    public async Task Write_to_hidden_step_field_is_refused()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync(fieldAccess: """{"note":"hidden"}""");
+
+        using var response = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            outcome = "Accept",
+            data = new { note = "Must never land" },
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("field_not_writable_on_step", body.GetProperty("error").GetString());
+        Assert.Equal(Note, body.GetProperty("field").GetString());
+        Assert.Equal("Pending:1", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+        Assert.Equal("Filed:1", await LoadRecordStateAsync(seed.RecordId));
+    }
+
+    [Fact]
+    public async Task Step_write_cannot_widen_role_read_only()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync(fieldAccess: """{"amount":"write"}""");
+
+        using var step = await browser.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
+        Assert.Equal(HttpStatusCode.OK, step.StatusCode);
+        var body = JsonDocument.Parse(await step.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal([Note], body.GetProperty("writableFields").EnumerateArray()
+            .Select(field => field.GetString()!).ToArray());
+
+        using var refused = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            outcome = "Accept",
+            data = new { amount = 5000, note = "ok" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        var error = JsonDocument.Parse(await refused.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("field_not_writable_on_step", error.GetProperty("error").GetString());
+        Assert.Equal("amount", error.GetProperty("field").GetString());
+        Assert.Equal(1200, await ScalarAsync<int>(
+            "SELECT (data->>'amount')::int FROM records.business_records WHERE id = $1", seed.RecordId));
+    }
+
+    [Fact]
     public async Task Disallowed_outcome_is_400()
     {
         using var browser = await LoginAsync();

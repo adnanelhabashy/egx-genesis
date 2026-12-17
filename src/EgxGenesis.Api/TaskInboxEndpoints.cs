@@ -302,6 +302,11 @@ public static class TaskInboxEndpoints
                         error = "field_not_on_step_form",
                         field = completion.Field,
                     }),
+                    TaskCompletionStatus.FieldNotWritable => Results.BadRequest(new
+                    {
+                        error = "field_not_writable_on_step",
+                        field = completion.Field,
+                    }),
                     TaskCompletionStatus.Invalid => InvalidStepData(completion.Errors),
                     TaskCompletionStatus.RecordConflict => Results.Conflict(new { error = "stale_record" }),
                     _ => Results.Conflict(new { error = "stale_revision", revision = completion.Revision }),
@@ -368,6 +373,11 @@ public static class TaskInboxEndpoints
                     TaskActionStatus.FieldNotOnForm => Results.BadRequest(new
                     {
                         error = "field_not_on_step_form",
+                        field = result.Field,
+                    }),
+                    TaskActionStatus.FieldNotWritable => Results.BadRequest(new
+                    {
+                        error = "field_not_writable_on_step",
                         field = result.Field,
                     }),
                     TaskActionStatus.Invalid => InvalidStepData(result.Errors),

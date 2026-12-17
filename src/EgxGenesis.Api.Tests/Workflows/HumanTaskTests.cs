@@ -364,6 +364,23 @@ public sealed class HumanTaskTests(SharedTablesFixture db) : IClassFixture<Share
             $"SELECT field_access::text FROM workflows.human_tasks WHERE id = '{plain}'"));
     }
 
+    [Fact]
+    public async Task Pinned_task_keeps_its_field_access()
+    {
+        await db.ResetDataAsync();
+        var first = await Workflows().OpenTask(AppA, Actor, null, "user", "Step one",
+            "instance-pinned", "activity-1", "execution-1", "review", 1, RecordId, ["Accept"],
+            fieldAccess: new Dictionary<string, string> { ["note"] = "read" });
+        var next = await Workflows().OpenTask(AppA, Actor, null, "user", "Step two",
+            "instance-pinned", "activity-2", "execution-1", "review", 2, RecordId, ["Accept"],
+            fieldAccess: new Dictionary<string, string> { ["note"] = "write" });
+
+        Assert.Equal("read", await db.AdminQuerySingleAsync<string>(
+            $"SELECT field_access->>'note' FROM workflows.human_tasks WHERE id = '{first}'"));
+        Assert.Equal("write", await db.AdminQuerySingleAsync<string>(
+            $"SELECT field_access->>'note' FROM workflows.human_tasks WHERE id = '{next}'"));
+    }
+
     private IWorkflows Workflows()
     {
         var services = new ServiceCollection();

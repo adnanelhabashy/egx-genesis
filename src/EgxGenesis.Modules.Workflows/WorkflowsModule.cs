@@ -64,6 +64,8 @@ public enum TaskCompletionStatus
     CommentTooLong,
     /// <summary>A submitted field is not a bound component of the pinned Form Version (#176).</summary>
     FieldNotOnForm,
+    /// <summary>A submitted field is not writable for the caller at this step (#400).</summary>
+    FieldNotWritable,
     /// <summary>The submitted data violates the Form, the Data Model or field permissions.</summary>
     Invalid,
     /// <summary>The Business Record changed since the step read it; reload and retry.</summary>
@@ -77,7 +79,7 @@ public sealed record HumanTaskCompletion(TaskCompletionStatus Status, int Revisi
 public sealed record StepTaskMatch(Guid TaskId, int Revision, string ActivityId,
     string[] AllowedOutcomes, bool IsOpen, bool MatchesActivity, Guid? RecordId);
 
-public enum TaskActionStatus { Applied, NotFound, Denied, StaleRevision, Invalid, Excluded, FieldNotOnForm, RecordConflict }
+public enum TaskActionStatus { Applied, NotFound, Denied, StaleRevision, Invalid, Excluded, FieldNotOnForm, FieldNotWritable, RecordConflict }
 public sealed record HumanTaskActionResult(TaskActionStatus Status, int Revision, string? Field = null,
     IReadOnlyList<RecordError>? Errors = null, string? State = null);
 
@@ -749,6 +751,11 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return new HumanTaskCompletion(TaskCompletionStatus.FieldNotOnForm, row.Revision,
                 Field: offForm,
                 FieldErrors: new Dictionary<string, string[]> { [offForm] = ["field_not_on_step_form"] });
+        if (await FirstFieldNotWritableAsync(applicationId, actorId, groups, data.Value, binding, row,
+                form.Content, cancellationToken) is { } notWritable)
+            return new HumanTaskCompletion(TaskCompletionStatus.FieldNotWritable, row.Revision,
+                Field: notWritable,
+                FieldErrors: new Dictionary<string, string[]> { [notWritable] = ["field_not_writable_on_step"] });
 
         var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, row.RecordId!.Value,
             cancellationToken);
@@ -1014,6 +1021,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (FirstFieldNotOnForm(data, binding, form.Content) is { } offForm)
             return new HumanTaskActionResult(TaskActionStatus.FieldNotOnForm, row.Revision,
                 Field: offForm);
+        if (await FirstFieldNotWritableAsync(applicationId, actorId, groups, data, binding, row,
+                form.Content, cancellationToken) is { } notWritable)
+            return new HumanTaskActionResult(TaskActionStatus.FieldNotWritable, row.Revision, Field: notWritable);
 
         var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, row.RecordId!.Value,
             cancellationToken);
@@ -1163,6 +1173,26 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         foreach (var property in data.EnumerateObject())
             if (!bound.Contains(property.Name) && !buttons.Contains(property.Name))
                 return property.Name;
+        return null;
+    }
+
+    // Step Field Access (#400): a submitted field must be Write for this actor at this step.
+    // Records still re-checks role grants inside the write transaction.
+    private async Task<string?> FirstFieldNotWritableAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, JsonElement data, FormBinding binding, StepRow row,
+        string formContent, CancellationToken cancellationToken)
+    {
+        var buttons = FormioSchema.ButtonKeys(formContent);
+        foreach (var property in data.EnumerateObject())
+        {
+            if (buttons.Contains(property.Name, StringComparer.Ordinal))
+                continue;
+            var resource = $"{binding.Entity}.{property.Name}";
+            var roleRead = await Access().CanAsync(applicationId, actorId, groups, "read", resource, cancellationToken);
+            var roleWrite = await Access().CanAsync(applicationId, actorId, groups, "write", resource, cancellationToken);
+            if (!StepFieldAccess.Effective(roleRead, roleWrite, row.FieldAccess.GetValueOrDefault(property.Name)).Write)
+                return property.Name;
+        }
         return null;
     }
 
