@@ -3,6 +3,7 @@ using Npgsql;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Endpoints;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Workflows;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -43,7 +44,8 @@ public static class TaskInboxEndpoints
 
         // The Runtime shell's header (#177): the Application it is served for, or a 404 on the
         // platform host. Partner scoping arrives with #77; internal until then.
-        app.MapGet("/api/runtime/context", async (HttpContext context, IPartnerScope partnerScope, IAccess access) =>
+        app.MapGet("/api/runtime/context", async (HttpContext context, IPartnerScope partnerScope,
+            IAccess access, IApplications applications, ActiveRouteCache routes) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -55,14 +57,31 @@ public static class TaskInboxEndpoints
                 context.RequestAborted);
             // The shell shows Studio only to people who can design here (Creator or Reviewer, ADR-0015).
             var membership = await access.GetMembershipAsync(application.Id, actorId, context.RequestAborted);
+            // #402: the Runtime shows the API docs link only when at least one invoke grant exists.
+            var canInvoke = false;
+            if (await applications.GetActiveReleaseAsync(application.Id, context.RequestAborted) is { } active)
+            {
+                var table = await routes.GetOrRefreshAsync(application.Id, active, context.RequestAborted);
+                foreach (var entry in table.Entries)
+                {
+                    if (await access.CanEndpointAsync(application.Id, actorId, Groups(context),
+                            entry.EndpointKey, context.RequestAborted))
+                    {
+                        canInvoke = true;
+                        break;
+                    }
+                }
+            }
             return Results.Ok(new
             {
                 applicationId = application.Id,
                 userId = actorId,
                 slug = application.Slug,
                 name = application.Name,
+                apiMajor = application.ApiMajor,
                 partnerMode = partner.Mode,
                 canDesign = membership is { Creator: true } or { Reviewer: true },
+                canInvoke,
             });
         }).RequireAuthorization(sessionRequired);
 

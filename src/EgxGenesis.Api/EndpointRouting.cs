@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -5,6 +7,7 @@ using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Endpoints;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 
@@ -14,6 +17,7 @@ public static class EndpointRouting
 {
     public const string RuntimeBearerScheme = "RuntimeBearer";
     public const string RuntimeBearerFallbackScheme = "RuntimeBearerFallback";
+    public const string RuntimeDocsScheme = "RuntimeDocs";
     public const string PersonalTokenScheme = "PersonalToken";
 
     public static IServiceCollection AddRuntimeBearer(this IServiceCollection services)
@@ -39,6 +43,15 @@ public static class EndpointRouting
                         ? PersonalTokenScheme
                         : RuntimeBearerFallbackScheme;
                 };
+            })
+            .AddPolicyScheme(RuntimeDocsScheme, "Runtime docs session or bearer", options =>
+            {
+                // #402: docs read with the cookie or a bearer token. A bearer header always wins,
+                // so an invalid or revoked token never falls back to the browser's cookie.
+                options.ForwardDefaultSelector = context =>
+                    context.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.Ordinal)
+                        ? RuntimeBearerScheme
+                        : CookieAuthenticationDefaults.AuthenticationScheme;
             });
         return services;
     }
@@ -51,28 +64,15 @@ public static class EndpointRouting
             Task.FromResult(AuthenticateResult.NoResult());
     }
 
-    private const string DocsInitScript =
-        """
-        (function () {
-            var el = document.getElementById('swagger-ui');
-            SwaggerUIBundle({
-                url: el.dataset.url,
-                dom_id: '#swagger-ui',
-                deepLinking: true,
-                persistAuthorization: true,
-                presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
-                layout: 'StandaloneLayout'
-            });
-        })();
-        """;
-
     public static IEndpointRouteBuilder MapRuntimeEndpoints(this IEndpointRouteBuilder app)
     {
         var runtimePolicy = new AuthorizationPolicyBuilder(RuntimeBearerScheme).RequireAuthenticatedUser().Build();
+        var docsPolicy = new AuthorizationPolicyBuilder(RuntimeDocsScheme).RequireAuthenticatedUser().Build();
         app.MapGet("/api/runtime/{appSlug}/v{major:int}/openapi.json", ServeOpenApiAsync)
-            .RequireAuthorization(runtimePolicy);
+            .RequireAuthorization(docsPolicy);
         app.MapGet("/api/runtime/{appSlug}/v{major:int}/docs", ServeDocsAsync)
-            .RequireAuthorization(runtimePolicy);
+            .RequireAuthorization(docsPolicy);
+        // #402: the cookie reads docs only; invoking stays bearer-only.
         app.MapMethods("/api/runtime/{appSlug}/v{major:int}/{**path}",
             ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
             DispatchAsync).RequireAuthorization(runtimePolicy);
@@ -101,7 +101,12 @@ public static class EndpointRouting
         app.Map("/swagger-ui/runtime-docs.js", branch => branch.Run(async context =>
         {
             context.Response.ContentType = "text/javascript; charset=utf-8";
-            await context.Response.WriteAsync(DocsInitScript);
+            await context.Response.WriteAsync(RuntimeDocsAssets.InitScript);
+        }));
+        app.Map("/swagger-ui/genesis-docs.css", branch => branch.Run(async context =>
+        {
+            context.Response.ContentType = "text/css; charset=utf-8";
+            await context.Response.WriteAsync(RuntimeDocsAssets.Css);
         }));
         app.UseSwaggerUI(options =>
         {
@@ -160,24 +165,36 @@ public static class EndpointRouting
                     paths.Remove(path.Key);
             }
         }
+        // #402: Swagger UI's Try it out resolves operations against the Application's versioned base.
+        root["servers"] = new JsonArray(new JsonObject { ["url"] = $"/api/runtime/{appSlug}/v{major}" });
         return Results.Content(root.ToJsonString(), "application/vnd.oai.openapi+json;version=3.1");
     }
 
     private static async Task<IResult> ServeDocsAsync(HttpContext context, string appSlug, int major,
-        IApplications applications, ActiveRouteCache routes, IAccess access)
+        IApplications applications, ActiveRouteCache routes, IAccess access,
+        IUserPreferencesStore preferences)
     {
         if (await ResolveAsync(context, appSlug, major, applications, routes, access) is not { } resolved)
             return NotFoundOrForbidden(context);
         if (resolved.Allowed.Count == 0)
             return EndpointProblems.Write(context, StatusCodes.Status403Forbidden, "forbidden",
                 "Forbidden", "The caller holds no invoke grant on this Application's Endpoints.");
+        var language = DesignTimeAuthorization.ActorId(context.User) is { } actorId
+            ? await preferences.GetLanguageAsync(actorId, context.RequestAborted)
+            : null;
+        var arabic = language is "ar"
+            || (language is not "en" && CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar");
+        var title = WebUtility.HtmlEncode($"{resolved.Application.Name} API v{major}");
+        context.Response.Headers.ContentSecurityPolicy = SecurityHeaders.DocsContentSecurityPolicy;
         var html = $$"""
             <!DOCTYPE html>
-            <html lang="en">
+            <html lang="{{(arabic ? "ar" : "en")}}" dir="{{(arabic ? "rtl" : "ltr")}}">
             <head>
                 <meta charset="utf-8" />
-                <title>{{appSlug}} v{{major}} — Endpoints</title>
+                <meta name="viewport" content="width=device-width, initial-scale=1" />
+                <title>{{title}}</title>
                 <link rel="stylesheet" href="/swagger-ui/swagger-ui.css" />
+                <link rel="stylesheet" href="/swagger-ui/genesis-docs.css" />
             </head>
             <body>
                 <div id="swagger-ui" data-url="/api/runtime/{{appSlug}}/v{{major}}/openapi.json"></div>

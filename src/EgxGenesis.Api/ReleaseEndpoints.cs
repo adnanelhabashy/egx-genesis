@@ -43,6 +43,7 @@ public static class ReleaseEndpoints
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
             var visible = new List<object>();
+            var activeReleases = await applications.GetActiveReleasesAsync(context.RequestAborted);
             foreach (var application in (await applications.ListAsync(context.RequestAborted))
                          .OrderBy(application => application.Name, StringComparer.Ordinal))
             {
@@ -58,7 +59,15 @@ public static class ReleaseEndpoints
                         membership?.Reviewer == true ? "reviewer" : null,
                         isAdmin ? "admin" : null,
                     }.OfType<string>().ToArray();
-                visible.Add(new { id = application.Id, slug = application.Slug, name = application.Name, roles });
+                visible.Add(new
+                {
+                    id = application.Id,
+                    slug = application.Slug,
+                    name = application.Name,
+                    roles,
+                    apiMajor = application.ApiMajor,
+                    hasActiveRelease = activeReleases.ContainsKey(application.Id),
+                });
             }
             return Results.Ok(new { applications = visible });
         }).RequireAuthorization(sessionRequired);
@@ -378,7 +387,7 @@ public static class ReleaseEndpoints
                 releaseNo = await applications.PublishAsync(application.Id, actorId, username, drafts, workflows,
                     plugins, context.RequestAborted,
                     (nextReleaseNo, endpoints) => OpenApiDocument.Build(application.Id, nextReleaseNo,
-                        application.Slug, application.ApiMajor,
+                        application.Name, application.ApiMajor,
                         endpoints.Select(endpoint => new RouteEntry(application.Id, endpoint.Key,
                             endpoint.Method, endpoint.PathTemplate, endpoint.Mode, endpoint.Target, endpoint.Async,
                             endpoint.Idempotent))

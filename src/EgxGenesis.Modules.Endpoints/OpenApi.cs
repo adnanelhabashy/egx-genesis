@@ -18,14 +18,14 @@ public static partial class OpenApiDocument
         _ => route.EndpointKey,
     };
 
-    public static string Build(Guid applicationId, int releaseNo, string slug, int major,
+    public static string Build(Guid applicationId, int releaseNo, string applicationName, int major,
         IReadOnlyList<RouteEntry> routes)
     {
         var document = new Microsoft.OpenApi.OpenApiDocument
         {
             Info = new OpenApiInfo
             {
-                Title = $"{slug} v{major}",
+                Title = $"{applicationName} API v{major}",
                 Version = releaseNo.ToString(CultureInfo.InvariantCulture),
             },
             Components = new OpenApiComponents
@@ -37,7 +37,8 @@ public static partial class OpenApiDocument
                         Type = SecuritySchemeType.Http,
                         Scheme = "bearer",
                         BearerFormat = "Token",
-                        Description = "Personal API Token or Service Identity bearer token.",
+                        Description = "Paste a Personal API Token. Create one under Account → API tokens (/account/tokens).\n\n" +
+                            "الصق رمز واجهة برمجة التطبيقات الشخصي. أنشئ رمزًا من الحساب ← رموز API (/account/tokens).",
                     },
                 },
             },
@@ -54,6 +55,7 @@ public static partial class OpenApiDocument
                 var operation = new OpenApiOperation
                 {
                     OperationId = OperationIdFor(route),
+                    Parameters = BuildParameters(group.Key),
                     Security = [bearerRequirement],
                     RequestBody = BuildRequestBody(route),
                     Responses = BuildResponses(route),
@@ -66,6 +68,15 @@ public static partial class OpenApiDocument
         document.SerializeAsV31(new OpenApiJsonWriter(writer));
         return writer.ToString();
     }
+
+    private static List<IOpenApiParameter> BuildParameters(string pathTemplate) =>
+        ConstraintRegex().Matches(pathTemplate).Select(match => (IOpenApiParameter)new OpenApiParameter
+        {
+            Name = match.Groups[1].Value,
+            In = ParameterLocation.Path,
+            Required = true,
+            Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+        }).ToList();
 
     private static OpenApiRequestBody? BuildRequestBody(RouteEntry route) => route.Mode switch
     {

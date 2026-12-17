@@ -9,6 +9,12 @@ public sealed class SecurityHeaders(RequestDelegate next, IConfiguration configu
         "font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; " +
         "object-src 'none'; report-uri /api/csp-report";
 
+    // #402: the API docs page has no inline script or style, so it keeps the strict style-src.
+    public const string DocsContentSecurityPolicy =
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+        "font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; " +
+        "object-src 'none'; report-uri /api/csp-report";
+
     // Sign out is a form POST that the BFF redirects to Keycloak's end-session endpoint, and
     // form-action is checked against every redirect target. Name the trusted OIDC authority.
     public static string ContentSecurityPolicyFor(string? authority) =>

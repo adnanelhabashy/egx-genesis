@@ -73,6 +73,8 @@ interface ApplicationEntry {
   slug: string
   name: string
   roles: string[]
+  apiMajor?: number
+  hasActiveRelease?: boolean
 }
 
 interface DefinitionEntry {
@@ -459,6 +461,18 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
             <CheckSquareIcon className="size-4 shrink-0" aria-hidden="true" />
             <span>{t('review.title')}</span>
           </ShellLink>
+          {selectedApp?.hasActiveRelease
+            && selectedApp.roles.some((role) => role === 'creator' || role === 'reviewer') && (
+            <a
+              href={`/api/runtime/${encodeURIComponent(slug)}/v${selectedApp.apiMajor ?? 1}/docs`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={cn(navItemClass, 'text-sidebar-foreground hover:bg-accent/60 hover:text-accent-foreground')}
+            >
+              <FileCodeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span>{t('studio.api')}</span>
+            </a>
+          )}
         </div>
       ) : undefined}
     >
