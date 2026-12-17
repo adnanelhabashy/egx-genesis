@@ -15,7 +15,7 @@ Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It 
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #245, #91 (#97 waits on #245, #402 and Lane B). Phase 5 free: #99 and #117 (#98 merged), #402 API docs page, #378, #379, #380 and #381 (#377 merged; #381 also needed #98). Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 038 (030 #87, 031 #244, 032 #89, 033 #80, 034 #186, 035 #98, 036 #382, 037 #163) |
+| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 4 free: #245, #91 (#97 waits on #245, #402 and Lane B). Phase 5 free: #99 and #117 (#98 merged), #402 API docs page, #378, #379, #380 and #381 (#377 merged; #381 also needed #98), #165 Content plugins (#163 merged). Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 038 (030 #87, 031 #244, 032 #89, 033 #80, 034 #186, 035 #98, 036 #382, 037 #163) |
 | B (Hossam) | Checkpoint 5 is due (#79, #80, #82, #243 merged); section D's #241 is merged too | Phase 4 free: #95 Retries and Incidents (#94 merged), #233 Lookups and #96 Partner Endpoint gateway (#93 merged). Plugin kinds free: #236, #237, #238 (#163 merged). #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #101 Grids (#98 merged), #400 Step Field Access (takes the next free migration number). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 038 (033 #80, 034 #186, 035 #98, 036 #382, 037 #163; #93 and #94 took none; shared numbering) |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
