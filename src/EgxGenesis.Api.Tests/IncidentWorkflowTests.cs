@@ -243,6 +243,7 @@ public sealed class IncidentWorkflowFixture : IAsyncLifetime
             $"--Workflows:ConnectionString={PostgresTestSettings.AdminConnectionString}",
             "--Workflows:RuntimeRole=egx_workflows",
         ]);
+        NpgsqlConnection.ClearAllPools();
         Factory = new IncidentWorkflowApiFactory(Connector);
     }
 
@@ -274,6 +275,7 @@ public sealed class IncidentWorkflowFixture : IAsyncLifetime
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
+            static string Pooled(string module) => ModuleSchemaFixture.ConnectionStringFor(module) + ";Maximum Pool Size=5";
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -286,15 +288,15 @@ public sealed class IncidentWorkflowFixture : IAsyncLifetime
                     ["Platform:StudioUrl"] = "",
                     ["Platform:RuntimeAudience"] = "egx-api",
                     ["Platform:InternalClient:ClientSecret"] = "test-internal",
-                    ["Access:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("access"),
-                    ["Applications:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("applications"),
-                    ["Applications:AppConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("app"),
-                    ["Records:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("records"),
-                    ["Workflows:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("workflows"),
-                    ["Audit:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("audit"),
+                    ["Access:ConnectionString"] = Pooled("access"),
+                    ["Applications:ConnectionString"] = Pooled("applications"),
+                    ["Applications:AppConnectionString"] = Pooled("app"),
+                    ["Records:ConnectionString"] = Pooled("records"),
+                    ["Workflows:ConnectionString"] = Pooled("workflows"),
+                    ["Audit:ConnectionString"] = Pooled("audit"),
                     ["Audit:ReaderConnectionString"] = AuditFixture.ReaderConnectionString,
-                    ["Endpoints:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("app"),
-                    ["Integrations:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("integrations"),
+                    ["Endpoints:ConnectionString"] = Pooled("app"),
+                    ["Integrations:ConnectionString"] = Pooled("integrations"),
                     ["Integrations:OpenBao:Url"] = "http://127.0.0.1:9",
                     ["Integrations:OpenBao:Token"] = "test",
                 });
@@ -305,7 +307,7 @@ public sealed class IncidentWorkflowFixture : IAsyncLifetime
                     options.SchemeMap[CookieAuthenticationDefaults.AuthenticationScheme].HandlerType =
                         typeof(IncidentTestAuthHandler));
                 services.AddKeyedSingleton<IDataSourceConnector>(DataOperationKind.Sql, (_, _) => connector);
-                services.AddWorkflowEngine(ModuleSchemaFixture.ConnectionStringFor("workflows"));
+                services.AddWorkflowEngine(Pooled("workflows"));
                 services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(2));
             });
         }

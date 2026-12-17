@@ -703,7 +703,11 @@ public sealed class IncidentApiFixture : IAsyncLifetime
         return Task.CompletedTask;
     }
 
-    public async Task DisposeAsync() => await Factory.DisposeAsync();
+    public async Task DisposeAsync()
+    {
+        await Factory.DisposeAsync();
+        NpgsqlConnection.ClearAllPools();
+    }
 
     public async Task<HttpClient> ClientAsync(string role, bool csrf = true)
     {
@@ -727,6 +731,7 @@ public sealed class IncidentApiFixture : IAsyncLifetime
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
+            static string Pooled(string module) => ModuleSchemaFixture.ConnectionStringFor(module) + ";Maximum Pool Size=5";
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -739,15 +744,15 @@ public sealed class IncidentApiFixture : IAsyncLifetime
                     ["Platform:StudioUrl"] = "",
                     ["Platform:RuntimeAudience"] = "egx-api",
                     ["Platform:InternalClient:ClientSecret"] = "test-internal",
-                    ["Access:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("access"),
-                    ["Applications:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("applications"),
-                    ["Applications:AppConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("app"),
-                    ["Records:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("records"),
-                    ["Workflows:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("workflows"),
-                    ["Audit:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("audit"),
+                    ["Access:ConnectionString"] = Pooled("access"),
+                    ["Applications:ConnectionString"] = Pooled("applications"),
+                    ["Applications:AppConnectionString"] = Pooled("app"),
+                    ["Records:ConnectionString"] = Pooled("records"),
+                    ["Workflows:ConnectionString"] = Pooled("workflows"),
+                    ["Audit:ConnectionString"] = Pooled("audit"),
                     ["Audit:ReaderConnectionString"] = AuditFixture.ReaderConnectionString,
-                    ["Endpoints:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("app"),
-                    ["Integrations:ConnectionString"] = ModuleSchemaFixture.ConnectionStringFor("integrations"),
+                    ["Endpoints:ConnectionString"] = Pooled("app"),
+                    ["Integrations:ConnectionString"] = Pooled("integrations"),
                     ["Integrations:OpenBao:Url"] = "http://127.0.0.1:9",
                     ["Integrations:OpenBao:Token"] = "test",
                 });
