@@ -5,6 +5,8 @@ using System.Text.Json;
 using EgxGenesis.Api.Tests.Bff;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Records;
+using EgxGenesis.Persistence;
 using EgxGenesis.Worker;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -117,9 +119,420 @@ public sealed class ReportingViewTests(BffLoginFixture fixture) : IClassFixture<
             "SELECT count(*) FROM applications.releases WHERE application_id = $1", applicationId));
     }
 
-    private async Task SeedModelDraftAsync(Guid applicationId, bool managed) =>
+    [Fact]
+    public async Task View_for_record_store()
+    {
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var origin = new Uri($"https://{slug}.egx.test");
+        await fixture.Realm.AllowOriginAsync(origin);
+        var clerkSub = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.DefineRoleAsync(applicationId, "clerk");
+        await access.GrantMembershipAsync(applicationId, clerkSub, creator: false, reviewer: false);
+        await access.GrantRoleToUserAsync(applicationId, "clerk", clerkSub);
+        await SeedModelDraftAsync(applicationId, managed: false);
+        await SeedRolePermissionsDraftAsync(applicationId, "clerk",
+            [("create", "Disclosure", ""), ("write", "Disclosure", "amount"), ("write", "Disclosure", "reason"),
+             ("read", "Disclosure", "amount"), ("read", "Disclosure", "reason")]);
+        await SeedReportingViewDraftAsync(applicationId, "clerk", "Disclosure", ["amount", "reason"]);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+
+        using var clerk = fixture.CreateBrowser(host);
+        await LoginAsync(clerk, origin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        using var created = await SendAsync(clerk, HttpMethod.Post, new Uri(origin, "/api/records/Disclosure"),
+            new { amount = 125.5m, reason = "ipo" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        using var resolved = await clerk.GetAsync(new Uri(origin, "/api/reporting/views/clerk-report"));
+        Assert.True(resolved.StatusCode == HttpStatusCode.OK, await resolved.Content.ReadAsStringAsync());
+        var resolvedBody = JsonDocument.Parse(await resolved.Content.ReadAsStringAsync()).RootElement;
+        var viewName = resolvedBody.GetProperty("view").GetString()!;
+        Assert.StartsWith($"v_{applicationId:N}_1_", viewName);
+        Assert.Equal(["amount", "reason"], resolvedBody.GetProperty("columns").EnumerateArray()
+            .Select(column => column.GetString()).ToArray());
+
+        var rows = await QueryViewAsync(viewName, applicationId);
+        var row = Assert.Single(rows);
+        Assert.Equal("125.5", row["amount"]);
+        Assert.Equal("ipo", row["reason"]);
+        Assert.NotEqual(Guid.Empty, row["id"]);
+        Assert.Equal(1, row["data_model_version"]);
+    }
+
+    [Fact]
+    public async Task View_for_managed()
+    {
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var clerkSub = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.DefineRoleAsync(applicationId, "clerk");
+        await access.GrantMembershipAsync(applicationId, clerkSub, creator: false, reviewer: false);
+        await access.GrantRoleToUserAsync(applicationId, "clerk", clerkSub);
+        await SeedModelDraftAsync(applicationId, managed: true, withTitle: true);
+        await SeedRolePermissionsDraftAsync(applicationId, "clerk",
+            [("create", "Disclosure", ""), ("write", "Disclosure", "amount"), ("write", "Disclosure", "title"),
+             ("read", "Disclosure", "amount"), ("read", "Disclosure", "title")]);
+        await SeedReportingViewDraftAsync(applicationId, "clerk", "Disclosure", ["amount", "title"]);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+
+        var records = fixture.Factory.Services.GetRequiredService<IRecords>();
+        var created = await records.CreateAsync(applicationId, clerkSub, [], "Disclosure", 1,
+            """{"amount": 42.5, "title": {"ar": "عنوان", "en": "Title"}}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+
+        var reportingViews = fixture.Factory.Services.GetRequiredService<IReportingViews>();
+        var resolved = await reportingViews.ResolveAsync(applicationId, clerkSub, [], "clerk-report");
+        Assert.Equal(ReportingViewOutcome.Ok, resolved.Outcome);
+        Assert.Equal(["amount", "title"], resolved.Columns);
+        var rows = await QueryViewAsync(resolved.ViewName!, applicationId);
+        var row = Assert.Single(rows);
+        Assert.Equal(42.5m, row["amount"]);
+        Assert.Equal("عنوان", row["title_ar"]);
+        Assert.Equal("Title", row["title_en"]);
+        Assert.False(row.ContainsKey("reason"));
+        Assert.False(row.ContainsKey("examinerNotes"));
+    }
+
+    [Fact]
+    public async Task View_excludes_other_entities()
+    {
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var clerkSub = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.DefineRoleAsync(applicationId, "clerk");
+        await access.GrantMembershipAsync(applicationId, clerkSub, creator: false, reviewer: false);
+        await access.GrantRoleToUserAsync(applicationId, "clerk", clerkSub);
+        await SeedModelDraftAsync(applicationId, managed: false);
+        await SeedDraftAsync(applicationId, DefinitionKind.DataModel, "InternalNote",
+            """{"fields":[{"name":"text","type":"string"}]}""");
+        await SeedRolePermissionsDraftAsync(applicationId, "clerk",
+            [("read", "Disclosure", "amount"), ("read", "InternalNote", "text")]);
+        await SeedReportingViewDraftAsync(applicationId, "clerk", "Disclosure", ["amount"]);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+
+        await SeedRecordAsync(applicationId, "Disclosure", """{"amount": 10, "reason": "a"}""");
+        await SeedRecordAsync(applicationId, "InternalNote", """{"text": "secret"}""");
+        var viewName = await ViewNameAsync(applicationId, 1, "clerk");
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'reports' AND table_name = $1 AND column_name = 'text'", viewName));
+        var row = Assert.Single(await QueryViewAsync(viewName, applicationId));
+        Assert.Equal("10", row["amount"]);
+        Assert.False(row.ContainsKey("text"));
+    }
+
+    [Fact]
+    public async Task Raw_table_refused()
+    {
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var clerkSub = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.DefineRoleAsync(applicationId, "clerk");
+        await access.GrantMembershipAsync(applicationId, clerkSub, creator: false, reviewer: false);
+        await SeedModelDraftAsync(applicationId, managed: true);
+        await SeedRolePermissionsDraftAsync(applicationId, "clerk", [("read", "Disclosure", "amount")]);
+        await SeedReportingViewDraftAsync(applicationId, "clerk", "Disclosure", ["amount"]);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+        var viewName = await ViewNameAsync(applicationId, 1, "clerk");
+        await SeedRecordAsync(applicationId, "Disclosure", """{"amount": 10}""");
+
+        await using var conn = new NpgsqlConnection(ReportingConnectionString);
+        await conn.OpenAsync();
+        foreach (var rawSql in new[]
+                 {
+                     "SELECT * FROM records.business_records",
+                     $"SELECT * FROM app_{slug}.\"Disclosure\"",
+                     "SELECT * FROM access.role_permissions",
+                     $"INSERT INTO reports.\"{viewName}\" (id, data_model_version) VALUES (gen_random_uuid(), 1)",
+                     $"DELETE FROM reports.\"{viewName}\"",
+                 })
+        {
+            var denied = await Assert.ThrowsAsync<PostgresException>(() => ScopedReportingAsync<long>(conn, applicationId, rawSql));
+            Assert.Equal("42501", denied.SqlState);
+        }
+        // Without app.application_id the RLS policies fail closed even on the granted view.
+        Assert.Empty(await QueryViewAsync(viewName, applicationId: null));
+    }
+
+    [Fact]
+    public async Task Foreign_rows_absent()
+    {
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slugA = await CreateApplicationAsync(admin);
+        var slugB = await CreateApplicationAsync(admin);
+        var appA = await ApplicationIdAsync(slugA);
+        var appB = await ApplicationIdAsync(slugB);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        foreach (var app in new[] { appA, appB })
+        {
+            await access.DefineRoleAsync(app, "clerk");
+            await SeedModelDraftAsync(app, managed: false);
+            await SeedRolePermissionsDraftAsync(app, "clerk", [("read", "Disclosure", "amount")]);
+            await SeedReportingViewDraftAsync(app, "clerk", "Disclosure", ["amount"]);
+            using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, app == appA ? slugA : slugB, "publish"));
+            Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+        }
+        await SeedRecordAsync(appA, "Disclosure", """{"amount": 1}""");
+        await SeedRecordAsync(appB, "Disclosure", """{"amount": 2}""");
+
+        var viewA = await ViewNameAsync(appA, 1, "clerk");
+        var viewB = await ViewNameAsync(appB, 1, "clerk");
+        Assert.NotEqual(viewA, viewB);
+        Assert.Equal("1", Assert.Single(await QueryViewAsync(viewA, appA))["amount"]);
+        Assert.Equal("2", Assert.Single(await QueryViewAsync(viewB, appB))["amount"]);
+        Assert.Empty(await QueryViewAsync(viewA, appB));
+    }
+
+    [Fact]
+    public async Task Report_cannot_select_another_roles_view()
+    {
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var origin = new Uri($"https://{slug}.egx.test");
+        await fixture.Realm.AllowOriginAsync(origin);
+        var memberSub = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantMembershipAsync(applicationId, memberSub, creator: false, reviewer: false);
+        foreach (var role in new[] { "clerk", "examiner" })
+        {
+            await access.DefineRoleAsync(applicationId, role);
+            await SeedRolePermissionsDraftAsync(applicationId, role, [("read", "Disclosure", "amount")]);
+            await SeedReportingViewDraftAsync(applicationId, role, "Disclosure", ["amount"]);
+        }
+        await access.GrantRoleToUserAsync(applicationId, "clerk", memberSub);
+        await SeedModelDraftAsync(applicationId, managed: false);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+
+        using var member = fixture.CreateBrowser(host);
+        await LoginAsync(member, origin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        using var own = await member.GetAsync(new Uri(origin, "/api/reporting/views/clerk-report"));
+        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+        using var other = await member.GetAsync(new Uri(origin, "/api/reporting/views/examiner-report"));
+        Assert.Equal(HttpStatusCode.Forbidden, other.StatusCode);
+        Assert.Equal("role_required", JsonDocument.Parse(await other.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error").GetString());
+        using var missing = await member.GetAsync(new Uri(origin, "/api/reporting/views/nope"));
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+
+        var reportingViews = fixture.Factory.Services.GetRequiredService<IReportingViews>();
+        Assert.Equal(ReportingViewOutcome.Denied,
+            (await reportingViews.ResolveAsync(applicationId, memberSub, [], "examiner-report")).Outcome);
+        using var anonymous = fixture.CreateBrowser(host);
+        using var unauthenticated = await anonymous.GetAsync(new Uri(origin, "/api/reporting/views/clerk-report"));
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+    }
+
+    [Fact]
+    public async Task Partner_scoped_view()
+    {
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.DefineRoleAsync(applicationId, "clerk");
+        await SeedModelDraftAsync(applicationId, managed: true);
+        await SeedRolePermissionsDraftAsync(applicationId, "clerk",
+            [("create", "Disclosure", ""), ("write", "Disclosure", "amount"), ("read", "Disclosure", "amount")]);
+        await SeedReportingViewDraftAsync(applicationId, "clerk", "Disclosure", ["amount"]);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+
+        var partnerA = await fixture.SeedPartnerAsync("Partner A");
+        var partnerB = await fixture.SeedPartnerAsync("Partner B");
+        var userA = Guid.NewGuid();
+        var userB = Guid.NewGuid();
+        var records = fixture.Factory.Services.GetRequiredService<IRecords>();
+        foreach (var (partner, user, amount) in new[] { (partnerA, userA, 10m), (partnerB, userB, 20m) })
+        {
+            await AdminExecuteAsync("INSERT INTO access.partner_users (partner_id, user_id) VALUES ($1, $2)", partner, user);
+            await access.GrantMembershipAsync(applicationId, user, creator: false, reviewer: false);
+            await access.GrantRoleToUserAsync(applicationId, "clerk", user);
+            var created = await records.CreateAsync(applicationId, user, [], "Disclosure", 1, $$"""{"amount": {{amount}}}""");
+            Assert.Equal(RecordOutcome.Ok, created.Outcome);
+        }
+
+        var viewName = await ViewNameAsync(applicationId, 1, "clerk");
+        Assert.Equal(10m, Assert.Single(await QueryViewAsync(viewName, applicationId, PartnerScope.ForPartner(partnerA)))["amount"]);
+        Assert.Equal(20m, Assert.Single(await QueryViewAsync(viewName, applicationId, PartnerScope.ForPartner(partnerB)))["amount"]);
+    }
+
+    [Fact]
+    public async Task Publish_pins_view()
+    {
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.DefineRoleAsync(applicationId, "clerk");
+        await SeedModelDraftAsync(applicationId, managed: false);
+        await SeedRolePermissionsDraftAsync(applicationId, "clerk", [("read", "Disclosure", "amount")]);
+        await SeedReportingViewDraftAsync(applicationId, "clerk", "Disclosure", ["amount"]);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM applications.definition_versions WHERE application_id = $1 AND kind = 'ReportingView' AND key = 'clerk-report' AND version = 1",
+            applicationId));
+        using var manifest = JsonDocument.Parse(await AdminScalarAsync<string>(
+            "SELECT manifest::text FROM applications.releases WHERE application_id = $1 AND release_no = 1", applicationId));
+        Assert.Contains(manifest.RootElement.GetProperty("definitions").EnumerateArray(),
+            entry => entry.GetProperty("kind").GetString() == "ReportingView"
+                && entry.GetProperty("key").GetString() == "clerk-report"
+                && entry.GetProperty("version").GetInt32() == 1);
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM records.reporting_views WHERE application_id = $1 AND release_no = 1 AND definition_key = 'clerk-report'",
+            applicationId));
+    }
+
+    [Fact]
+    public async Task View_recreated_on_rollback()
+    {
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var clerkSub = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.DefineRoleAsync(applicationId, "clerk");
+        await access.GrantMembershipAsync(applicationId, clerkSub, creator: false, reviewer: false);
+        await access.GrantRoleToUserAsync(applicationId, "clerk", clerkSub);
+        await SeedModelDraftAsync(applicationId, managed: false);
+        await SeedRolePermissionsDraftAsync(applicationId, "clerk", [("read", "Disclosure", "amount")]);
+        await SeedReportingViewDraftAsync(applicationId, "clerk", "Disclosure", ["amount"]);
+        using var first = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.True(first.StatusCode == HttpStatusCode.OK, await first.Content.ReadAsStringAsync());
+        var view1 = await ViewNameAsync(applicationId, 1, "clerk");
+
+        await SeedRolePermissionsDraftAsync(applicationId, "clerk", [("read", "Disclosure", "amount"), ("read", "Disclosure", "reason")]);
+        await SeedReportingViewDraftAsync(applicationId, "clerk", "Disclosure", ["amount", "reason"]);
+        using var second = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.True(second.StatusCode == HttpStatusCode.OK, await second.Content.ReadAsStringAsync());
+        var view2 = await ViewNameAsync(applicationId, 2, "clerk");
+
+        // Simulate a dropped Release 1 view so Rollback proves it recreates it from the pinned Definition.
+        await AdminExecuteAsync($"DROP VIEW reports.\"{view1}\"");
+        using var rolledBack = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "rollback"),
+            new { releaseNo = 1, reason = "revert report columns" });
+        Assert.True(rolledBack.StatusCode == HttpStatusCode.OK, await rolledBack.Content.ReadAsStringAsync());
+
+        Assert.Null(await AdminScalarAsync<string>("SELECT to_regclass($1)::text", $"reports.\"{view2}\""));
+        Assert.NotNull(await AdminScalarAsync<string>("SELECT to_regclass($1)::text", $"reports.\"{view1}\""));
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM records.reporting_views WHERE application_id = $1", applicationId));
+        var resolved = await fixture.Factory.Services.GetRequiredService<IReportingViews>()
+            .ResolveAsync(applicationId, clerkSub, [], "clerk-report");
+        Assert.Equal(ReportingViewOutcome.Ok, resolved.Outcome);
+        Assert.Equal(view1, resolved.ViewName);
+        Assert.Equal(["amount"], resolved.Columns);
+    }
+
+    [Fact]
+    public async Task Views_are_per_role()
+    {
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+        var applicationId = await ApplicationIdAsync(slug);
+        var clerkSub = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        foreach (var role in new[] { "clerk", "examiner", "entityOnly" })
+            await access.DefineRoleAsync(applicationId, role);
+        await access.GrantMembershipAsync(applicationId, clerkSub, creator: false, reviewer: false);
+        await access.GrantRoleToUserAsync(applicationId, "entityOnly", clerkSub);
+        await SeedModelDraftAsync(applicationId, managed: false);
+        await SeedRolePermissionsDraftAsync(applicationId, "clerk", [("read", "Disclosure", "amount")]);
+        await SeedRolePermissionsDraftAsync(applicationId, "examiner",
+            [("read", "Disclosure", "amount"), ("read", "Disclosure", "reason")]);
+        await SeedRolePermissionsDraftAsync(applicationId, "entityOnly", [("read", "Disclosure", "")]);
+        await SeedReportingViewDraftAsync(applicationId, "clerk", "Disclosure", ["amount", "reason"]);
+        await SeedReportingViewDraftAsync(applicationId, "examiner", "Disclosure", ["amount", "reason"]);
+        await SeedReportingViewDraftAsync(applicationId, "entityOnly", "Disclosure", ["amount"]);
+        using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+
+        var clerkView = await ViewNameAsync(applicationId, 1, "clerk");
+        var examinerView = await ViewNameAsync(applicationId, 1, "examiner");
+        Assert.Equal(1L, await ColumnCountAsync(clerkView, "amount"));
+        Assert.Equal(0L, await ColumnCountAsync(clerkView, "reason"));
+        Assert.Equal(1L, await ColumnCountAsync(examinerView, "reason"));
+        Assert.Equal(2L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'reports' AND table_name = $1",
+            await ViewNameAsync(applicationId, 1, "entityOnly")));
+
+        // Granting another role more fields never widens the already-generated view.
+        await access.GrantPermissionAsync(applicationId, "clerk", "read", "Disclosure", "examinerNotes");
+        Assert.Equal(0L, await ColumnCountAsync(clerkView, "examinerNotes"));
+        Assert.Equal(1L, await ColumnCountAsync(examinerView, "amount"));
+
+        // The entity-level-only role resolves a view with no business columns.
+        var entityOnly = await fixture.Factory.Services.GetRequiredService<IReportingViews>()
+            .ResolveAsync(applicationId, clerkSub, [], "entityOnly-report");
+        Assert.Equal(ReportingViewOutcome.Ok, entityOnly.Outcome);
+        Assert.Empty(entityOnly.Columns!);
+    }
+
+    [Fact]
+    public async Task View_names_are_scoped()
+    {
+        using var admin = fixture.CreateBrowser(host);
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slugA = await CreateApplicationAsync(admin);
+        var slugB = await CreateApplicationAsync(admin);
+        var appA = await ApplicationIdAsync(slugA);
+        var appB = await ApplicationIdAsync(slugB);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        foreach (var (app, slug) in new[] { (appA, slugA), (appB, slugB) })
+        {
+            await access.DefineRoleAsync(app, "clerk");
+            await SeedModelDraftAsync(app, managed: false);
+            await SeedRolePermissionsDraftAsync(app, "clerk", [("read", "Disclosure", "amount")]);
+            await SeedReportingViewDraftAsync(app, "clerk", "Disclosure", ["amount"]);
+            using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+            Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+        }
+
+        var viewA = await ViewNameAsync(appA, 1, "clerk");
+        var viewB = await ViewNameAsync(appB, 1, "clerk");
+        Assert.StartsWith($"v_{appA:N}_1_", viewA);
+        Assert.StartsWith($"v_{appB:N}_1_", viewB);
+        Assert.NotEqual(viewA, viewB);
+
+        // A second Definition for the same Entity and Role in one Release is rejected.
+        await SeedDraftAsync(appA, DefinitionKind.ReportingView, "clerk-copy",
+            """{"entity":"Disclosure","role":"clerk","fields":["amount"]}""");
+        using var duplicate = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slugA, "publish"));
+        Assert.Equal(HttpStatusCode.BadRequest, duplicate.StatusCode);
+        Assert.Equal("reporting_view_duplicate", JsonDocument.Parse(await duplicate.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error").GetString());
+    }
+
+    private async Task SeedModelDraftAsync(Guid applicationId, bool managed, bool withTitle = false) =>
         await SeedDraftAsync(applicationId, DefinitionKind.DataModel, "Disclosure", managed
-            ? """{"storage":"managed","fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string"},{"name":"examinerNotes","type":"string"}]}"""
+            ? withTitle
+                ? """{"storage":"managed","fields":[{"name":"amount","type":"number","required":true},{"name":"title","type":"localisedText","requiredLanguages":"either"},{"name":"reason","type":"string"},{"name":"examinerNotes","type":"string"}]}"""
+                : """{"storage":"managed","fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string"},{"name":"examinerNotes","type":"string"}]}"""
             : """{"fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string"},{"name":"examinerNotes","type":"string"}]}""");
 
     private Task SeedRolePermissionsDraftAsync(Guid applicationId, string role,
@@ -137,9 +550,94 @@ public sealed class ReportingViewTests(BffLoginFixture fixture) : IClassFixture<
             fields,
         }));
 
-    private Task SeedDraftAsync(Guid applicationId, DefinitionKind kind, string key, string content) =>
-        fixture.Factory.Services.GetRequiredService<IApplications>()
-            .SaveDraftAsync(applicationId, Guid.NewGuid(), kind, key, content, 0);
+    private async Task SeedDraftAsync(Guid applicationId, DefinitionKind kind, string key, string content)
+    {
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var existing = await applications.GetDraftAsync(applicationId, new DefinitionKey(kind, key));
+        await applications.SaveDraftAsync(applicationId, Guid.NewGuid(), kind, key, content, existing?.Revision ?? 0);
+    }
+
+    private static Task<string> ViewNameAsync(Guid applicationId, int releaseNo, string role) =>
+        AdminScalarAsync<string>(
+            "SELECT view_name FROM records.reporting_views WHERE application_id = $1 AND release_no = $2 AND role_name = $3",
+            applicationId, releaseNo, role);
+
+    private static Task<long> ColumnCountAsync(string viewName, string column) =>
+        AdminScalarAsync<long>(
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'reports' AND table_name = $1 AND column_name = $2",
+            viewName, column);
+
+    private static async Task SeedRecordAsync(Guid applicationId, string entity, string data) =>
+        await AdminExecuteAsync(
+            "INSERT INTO records.business_records (id, application_id, entity, data, data_model_version) VALUES (gen_random_uuid(), $1, $2, $3::jsonb, 1)",
+            applicationId, entity, data);
+
+    private static async Task AdminExecuteAsync(string sql, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<List<Dictionary<string, object?>>> QueryViewAsync(string viewName,
+        Guid? applicationId, PartnerScope? partner = null)
+    {
+        await using var conn = new NpgsqlConnection(ReportingConnectionString);
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        foreach (var (setting, value) in new[]
+                 {
+                     ("app.application_id", applicationId?.ToString() ?? ""),
+                     ("app.partner_mode", partner?.Mode ?? "internal"),
+                     ("app.partner_id", partner?.PartnerId?.ToString() ?? ""),
+                 })
+        {
+            await using var declare = new NpgsqlCommand("SELECT set_config($1, $2, true)", conn, tx);
+            declare.Parameters.AddWithValue(setting);
+            declare.Parameters.AddWithValue(value);
+            await declare.ExecuteNonQueryAsync();
+        }
+        var rows = new List<Dictionary<string, object?>>();
+        await using (var select = new NpgsqlCommand($"SELECT * FROM reports.\"{viewName}\"", conn, tx))
+        await using (var reader = await select.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var row = new Dictionary<string, object?>(StringComparer.Ordinal);
+                for (var i = 0; i < reader.FieldCount; i++)
+                    row[reader.GetName(i)] = await reader.IsDBNullAsync(i) ? null : reader.GetValue(i);
+                rows.Add(row);
+            }
+        }
+        await tx.CommitAsync();
+        return rows;
+    }
+
+    private static async Task<T> ScopedReportingAsync<T>(NpgsqlConnection conn, Guid applicationId, string sql)
+    {
+        await using var tx = await conn.BeginTransactionAsync();
+        await using (var declare = new NpgsqlCommand("SELECT set_config('app.application_id', $1, true)", conn, tx))
+        {
+            declare.Parameters.AddWithValue(applicationId.ToString());
+            await declare.ExecuteNonQueryAsync();
+        }
+        await using (var declare = new NpgsqlCommand("SELECT set_config('app.partner_mode', 'internal', true)", conn, tx))
+            await declare.ExecuteNonQueryAsync();
+        try
+        {
+            await using var cmd = new NpgsqlCommand(sql, conn, tx);
+            var result = (T)(await cmd.ExecuteScalarAsync())!;
+            await tx.CommitAsync();
+            return result;
+        }
+        catch
+        {
+            await tx.RollbackAsync();
+            throw;
+        }
+    }
 
     private static async Task<string> CreateApplicationAsync(HttpClient admin)
     {
@@ -180,7 +678,8 @@ public sealed class ReportingViewTests(BffLoginFixture fixture) : IClassFixture<
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand(sql, conn);
         foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
-        return (T)(await cmd.ExecuteScalarAsync())!;
+        var result = await cmd.ExecuteScalarAsync();
+        return result is null or DBNull ? default! : (T)result;
     }
 
     private sealed class OkHandler : HttpMessageHandler
