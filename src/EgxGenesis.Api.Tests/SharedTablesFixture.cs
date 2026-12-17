@@ -32,7 +32,7 @@ public sealed class SharedTablesFixture : IAsyncLifetime
               END IF;
             END $$;
             TRUNCATE records.form_submissions, records.submission_counters, records.managed_tables,
-                records.attachments, records.business_records, records.data_model_versions,
+                records.reporting_views, records.attachments, records.business_records, records.data_model_versions,
                 workflows.human_task_timers, workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks,
                 workflows.workflow_starts, workflows.workflow_instances, workflows.instance_cancel_requests,
                 workflows.instance_restarts, workflows.record_write_outcomes, access.application_memberships,
