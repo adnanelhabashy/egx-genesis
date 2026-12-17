@@ -1,6 +1,7 @@
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Integrations.Connectors;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace EgxGenesis.Modules.Integrations;
 
@@ -14,14 +15,14 @@ public interface IIntegrations
     Task<OperationResult> RunAsync(
         Guid applicationId, string key, IReadOnlyDictionary<string, object?> input,
         Guid actorId, IReadOnlyCollection<string> groups, CancellationToken ct,
-        int? releaseNo = null);
+        int? releaseNo = null, OperationIncidentContext? incident = null);
 }
 
 internal sealed class IntegrationsModule(IServiceProvider services) : IIntegrations
 {
     public async Task<OperationResult> RunAsync(Guid applicationId, string key,
         IReadOnlyDictionary<string, object?> input, Guid actorId, IReadOnlyCollection<string> groups,
-        CancellationToken cancellationToken, int? releaseNo = null)
+        CancellationToken cancellationToken, int? releaseNo = null, OperationIncidentContext? incident = null)
     {
         _ = actorId;
         _ = groups;
@@ -50,7 +51,10 @@ internal sealed class IntegrationsModule(IServiceProvider services) : IIntegrati
             return OperationResult.Refused(errors[0].Code);
 
         var connector = services.GetRequiredKeyedService<IDataSourceConnector>(operation.Kind);
-        var result = await connector.ExecuteAsync(applicationId, operation, input, cancellationToken);
+        var result = incident is null
+            ? await connector.ExecuteAsync(applicationId, operation, input, cancellationToken)
+            : await new RetryPolicy(connector, services.GetRequiredService<IIncidents>(),
+                services.GetService<TimeProvider>()).ExecuteAsync(operation, input, incident, cancellationToken);
         if (result.Outcome != OperationOutcome.Ok)
             return result;
         // The outputs the Activity maps are the pinned Version's declared outputs, resolved
@@ -74,6 +78,12 @@ public static class IntegrationsModuleRegistration
         Func<IServiceProvider, IDataSourceProbe>? probe = null)
     {
         services.AddSingleton<IIntegrations>(sp => new IntegrationsModule(sp));
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<IIncidents>(sp => new Incidents(
+            () => (connectionString ?? throw new InvalidOperationException(
+                "Integrations:ConnectionString is required (Data Sources, #246)."))(sp),
+            sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IIncidentResumes>(sp => (IIncidentResumes)sp.GetRequiredService<IIncidents>());
         services.AddSingleton<IDnsResolver, DnsResolver>();
         services.AddSingleton<IEgressGuard, EgressGuard>();
         if (secretStore is not null) services.AddSingleton(secretStore);

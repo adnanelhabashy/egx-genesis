@@ -65,7 +65,10 @@ public sealed class DataOperationActivityTests(SharedTablesFixture _) : IClassFi
     [Fact]
     public async Task No_retry_non_idempotent()
     {
-        var integrations = new RecordingIntegrations { Respond = _ => OperationResult.Timeout() };
+        var integrations = new RecordingIntegrations
+        {
+            Respond = _ => OperationResult.Timeout() with { IncidentOpened = true },
+        };
         await using var provider = Provider(integrations);
         var applications = provider.GetRequiredService<IApplications>();
         var application = (await applications.CreateAsync("do-retry-" + Guid.NewGuid().ToString("N")[..12],
@@ -83,8 +86,12 @@ public sealed class DataOperationActivityTests(SharedTablesFixture _) : IClassFi
         var (context, _) = await RunActivityAsync(provider, application.Id, releaseNo!.Value, key,
             new Dictionary<string, string>(), new Dictionary<string, object>());
 
-        Assert.Equal(ActivityStatus.Faulted, context.Status);
+        // #95: a failed Data Operation suspends on a bookmark for an operator action.
+        Assert.NotEqual(ActivityStatus.Faulted, context.Status);
         Assert.Equal(1, integrations.Calls);
+        Assert.NotNull(integrations.Incident);
+        Assert.Equal(application.Id, integrations.Incident!.ApplicationId);
+        Assert.Equal(key, integrations.Incident.OperationKey);
     }
 
     private static async Task<(ActivityExecutionContext Context, RunDataOperationActivity Activity)>
@@ -130,14 +137,17 @@ public sealed class DataOperationActivityTests(SharedTablesFixture _) : IClassFi
 
         public Task<OperationResult> RunAsync(Guid applicationId, string key,
             IReadOnlyDictionary<string, object?> input, Guid actorId, IReadOnlyCollection<string> groups,
-            CancellationToken ct, int? releaseNo = null)
+            CancellationToken ct, int? releaseNo = null, OperationIncidentContext? incident = null)
         {
             Calls++;
             ApplicationId = applicationId;
             Key = key;
             ReleaseNo = releaseNo;
             Input = input;
+            Incident = incident;
             return Task.FromResult(Respond(input));
         }
+
+        public OperationIncidentContext? Incident { get; private set; }
     }
 }

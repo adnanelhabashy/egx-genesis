@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using ActivityKind = System.Diagnostics.ActivityKind;
+using EgxGenesis.Modules.Integrations;
 using EgxGenesis.Observability;
 using Elsa.Common.Multitenancy;
 using Elsa.Workflows;
@@ -89,7 +90,10 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
                     await UpdateAsync(request, "Delivered", cancellationToken);
                 }
                 else
-                    await UpdateAsync(request, null, cancellationToken);
+                {
+                    var state = await UpdateAsync(request, null, cancellationToken);
+                    if (state == "Incident") await OpenResumeIncidentAsync(request, cancellationToken);
+                }
             }
             catch (Exception error) when (error is not OperationCanceledException)
             {
@@ -100,7 +104,10 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
                 if (await HasFinishedAsync(tenant?.ServiceProvider ?? services, request, cancellationToken))
                     await UpdateAsync(request, "Delivered", cancellationToken);
                 else
-                    await UpdateAsync(request, null, cancellationToken);
+                {
+                    var state = await UpdateAsync(request, null, cancellationToken);
+                    if (state == "Incident") await OpenResumeIncidentAsync(request, cancellationToken);
+                }
             }
             finally
             {
@@ -111,6 +118,132 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
                     tenant?.ServiceScope.Dispose();
             }
         }
+        await ProcessIncidentResumesAsync(cancellationToken);
+    }
+
+    private async Task OpenResumeIncidentAsync(ResumeRequest request, CancellationToken cancellationToken)
+    {
+        if (Incidents() is not { } incidents) return;
+        try
+        {
+            await incidents.OpenAsync(request.ApplicationId, new IncidentSource(
+                "resume_failed", $"resume:{request.HumanTaskId}",
+                IncidentIdentity.ToGuid(request.WorkflowInstanceId), null, null, 3,
+                "resume_failed", "resume_failed")
+            {
+                WorkflowInstanceRef = request.WorkflowInstanceId,
+            }, cancellationToken);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            services.GetRequiredService<ILogger<WorkflowResumeProcessor>>().LogWarning(
+                "Could not open the resume_failed Incident for Human Task {HumanTaskId}: {ErrorType}.",
+                request.HumanTaskId, error.GetType().Name);
+        }
+    }
+
+    // #95: Retry and Resolve of a data_operation Incident resume the suspended Activity's
+    // bookmark. The latest action row decides whether the Activity re-runs or continues.
+    private async Task ProcessIncidentResumesAsync(CancellationToken cancellationToken)
+    {
+        if (IncidentResumes() is not { } resumes) return;
+        IReadOnlyList<IncidentResumeRequest> claimed;
+        try { claimed = await resumes.ClaimResumesAsync(BatchSize, cancellationToken); }
+        catch (InvalidOperationException) { return; }
+        foreach (var request in claimed)
+        {
+            ITenantScope? tenant = null;
+            try
+            {
+                var instanceId = await ResolveIncidentInstanceAsync(request, cancellationToken);
+                if (instanceId is null) continue;
+                var activityId = request.ActivityId ?? SourceSegment(request.SourceKey, "data_operation", 1);
+                var bookmark = await services.GetRequiredService<IBookmarkStore>().FindAsync(
+                    new BookmarkFilter
+                    {
+                        WorkflowInstanceId = instanceId,
+                        Name = $"data-operation:{activityId}",
+                        TenantAgnostic = true,
+                    }, cancellationToken);
+                if (bookmark is null) continue;
+                var tenantId = bookmark.TenantId;
+                if (string.IsNullOrEmpty(tenantId))
+                    tenantId = await InstanceTenantAsync(instanceId, cancellationToken);
+                if (tenantId is { Length: > 0 })
+                    tenant = services.GetRequiredService<ITenantScopeFactory>().CreateScope(
+                        new Tenant { Id = tenantId, Name = tenantId });
+                var scoped = tenant?.ServiceProvider ?? services;
+                await scoped.GetRequiredService<IWorkflowResumer>().ResumeAsync(bookmark.Id,
+                    new Dictionary<string, object> { ["Action"] = request.Action });
+                var instance = await scoped.GetRequiredService<IWorkflowInstanceStore>().FindAsync(
+                    new WorkflowInstanceFilter { Id = instanceId }, cancellationToken);
+                if (instance?.SubStatus == WorkflowSubStatus.Finished)
+                    await services.GetRequiredService<IWorkflows>().MarkInstanceAsync(
+                        request.ApplicationId, instanceId, state: "Finished",
+                        finishedAt: DateTimeOffset.UtcNow, cancellationToken: cancellationToken);
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                services.GetRequiredService<ILogger<WorkflowResumeProcessor>>().LogWarning(
+                    "Incident resume for {IncidentId} failed with {ErrorType}.",
+                    request.IncidentId, error.GetType().Name);
+            }
+            finally
+            {
+                if (tenant is IAsyncDisposable disposable)
+                    await disposable.DisposeAsync();
+                else
+                    tenant?.ServiceScope.Dispose();
+            }
+        }
+    }
+
+    private async Task<string?> ResolveIncidentInstanceAsync(IncidentResumeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var raw = SourceSegment(request.SourceKey, "data_operation", 0)
+            ?? request.WorkflowInstanceId?.ToString();
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        await using var database = new NpgsqlConnection(connection);
+        await database.OpenAsync(cancellationToken);
+        foreach (var candidate in new[]
+                 {
+                     raw,
+                     request.WorkflowInstanceId?.ToString("N"),
+                 }.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal))
+        {
+            await using var command = new NpgsqlCommand(
+                """
+                SELECT "Id" FROM "Elsa"."WorkflowInstances"
+                WHERE "Id" = $1 OR replace("Id", '-', '') = replace($1, '-', '')
+                LIMIT 1
+                """, database);
+            command.Parameters.AddWithValue(candidate!);
+            if (await command.ExecuteScalarAsync(cancellationToken) is string found) return found;
+        }
+        return raw;
+    }
+
+    // Hosts built without the Integrations connection (tests that run only Workflows) have
+    // no Incident sink; the resume loop still works without claiming Incident resumes.
+    private IIncidents? Incidents()
+    {
+        try { return services.GetService<IIncidents>(); }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private IIncidentResumes? IncidentResumes()
+    {
+        try { return services.GetService<IIncidentResumes>(); }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private static string? SourceSegment(string sourceKey, string kind, int index)
+    {
+        var prefix = kind + ":";
+        if (!sourceKey.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        var parts = sourceKey[prefix.Length..].Split(':', 3);
+        return index < parts.Length && parts[index].Length > 0 ? parts[index] : null;
     }
 
     // Elsa 3.7.1's WorkflowInstanceFilter has no TenantAgnostic switch (checked against the
@@ -209,7 +342,8 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
         await transaction.CommitAsync(cancellationToken);
     }
 
-    private async Task UpdateAsync(ResumeRequest request, string? delivered, CancellationToken cancellationToken)
+    private async Task<string?> UpdateAsync(ResumeRequest request, string? delivered,
+        CancellationToken cancellationToken)
     {
         await using var database = new NpgsqlConnection(connection);
         await database.OpenAsync(cancellationToken);
@@ -222,15 +356,18 @@ internal sealed class WorkflowResumeProcessor(string connection, IServiceProvide
                   SET failed_attempts = failed_attempts + 1, claimed_at = NULL,
                       state = CASE WHEN failed_attempts + 1 >= 3 THEN 'Incident' ELSE 'Pending' END
                   WHERE application_id = $1 AND human_task_id = $2 AND state = 'Claimed'
+                  RETURNING state
                   """
                 : """
                   UPDATE workflows.resume_outbox SET state = 'Delivered'
                   WHERE application_id = $1 AND human_task_id = $2 AND state = 'Claimed'
+                  RETURNING state
                   """, database, transaction);
         command.Parameters.AddWithValue(request.ApplicationId);
         command.Parameters.AddWithValue(request.HumanTaskId);
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        var state = await command.ExecuteScalarAsync(cancellationToken) as string;
         await transaction.CommitAsync(cancellationToken);
+        return state;
     }
 
     private static async Task DeclareWorkerAsync(

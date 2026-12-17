@@ -848,6 +848,10 @@ public sealed record OperationResult(
     string? Message = null,
     IReadOnlyList<DataOperationOutput>? DeclaredOutputs = null)
 {
+    /// <summary>True when RetryPolicy ran the connector and opened the data_operation
+    /// Incident; a pre-connector refusal stays false and faults the Activity (#95).</summary>
+    public bool IncidentOpened { get; init; }
+
     public static OperationResult Ok(IReadOnlyList<IReadOnlyDictionary<string, object?>> rows) =>
         new(OperationOutcome.Ok, rows);
     public static OperationResult Timeout() => new(OperationOutcome.Timeout, []);

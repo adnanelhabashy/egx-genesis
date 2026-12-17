@@ -127,6 +127,18 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             """],
         ["integrations.data_sources", "integrations",
             "INSERT INTO integrations.data_sources (application_id, key, name, kind, mode, is_production, secret_reference, allowed_hosts, settings, created_by) VALUES ($1, 'erp', 'ERP', 'postgres', 'read_only', false, 'bao://secret/data/applications/' || $1::text || '/erp', '{}', '{}'::jsonb, gen_random_uuid())"],
+        // #95: Incidents are Application-scoped; actions are append-only (SELECT, INSERT only).
+        ["integrations.incidents", "integrations",
+            "INSERT INTO integrations.incidents (application_id, kind, source_key) VALUES ($1, 'data_operation', 'data_operation:' || $1::text || ':activity-1:orders.create')"],
+        ["integrations.incident_actions", "integrations",
+            """
+            WITH incident AS (
+                INSERT INTO integrations.incidents (id, application_id, kind, source_key)
+                VALUES (gen_random_uuid(), $1, 'data_operation', 'data_operation:' || $1::text || ':activity-2:orders.cancel')
+                RETURNING id)
+            INSERT INTO integrations.incident_actions (application_id, incident_id, action, reason, actor_id)
+            SELECT $1, id, 'retry', 'test', gen_random_uuid() FROM incident
+            """],
         ["endpoints.idempotency", "endpoints",
             "INSERT INTO endpoints.idempotency (application_id, caller_kind, caller_id, endpoint_key, idempotency_key, payload_hash) VALUES ($1, 'user', gen_random_uuid()::text, 'disclosures/approve', 'key-1', decode('00', 'hex'))"],
     ];
@@ -148,7 +160,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
                 or "records.submission_counters" or "workflows.human_task_events"
                 or "access.delegations" or "workflows.workflow_starts"
                 or "workflows.workflow_instances" or "workflows.instance_cancel_requests"
-                or "workflows.instance_restarts" or "workflows.record_write_outcomes"));
+                or "workflows.instance_restarts" or "workflows.record_write_outcomes"
+                or "integrations.incidents" or "integrations.incident_actions"));
 
     [Theory]
     [MemberData(nameof(Tables))]
@@ -470,6 +483,50 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             SharedTablesFixture.ConnectionStringFor("records"), null, null, PartnerScope.Internal,
             conn => ScalarAsync<long>(conn, "SELECT count(*) FROM records.business_records"));
         Assert.Equal(0L, unscoped);
+    }
+
+    [Fact]
+    public async Task Incidents_tables_enforce_rls()
+    {
+        await db.ResetDataAsync();
+        var incidentSeed = (string)Tables.Single(row => (string)row[0] == "integrations.incidents")[2];
+        var actionSeed = (string)Tables.Single(row => (string)row[0] == "integrations.incident_actions")[2];
+        await SeedAsync("integrations", incidentSeed, AppA);
+        await SeedAsync("integrations", incidentSeed, AppB);
+        await SeedAsync("integrations", actionSeed, AppA);
+        await SeedAsync("integrations", actionSeed, AppB);
+
+        // Each Application sees only its own Incidents and action log, even with a forgotten filter.
+        Assert.Equal(2L, await ScopedAsync<long>("integrations", AppA,
+            "SELECT count(*) FROM integrations.incidents"));
+        Assert.Equal(1L, await ScopedAsync<long>("integrations", AppA,
+            "SELECT count(*) FROM integrations.incident_actions"));
+        Assert.Equal(0L, await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("integrations"),
+            null, null, PartnerScope.Internal, conn => ScalarAsync<long>(conn,
+                "SELECT count(*) FROM integrations.incidents")));
+
+        // No Application scope fails closed on writes.
+        await Assert.ThrowsAsync<PostgresException>(() =>
+            ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("integrations"), null, null,
+                PartnerScope.Internal, conn => ExecuteAsync(conn,
+                    "INSERT INTO integrations.incidents (application_id, kind, source_key) VALUES ($1, 'start_failed', 'start:x')",
+                    AppA)));
+
+        // The runtime role may UPDATE an Incident but never DELETE it.
+        Assert.Equal(2, await ScopedExecuteAsync("integrations", AppA,
+            "UPDATE integrations.incidents SET attempt = 2"));
+        var deleteIncident = await Assert.ThrowsAsync<PostgresException>(() =>
+            ScopedExecuteAsync("integrations", AppA, "DELETE FROM integrations.incidents"));
+        Assert.Equal("42501", deleteIncident.SqlState);
+
+        // Incident actions are append-only: no UPDATE or DELETE grant for the runtime role.
+        var updateAction = await Assert.ThrowsAsync<PostgresException>(() =>
+            ScopedExecuteAsync("integrations", AppA,
+                "UPDATE integrations.incident_actions SET reason = 'tampered'"));
+        Assert.Equal("42501", updateAction.SqlState);
+        var deleteAction = await Assert.ThrowsAsync<PostgresException>(() =>
+            ScopedExecuteAsync("integrations", AppA, "DELETE FROM integrations.incident_actions"));
+        Assert.Equal("42501", deleteAction.SqlState);
     }
 
     private async Task SeedAsync(string role, string seed, Guid applicationId)

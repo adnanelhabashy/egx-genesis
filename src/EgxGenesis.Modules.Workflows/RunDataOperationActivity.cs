@@ -9,9 +9,9 @@ using Elsa.Workflows.Models;
 namespace EgxGenesis.Modules.Workflows;
 
 /// <summary>Runs a published Data Operation (#93, ADR-0024) through the Integrations module and
-/// stores each declared output as a Workflow variable named after the output. The Activity makes
-/// one call and never retries: #95 wraps the connector with the RetryPolicy that honours the
-/// Operation's Idempotent flag.</summary>
+/// stores each declared output as a Workflow variable named after the output. #95 wraps the
+/// connector with RetryPolicy; a non-Ok result suspends on a bookmark instead of faulting so
+/// an operator can Retry or Resolve the data_operation Incident (ADR-0040).</summary>
 [Activity(Category = "Genesis", DisplayName = "Run Data Operation",
     Description = "Runs a published Data Operation and stores its outputs as Workflow variables.")]
 public sealed class RunDataOperationActivity : Activity
@@ -30,14 +30,75 @@ public sealed class RunDataOperationActivity : Activity
 
     protected override async ValueTask ExecuteAsync(ActivityExecutionContext context)
     {
+        var (key, result) = await RunAsync(context, this);
+        if (result.Outcome == OperationOutcome.Ok)
+        {
+            StoreOutputs(context, this, result);
+            await context.CompleteActivityAsync();
+            return;
+        }
+        await HandleFailureAsync(context, key, result);
+    }
+
+    // The incident worker resumes the bookmark with Action = retry or resolve (#95). A
+    // resolve continues without running the Operation again; a retry runs it once more and
+    // suspends again if it fails.
+    private static async ValueTask ResumeAsync(ActivityExecutionContext context)
+    {
+        var activity = (RunDataOperationActivity)context.Activity;
+        var action = context.WorkflowInput.TryGetValue("Action", out var value) ? value?.ToString() : null;
+        if (string.Equals(action, "resolve", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Set(activity.Outputs, new Dictionary<string, object?>());
+            await context.CompleteActivityAsync();
+            return;
+        }
+        var (key, result) = await RunAsync(context, activity);
+        if (result.Outcome == OperationOutcome.Ok)
+        {
+            StoreOutputs(context, activity, result);
+            await context.CompleteActivityAsync();
+            return;
+        }
+        await HandleFailureAsync(context, key, result);
+    }
+
+    // A connector failure has an Incident the operator can act on, so it suspends; a
+    // pre-connector failure (unknown operation, invalid definition, refused validation)
+    // never opened one, so it faults and opens activity_faulted instead of stranding silently.
+    private static async ValueTask HandleFailureAsync(ActivityExecutionContext context, string key,
+        OperationResult result)
+    {
+        if (result.IncidentOpened)
+        {
+            Suspend(context);
+            return;
+        }
+        await IncidentFeeds.OpenActivityFaultAsync(context);
+        throw new InvalidOperationException(
+            $"Data Operation \"{key}\" failed: {result.ErrorCode ?? result.Message ?? result.Outcome.ToString()}.");
+    }
+
+    private static void Suspend(ActivityExecutionContext context) =>
+        context.CreateBookmark(new CreateBookmarkArgs
+        {
+            BookmarkName = $"data-operation:{context.Activity.Id}",
+            Callback = ResumeAsync,
+            IncludeActivityInstanceId = false,
+            AutoBurn = true,
+        });
+
+    private static async Task<(string Key, OperationResult Result)> RunAsync(ActivityExecutionContext context,
+        RunDataOperationActivity activity)
+    {
         var applicationId = InstanceGuid(context, "ApplicationId");
         if (applicationId == Guid.Empty)
             throw new InvalidOperationException("The Workflow ApplicationId input is required.");
-        var key = DataOperationKey is null ? null : context.Get(DataOperationKey);
+        var key = activity.DataOperationKey is null ? null : context.Get(activity.DataOperationKey);
         if (string.IsNullOrWhiteSpace(key))
             throw new InvalidOperationException("The Run Data Operation DataOperationKey input is required.");
 
-        var mapping = Inputs is null ? null : context.Get(Inputs);
+        var mapping = activity.Inputs is null ? null : context.Get(activity.Inputs);
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         if (mapping is not null)
         {
@@ -57,12 +118,21 @@ public sealed class RunDataOperationActivity : Activity
         // The instance runs the exact Definition Version its Release pins (ADR-0006): the
         // same releaseNo that resolved the Workflow's own definitions.
         var releaseNo = InstanceInt(context, "ReleaseNo");
+        var rawInstanceId = context.WorkflowExecutionContext.Id;
+        var operationKey = key.Trim();
+        var incident = new OperationIncidentContext(applicationId, operationKey,
+            IncidentIdentity.ToGuid(rawInstanceId), context.Activity.Id)
+        {
+            WorkflowInstanceRef = rawInstanceId,
+        };
         var result = await context.GetRequiredService<IIntegrations>().RunAsync(
-            applicationId, key.Trim(), values, actorId, groups, context.CancellationToken, releaseNo);
-        if (result.Outcome != OperationOutcome.Ok)
-            throw new InvalidOperationException(
-                $"Data Operation \"{key}\" failed: {result.ErrorCode ?? result.Message ?? result.Outcome.ToString()}.");
+            applicationId, operationKey, values, actorId, groups, context.CancellationToken, releaseNo, incident);
+        return (operationKey, result);
+    }
 
+    private static void StoreOutputs(ActivityExecutionContext context, RunDataOperationActivity activity,
+        OperationResult result)
+    {
         var outputs = new Dictionary<string, object?>(StringComparer.Ordinal);
         if (result.Rows.Count > 0)
         {
@@ -81,8 +151,7 @@ public sealed class RunDataOperationActivity : Activity
             }
         }
         foreach (var (name, value) in outputs) context.SetVariable(name, value);
-        context.Set(Outputs, outputs);
-        await context.CompleteActivityAsync();
+        context.Set(activity.Outputs, outputs);
     }
 
     private static object? ReadVariable(ActivityExecutionContext context, string name)

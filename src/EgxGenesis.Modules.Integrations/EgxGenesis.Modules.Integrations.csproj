@@ -34,6 +34,8 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
     <!-- IDataOperationValidator seam (#93) and the published Data Operation Definition. -->
     <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
+    <!-- #95: Incident gauges on the EgxGenesis.Platform meter. -->
+    <ProjectReference Include="..\EgxGenesis.Observability\EgxGenesis.Observability.csproj" />
   </ItemGroup>
 
   <!-- #94: Api.Tests substitutes ISqlServerConnectionFactory with a fake connection. -->

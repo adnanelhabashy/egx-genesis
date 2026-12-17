@@ -134,6 +134,19 @@ public sealed class HumanTaskActivity : Activity
 
     protected override async ValueTask ExecuteAsync(ActivityExecutionContext context)
     {
+        try
+        {
+            await ExecuteCoreAsync(context);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            await IncidentFeeds.OpenActivityFaultAsync(context);
+            throw;
+        }
+    }
+
+    private async ValueTask ExecuteCoreAsync(ActivityExecutionContext context)
+    {
         // The Application is a Workflow input on the first execution, but Elsa does not carry
         // the execution input across a resume from an earlier bookmark; the same value is
         // kept as a Workflow variable so a Human Task after any suspend still finds it.

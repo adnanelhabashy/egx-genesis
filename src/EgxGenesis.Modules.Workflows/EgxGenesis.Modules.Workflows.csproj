@@ -37,4 +37,9 @@
     <ProjectReference Include="..\EgxGenesis.Observability\EgxGenesis.Observability.csproj" />
   </ItemGroup>
 
+  <!-- #95: the resume Incident feed is tested against the real process loop. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="EgxGenesis.Api.Tests" />
+  </ItemGroup>
+
 </Project>
