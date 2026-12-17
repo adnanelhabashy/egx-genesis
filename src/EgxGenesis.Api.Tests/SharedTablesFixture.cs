@@ -41,7 +41,8 @@ public sealed class SharedTablesFixture : IAsyncLifetime
                 applications.drafts, applications.releases, applications.enabled_plugins, applications.definitions, applications.definition_versions,
                 applications.review_notes, applications.review_submissions,
                 audit.notifications, audit.outbox_messages,
-                integrations.data_sources, endpoints.idempotency CASCADE
+                integrations.incidents, integrations.incident_actions, integrations.data_sources,
+                endpoints.idempotency CASCADE
             """, conn);
         await cmd.ExecuteNonQueryAsync();
         // The reserved platform-internal Service Identity (#89) is a migration seed, not test
