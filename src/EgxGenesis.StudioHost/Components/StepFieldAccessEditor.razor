@@ -63,8 +63,9 @@ else
             ?? (await Applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.Form, formKey))?.Content;
         if (content is null)
             return;
+        var labels = FormLabels(content);
         fields = FormioSchema.Binding(content).Keys
-            .Select(key => new FormField(key, key))
+            .Select(key => new FormField(key, labels.GetValueOrDefault(key) ?? key))
             .ToList();
     }
 
@@ -116,6 +117,38 @@ else
         catch (JsonException)
         {
             return new(StringComparer.Ordinal);
+        }
+    }
+
+    private static Dictionary<string, string> FormLabels(string content)
+    {
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            Collect(document.RootElement, labels);
+        }
+        catch (JsonException)
+        {
+        }
+        return labels;
+
+        static void Collect(JsonElement node, Dictionary<string, string> result)
+        {
+            if (node.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in node.EnumerateArray())
+                    Collect(item, result);
+                return;
+            }
+            if (node.ValueKind != JsonValueKind.Object)
+                return;
+            if (node.TryGetProperty("key", out var key) && key.ValueKind == JsonValueKind.String
+                && node.TryGetProperty("label", out var label) && label.ValueKind == JsonValueKind.String
+                && key.GetString() is { Length: > 0 } fieldKey && label.GetString() is { Length: > 0 } text)
+                result[fieldKey] = text;
+            foreach (var property in node.EnumerateObject())
+                Collect(property.Value, result);
         }
     }
 
