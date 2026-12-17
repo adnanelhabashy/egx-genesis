@@ -953,11 +953,21 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (read.Outcome != RecordOutcome.Ok || read.Record is null)
             return null;
 
+        var hidden = binding.Keys
+            .Where(key => row.FieldAccess.GetValueOrDefault(key) == StepFieldAccess.Hidden)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var key in hidden)
+            read.Record.Data.Remove(key);
+
         var writable = new List<string>();
         foreach (var key in binding.Keys)
-            if (await Access().CanAsync(applicationId, actorId, groups, "write", $"{binding.Entity}.{key}",
-                    cancellationToken))
+        {
+            var resource = $"{binding.Entity}.{key}";
+            var roleRead = await Access().CanAsync(applicationId, actorId, groups, "read", resource, cancellationToken);
+            var roleWrite = await Access().CanAsync(applicationId, actorId, groups, "write", resource, cancellationToken);
+            if (StepFieldAccess.Effective(roleRead, roleWrite, row.FieldAccess.GetValueOrDefault(key)).Write)
                 writable.Add(key);
+        }
         var facts = row.State == "Completed" && row.CompletedBy is { } completedBy
             && row.CompletedAt is { } completedAt && row.Outcome is { } completedOutcome
             ? new HumanTaskCompletedFacts(completedBy, completedOutcome, completedAt)
@@ -966,7 +976,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             new HumanTaskStepInfo(row.Id, row.ApplicationId, row.Name, row.Revision, row.State,
                 row.AssignmentRule, row.AssigneeId, row.AssignmentRole, row.ClaimedBy, row.FormKey!,
                 row.FormVersion!.Value, row.RecordId.Value, row.AllowedOutcomes, row.CommentRequiredOutcomes),
-            form.Content, read.Record, binding.Entity, writable, facts, processing, previous);
+            FormioSchema.WithoutFields(form.Content, hidden), read.Record, binding.Entity, writable, facts,
+            processing, previous);
     }
 
     public async Task<HumanTaskActionResult> SaveTaskProgress(Guid applicationId, Guid taskId, Guid actorId,
@@ -1267,7 +1278,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy, string? Outcome,
         Guid? CompletedBy, DateTimeOffset? CompletedAt, Guid[] Excluded, string? EscalationRole,
         string? FormKey, int? FormVersion, Guid? RecordId, string[] AllowedOutcomes, bool Member, bool RoleHolder,
-        bool SubmissionPoint, string[] CommentRequiredOutcomes);
+        bool SubmissionPoint, string[] CommentRequiredOutcomes,
+        IReadOnlyDictionary<string, string> FieldAccess);
 
     private static async Task<StepRow?> ReadStepAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
         Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups, bool lockRow,
@@ -1286,7 +1298,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                              AND g.role_name = task.assignment_role
                              AND ((g.grantee_type = 'user' AND g.grantee = $2::text)
                                OR (g.grantee_type = 'group' AND g.grantee = ANY($4)))),
-                   task.submission_point, task.comment_required_outcomes
+                   task.submission_point, task.comment_required_outcomes, task.field_access::text
             FROM workflows.human_tasks task
             WHERE task.application_id = $1 AND task.id = $3
             {(lockRow ? "FOR UPDATE" : "")}
@@ -1307,7 +1319,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             (Guid[])row.GetValue(12), row.IsDBNull(13) ? null : row.GetString(13),
             row.IsDBNull(14) ? null : row.GetString(14), row.IsDBNull(15) ? null : row.GetInt32(15),
             row.IsDBNull(16) ? null : row.GetGuid(16), (string[])row.GetValue(17),
-            row.GetBoolean(18), row.GetBoolean(19), row.GetBoolean(20), (string[])row.GetValue(21));
+            row.GetBoolean(18), row.GetBoolean(19), row.GetBoolean(20), (string[])row.GetValue(21),
+            JsonSerializer.Deserialize<Dictionary<string, string>>(row.GetString(22)) ?? []);
     }
 
     // The cross-Application Task Inbox: the actor's Memberships are read through the

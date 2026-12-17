@@ -65,6 +65,41 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
     }
 
     [Fact]
+    public async Task Hidden_step_field_is_not_in_the_task()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync(fieldAccess: """{"amount":"hidden","salary":"hidden"}""");
+
+        using var response = await browser.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.False(body.GetProperty("record").GetProperty("data").TryGetProperty("amount", out _));
+        Assert.False(body.GetProperty("record").GetProperty("data").TryGetProperty("salary", out _));
+        Assert.DoesNotContain("\"amount\"", body.GetProperty("formSchema").GetRawText());
+        Assert.DoesNotContain("\"salary\"", body.GetProperty("formSchema").GetRawText());
+        Assert.Equal("Filed", body.GetProperty("record").GetProperty("data").GetProperty(Note).GetString());
+        Assert.Equal([Note], body.GetProperty("writableFields").EnumerateArray()
+            .Select(field => field.GetString()!).ToArray());
+    }
+
+    [Fact]
+    public async Task Read_step_field_is_not_writable()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync(fieldAccess: """{"note":"read"}""");
+
+        using var response = await browser.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("Filed", body.GetProperty("record").GetProperty("data").GetProperty(Note).GetString());
+        Assert.Empty(body.GetProperty("writableFields").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Disallowed_outcome_is_400()
     {
         using var browser = await LoginAsync();
@@ -348,7 +383,8 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
 
     // Seeds the hr Application with a Data Model, a Form Version and a second Release that
     // pins a newer Form, then a task pinned to the first Version and one Business Record.
-    private async Task<StepSeed> SeedAsync(bool publishSecondForm = false, Guid? excludedActorId = null)
+    private async Task<StepSeed> SeedAsync(bool publishSecondForm = false, Guid? excludedActorId = null,
+        string? fieldAccess = null)
     {
         var actor = await ActorIdAsync();
         var access = fixture.Factory.Services.GetRequiredService<IAccess>();
@@ -358,7 +394,7 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
         var entity = "Step" + suffix;
         var formKey = "step-form-" + suffix;
         var model =
-            """{"fields":[{"name":"amount","type":"number"},{"name":"note","type":"string"},{"name":"secret","type":"string"}]}""";
+            """{"fields":[{"name":"amount","type":"number"},{"name":"note","type":"string"},{"name":"secret","type":"string"},{"name":"salary","type":"number"}]}""";
 
         // Direct Definition Versions and Release rows keep this suite independent of Publish
         // validation; the validator and the Publish path have their own tests.
@@ -385,7 +421,7 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
         await access.GrantMembershipAsync(hr, actor, creator: false, reviewer: false);
         await access.DefineRoleAsync(hr, "step-clerk");
         await access.GrantPermissionAsync(hr, "step-clerk", "read", entity);
-        foreach (var field in new[] { "amount", Note })
+        foreach (var field in new[] { "amount", Note, "salary" })
             await access.GrantPermissionAsync(hr, "step-clerk", "read", entity, field);
         await access.GrantPermissionAsync(hr, "step-clerk", "write", entity, Note);
         await access.GrantRoleToUserAsync(hr, "step-clerk", actor);
@@ -394,18 +430,19 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
         await ExecuteAsync(
             """
             INSERT INTO records.business_records (id, application_id, entity, data, revision, data_model_version)
-            VALUES ($1, $2, $3, '{"amount":1200,"note":"Filed","secret":"hidden"}'::jsonb, 1, $4)
+            VALUES ($1, $2, $3, '{"amount":1200,"note":"Filed","secret":"hidden","salary":9500}'::jsonb, 1, $4)
             """, recordId, hr, entity, modelVersion);
         var taskId = Guid.NewGuid();
         await ExecuteAsync(
             """
             INSERT INTO workflows.human_tasks
                 (id, application_id, assignee_id, name, state, workflow_instance_id, activity_id,
-                 activity_instance_id, form_key, form_version, record_id, allowed_outcomes, excluded_actor_ids)
+                 activity_instance_id, form_key, form_version, record_id, allowed_outcomes, excluded_actor_ids,
+                 field_access)
             VALUES ($1, $2, $3, 'Review disclosure', 'Pending', $4, 'activity-1', 'execution-1',
-                    $5, $6, $7, '{Accept,Return}', $8)
+                    $5, $6, $7, '{Accept,Return}', $8, $9::jsonb)
             """, taskId, hr, actor, $"instance-{taskId:N}", formKey, formVersion, recordId,
-            excludedActorId is null ? [] : new[] { excludedActorId.Value });
+            excludedActorId is null ? [] : new[] { excludedActorId.Value }, fieldAccess ?? "{}");
         return new StepSeed(hr, entity, formKey, recordId, taskId);
     }
 
@@ -473,6 +510,7 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
           {"type":"number","key":"amount","label":"Amount"},
           {"type":"textfield","key":"note","label":"Note"},
           {"type":"textfield","key":"secret","label":"Secret"},
+          {"type":"number","key":"salary","label":"Salary"},
           {"type":"button","key":"submit","action":"submit","label":"Submit"}
         ]}
         """;
