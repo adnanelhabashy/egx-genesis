@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using EgxGenesis.Modules.Records;
 
 namespace EgxGenesis.Api;
 
@@ -55,6 +56,34 @@ public sealed class DdlClient(HttpClient http, Uri? workerUrl,
             && exception is HttpRequestException or TaskCanceledException)
         {
             return new DdlCallResult(false, 502, "ddl_failed", exception.Message);
+        }
+    }
+
+    public async Task<bool> CreateViewAsync(ReportingViewDdlRequest view, CancellationToken cancellationToken)
+    {
+        if (workerUrl is null)
+            return false;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(workerUrl, "/internal/ddl/views"))
+            {
+                Content = JsonContent.Create(new
+                {
+                    applicationId = view.ApplicationId,
+                    releaseNo = view.ReleaseNo,
+                    viewName = view.ViewName,
+                    sql = view.Sql,
+                }),
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+                await internalToken(cancellationToken));
+            using var response = await http.SendAsync(request, cancellationToken);
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+            && exception is HttpRequestException or TaskCanceledException)
+        {
+            return false;
         }
     }
 }

@@ -133,6 +133,16 @@ builder.Services.AddSingleton(sp =>
         sp.GetRequiredService<PlatformInternalTokens>().GetAsync);
 });
 builder.Services.AddSingleton<PlatformInternalTokens>();
+// #117: Reporting Views run DDL through the worker, never from the API process.
+builder.Services.AddSingleton<IReportingViews>(sp =>
+{
+    var configuration = sp.GetRequiredService<IConfiguration>();
+    return new ReportingViews(
+        () => configuration["Records:ConnectionString"]
+            ?? throw new InvalidOperationException("Records:ConnectionString is required (Reporting Views, #117)."),
+        sp.GetRequiredService<IAccess>(),
+        sp.GetRequiredService<DdlClient>().CreateViewAsync);
+});
 builder.Services.AddSingleton(sp => new WorkflowReleaseClient(
     sp.GetRequiredService<IHttpClientFactory>().CreateClient(WorkflowReleaseClient.HttpClientName),
     builder.Configuration["Platform:StudioUrl"], sp.GetRequiredService<PlatformInternalTokens>().GetAsync));
@@ -316,6 +326,7 @@ app.MapDataOperationEndpoints();
 app.MapPartnerEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
+app.MapReportingEndpoints();
 app.MapAttachmentEndpoints();
 app.MapHistoryEndpoints();
 app.MapFormEndpoints();
