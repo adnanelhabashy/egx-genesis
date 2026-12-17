@@ -1,7 +1,7 @@
-// Phase 0 gate P9 proof (issue #50): TanStack Table and ECharts usable
-// in Arabic RTL, with every asset bundled and every non-localhost
-// request aborted before it reaches the network. The Puck proof moved to
-// the #204 Page editor (web/tests/page-editor-rtl.mjs).
+// Phase 0 gate P9 proof (issue #50): ECharts usable in Arabic RTL, with every
+// asset bundled and every non-localhost request aborted before it reaches the
+// network. The TanStack Table grid proof became the #101 runtime Grid tests;
+// the Puck proof moved to the #204 Page editor (web/tests/page-editor-rtl.mjs).
 //
 // Usage: node web/tests/ui-rtl-offline.mjs            (assumes `vite build` ran)
 //        echo '{"port":4181}' | node web/tests/ui-rtl-offline.mjs

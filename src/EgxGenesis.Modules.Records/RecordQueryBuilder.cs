@@ -383,9 +383,7 @@ public static class RecordQueryBuilder
             var name = FieldParameter(field.Name);
             if (field.Type == "localisedText")
                 return $"coalesce((data -> {name}) ->> 'ar', (data -> {name}) ->> 'en')";
-            return field.Type == "attachment"
-                ? $"(data ->> {name})"
-                : $"(data ->> {name})";
+            return $"(data ->> {name})";
         }
 
         private string ScalarExpression(DataModelField field)

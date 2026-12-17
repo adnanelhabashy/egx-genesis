@@ -208,14 +208,13 @@ public sealed class GridTests : IClassFixture<SharedTablesFixture>
     }
 
     [Theory]
-    [InlineData("op", "reason", "like", "fees", "invalid_filter")]
-    [InlineData("hidden", "examinerNotes", "eq", "secret", "unreadable_field")]
-    [InlineData("unknown", "bogus", "eq", "x", "invalid_filter")]
-    [InlineData("value", "amount", "eq", "not-a-number", "invalid_filter")]
-    public void Query_builder_rejects_invalid_filters(string kind, string field, string op, string value,
+    [InlineData("reason", "like", "fees", "invalid_filter")]
+    [InlineData("examinerNotes", "eq", "secret", "unreadable_field")]
+    [InlineData("bogus", "eq", "x", "invalid_filter")]
+    [InlineData("amount", "eq", "not-a-number", "invalid_filter")]
+    public void Query_builder_rejects_invalid_filters(string field, string op, string value,
         string expectedError)
     {
-        _ = kind;
         var fields = DataModelDefinition.Parse(DisclosureModel);
         var built = RecordQueryBuilder.Build(fields, ["amount", "reason"],
             new RecordQuery(Filters: [new RecordFilter(field, op, value)]),
