@@ -130,8 +130,8 @@ public sealed class GridTests : IClassFixture<SharedTablesFixture>
     [InlineData("lte", "<=")]
     [InlineData("gt", ">")]
     [InlineData("gte", ">=")]
-    [InlineData("contains", "strpos(records.arabic_normalize((data ->> $3)), records.arabic_normalize($4)) > 0")]
-    [InlineData("starts_with", "starts_with(records.arabic_normalize((data ->> $3)), records.arabic_normalize($4))")]
+    [InlineData("contains", "strpos(lower(records.arabic_normalize((data ->> $3))), lower(records.arabic_normalize($4))) > 0")]
+    [InlineData("starts_with", "starts_with(lower(records.arabic_normalize((data ->> $3))), lower(records.arabic_normalize($4)))")]
     public void Query_builder_units(string op, string expected)
     {
         var fields = DataModelDefinition.Parse(DisclosureModel);
@@ -157,9 +157,9 @@ public sealed class GridTests : IClassFixture<SharedTablesFixture>
     [Theory]
     [InlineData("sort-desc", "ORDER BY records.arabic_normalize((data ->> $3)) DESC NULLS LAST, id ASC LIMIT $4 OFFSET $5")]
     [InlineData("sort-arabic", "records.arabic_normalize(coalesce((data -> $3) ->> 'ar', (data -> $3) ->> 'en')) ASC NULLS LAST")]
-    [InlineData("search", "strpos(records.arabic_normalize((data ->> $4)), records.arabic_normalize($3)) > 0")]
+    [InlineData("search", "strpos(lower(records.arabic_normalize((data ->> $4))), lower(records.arabic_normalize($3))) > 0")]
     [InlineData("managed-filter", "FROM \"app_alpha\".\"Disclosure\" WHERE application_id = $1 AND (\"amount\" >= $2) ORDER BY \"amount\" DESC NULLS LAST, id ASC LIMIT $3 OFFSET $4")]
-    [InlineData("managed-search", "strpos(records.arabic_normalize(\"reason\"), records.arabic_normalize($2)) > 0")]
+    [InlineData("managed-search", "strpos(lower(records.arabic_normalize(\"reason\")), lower(records.arabic_normalize($2))) > 0")]
     public void Query_builder_builds_sort_search_and_managed(string scenario, string expected)
     {
         var fields = DataModelDefinition.Parse(
@@ -200,9 +200,9 @@ public sealed class GridTests : IClassFixture<SharedTablesFixture>
         }
         if (scenario == "managed-search")
         {
-            Assert.Contains("strpos(records.arabic_normalize(\"title_ar\")", built.Sql.Sql);
-            Assert.Contains("strpos(records.arabic_normalize(\"title_en\")", built.Sql.Sql);
-            Assert.DoesNotContain("strpos(records.arabic_normalize(\"amount\")", built.Sql.Sql);
+            Assert.Contains("strpos(lower(records.arabic_normalize(\"title_ar\"))", built.Sql.Sql);
+            Assert.Contains("strpos(lower(records.arabic_normalize(\"title_en\"))", built.Sql.Sql);
+            Assert.DoesNotContain("strpos(lower(records.arabic_normalize(\"amount\"))", built.Sql.Sql);
             Assert.DoesNotContain("arabic_normalize(\"examinerNotes\")", built.Sql.Sql);
         }
     }
@@ -401,6 +401,50 @@ public sealed class GridTests : IClassFixture<SharedTablesFixture>
         Assert.Equal(50, defaults.PageSize);
         Assert.Empty(defaults.Sort);
         Assert.Null(defaults.Filters);
+    }
+
+    [Fact]
+    public async Task Arabic_search()
+    {
+        await db.ResetDataAsync();
+        const string model =
+            """
+            {"fields": [
+              {"name": "title", "type": "localisedText", "requiredLanguages": "either"},
+              {"name": "description", "type": "string"}
+            ]}
+            """;
+        await SaveModelAsync(AppA, "Announcement", 1, model);
+        await SeedPartnerAsync(AppA, PartnerA, readFields: ["title", "description"],
+            entity: "Announcement", writeFields: ["title", "description"]);
+        var ahmed = await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"title": {"ar": "أحمدٌ", "en": "Ahmed"}, "description": "إجراء"}""",
+            entity: "Announcement");
+        var company = await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"title": {"ar": "شركة"}, "description": "اختبار"}""",
+            entity: "Announcement");
+        var companyVariant = await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"title": {"ar": "شركت"}, "description": "آخر"}""",
+            entity: "Announcement");
+
+        // Alef forms and diacritics fold: أحمدٌ matches احمد; إجراء matches اجراء.
+        var byTitle = await records.QueryAsync(AppA, PartnerA, NoGroups, "Announcement", 1,
+            new RecordQuery(Search: "احمد"));
+        Assert.Equal(ahmed, Assert.Single(byTitle.Records!).Id);
+        var byDescription = await records.QueryAsync(AppA, PartnerA, NoGroups, "Announcement", 1,
+            new RecordQuery(Search: "اجراء"));
+        Assert.Equal(ahmed, Assert.Single(byDescription.Records!).Id);
+        // The English language of a Localised Text field is searchable too.
+        var byEnglish = await records.QueryAsync(AppA, PartnerA, NoGroups, "Announcement", 1,
+            new RecordQuery(Search: "ahmed"));
+        Assert.Equal(ahmed, Assert.Single(byEnglish.Records!).Id);
+
+        // Arabic-normalised sort: ة folds to ه, so شركت sorts before شركة (raw Unicode
+        // order would put شركة first).
+        var sorted = await records.QueryAsync(AppA, PartnerA, NoGroups, "Announcement", 1,
+            new RecordQuery(Sort: [new RecordSort("title")]));
+        Assert.Equal([ahmed, companyVariant, company],
+            sorted.Records!.Select(record => record.Id).ToArray());
     }
 
     [Fact]

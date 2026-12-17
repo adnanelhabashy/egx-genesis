@@ -309,10 +309,10 @@ public static class RecordQueryBuilder
             {
                 var text = TextExpression(plan.Field);
                 var value = Add(NpgsqlDbType.Text, (string)plan.Value);
-                var normalized = $"records.arabic_normalize({value})";
+                var normalized = $"lower(records.arabic_normalize({value}))";
                 return plan.Op == "contains"
-                    ? $"strpos(records.arabic_normalize({text}), {normalized}) > 0"
-                    : $"starts_with(records.arabic_normalize({text}), {normalized})";
+                    ? $"strpos(lower(records.arabic_normalize({text})), {normalized}) > 0"
+                    : $"starts_with(lower(records.arabic_normalize({text})), {normalized})";
             }
             var scalar = ScalarExpression(plan.Field);
             var parameter = Add(plan.Type, plan.Value);
@@ -332,14 +332,14 @@ public static class RecordQueryBuilder
         private string? SearchPredicate(string search)
         {
             var parameter = Add(NpgsqlDbType.Text, search);
-            var normalizedSearch = $"records.arabic_normalize({parameter})";
+            var normalizedSearch = $"lower(records.arabic_normalize({parameter}))";
             var predicates = new List<string>();
             foreach (var field in fields)
             {
                 if (!readable.Contains(field.Name) || !IsText(field))
                     continue;
                 foreach (var text in SearchTextExpressions(field))
-                    predicates.Add($"strpos(records.arabic_normalize({text}), {normalizedSearch}) > 0");
+                    predicates.Add($"strpos(lower(records.arabic_normalize({text})), {normalizedSearch}) > 0");
             }
             return predicates.Count == 0 ? null : string.Join(" OR ", predicates);
         }
