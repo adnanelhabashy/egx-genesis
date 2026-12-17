@@ -164,6 +164,11 @@ public interface IWorkflows
     Task<HumanTaskStep?> GetTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
 
+    /// <summary>The keys marked <c>hidden</c> on a step (#400), so the Receipt route can omit
+    /// them from the frozen Submission snapshot after Records has authorized the caller.</summary>
+    Task<IReadOnlySet<string>> StepHiddenFieldsAsync(Guid applicationId, Guid taskId,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Completes the step: the task's <c>Completed</c> state, its resume request and
     /// the Business Record write commit in one PostgreSQL transaction (ADR-0013, ADR-0053).
     /// <paramref name="data"/> is validated against the pinned Form Version and the record's
@@ -986,6 +991,25 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             FormioSchema.WithoutFields(form.Content, hidden), read.Record, binding.Entity, writable, facts,
             processing, previous);
     }
+
+    public async Task<IReadOnlySet<string>> StepHiddenFieldsAsync(Guid applicationId, Guid taskId,
+        CancellationToken cancellationToken = default) =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal,
+            async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(
+                    "SELECT field_access::text FROM workflows.human_tasks WHERE application_id = $1 AND id = $2",
+                    conn);
+                cmd.Parameters.AddWithValue(applicationId);
+                cmd.Parameters.AddWithValue(taskId);
+                var json = await cmd.ExecuteScalarAsync(cancellationToken) as string;
+                return (IReadOnlySet<string>)(json is null
+                    ? new HashSet<string>(StringComparer.Ordinal)
+                    : JsonSerializer.Deserialize<Dictionary<string, string>>(json)!
+                        .Where(entry => entry.Value == StepFieldAccess.Hidden)
+                        .Select(entry => entry.Key)
+                        .ToHashSet(StringComparer.Ordinal));
+            });
 
     public async Task<HumanTaskActionResult> SaveTaskProgress(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, JsonElement data,

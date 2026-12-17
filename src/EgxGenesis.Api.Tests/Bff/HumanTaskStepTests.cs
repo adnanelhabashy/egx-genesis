@@ -181,6 +181,43 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
     }
 
     [Fact]
+    public async Task Hidden_step_field_not_in_history_or_receipt()
+    {
+        using var browser = await LoginAsync();
+        var seed = await SeedAsync(fieldAccess: """{"salary":"hidden"}""", submissionPoint: true);
+
+        using var completed = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            outcome = "Accept",
+            data = new { note = "Approved" },
+        });
+        Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+
+        using var taskView = await browser.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
+        Assert.Equal(HttpStatusCode.OK, taskView.StatusCode);
+        var taskBody = JsonDocument.Parse(await taskView.Content.ReadAsStringAsync()).RootElement;
+        Assert.False(taskBody.GetProperty("record").GetProperty("data").TryGetProperty("salary", out _));
+        Assert.DoesNotContain("\"salary\"", taskBody.GetProperty("formSchema").GetRawText());
+
+        using var history = await browser.GetAsync(new Uri(HrOrigin,
+            $"/api/records/{seed.Entity}/{seed.RecordId}/history"));
+        Assert.Equal(HttpStatusCode.OK, history.StatusCode);
+        Assert.Single(JsonDocument.Parse(await history.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("entries").EnumerateArray());
+
+        using var receipt = await browser.GetAsync(new Uri(HrOrigin,
+            $"/api/records/{seed.Entity}/{seed.RecordId}/submissions/1"));
+        Assert.Equal(HttpStatusCode.OK, receipt.StatusCode);
+        var receiptData = JsonDocument.Parse(await receipt.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("data");
+        Assert.Equal("Approved", receiptData.GetProperty(Note).GetString());
+        Assert.False(receiptData.TryGetProperty("salary", out _));
+    }
+
+    [Fact]
     public async Task Disallowed_outcome_is_400()
     {
         using var browser = await LoginAsync();
@@ -465,7 +502,7 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
     // Seeds the hr Application with a Data Model, a Form Version and a second Release that
     // pins a newer Form, then a task pinned to the first Version and one Business Record.
     private async Task<StepSeed> SeedAsync(bool publishSecondForm = false, Guid? excludedActorId = null,
-        string? fieldAccess = null)
+        string? fieldAccess = null, bool submissionPoint = false)
     {
         var actor = await ActorIdAsync();
         var access = fixture.Factory.Services.GetRequiredService<IAccess>();
@@ -519,11 +556,11 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
             INSERT INTO workflows.human_tasks
                 (id, application_id, assignee_id, name, state, workflow_instance_id, activity_id,
                  activity_instance_id, form_key, form_version, record_id, allowed_outcomes, excluded_actor_ids,
-                 field_access)
+                 field_access, submission_point)
             VALUES ($1, $2, $3, 'Review disclosure', 'Pending', $4, 'activity-1', 'execution-1',
-                    $5, $6, $7, '{Accept,Return}', $8, $9::jsonb)
+                    $5, $6, $7, '{Accept,Return}', $8, $9::jsonb, $10)
             """, taskId, hr, actor, $"instance-{taskId:N}", formKey, formVersion, recordId,
-            excludedActorId is null ? [] : new[] { excludedActorId.Value }, fieldAccess ?? "{}");
+            excludedActorId is null ? [] : new[] { excludedActorId.Value }, fieldAccess ?? "{}", submissionPoint);
         return new StepSeed(hr, entity, formKey, recordId, taskId);
     }
 

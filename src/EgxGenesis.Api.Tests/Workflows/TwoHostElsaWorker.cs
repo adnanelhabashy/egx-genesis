@@ -823,6 +823,10 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default) =>
         inner.GetTaskAsync(applicationId, taskId, actorId, groups, cancellationToken);
 
+    public Task<IReadOnlySet<string>> StepHiddenFieldsAsync(Guid applicationId, Guid taskId,
+        CancellationToken cancellationToken = default) =>
+        inner.StepHiddenFieldsAsync(applicationId, taskId, cancellationToken);
+
     public Task<HumanTaskActionResult> SaveTaskProgress(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, JsonElement data,
         CancellationToken cancellationToken = default) =>

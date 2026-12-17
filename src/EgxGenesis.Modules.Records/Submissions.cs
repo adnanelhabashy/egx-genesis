@@ -11,7 +11,25 @@ public sealed record SubmissionAttachment(string Field, string Name, string Sha2
 public sealed record SubmissionReceipt(
     Guid Id, Guid ApplicationId, Guid RecordId, int SubmissionNo, string ReceiptRef,
     DateTimeOffset SubmittedAt, string ContentSha256, string SubmittedBy,
-    JsonObject Data, JsonArray Attachments);
+    JsonObject Data, JsonArray Attachments, Guid? HumanTaskId = null)
+{
+    /// <summary>The Receipt with step-hidden fields (#400) removed from its data and
+    /// Attachments. The content hash still covers the whole frozen snapshot.</summary>
+    public SubmissionReceipt WithoutFields(IReadOnlySet<string> hidden)
+    {
+        if (hidden.Count == 0)
+            return this;
+        var data = new JsonObject();
+        foreach (var (key, value) in Data)
+            if (!hidden.Contains(key))
+                data[key] = value?.DeepClone();
+        var attachments = new JsonArray();
+        foreach (var item in Attachments)
+            if (item?["field"]?.GetValue<string>() is not { } field || !hidden.Contains(field))
+                attachments.Add(item?.DeepClone());
+        return this with { Data = data, Attachments = attachments };
+    }
+}
 
 /// <summary>A Form Submission attachment value is missing, not Clean, or lacks a
 /// lowercase SHA-256 (issue #80). Completing the step is refused with invalid_attachment.</summary>
@@ -195,7 +213,7 @@ internal sealed class SubmissionsModule(Func<string> connectionString, IPartnerS
                      || lpad(allocated.last_no::text, 6, '0')
             FROM allocated
             RETURNING id, application_id, record_id, submission_no, receipt_ref, submitted_at,
-                      content_sha256, submitted_by, data::text, attachments::text
+                      content_sha256, submitted_by, data::text, attachments::text, human_task_id
             """, transaction.Connection, transaction.Transaction))
         {
             insert.Parameters.AddWithValue(applicationId);
@@ -248,7 +266,7 @@ internal sealed class SubmissionsModule(Func<string> connectionString, IPartnerS
                     """
                     SELECT s.id, s.application_id, s.record_id, s.submission_no, s.receipt_ref,
                            s.submitted_at, s.content_sha256, s.submitted_by, s.data::text,
-                           s.attachments::text
+                           s.attachments::text, s.human_task_id
                     FROM records.form_submissions s
                     JOIN records.business_records r
                       ON r.application_id = s.application_id AND r.id = s.record_id
@@ -289,7 +307,7 @@ internal sealed class SubmissionsModule(Func<string> connectionString, IPartnerS
                     """
                     SELECT s.id, s.application_id, s.record_id, s.submission_no, s.receipt_ref,
                            s.submitted_at, s.content_sha256, s.submitted_by, s.data::text,
-                           s.attachments::text
+                           s.attachments::text, s.human_task_id
                     FROM records.form_submissions s
                     JOIN records.business_records r
                       ON r.application_id = s.application_id AND r.id = s.record_id
@@ -375,7 +393,7 @@ internal sealed class SubmissionsModule(Func<string> connectionString, IPartnerS
                 await using var cmd = new NpgsqlCommand(
                     """
                     SELECT id, application_id, record_id, submission_no, receipt_ref, submitted_at,
-                           content_sha256, submitted_by, data::text, attachments::text
+                           content_sha256, submitted_by, data::text, attachments::text, human_task_id
                     FROM records.form_submissions
                     WHERE application_id = $1 AND human_task_id = $2
                     """, conn);
@@ -416,7 +434,8 @@ internal sealed class SubmissionsModule(Func<string> connectionString, IPartnerS
         new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetInt32(3),
             reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5), reader.GetString(6),
             reader.GetString(7), JsonNode.Parse(reader.GetString(8))!.AsObject(),
-            JsonNode.Parse(reader.GetString(9))!.AsArray());
+            JsonNode.Parse(reader.GetString(9))!.AsArray(),
+            reader.IsDBNull(10) ? null : reader.GetGuid(10));
 
     private static IReadOnlyList<(string Name, string Type)> FieldTypes(string? definition)
     {
