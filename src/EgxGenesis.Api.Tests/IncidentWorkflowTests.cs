@@ -101,6 +101,30 @@ public sealed class IncidentWorkflowTests(SharedTablesFixture db, IncidentWorkfl
     }
 
     [Fact]
+    public async Task Pre_connector_failure_faults_and_opens_activity_incident()
+    {
+        await db.ResetDataAsync();
+        var app = await SeedAsync(idempotent: false);
+        var connector = api.Connector;
+        connector.Reset();
+
+        var started = await StartWorkflowAsync(app, "missing-operation");
+
+        Assert.Equal(0, connector.Calls);
+        Assert.Equal("Faulted", await InstanceStatusAsync(started));
+        var incidents = await db.AdminQueryAsync(
+            $"""
+            SELECT kind, source_key, detail->>'outcome' FROM integrations.incidents
+            WHERE application_id = '{app.Application.Id}'
+            """,
+            reader => (Kind: reader.GetString(0), SourceKey: reader.GetString(1), Outcome: reader.GetString(2)));
+        var incident = Assert.Single(incidents);
+        Assert.Equal("activity_faulted", incident.Kind);
+        Assert.StartsWith("activity:", incident.SourceKey);
+        Assert.Equal("activity_faulted", incident.Outcome);
+    }
+
+    [Fact]
     public async Task Cancel_applies_rule()
     {
         await db.ResetDataAsync();
@@ -170,7 +194,7 @@ public sealed class IncidentWorkflowTests(SharedTablesFixture db, IncidentWorkfl
         return new Seeded(application, release!.Value);
     }
 
-    private async Task<string> StartWorkflowAsync(Seeded seeded)
+    private async Task<string> StartWorkflowAsync(Seeded seeded, string operationKey = "orders-write")
     {
         await using var tenant = api.Factory.Services.GetRequiredService<ITenantScopeFactory>()
             .CreateScope(new Tenant { Id = seeded.Application.Id.ToString(), Name = seeded.Application.Id.ToString() });
@@ -181,7 +205,7 @@ public sealed class IncidentWorkflowTests(SharedTablesFixture db, IncidentWorkfl
             {
                 new RunDataOperationActivity
                 {
-                    DataOperationKey = new Input<string>("orders-write"),
+                    DataOperationKey = new Input<string>(operationKey),
                     Inputs = new Input<IDictionary<string, string>>(new Dictionary<string, string>()),
                 },
             },

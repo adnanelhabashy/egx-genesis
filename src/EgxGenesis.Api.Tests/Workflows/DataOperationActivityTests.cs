@@ -65,7 +65,10 @@ public sealed class DataOperationActivityTests(SharedTablesFixture _) : IClassFi
     [Fact]
     public async Task No_retry_non_idempotent()
     {
-        var integrations = new RecordingIntegrations { Respond = _ => OperationResult.Timeout() };
+        var integrations = new RecordingIntegrations
+        {
+            Respond = _ => OperationResult.Timeout() with { IncidentOpened = true },
+        };
         await using var provider = Provider(integrations);
         var applications = provider.GetRequiredService<IApplications>();
         var application = (await applications.CreateAsync("do-retry-" + Guid.NewGuid().ToString("N")[..12],

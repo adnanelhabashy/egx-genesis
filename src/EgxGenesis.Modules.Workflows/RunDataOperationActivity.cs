@@ -30,14 +30,14 @@ public sealed class RunDataOperationActivity : Activity
 
     protected override async ValueTask ExecuteAsync(ActivityExecutionContext context)
     {
-        var result = await RunAsync(context, this);
+        var (key, result) = await RunAsync(context, this);
         if (result.Outcome == OperationOutcome.Ok)
         {
             StoreOutputs(context, this, result);
             await context.CompleteActivityAsync();
             return;
         }
-        Suspend(context);
+        await HandleFailureAsync(context, key, result);
     }
 
     // The incident worker resumes the bookmark with Action = retry or resolve (#95). A
@@ -53,14 +53,30 @@ public sealed class RunDataOperationActivity : Activity
             await context.CompleteActivityAsync();
             return;
         }
-        var result = await RunAsync(context, activity);
+        var (key, result) = await RunAsync(context, activity);
         if (result.Outcome == OperationOutcome.Ok)
         {
             StoreOutputs(context, activity, result);
             await context.CompleteActivityAsync();
             return;
         }
-        Suspend(context);
+        await HandleFailureAsync(context, key, result);
+    }
+
+    // A connector failure has an Incident the operator can act on, so it suspends; a
+    // pre-connector failure (unknown operation, invalid definition, refused validation)
+    // never opened one, so it faults and opens activity_faulted instead of stranding silently.
+    private static async ValueTask HandleFailureAsync(ActivityExecutionContext context, string key,
+        OperationResult result)
+    {
+        if (result.IncidentOpened)
+        {
+            Suspend(context);
+            return;
+        }
+        await IncidentFeeds.OpenActivityFaultAsync(context);
+        throw new InvalidOperationException(
+            $"Data Operation \"{key}\" failed: {result.ErrorCode ?? result.Message ?? result.Outcome.ToString()}.");
     }
 
     private static void Suspend(ActivityExecutionContext context) =>
@@ -72,7 +88,7 @@ public sealed class RunDataOperationActivity : Activity
             AutoBurn = true,
         });
 
-    private static async Task<OperationResult> RunAsync(ActivityExecutionContext context,
+    private static async Task<(string Key, OperationResult Result)> RunAsync(ActivityExecutionContext context,
         RunDataOperationActivity activity)
     {
         var applicationId = InstanceGuid(context, "ApplicationId");
@@ -103,13 +119,15 @@ public sealed class RunDataOperationActivity : Activity
         // same releaseNo that resolved the Workflow's own definitions.
         var releaseNo = InstanceInt(context, "ReleaseNo");
         var rawInstanceId = context.WorkflowExecutionContext.Id;
-        var incident = new OperationIncidentContext(applicationId, key.Trim(),
+        var operationKey = key.Trim();
+        var incident = new OperationIncidentContext(applicationId, operationKey,
             IncidentIdentity.ToGuid(rawInstanceId), context.Activity.Id)
         {
             WorkflowInstanceRef = rawInstanceId,
         };
-        return await context.GetRequiredService<IIntegrations>().RunAsync(
-            applicationId, key.Trim(), values, actorId, groups, context.CancellationToken, releaseNo, incident);
+        var result = await context.GetRequiredService<IIntegrations>().RunAsync(
+            applicationId, operationKey, values, actorId, groups, context.CancellationToken, releaseNo, incident);
+        return (operationKey, result);
     }
 
     private static void StoreOutputs(ActivityExecutionContext context, RunDataOperationActivity activity,

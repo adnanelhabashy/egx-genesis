@@ -83,7 +83,7 @@ public sealed class RetryPolicy(IDataSourceConnector connector, IIncidents incid
         await incidents.OpenAsync(context.ApplicationId, new IncidentSource(
             "data_operation", sourceKey, context.WorkflowInstanceId, context.ActivityId,
             context.OperationKey, attempt, outcome, errorCode), cancellationToken);
-        return last;
+        return last with { IncidentOpened = true };
     }
 
     private static string ErrorCode(OperationResult result)
