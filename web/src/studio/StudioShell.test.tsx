@@ -25,6 +25,28 @@ test('Shell_root_without_trailing_slash_shows_picker', async () => {
   expect(send).toHaveBeenCalledTimes(2)
 })
 
+test('API_link_shown_for_creator_with_active_release', async () => {
+  history.replaceState(null, '', '/studio')
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/api/design/applications') return Promise.resolve(json({ applications: [
+      { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'], apiMajor: 1, hasActiveRelease: true },
+      { id: '2', slug: 'draft', name: 'Draft', roles: ['reviewer'], apiMajor: 1, hasActiveRelease: false } ] }))
+    if (url === '/api/design/applications/claims/definitions') return Promise.resolve(json({ definitions: [] }))
+    if (url === '/api/design/applications/draft/definitions') return Promise.resolve(json({ definitions: [] }))
+    if (url === '/bff/user') return Promise.resolve(json({}, 401))
+    return Promise.reject(new Error(`unexpected ${url}`))
+  }))
+  render(<StudioShell />)
+  fireEvent.click(await screen.findByRole('link', { name: 'Claims' }))
+  const link = await screen.findByRole('link', { name: 'API' })
+  expect(link.getAttribute('href')).toBe('/api/runtime/claims/v1/docs')
+  expect(link.getAttribute('target')).toBe('_blank')
+
+  fireEvent.click(screen.getByRole('link', { name: 'Draft' }))
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'API' })).toBeNull())
+})
+
 test('Shell_reaches_every_editor', async () => {
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
     const url = String(input)

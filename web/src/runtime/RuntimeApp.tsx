@@ -9,6 +9,7 @@ import {
   BellIcon,
   CheckCircle2Icon,
   CompassIcon,
+  FileCodeIcon,
   HomeIcon,
   InboxIcon,
   KeyRoundIcon,
@@ -53,8 +54,10 @@ interface RuntimeContext {
   userId: string
   slug: string
   name: string
+  apiMajor?: number
   partnerMode: string
   canDesign?: boolean
+  canInvoke?: boolean
 }
 
 type RuntimeAppProps = { formKey?: string }
@@ -692,6 +695,14 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           current: path === '/account/tokens',
           onNavigate: navigate('/account/tokens'),
         },
+        ...(context?.canInvoke
+          ? [{
+            href: `/api/runtime/${encodeURIComponent(context.slug)}/v${context.apiMajor ?? 1}/docs`,
+            label: t('runtime.api'),
+            icon: <FileCodeIcon />,
+            group: workspaceGroup,
+            newTab: true,
+          }] : []),
         // #358: a top-level navigation to the platform domain, not a client route on this host.
         // Links follow the role: Studio for admins and for Creators/Reviewers, Administration for admins only.
         ...(isAdmin || context?.canDesign

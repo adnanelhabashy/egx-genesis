@@ -33,6 +33,41 @@ async function expectState(status: number, key: StringKey, path = '/runtime.html
   }
 }
 
+test('API_menu_item_shown_when_can_invoke', async () => {
+  window.history.replaceState(null, '', '/runtime.html')
+  for (const locale of ['en', 'ar'] as Locale[]) {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (url.endsWith('/api/runtime/context')) {
+        return new Response(JSON.stringify({
+          applicationId: 'a', userId: 'u', slug: 'hr', name: 'HR', apiMajor: 1,
+          partnerMode: 'internal', canInvoke: true,
+        }))
+      }
+      return new Response('{}')
+    }))
+    render(<LocaleProvider initialLocale={locale}><RuntimeApp /></LocaleProvider>)
+    const link = await screen.findByRole('link', { name: t(locale, 'runtime.api') })
+    expect(link.getAttribute('href')).toBe('/api/runtime/hr/v1/docs')
+    expect(link.getAttribute('target')).toBe('_blank')
+    cleanup()
+  }
+
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url.endsWith('/api/runtime/context')) {
+      return new Response(JSON.stringify({
+        applicationId: 'a', userId: 'u', slug: 'hr', name: 'HR', partnerMode: 'internal', canInvoke: false,
+      }))
+    }
+    return new Response('{}')
+  }))
+  render(<LocaleProvider initialLocale="en"><RuntimeApp /></LocaleProvider>)
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'HR', level: 1 })).toBeTruthy())
+  expect(screen.queryByRole('link', { name: t('en', 'runtime.api') })).toBeNull()
+  cleanup()
+})
+
 test('Runtime_error_states_are_bilingual', async () => {
   await expectState(401, 'runtime.signIn')
   await expectState(403, 'runtime.noMembership')

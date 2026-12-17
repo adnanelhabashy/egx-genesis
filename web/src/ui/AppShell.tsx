@@ -33,6 +33,7 @@ export interface AppShellNavItem {
   icon?: ReactNode
   group?: string
   current?: boolean
+  newTab?: boolean
   onNavigate?: (event: MouseEvent<HTMLAnchorElement>) => void
 }
 
@@ -190,6 +191,8 @@ export default function AppShell({
               href={item.href}
               aria-current={item.current ? 'page' : undefined}
               title={sidebarCollapsed ? item.label : undefined}
+              target={item.newTab ? '_blank' : undefined}
+              rel={item.newTab ? 'noopener noreferrer' : undefined}
               onClick={(event) => {
                 setMenuOpen(false)
                 item.onNavigate?.(event)
