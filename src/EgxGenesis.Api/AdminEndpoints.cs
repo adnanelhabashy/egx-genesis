@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
@@ -377,9 +378,11 @@ public static class AdminEndpoints
         });
 
         // #240: the Admin audit search. Only the reader role reads; the search itself is audited.
+        // #416: each row carries the actor's display name and, when known, the Application name.
         admin.MapGet("/audit", async (
             string? application, string? actor, string? @event, string? from, string? to,
-            int? take, long? before_seq, bool? total, HttpContext context, IAuditSearch search) =>
+            int? take, long? before_seq, bool? total, HttpContext context, IAuditSearch search,
+            IApplications applications) =>
         {
             if (take is < 1 or > 100)
                 return Results.BadRequest(new { error = "take_too_large", max = 100 });
@@ -389,6 +392,9 @@ public static class AdminEndpoints
             var query = new AuditQuery(Trimmed(application), Trimmed(actor), Trimmed(@event),
                 fromAt, toAt, take ?? 50, before_seq, total ?? false);
             var page = await search.SearchAsync(query, context.RequestAborted);
+            var actorNames = await ActorNamesAsync(context, page.Items.Select(row => row.Actor),
+                context.RequestAborted);
+            var applicationNames = await ApplicationNamesAsync(applications, context.RequestAborted);
             // The filters and the row count only: never the records the search returned.
             await BffEndpoints.RecordAuditAsync(context, context.User, "audit.searched",
                 new Dictionary<string, string?>
@@ -402,7 +408,28 @@ public static class AdminEndpoints
                     ["before_seq"] = before_seq?.ToString(),
                     ["result_count"] = page.Items.Count.ToString(),
                 });
-            return Results.Ok(page);
+            return Results.Ok(new
+            {
+                items = page.Items.Select(row =>
+                {
+                    var appKey = DetailString(row.Details, "application")
+                        ?? DetailString(row.Details, "applicationId");
+                    return new
+                    {
+                        row.Seq,
+                        row.OccurredAt,
+                        row.EventType,
+                        row.Actor,
+                        actorName = actorNames.GetValueOrDefault(row.Actor),
+                        applicationName = appKey is not null
+                            && applicationNames.TryGetValue(appKey, out var appName) ? appName : null,
+                        row.Details,
+                    };
+                }),
+                page.NextBeforeSeq,
+                page.Total,
+                page.TotalCapped,
+            });
         });
 
         // A broken chain is a verification result, not a server error: 200 with the breaks.
@@ -662,6 +689,56 @@ public static class AdminEndpoints
             await sessions.MarkForRevalidationAsync(revokedUser.ToString(), context.RequestAborted);
         return Results.NoContent();
     }
+
+    // #416: display names only, never usernames or emails. A directory outage is display sugar,
+    // so the row falls back to its short id; Service Identities resolve from their own table.
+    private static async Task<Dictionary<string, string?>> ActorNamesAsync(HttpContext context,
+        IEnumerable<string> actors, CancellationToken cancellationToken)
+    {
+        IDirectory? directory = null;
+        try { directory = context.RequestServices.GetService<IDirectory>(); }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested) { }
+        var identities = context.RequestServices.GetService<IServiceIdentities>();
+        var resolved = await Task.WhenAll(actors.Distinct(StringComparer.Ordinal).Select(async actor =>
+        {
+            if (!Guid.TryParse(actor, out var id)) return (Actor: actor, Name: (string?)null);
+            string? name = null;
+            try
+            {
+                if (directory is not null)
+                {
+                    var user = await directory.FindUserByIdAsync(id, cancellationToken);
+                    name = user?.Name ?? user?.Username;
+                }
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested) { }
+            if (string.IsNullOrWhiteSpace(name) && identities is not null)
+            {
+                try { name = (await identities.FindByIdAsync(id, cancellationToken))?.Name; }
+                catch (Exception) when (!cancellationToken.IsCancellationRequested) { }
+            }
+            return (Actor: actor, Name: string.IsNullOrWhiteSpace(name) ? null : name);
+        }));
+        return resolved.Where(pair => pair.Name is not null)
+            .ToDictionary(pair => pair.Actor, pair => pair.Name, StringComparer.Ordinal);
+    }
+
+    private static async Task<Dictionary<string, string>> ApplicationNamesAsync(
+        IApplications applications, CancellationToken cancellationToken)
+    {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var application in await applications.ListAsync(cancellationToken))
+        {
+            names[application.Id.ToString()] = application.Name;
+            names[application.Slug] = application.Name;
+        }
+        return names;
+    }
+
+    private static string? DetailString(IReadOnlyDictionary<string, JsonElement> details, string key) =>
+        details.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
 
     private static Dictionary<string, string?> Details(HttpContext context, ApplicationInfo application) => new()
     {

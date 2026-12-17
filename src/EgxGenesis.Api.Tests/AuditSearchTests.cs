@@ -3,9 +3,12 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Api;
 using EgxGenesis.Api.Tests;
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Audit;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 
 /// <summary>
@@ -210,6 +213,41 @@ public sealed class AuditSearchEndpointTests(AuditActionFixture db) : IClassFixt
     }
 
     [Fact]
+    public async Task Search_resolves_actor_name_and_leaves_unknown_actor_unnamed()
+    {
+        var known = Guid.NewGuid();
+        var unknown = Guid.NewGuid();
+        await WriteAsync(known.ToString(), count: 1);
+        await WriteAsync(unknown.ToString(), count: 1);
+        var identities = db.Factory.Services.GetRequiredService<IServiceIdentities>();
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var service = await identities.CreateAsync(
+            $"svc-{suffix}", "Release Service", $"client-{suffix}", null);
+        await WriteAsync(service.Id.ToString(), count: 1);
+
+        using var host = Host().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IDirectory>();
+            services.AddSingleton<IDirectory>(new StubDirectory(known, "Sara Adel"));
+        }));
+        using var admin = await AuditActionFixture.CreateClientAsync(host, "admin");
+
+        var named = await ReadPageAsync(admin, $"/api/admin/audit?actor={known}&take=5");
+        Assert.Equal("Sara Adel", Assert.Single(named.Items).ActorName);
+        var serviceRow = await ReadPageAsync(admin, $"/api/admin/audit?actor={service.Id}&take=5");
+        Assert.Equal("Release Service", Assert.Single(serviceRow.Items).ActorName);
+        var unnamed = await ReadPageAsync(admin, $"/api/admin/audit?actor={unknown}&take=5");
+        Assert.Null(Assert.Single(unnamed.Items).ActorName);
+
+        // Only the display name crosses the wire: no username, email or directory profile.
+        using var raw = await admin.GetAsync($"/api/admin/audit?actor={known}&take=5");
+        var row = (await raw.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items")[0];
+        Assert.Equal(
+            new[] { "actor", "actorName", "applicationName", "details", "eventType", "occurredAt", "seq" },
+            row.EnumerateObject().Select(property => property.Name).Order());
+    }
+
+    [Fact]
     public async Task Non_admin_audit_fails()
     {
         using var host = Host();
@@ -274,6 +312,25 @@ public sealed class AuditSearchEndpointTests(AuditActionFixture db) : IClassFixt
         List<AuditRowResponse> Items, long? NextBeforeSeq, int? Total, bool TotalCapped);
 
     private sealed record AuditRowResponse(
-        long Seq, string OccurredAt, string EventType, string Actor,
+        long Seq, string OccurredAt, string EventType, string Actor, string? ActorName,
         Dictionary<string, string?> Details);
+
+    private sealed class StubDirectory(Guid knownId, string displayName) : IDirectory
+    {
+        public Task<Guid?> FindByDistinguishedNameAsync(string distinguishedName,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<Guid?> FindByIdAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Guid?>(null);
+        public Task<string?> FindManagerDistinguishedNameAsync(Guid userId,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<string?> FindEmailByIdAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<IReadOnlyList<DirectoryUser>> SearchAsync(string query, int take,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DirectoryUser?> FindUserByIdAsync(Guid userId,
+            CancellationToken cancellationToken = default) => Task.FromResult<DirectoryUser?>(
+                userId == knownId ? new DirectoryUser(userId, "sara.adel", displayName) : null);
+        public Task<IReadOnlyList<DirectoryGroup>> SearchGroupsAsync(string query, int take,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
 }

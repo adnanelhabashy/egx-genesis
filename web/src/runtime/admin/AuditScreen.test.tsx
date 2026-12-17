@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { formatDate } from '../../i18n/format'
 import { LocaleProvider } from '../../i18n/LocaleProvider'
 import AuditScreen from './AuditScreen'
 
@@ -13,10 +14,16 @@ const row = {
   occurredAt: '2026-12-11T09:15:00Z',
   eventType: 'record.updated',
   actor: '3f1c2b9e-0000-0000-0000-000000000001',
+  actorName: 'Sara Adel',
+  applicationName: 'Human Resources',
   details: {
     application: '11111111-1111-1111-1111-111111111111',
     application_slug: 'hr',
+    kind: 'Form',
+    key: 'main',
+    revision: '3',
     username: 'nour',
+    scopes: ['records:read', 'records:write'],
   },
 }
 
@@ -47,8 +54,15 @@ test('Audit_screen_renders', async () => {
   const when = await screen.findByText(new Date(row.occurredAt).toLocaleString())
   expect(when.tagName).toBe('TIME')
   expect(when.getAttribute('dateTime')).toBe(row.occurredAt)
-  expect(screen.getByText('record.updated')).toBeTruthy()
-  expect(screen.getByText(row.actor)).toBeTruthy()
+  // The event is humanised, its raw type stays in the row's accessible text.
+  const eventCell = screen.getByText('Record updated')
+  const tableRow = eventCell.closest('tr')!
+  expect(tableRow.textContent).toContain('record.updated')
+  expect(tableRow.textContent).toContain('Sara Adel')
+  // The Details column is a one-line plain-language summary, never JSON.
+  expect(tableRow.textContent).toContain('Kind: Form · Key: main · Revision: 3')
+  expect(tableRow.textContent).not.toContain('{')
+  expect(tableRow.textContent).not.toContain('"')
 
   // An intact chain is a status.
   fireEvent.click(screen.getByRole('button', { name: 'Verify chain' }))
@@ -103,4 +117,49 @@ test('Audit_screen_renders', async () => {
   render(<LocaleProvider initialLocale="ar"><AuditScreen /></LocaleProvider>)
   expect(await screen.findByText('لا توجد أحداث تدقيق تطابق هذه المرشّحات.')).toBeTruthy()
   expect(document.documentElement.dir).toBe('rtl')
+})
+
+test('Audit_row_opens_detail_with_keyboard_and_returns_focus', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/admin/audit/verify')
+    ? json({ breaks: [] })
+    : json({ items: [row], nextBeforeSeq: null })))
+  renderScreen()
+  const tableRow = (await screen.findByText('Record updated')).closest('tr')!
+  expect(tableRow.tabIndex).toBe(0)
+
+  // Enter opens the detail dialog: name, app name, local+UTC time, labels and friendly values.
+  tableRow.focus()
+  fireEvent.keyDown(tableRow, { key: 'Enter' })
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog.textContent).toContain('Record updated')
+  expect(dialog.textContent).toContain('record.updated')
+  expect(dialog.textContent).toContain('Sara Adel')
+  expect(dialog.textContent).toContain('Human Resources')
+  expect(dialog.textContent).toContain(formatDate('en', row.occurredAt))
+  expect(dialog.textContent).toContain('2026-12-11 09:15:00 UTC')
+  expect(dialog.textContent).toContain('Kind')
+  expect(dialog.textContent).toContain('Revision')
+  expect(dialog.textContent).toContain('Username')
+  expect(dialog.textContent).toContain('nour')
+  // Nested values render as lists; no JSON anywhere.
+  expect(dialog.textContent).toContain('records:read')
+  expect(dialog.textContent).toContain('records:write')
+  expect(dialog.textContent).not.toContain('{')
+  expect(dialog.textContent).not.toContain('"')
+
+  // Escape closes and returns focus to the row.
+  fireEvent.keyDown(dialog, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(document.activeElement).toBe(tableRow)
+
+  // Space also opens; the close button returns focus to the row.
+  fireEvent.keyDown(tableRow, { key: ' ' })
+  await screen.findByRole('dialog')
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(document.activeElement).toBe(tableRow)
+
+  // A plain click opens too.
+  fireEvent.click(tableRow)
+  expect(await screen.findByRole('dialog')).toBeTruthy()
 })
