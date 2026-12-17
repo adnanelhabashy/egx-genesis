@@ -17,7 +17,7 @@ for port in 5235 5237; do
 done
 
 echo "1/4 Database and login server"
-docker compose up -d --wait --no-recreate postgres keycloak
+docker compose up -d --wait --no-recreate postgres keycloak seaweedfs clamav
 # Keycloak imports the realm only on first boot; converge the directory client and manager on re-runs (#270).
 directory_secret=egx-directory-dev-only
 manager_id=$(DIRECTORY_CLIENT_SECRET="$directory_secret" node scripts/lib/ensure-dev-directory.mjs)
@@ -52,6 +52,8 @@ export Auth__Authority=http://127.0.0.1:8080/realms/egx-genesis
 export Platform__InternalClient__ClientId=platform-internal Platform__InternalClient__ClientSecret=platform-internal-dev-only
 export Platform__RuntimeAudience=egx-api Platform__WorkerUrl=http://127.0.0.1:5238
 export Audit__ReaderConnectionString="Host=127.0.0.1;Port=5432;Username=egx_audit_reader;Password=egx-audit-reader-dev-only;Database=$db"
+# Attachments (#79): the file store (SeaweedFS) and the virus scanner (ClamAV) from compose.yml. The worker only runs the scan job when the endpoint is set.
+export Attachments__Endpoint=http://127.0.0.1:8333 Attachments__ClamAvHost=127.0.0.1 Attachments__ClamAvPort=3310
 
 echo "3/4 Workflow tables"
 dll() { echo "$root/src/EgxGenesis.$1/bin/Debug/net10.0/EgxGenesis.$1.dll"; }

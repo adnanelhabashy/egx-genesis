@@ -68,4 +68,20 @@ describe('Attachment component', () => {
     expect(component.getValue()).toBeFalsy()
     form.destroy()
   })
+
+  test('Choosing a file starts the upload (the change listener is attached to the input)', async () => {
+    const { host, form } = await mount('en')
+    const input = host.querySelector<HTMLInputElement>('input[type=file]')!
+    Object.defineProperty(input, 'files', {
+      value: [new File(['%PDF-1.4'], 'quote.pdf', { type: 'application/pdf' })],
+    })
+
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+
+    // No record or start id in this mount, so the upload cannot go ahead: the component says
+    // so. Before the fix the listener was never attached and the panel stayed empty.
+    await vi.waitFor(() => expect(host.querySelector('[data-attachment-panel]')?.textContent)
+      .toContain('quote.pdf'))
+    form.destroy()
+  })
 })

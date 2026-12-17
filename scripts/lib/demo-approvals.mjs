@@ -60,7 +60,7 @@ for (const [clientId, uri] of [["bff", `https://${slug}.dev.localhost:5235/signi
 
 const q = (text) => `'${String(text).replaceAll("'", "''")}'`;
 const json = (value) => `$j$${JSON.stringify(value)}$j$`;
-const fields = ["title", "category", "amount", "justification", "resubmitNote", "rev1Note", "rev2Note", "decisionNote"];
+const fields = ["title", "category", "amount", "justification", "quotation", "resubmitNote", "rev1Note", "rev2Note", "decisionNote"];
 const entity = "Request";
 
 const dataModel = {
@@ -69,6 +69,7 @@ const dataModel = {
     { name: "category", type: "string" },
     { name: "amount", type: "decimal", precision: 18, scale: 2 },
     { name: "justification", type: "string" },
+    { name: "quotation", type: "attachment" },
     { name: "resubmitNote", type: "string" },
     { name: "rev1Note", type: "string" },
     { name: "rev2Note", type: "string" },
@@ -84,6 +85,7 @@ const startForm = {
     text("category", "Category (for example Equipment, Travel, Training)"),
     { type: "number", key: "amount", label: "Amount (EGP)", validate: {} },
     area("justification", "Justification"),
+    { type: "attachment", key: "quotation", label: "Quotation (PDF or image)" },
   ],
 };
 const reviewForm = {
@@ -93,6 +95,7 @@ const reviewForm = {
     text("category", "Category"),
     { type: "number", key: "amount", label: "Amount (EGP)" },
     area("justification", "Justification"),
+    { type: "attachment", key: "quotation", label: "Quotation" },
     area("resubmitNote", "Submitter's reply when resubmitting"),
     area("rev1Note", "Reviewer 1 note"),
     area("rev2Note", "Reviewer 2 note"),
@@ -106,7 +109,7 @@ const readAll = [perm("read"), ...fields.map((f) => perm("read", f))];
 const viewForms = { action: "view", entity: "Form" };
 const rolePermissions = {
   submitter: [viewForms, { action: "start", entity: "Workflow", field: "approval" }, perm("create"),
-    ...["title", "category", "amount", "justification", "resubmitNote"].map((f) => perm("write", f)), ...readAll],
+    ...["title", "category", "amount", "justification", "quotation", "resubmitNote"].map((f) => perm("write", f)), ...readAll],
   rev1: [viewForms, ...readAll, perm("write", "rev1Note")],
   rev2: [viewForms, ...readAll, perm("write", "rev2Note")],
   decider: [viewForms, ...readAll, perm("write", "decisionNote")],
