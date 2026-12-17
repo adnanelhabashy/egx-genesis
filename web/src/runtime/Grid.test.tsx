@@ -1,0 +1,139 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { formatDate } from '../i18n/format'
+import { LocaleProvider } from '../i18n/LocaleProvider'
+import Grid, { type GridColumn, type GridRow } from './Grid'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+const row: GridRow = {
+  id: '11111111-1111-1111-1111-111111111111',
+  dataModelVersion: 1,
+  data: {
+    amount: '1234.50',
+    title: { ar: 'قرار', en: 'Decision' },
+    day: '2026-03-15',
+    when: '2026-03-15T10:30:00Z',
+    urgent: true,
+    reason: 'fees',
+  },
+}
+
+const columns: GridColumn[] = [
+  { field: 'amount', header: 'المبلغ' },
+  { field: 'title', header: 'العنوان' },
+  { field: 'day', header: 'التاريخ' },
+  { field: 'when', header: 'الوقت' },
+  { field: 'urgent', header: 'عاجل' },
+  { field: 'reason', header: 'السبب' },
+]
+
+function jsonResponse(body: unknown, total = 1) {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'X-Total-Count': String(total) },
+  })
+}
+
+test('Grid_component_states', async () => {
+  const calls: string[] = []
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    calls.push(String(url))
+    return Promise.resolve(jsonResponse([row], 3))
+  }))
+  const onOpenRecord = vi.fn()
+  const onStartWorkflow = vi.fn()
+
+  render(
+    <LocaleProvider initialLocale="ar">
+      <Grid
+        entity="Disclosure"
+        columns={columns}
+        sort={[{ field: 'amount', descending: true }]}
+        filters={[{ field: 'reason', op: 'eq', value: 'fees' }]}
+        pageSize={2}
+        onOpenRecord={onOpenRecord}
+        onStartWorkflow={onStartWorkflow}
+      />
+    </LocaleProvider>,
+  )
+
+  // Loading state, RTL direction and the initial page request.
+  expect(screen.getByRole('status').textContent).toContain('جارٍ تحميل الجدول')
+  expect(screen.getByRole('region', { name: 'Disclosure' }).getAttribute('dir')).toBe('rtl')
+  expect(calls[0]).toContain('/api/records/Disclosure?')
+  expect(calls[0]).toContain('take=2')
+  expect(calls[0]).toContain('sort=amount%3Adesc')
+  expect(calls[0]).toContain('filter=reason%3Aeq%3Afees')
+
+  // Loaded table: Arabic headers, formatted cells and a keyboard-focusable sort control.
+  expect(await screen.findByRole('table')).toBeTruthy()
+  expect(screen.getByRole('columnheader', { name: 'المبلغ' }).getAttribute('aria-sort')).toBe('descending')
+  const sortButton = screen.getByRole('button', { name: 'المبلغ' }) as HTMLButtonElement
+  sortButton.focus()
+  expect(document.activeElement).toBe(sortButton)
+  expect(screen.getByText('1,234.50')).toBeTruthy()
+  expect(screen.getByText('قرار')).toBeTruthy()
+  expect(screen.queryByText('2026-03-15')).toBeNull()
+  expect(screen.getByText(new Intl.DateTimeFormat('ar-EG-u-nu-latn-ca-gregory', {
+    dateStyle: 'medium',
+    timeZone: 'UTC',
+  }).format(new Date('2026-03-15T00:00:00Z')))).toBeTruthy()
+  expect(screen.getByText(formatDate('ar', '2026-03-15T10:30:00Z'))).toBeTruthy()
+  expect(screen.getByText('نعم')).toBeTruthy()
+  expect(screen.getByText('fees')).toBeTruthy()
+  expect(screen.getByText('1–1 من 3')).toBeTruthy()
+
+  // Row actions call back with the record id.
+  fireEvent.click(screen.getByRole('button', { name: 'فتح السجل' }))
+  expect(onOpenRecord).toHaveBeenCalledWith(row.id)
+  fireEvent.click(screen.getByRole('button', { name: 'بدء سير العمل' }))
+  expect(onStartWorkflow).toHaveBeenCalledWith(row.id)
+
+  // Server-side sort: the active descending header toggles to ascending.
+  fireEvent.click(sortButton)
+  await waitFor(() => expect(calls.at(-1)).toContain('sort=amount&'))
+  expect(screen.getByRole('columnheader', { name: 'المبلغ' }).getAttribute('aria-sort')).toBe('ascending')
+
+  // Server-side paging: Next sends skip=2 and the definition pageSize.
+  fireEvent.click(screen.getByRole('button', { name: 'التالي' }))
+  await waitFor(() => expect(calls.at(-1)).toContain('skip=2'))
+  expect(calls.at(-1)).toContain('take=2')
+})
+
+test('Grid_empty_and_error_states', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => jsonResponse([], 0)))
+  const first = render(
+    <LocaleProvider initialLocale="ar">
+      <Grid entity="Disclosure" columns={columns} onOpenRecord={vi.fn()} onStartWorkflow={vi.fn()} />
+    </LocaleProvider>,
+  )
+  expect(await screen.findByText('لا توجد صفوف لعرضها.')).toBeTruthy()
+  first.unmount()
+
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })))
+  render(
+    <LocaleProvider initialLocale="ar">
+      <Grid entity="Disclosure" columns={columns} onOpenRecord={vi.fn()} onStartWorkflow={vi.fn()} />
+    </LocaleProvider>,
+  )
+  expect(await screen.findByRole('alert')).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toContain('تعذّر تحميل الجدول.')
+})
+
+test('Grid_start_workflow_failure_is_shown', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => jsonResponse([row], 1)))
+  const onStartWorkflow = vi.fn(async () => { throw new Error('no entry point') })
+  render(
+    <LocaleProvider initialLocale="ar">
+      <Grid entity="Disclosure" columns={columns} onOpenRecord={vi.fn()} onStartWorkflow={onStartWorkflow} />
+    </LocaleProvider>,
+  )
+  expect(await screen.findByRole('table')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'بدء سير العمل' }))
+  expect(await screen.findByText('تعذّر بدء سير العمل.')).toBeTruthy()
+})

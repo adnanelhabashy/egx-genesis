@@ -247,6 +247,33 @@ public sealed class DispatcherApiTests(BffLoginFixture fixture) : IClassFixture<
     }
 
     [Fact]
+    public async Task List_endpoint_returns_every_record_across_pages()
+    {
+        await ResetAsync();
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, "sara.adel", "sara-dev-only");
+        var (slug, applicationId) = await CreateAppAsync(admin);
+        var userId = Guid.NewGuid();
+        await SaveEndpointAsync(applicationId, userId, "list-orders", "orders", operation: "list");
+        await SaveOrdersModelAsync(applicationId, userId);
+        await SaveRolePermissionsAsync(applicationId, userId, 0, "list-orders");
+        using var published = await SendDesignAsync(admin, HttpMethod.Post, slug, "publish");
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+        await GrantInvokeAsync(applicationId, userId, "list-orders");
+        await SeedRecordsAsync(applicationId, "orders", 101);
+
+        using var client = bearerHost.CreateClient();
+        using var response = await GetWithBearerAsync(client,
+            $"https://{BffLoginFixture.PlatformDomain}/api/runtime/{slug}/v1/orders", userId);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var rows = JsonDocument.Parse(await response.Content.ReadAsStringAsync())
+            .RootElement.EnumerateArray().ToArray();
+        Assert.Equal(101, rows.Length);
+        Assert.Equal(101, rows.Select(row => row.GetProperty("id").GetGuid()).Distinct().Count());
+        Assert.All(rows, row => Assert.Equal(1, row.GetProperty("revision").GetInt32()));
+    }
+
+    [Fact]
     public async Task Dispatcher_ignores_session_cookie()
     {
         await ResetAsync();
@@ -336,6 +363,22 @@ public sealed class DispatcherApiTests(BffLoginFixture fixture) : IClassFixture<
         cmd.Parameters.AddWithValue(id);
         cmd.Parameters.AddWithValue(applicationId);
         cmd.Parameters.AddWithValue(entity);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    private async Task SeedRecordsAsync(Guid applicationId, string entity, int count)
+    {
+        await using var conn = new Npgsql.NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new Npgsql.NpgsqlCommand(
+            """
+            INSERT INTO records.business_records (id, application_id, entity, data, data_model_version, revision)
+            SELECT gen_random_uuid(), $1, $2, '{"amount":100}'::jsonb, 1, 1
+            FROM generate_series(1, $3)
+            """, conn);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(entity);
+        cmd.Parameters.AddWithValue(count);
         await cmd.ExecuteNonQueryAsync();
     }
 

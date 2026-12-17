@@ -203,6 +203,29 @@ public static class DefinitionValidator
                     if (MenuDefinition.Validate(draft.Content) is { } menuError)
                         errors.Add(new DefinitionError(DefinitionKind.Menu, draft.Key, menuError));
                     break;
+                case DefinitionKind.Grid:
+                    // #101: a Grid names only fields in the Release's Data Model; the Entity
+                    // is checked against the changed DataModel Drafts and the published one.
+                    try
+                    {
+                        var entity = GridDefinitions.EntityOf(draft.Content);
+                        IReadOnlyList<string>? fieldNames;
+                        if (changedModels.TryGetValue(entity, out var changed))
+                            fieldNames = changed.Select(field => field.Name).ToArray();
+                        else
+                            fieldNames = (await records.GetFieldDefinitionsAsync(applicationId, entity,
+                                cancellationToken))?.Select(field => field.Name).ToArray();
+                        if (fieldNames is null)
+                            errors.Add(new DefinitionError(DefinitionKind.Grid, draft.Key,
+                                $"""entity "{entity}" is not a Data Model in this Release."""));
+                        else
+                            GridDefinitions.Parse(draft.Content, fieldNames);
+                    }
+                    catch (ArgumentException exception)
+                    {
+                        errors.Add(new DefinitionError(DefinitionKind.Grid, draft.Key, exception.Message));
+                    }
+                    break;
                 case DefinitionKind.DataOperation:
                     if (dataOperations is null)
                     {

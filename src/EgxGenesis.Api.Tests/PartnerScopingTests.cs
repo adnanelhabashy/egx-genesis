@@ -67,11 +67,11 @@ public sealed class PartnerScopingTests(SharedTablesFixture db) : IClassFixture<
         await RecordsForAsync(UserV).CreateAsync(AppA, UserV, [], "Disclosure", 1,
             """{"amount": 20, "reason": "b"}""");
 
-        var forA = await RecordsForAsync(UserU).QueryAsync(AppA, UserU, [], "Disclosure", 1);
+        var forA = await RecordsForAsync(UserU).QueryAsync(AppA, UserU, [], "Disclosure", 1, new RecordQuery());
         Assert.Equal(RecordOutcome.Ok, forA.Outcome);
         Assert.Equal(10m, Assert.Single(forA.Records!).Data["amount"]!.GetValue<decimal>());
 
-        var forB = await RecordsForAsync(UserV).QueryAsync(AppA, UserV, [], "Disclosure", 1);
+        var forB = await RecordsForAsync(UserV).QueryAsync(AppA, UserV, [], "Disclosure", 1, new RecordQuery());
         Assert.Equal(20m, Assert.Single(forB.Records!).Data["amount"]!.GetValue<decimal>());
     }
 
@@ -211,7 +211,7 @@ public sealed class PartnerScopingTests(SharedTablesFixture db) : IClassFixture<
 
         var read = await RecordsForAsync(UserV).GetAsync(AppA, UserV, [], "Complaint", created.Id!.Value);
         Assert.Equal(RecordOutcome.NotFound, read.Outcome);
-        var list = await RecordsForAsync(UserV).QueryAsync(AppA, UserV, [], "Complaint", 1);
+        var list = await RecordsForAsync(UserV).QueryAsync(AppA, UserV, [], "Complaint", 1, new RecordQuery());
         Assert.Empty(list.Records!);
     }
 

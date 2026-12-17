@@ -170,7 +170,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
 
         var created = await records.CreateAsync(AppA, UserU, NoGroups, "Disclosure", 1, """{"amount": 5}""");
         Assert.Equal(RecordOutcome.UnknownEntity, created.Outcome);
-        var queried = await records.QueryAsync(AppA, UserU, NoGroups, "Disclosure", 1);
+        var queried = await records.QueryAsync(AppA, UserU, NoGroups, "Disclosure", 1, new RecordQuery());
         Assert.Equal(RecordOutcome.UnknownEntity, queried.Outcome);
     }
 
@@ -506,7 +506,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         // The ADR-0047 example: the partner reads amount only; examinerNotes cannot leak.
         var partner = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
         await SeedReaderAsync(AppA, partner, "amount");
-        var forPartner = await records.QueryAsync(AppA, partner, NoGroups, "Disclosure", 1);
+        var forPartner = await records.QueryAsync(AppA, partner, NoGroups, "Disclosure", 1, new RecordQuery());
         var record = Assert.Single(forPartner.Records!);
         Assert.Equal(created.Id, record.Id);
         Assert.Equal(1, record.DataModelVersion);
@@ -518,7 +518,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         // per-Application, so reusing "partner-user" would inherit amount).
         var bare = Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee");
         await SeedReaderWithRoleAsync(AppA, bare, "auditor");
-        var forBare = await records.QueryAsync(AppA, bare, NoGroups, "Disclosure", 1);
+        var forBare = await records.QueryAsync(AppA, bare, NoGroups, "Disclosure", 1, new RecordQuery());
         Assert.Empty(Assert.Single(forBare.Records!).Data);
     }
 
@@ -529,7 +529,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
         await SeedClerkAsync(AppA, UserU); // create and write, but no read
 
-        var result = await records.QueryAsync(AppA, UserU, NoGroups, "Disclosure", 1);
+        var result = await records.QueryAsync(AppA, UserU, NoGroups, "Disclosure", 1, new RecordQuery());
 
         Assert.Equal(RecordOutcome.Denied, result.Outcome);
         Assert.Null(result.Records);
@@ -653,7 +653,7 @@ public sealed class RecordsModuleTests : IClassFixture<SharedTablesFixture>
         Assert.Equal(RecordOutcome.Ok, created.Outcome);
 
         // Same Entity name, same user, published model in B — and still nothing to see.
-        var inB = await records.QueryAsync(AppB, UserU, NoGroups, "Disclosure", 1);
+        var inB = await records.QueryAsync(AppB, UserU, NoGroups, "Disclosure", 1, new RecordQuery());
         Assert.Equal(RecordOutcome.Ok, inB.Outcome);
         Assert.Empty(inB.Records!);
     }

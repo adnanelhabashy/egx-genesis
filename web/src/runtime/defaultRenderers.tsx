@@ -1,4 +1,10 @@
 import { createElement } from 'react'
+import { csrfToken } from '../csrf'
+import Grid, {
+  type GridColumn,
+  type GridFilterSpec,
+  type GridSortSpec,
+} from './Grid'
 import type { PageComponentRenderer } from './PageRenderer'
 
 function safeHref(value: unknown): string | undefined {
@@ -23,12 +29,94 @@ const action: PageComponentRenderer = ({ label, url }) => {
     : <span>{content}</span>
 }
 
+function isGridColumn(value: unknown): value is GridColumn {
+  return typeof value === 'object' && value !== null
+    && 'field' in value && typeof value.field === 'string'
+    && 'header' in value && typeof value.header === 'string'
+}
+
+function isGridSort(value: unknown): value is GridSortSpec {
+  return typeof value === 'object' && value !== null
+    && 'field' in value && typeof value.field === 'string'
+    && (!('descending' in value) || typeof value.descending === 'boolean')
+}
+
+function isGridFilter(value: unknown): value is GridFilterSpec {
+  return typeof value === 'object' && value !== null
+    && 'field' in value && typeof value.field === 'string'
+    && 'op' in value && typeof value.op === 'string'
+    && 'value' in value && typeof value.value === 'string'
+}
+
+function openRecord(entity: string, id: string) {
+  history.pushState(null, '', `/records/${encodeURIComponent(entity)}/${encodeURIComponent(id)}`)
+  window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
+// #101: Grid row actions. Start uses #178's EntryPoint start route because there is no
+// start-by-record route yet: the row's data is sent as the start's data, so it becomes a
+// new Business Record under that Entry Point.
+async function startWorkflow(entity: string, id: string) {
+  const pointsResponse = await fetch('/api/runtime/entry-points', { credentials: 'same-origin' })
+  if (!pointsResponse.ok) throw new Error('Could not load Entry Points.')
+  const pointsBody: unknown = await pointsResponse.json()
+  const items = typeof pointsBody === 'object' && pointsBody !== null
+    && 'items' in pointsBody && Array.isArray(pointsBody.items) ? pointsBody.items : []
+  const entryPoint = items.find((item) =>
+    typeof item === 'object' && item !== null
+    && 'key' in item && typeof item.key === 'string'
+    && 'recordEntity' in item && item.recordEntity === entity) as { key: string } | undefined
+  if (!entryPoint) throw new Error('No Entry Point starts this Entity.')
+
+  const recordResponse = await fetch(
+    `/api/records/${encodeURIComponent(entity)}/${encodeURIComponent(id)}`,
+    { credentials: 'same-origin' })
+  if (!recordResponse.ok) throw new Error('Could not read the record.')
+  const record: unknown = await recordResponse.json()
+  const data = typeof record === 'object' && record !== null && 'data' in record
+    && typeof record.data === 'object' && record.data !== null ? record.data : {}
+
+  const token = await csrfToken()
+  const response = await fetch(`/api/runtime/entry-points/${encodeURIComponent(entryPoint.key)}/start`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+    body: JSON.stringify({ startId: crypto.randomUUID(), data }),
+  })
+  if (!response.ok) throw new Error('Could not start the workflow.')
+  const started: unknown = await response.json()
+  if (typeof started === 'object' && started !== null && 'recordId' in started
+    && typeof started.recordId === 'string')
+    openRecord(entity, started.recordId)
+}
+
+const grid: PageComponentRenderer = (props) => {
+  const entity = typeof props.entity === 'string' ? props.entity : ''
+  const columns = Array.isArray(props.columns) ? props.columns.filter(isGridColumn) : []
+  const sort = Array.isArray(props.sort) ? props.sort.filter(isGridSort) : []
+  const filters = Array.isArray(props.filters) ? props.filters.filter(isGridFilter) : []
+  const pageSize = typeof props.pageSize === 'number' && Number.isInteger(props.pageSize)
+    ? props.pageSize : undefined
+  if (entity.length === 0) return <div role="note">grid</div>
+  return (
+    <Grid
+      entity={entity}
+      columns={columns}
+      sort={sort}
+      filters={filters}
+      pageSize={pageSize}
+      onOpenRecord={(id) => openRecord(entity, id)}
+      onStartWorkflow={(id) => startWorkflow(entity, id)}
+    />
+  )
+}
+
 const placeholder = (name: string): PageComponentRenderer => () => <div role="note">{name}</div>
 
 const defaultRenderers: Record<string, PageComponentRenderer> = {
   text,
   action,
-  grid: placeholder('grid'),
+  grid,
   form: placeholder('form'),
   kpi: placeholder('kpi'),
   chart: placeholder('chart'),

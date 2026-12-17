@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
@@ -77,13 +78,16 @@ public static class RecordsEndpoints
                 if (model is null)
                     return Results.NotFound(new { error = "unknown_entity" });
 
+                var (query, queryError) = ParseRecordQuery(context.Request.Query);
+                if (queryError is not null)
+                    return queryError;
                 var result = await records.QueryAsync(application.Id, actorId, Groups(context), entity,
-                    model.Version, context.RequestAborted);
+                    model.Version, query!, context.RequestAborted);
                 return result.Outcome switch
                 {
-                    RecordOutcome.Ok => Results.Ok(result.Records!.Select(record =>
-                        new { id = record.Id, dataModelVersion = record.DataModelVersion, data = record.Data })),
+                    RecordOutcome.Ok => QueryOk(context, result),
                     RecordOutcome.UnknownEntity => Results.NotFound(new { error = "unknown_entity" }),
+                    RecordOutcome.Invalid => QueryError(result.Error ?? "invalid_filter", result.ErrorField),
                     _ => Results.Forbid(),
                 };
             })
@@ -229,4 +233,74 @@ public static class RecordsEndpoints
 
     internal static string[] Groups(HttpContext context) =>
         context.User.FindAll("groups").Select(claim => claim.Value).ToArray();
+
+    // #101: take (1-100, default 50), skip (0+, default 0), repeatable sort=field[:desc],
+    // repeatable filter=field:op:value, and q. Unknown ops and fields are checked by Records
+    // against the Release-pinned Data Model, so this only parses the query string.
+    private static (RecordQuery? Query, IResult? Error) ParseRecordQuery(IQueryCollection values)
+    {
+        var take = RecordQueryBuilder.DefaultTake;
+        if (values.TryGetValue("take", out var takeValues) && takeValues.Count > 0
+            && !string.IsNullOrWhiteSpace(takeValues[0]))
+        {
+            if (!int.TryParse(takeValues[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out take))
+                return (null, QueryError("take_out_of_range", null));
+        }
+        var skip = 0;
+        if (values.TryGetValue("skip", out var skipValues) && skipValues.Count > 0
+            && !string.IsNullOrWhiteSpace(skipValues[0]))
+        {
+            if (!int.TryParse(skipValues[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out skip) || skip < 0)
+                return (null, QueryError("invalid_filter", "skip"));
+        }
+
+        var sorts = new List<RecordSort>();
+        foreach (var raw in values["sort"])
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return (null, QueryError("invalid_sort", null));
+            var parts = raw.Split(':');
+            if (parts.Length > 2 || parts[0].Length == 0)
+                return (null, QueryError("invalid_sort", parts[0]));
+            if (parts.Length == 2 && parts[1] is not ("asc" or "desc"))
+                return (null, QueryError("invalid_sort", parts[0]));
+            sorts.Add(new RecordSort(parts[0], parts.Length == 2 && parts[1] == "desc"));
+        }
+
+        var filters = new List<RecordFilter>();
+        foreach (var raw in values["filter"])
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return (null, QueryError("invalid_filter", null));
+            var parts = raw.Split(':', 3);
+            if (parts.Length != 3 || parts[0].Length == 0 || parts[1].Length == 0)
+                return (null, QueryError("invalid_filter", parts[0].Length == 0 ? null : parts[0]));
+            filters.Add(new RecordFilter(parts[0], parts[1], parts[2]));
+        }
+
+        var search = values.TryGetValue("q", out var searchValues) && searchValues.Count > 0
+            ? searchValues[0]
+            : null;
+        return (new RecordQuery(
+            filters.Count == 0 ? null : filters,
+            sorts.Count == 0 ? null : sorts,
+            take,
+            skip,
+            string.IsNullOrWhiteSpace(search) ? null : search), null);
+    }
+
+    private static IResult QueryOk(HttpContext context, RecordQueryResult result)
+    {
+        context.Response.Headers["X-Total-Count"] = result.Total.ToString(CultureInfo.InvariantCulture);
+        return Results.Ok(result.Records!.Select(record =>
+            new { id = record.Id, dataModelVersion = record.DataModelVersion, data = record.Data }));
+    }
+
+    private static IResult QueryError(string error, string? field)
+    {
+        var body = new Dictionary<string, object?> { ["error"] = error };
+        if (field is not null)
+            body["field"] = field;
+        return Results.Json(body, statusCode: StatusCodes.Status400BadRequest);
+    }
 }

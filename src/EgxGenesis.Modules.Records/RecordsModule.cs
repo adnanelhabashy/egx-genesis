@@ -35,13 +35,19 @@ public interface IRecords
     /// <summary>The Entity's Business Records with unreadable fields stripped (ADR-0047),
     /// under the Data Model Version the caller resolved from the active Release (#211).</summary>
     Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
-        string entity, int dataModelVersion, CancellationToken cancellationToken = default,
-        ApplicationTransaction? tx = null);
+        string entity, int dataModelVersion, RecordQuery query,
+        CancellationToken cancellationToken = default, ApplicationTransaction? tx = null);
 
     /// <summary>One Business Record of the Entity with unreadable fields stripped (ADR-0047).</summary>
     Task<RecordReadResult> GetAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
         string entity, Guid id, CancellationToken cancellationToken = default,
         ApplicationTransaction? tx = null);
+
+    /// <summary>Count, sum, avg, min or max over every row the caller may see (#101, #104),
+    /// optionally grouped by one readable field (at most 200 groups).</summary>
+    Task<RecordAggregateResult> AggregateAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, RecordAggregate aggregate,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Merges submitted fields into a Business Record after checking its revision and
     /// validating against the asking Release's Data Model Version (ADR-0009 amendment).</summary>
@@ -105,8 +111,6 @@ public sealed record RecordWriteResult(
 public sealed record BusinessRecord(Guid Id, int DataModelVersion, JsonObject Data, int Revision);
 
 public sealed record RecordReadResult(RecordOutcome Outcome, BusinessRecord? Record = null);
-
-public sealed record RecordQueryResult(RecordOutcome Outcome, IReadOnlyList<BusinessRecord>? Records = null);
 
 // Runs as egx_records under the target Application's scope (001_shared_tables.sql). Access
 // evaluates permissions (ADR-0047); the connection string is read lazily so composing the
@@ -292,7 +296,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     }
 
     public async Task<RecordQueryResult> QueryAsync(Guid applicationId, Guid actorId,
-        IReadOnlyCollection<string> groups, string entity, int dataModelVersion,
+        IReadOnlyCollection<string> groups, string entity, int dataModelVersion, RecordQuery query,
         CancellationToken cancellationToken = default, ApplicationTransaction? tx = null)
     {
         if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
@@ -302,16 +306,16 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         {
             tx.SetRole("egx_records");
             return await QueryInTransactionAsync(tx.Connection, tx.Transaction, applicationId, actorId,
-                groups, entity, dataModelVersion, cancellationToken);
+                groups, entity, dataModelVersion, query, cancellationToken);
         }
         return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
             (conn, _) => QueryInTransactionAsync(conn, null, applicationId, actorId, groups, entity,
-                dataModelVersion, cancellationToken));
+                dataModelVersion, query, cancellationToken));
     }
 
     private async Task<RecordQueryResult> QueryInTransactionAsync(NpgsqlConnection conn,
         NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
-        IReadOnlyCollection<string> groups, string entity, int dataModelVersion,
+        IReadOnlyCollection<string> groups, string entity, int dataModelVersion, RecordQuery query,
         CancellationToken cancellationToken)
     {
         var versionModel = await VersionModelAsync(conn, transaction, applicationId, entity, dataModelVersion,
@@ -344,28 +348,97 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
         if (storage == ManagedTables.ManagedStorage)
             return await QueryManagedAsync(conn, transaction, applicationId, entity, fields, visible,
-                cancellationToken);
+                query, cancellationToken);
 
+        var built = RecordQueryBuilder.Build(fields, visible, query, storage,
+            "records.business_records", applicationId, entity);
+        if (built.Error is not null)
+            return built.Error;
         var records = new List<BusinessRecord>();
-        // shortcut: unpaged; the Grid ticket adds paging and filter pushdown.
-        await using var cmd = new NpgsqlCommand(
-            """
-            SELECT id, data_model_version, data, revision FROM records.business_records
-            WHERE application_id = $1 AND entity = $2
-            """, conn, transaction);
-        cmd.Parameters.AddWithValue(applicationId);
-        cmd.Parameters.AddWithValue(entity);
+        long total = 0;
+        await using (var cmd = new NpgsqlCommand(built.Sql!.Sql, conn, transaction))
+        {
+            foreach (var parameter in built.Sql.Parameters)
+                cmd.Parameters.Add(parameter);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                total = reader.GetInt64(4);
+                var data = JsonNode.Parse(reader.GetString(2))!.AsObject();
+                var stripped = new JsonObject();
+                foreach (var (key, value) in data.ToList())
+                    if (visible.Contains(key))
+                        stripped[key] = StripSubs(value, visibleSubs.TryGetValue(key, out var subs) ? subs : null);
+                records.Add(new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped, reader.GetInt32(3)));
+            }
+        }
+        if (records.Count == 0 && query.Skip > 0)
+        {
+            // count(*) OVER() has no row to read when OFFSET skips the whole result set.
+            var count = RecordQueryBuilder.BuildCount(fields, visible, query, storage,
+                "records.business_records", applicationId, entity);
+            if (count.Error is not null)
+                return count.Error;
+            await using var countCommand = new NpgsqlCommand(count.Sql!.Sql, conn, transaction);
+            foreach (var parameter in count.Sql.Parameters)
+                countCommand.Parameters.Add(parameter);
+            total = (long)(await countCommand.ExecuteScalarAsync(cancellationToken))!;
+        }
+        return new RecordQueryResult(RecordOutcome.Ok, records, total);
+    }
+
+    public async Task<RecordAggregateResult> AggregateAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, RecordAggregate aggregate,
+        CancellationToken cancellationToken = default)
+    {
+        if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
+            return new RecordAggregateResult(RecordOutcome.Denied);
+        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
+            (conn, _) => AggregateInTransactionAsync(conn, null, applicationId, actorId, groups, entity,
+                aggregate, cancellationToken));
+    }
+
+    private async Task<RecordAggregateResult> AggregateInTransactionAsync(NpgsqlConnection conn,
+        NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, RecordAggregate aggregate,
+        CancellationToken cancellationToken)
+    {
+        var versionModel = await LatestVersionAsync(conn, applicationId, entity, cancellationToken, transaction);
+        if (versionModel is null)
+            return new RecordAggregateResult(RecordOutcome.UnknownEntity);
+        var (_, fields, storage) = versionModel.Value;
+        var visible = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in fields)
+            if (await access.CanAsync(applicationId, actorId, groups, "read",
+                    $"{entity}.{field.Name}", cancellationToken))
+                visible.Add(field.Name);
+
+        string targetSql;
+        if (storage == ManagedTables.ManagedStorage)
+        {
+            var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
+            if (target is null)
+                return new RecordAggregateResult(RecordOutcome.UnknownEntity);
+            targetSql = QualifiedTarget(target.Value);
+        }
+        else
+        {
+            targetSql = "records.business_records";
+        }
+        var built = RecordQueryBuilder.BuildAggregate(fields, visible, aggregate, storage, targetSql,
+            applicationId, storage == ManagedTables.ManagedStorage ? null : entity);
+        if (built.Error is not null)
+            return built.Error;
+        var rows = new List<RecordAggregateRow>();
+        await using var cmd = new NpgsqlCommand(built.Sql!.Sql, conn, transaction);
+        foreach (var parameter in built.Sql.Parameters)
+            cmd.Parameters.Add(parameter);
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
-        {
-            var data = JsonNode.Parse(reader.GetString(2))!.AsObject();
-            var stripped = new JsonObject();
-            foreach (var (key, value) in data.ToList())
-                if (visible.Contains(key))
-                    stripped[key] = StripSubs(value, visibleSubs.TryGetValue(key, out var subs) ? subs : null);
-            records.Add(new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped, reader.GetInt32(3)));
-        }
-        return new RecordQueryResult(RecordOutcome.Ok, records);
+            rows.Add(new RecordAggregateRow(
+                reader.IsDBNull(0) ? null : reader.GetString(0),
+                reader.IsDBNull(1) ? null : reader.GetDecimal(1)));
+        return new RecordAggregateResult(RecordOutcome.Ok, rows);
     }
 
     private static JsonNode? StripSubs(JsonNode? value, HashSet<string>? readableSubs)
@@ -666,9 +739,9 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     private static RecordWriteResult Invalid(params RecordError[] errors) =>
         new(RecordOutcome.Invalid, Errors: errors);
 
-    private sealed record ManagedColumn(DataModelField Field, string? Language, string Name);
+    internal sealed record ManagedColumn(DataModelField Field, string? Language, string Name);
 
-    private static List<ManagedColumn> ManagedColumns(IReadOnlyList<DataModelField> fields)
+    internal static List<ManagedColumn> ManagedColumns(IReadOnlyList<DataModelField> fields)
     {
         var columns = new List<ManagedColumn>();
         foreach (var field in fields)
@@ -825,32 +898,47 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
     private async Task<RecordQueryResult> QueryManagedAsync(NpgsqlConnection conn,
         NpgsqlTransaction? transaction, Guid applicationId, string entity, IReadOnlyList<DataModelField> fields,
-        HashSet<string> visible, CancellationToken cancellationToken)
+        HashSet<string> visible, RecordQuery query, CancellationToken cancellationToken)
     {
         var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
         if (target is null)
             return new RecordQueryResult(RecordOutcome.UnknownEntity);
-        var columns = ManagedColumns(fields);
-        var columnList = columns.Count == 0
-            ? ""
-            : ", " + string.Join(", ", columns.Select(column => ManagedTables.QuoteIdentifier(column.Name)));
-        // shortcut: unpaged; the Grid ticket adds paging and filter pushdown.
-        await using var cmd = new NpgsqlCommand(
-            $"SELECT id, data_model_version, revision{columnList} FROM {QualifiedTarget(target.Value)} " +
-            "WHERE application_id = $1", conn, transaction);
-        cmd.Parameters.AddWithValue(applicationId);
+        var targetSql = QualifiedTarget(target.Value);
+        var built = RecordQueryBuilder.Build(fields, visible, query, ManagedTables.ManagedStorage,
+            targetSql, applicationId, entity);
+        if (built.Error is not null)
+            return built.Error;
+        var totalOrdinal = 3 + ManagedColumns(fields).Count;
         var records = new List<BusinessRecord>();
-        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        long total = 0;
+        await using (var cmd = new NpgsqlCommand(built.Sql!.Sql, conn, transaction))
         {
-            var data = ReadManagedData(fields, reader, 3);
-            var stripped = new JsonObject();
-            foreach (var (key, value) in data.ToList())
-                if (visible.Contains(key))
-                    stripped[key] = value?.DeepClone();
-            records.Add(new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped, reader.GetInt32(2)));
+            foreach (var parameter in built.Sql.Parameters)
+                cmd.Parameters.Add(parameter);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                total = reader.GetInt64(totalOrdinal);
+                var data = ReadManagedData(fields, reader, 3);
+                var stripped = new JsonObject();
+                foreach (var (key, value) in data.ToList())
+                    if (visible.Contains(key))
+                        stripped[key] = value?.DeepClone();
+                records.Add(new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped, reader.GetInt32(2)));
+            }
         }
-        return new RecordQueryResult(RecordOutcome.Ok, records);
+        if (records.Count == 0 && query.Skip > 0)
+        {
+            var count = RecordQueryBuilder.BuildCount(fields, visible, query, ManagedTables.ManagedStorage,
+                targetSql, applicationId, entity);
+            if (count.Error is not null)
+                return count.Error;
+            await using var countCommand = new NpgsqlCommand(count.Sql!.Sql, conn, transaction);
+            foreach (var parameter in count.Sql.Parameters)
+                countCommand.Parameters.Add(parameter);
+            total = (long)(await countCommand.ExecuteScalarAsync(cancellationToken))!;
+        }
+        return new RecordQueryResult(RecordOutcome.Ok, records, total);
     }
 
     private async Task<RecordReadResult> GetManagedAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,

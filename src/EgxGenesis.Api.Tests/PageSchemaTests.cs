@@ -46,7 +46,7 @@ public class PageSchemaTests
             ("form", 1, "page.form",
                 """{"type":"object","required":["form"],"properties":{"form":{"type":"string"}}}"""),
             ("grid", 1, "page.grid",
-                """{"type":"object","properties":{"entity":{"type":"string"},"columns":{"type":"array"},"filters":{"type":"array"},"label":{"type":"string"}}}"""),
+                """{"type":"object","properties":{"entity":{"type":"string"},"columns":{"type":"array"},"sort":{"type":"array"},"filters":{"type":"array"},"pageSize":{"type":"number"},"label":{"type":"string"}}}"""),
             ("kpi", 1, "page.kpi",
                 """{"type":"object","required":["entity","aggregate"],"properties":{"entity":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"valueField":{"type":"string"},"filters":{"type":"array"},"label":{"type":"string"}}}"""),
             ("reportViewer", 1, "page.reportViewer",

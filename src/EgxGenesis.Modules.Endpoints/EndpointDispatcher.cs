@@ -422,10 +422,18 @@ public sealed class RecordsEndpointTarget(IApplications applications, IRecords r
             case "list":
             {
                 var model = await ModelAsync(route.ApplicationId, entity, ct);
-                var result = await records.QueryAsync(route.ApplicationId, caller.CallerId, caller.Groups, entity, model.Version, ct, transaction);
-                if (result.Outcome != RecordOutcome.Ok)
-                    throw Forbidden();
-                return Results.Ok(result.Records!.Select(record => new
+                var all = new List<BusinessRecord>();
+                while (true)
+                {
+                    var result = await records.QueryAsync(route.ApplicationId, caller.CallerId, caller.Groups, entity,
+                        model.Version, new RecordQuery(Take: RecordQueryBuilder.MaxTake, Skip: all.Count), ct, transaction);
+                    if (result.Outcome != RecordOutcome.Ok)
+                        throw Forbidden();
+                    all.AddRange(result.Records!);
+                    if (result.Records!.Count == 0 || all.Count >= result.Total)
+                        break;
+                }
+                return Results.Ok(all.Select(record => new
                 {
                     id = record.Id, data = record.Data, revision = record.Revision, dataModelVersion = record.DataModelVersion,
                 }));

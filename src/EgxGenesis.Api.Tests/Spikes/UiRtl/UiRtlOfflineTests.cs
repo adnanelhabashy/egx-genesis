@@ -2,8 +2,9 @@ namespace EgxGenesis.Api.Tests.Spikes.UiRtl;
 
 /// <summary>
 /// Phase 0 gate P9 acceptance criteria (issue #50), the UI-library half:
-/// TanStack Table and ECharts usable in Arabic RTL and fully offline.
-/// The Puck proof moved to the #204 Page editor (web/tests/page-editor-rtl.mjs).
+/// ECharts usable in Arabic RTL and fully offline. The TanStack Table proof
+/// became the #101 runtime Grid tests; the Puck proof moved to the #204 Page
+/// editor (web/tests/page-editor-rtl.mjs).
 /// </summary>
 [Collection("web-offline-spikes")]
 public sealed class UiRtlOfflineTests(UiRtlOfflineSpike spike) : IClassFixture<UiRtlOfflineSpike>
@@ -15,24 +16,6 @@ public sealed class UiRtlOfflineTests(UiRtlOfflineSpike spike) : IClassFixture<U
         Assert.Equal(0, spike.Count("offline", "sameOriginFailures"));
         Assert.Equal(0, spike.Count("offline", "consoleErrors"));
         Assert.Equal(0, spike.Count("offline", "pageErrors"));
-    }
-
-    [Fact]
-    public void TanStack_table_renders_and_sorts_in_rtl()
-    {
-        Assert.Equal("rtl", spike.Text("grid", "direction"));
-        Assert.Equal(3, spike.Number("grid", "headerCount"));
-        Assert.Equal("الشركة", spike.Text("grid", "firstHeader"));
-        Assert.Equal("الهرم للأوراق المالية", spike.Text("grid", "firstRowBefore"));
-        Assert.Equal(4, spike.Number("grid", "rowCount"));
-        // Visual RTL: the first (company) column is the rightmost one.
-        Assert.True(spike.Flag("grid", "firstColumnIsRightmost"));
-        // Activating the value header with the keyboard sorts desc, then asc.
-        Assert.Equal("الوادي لصناعة السكر", spike.Text("grid", "firstRowAfterDesc"));
-        Assert.Equal("النيل للاتصالات", spike.Text("grid", "firstRowAfterAsc"));
-        Assert.True(spike.Flag("grid", "keyboardFocusVisible"));
-        Assert.Equal("descending", spike.Text("grid", "descSort"));
-        Assert.Equal("ascending", spike.Text("grid", "ascSort"));
     }
 
     [Fact]
