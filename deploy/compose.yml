@@ -31,6 +31,12 @@ services:
     build:
       context: ..
       dockerfile: deploy/images/api.Dockerfile
+      args:
+        TELERIK_MIRROR: ${TELERIK_MIRROR:-}
+      secrets:
+        - telerik_license
+        - telerik_nuget_password
+        - telerik_nuget_user
     restart: always
     stop_grace_period: 30s
     environment:
@@ -224,5 +230,55 @@ services:
       timeout: 3s
       retries: 12
 
+  # The Elsa Studio host (Development/Test only, ADR-0035, ADR-0051): runs beside the static
+  # Studio bundle and hosts the Telerik report designer. Packages come from TELERIK_MIRROR
+  # when set; the licence and NuGet credentials are BuildKit secrets, never build args/env.
+  elsa-studio:
+    profiles: ["studio"]
+    image: ${EGX_REGISTRY:-egx}/egx-genesis-elsa-studio:${EGX_IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: deploy/images/studio.Dockerfile
+      args:
+        TELERIK_MIRROR: ${TELERIK_MIRROR:-}
+      secrets:
+        - telerik_license
+        - telerik_nuget_password
+        - telerik_nuget_user
+    restart: always
+    environment:
+      <<: *module-databases
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      Auth__Authority: ${AUTH_AUTHORITY:?AUTH_AUTHORITY is required}
+      Auth__ClientId: ${AUTH_CLIENT_ID:?AUTH_CLIENT_ID is required}
+      Auth__ClientSecret: ${AUTH_CLIENT_SECRET:?AUTH_CLIENT_SECRET is required}
+      Platform__Domain: ${PLATFORM_DOMAIN:?PLATFORM_DOMAIN is required}
+      Studio__ListenUrl: http://+:8080
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '200 OK' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
 volumes:
   seaweedfs-data:
+
+# Build secrets stay out of the repository. A licensed Compose build exports the licence
+# content as TELERIK_LICENSE (for example from TELERIK_LICENSE_FILE) and the NuGet login as
+# TELERIK_NUGET_USER/TELERIK_NUGET_PASSWORD; when unset, Compose omits the secret and the
+# Dockerfiles skip the Telerik mirror restore.
+secrets:
+  telerik_license:
+    environment: TELERIK_LICENSE
+  telerik_nuget_password:
+    environment: TELERIK_NUGET_PASSWORD
+  telerik_nuget_user:
+    environment: TELERIK_NUGET_USER

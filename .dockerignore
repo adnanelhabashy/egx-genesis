@@ -7,3 +7,6 @@
 **/node_modules
 web/dist
 docs
+telerik-license.txt
+*.telerik-license
+**/Telerik.Reporting.License.xml

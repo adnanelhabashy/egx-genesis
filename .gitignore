@@ -13,3 +13,8 @@ coverage/
 
 # Local environment overrides
 .env
+
+# Telerik licence key (ADR-0051, ADR-0039)
+telerik-license.txt
+*.telerik-license
+**/Telerik.Reporting.License.xml
