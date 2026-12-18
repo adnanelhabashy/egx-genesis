@@ -15,8 +15,8 @@ Phases 0 and 1 are done. **Phase 2 is the current phase**; only #75 is left. It 
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 3 free: #85 Partner Disclosure flow (all blockers merged; it ends checkpoint 6). Phase 4 free: #245, #91 (#97 waits on #245, #402 and Lane B). Phase 5 free: #99 and #117 (#98 merged), #402 API docs page, #378, #379, #380 and #381 (#377 merged; #381 also needed #98), #165 Content plugins (#163 merged). Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 038 (030 #87, 031 #244, 032 #89, 033 #80, 034 #186, 035 #98, 036 #382, 037 #163) |
-| B (Hossam) | Checkpoint 5 is due (#79, #80, #82, #243 merged); section D's #241 is merged too | Phase 4 free: #95 Retries and Incidents (#94 merged), #233 Lookups and #96 Partner Endpoint gateway (#93 merged). Plugin kinds free: #236, #237, #238 (#163 merged). #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #101 Grids (#98 merged), #400 Step Field Access (takes the next free migration number). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 038 (033 #80, 034 #186, 035 #98, 036 #382, 037 #163; #93 and #94 took none; shared numbering) |
+| A (Adnan) | #75 (after the owner's checkpoint 2 and 3 runs) | Phase 3 free: #85 Partner Disclosure flow (all blockers merged; it ends checkpoint 6). Phase 4 free: #245, #91 (#97 now waits only on #245). Phase 5: #183 References between Entities is free (#101 merged). Phase 5 free: #99 and #117 (#98 merged), #402 API docs page, #378, #379, #380 and #381 (#377 merged; #381 also needed #98), #165 Content plugins (#163 merged). Phase 6 free: #222, #224, #111. Follow-ups to triage: #337, #350. Next migration is 042 (039 #400, 040 #95, 041 #101; 038 is an unused gap) |
+| B (Hossam) | Checkpoint 5 is due (#79, #80, #82, #243 merged); section D's #241 is merged too | Phase 4 free: #234 Options route, cache and outage behaviour (#96, #233 merged); then #235, #159, #160 in order. Plugin kinds free: #236, #237, #238 (#163 merged). #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #102 Grid grouping and export, #104 Dashboards (#101 merged). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 042 (039 #400, 040 #95, 041 #101; #233 and #96 took none; 038 is an unused gap; shared numbering) |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -27,7 +27,7 @@ Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then o
 3. Issues marked **both** are done together.
 4. **Security fixes go first in any phase:** #190 (deny anonymous by default), and the security criteria in #77 (Partner scoping of Human Tasks), #176 (no default Accept), #87 (idempotency scoped to the caller) and #192 (end sessions when access ends).
 5. Start only issues labelled `ready-for-agent`. A new issue without that label waits for the owner.
-6. **Trackers are not work items.** Take the children and close the tracker when the last one merges: #78 (#242, #243); #88 (#244, #245); ~~#92~~ (closed); ~~#103~~ (closed); #108 (#224, #225, #226); #109 (#227, #228, #229); #110 (#206, #207, #208, #230, #231, #232); #158 (#233, #234, #235); #164 (#236, #237, #238); #171 (#209, #210, #211, #212, #213); #179 (#214, #215, #216, #217, #218, #219); ~~#182~~ (closed); #376 master-detail, ADR-0057 (#377, #378, #379, #380, #381, ~~#382~~).
+6. **Trackers are not work items.** Take the children and close the tracker when the last one merges: #78 (#242, #243); #88 (#244, #245); ~~#92~~ (closed); ~~#103~~ (closed); #108 (#224, #225, #226); #109 (#227, #228, #229); #110 (#206, #207, #208, #230, #231, #232); #158 (~~#233~~, #234, #235); #164 (#236, #237, #238); #171 (#209, #210, #211, #212, #213); #179 (#214, #215, #216, #217, #218, #219); ~~#182~~ (closed); #376 master-detail, ADR-0057 (#377, #378, #379, #380, #381, ~~#382~~).
 7. "needs" in a table lists blockers in the same phase. The full list is at the top of each issue.
 8. **Test checkpoints.** When the last issue of a checkpoint (table below) merges, stop starting new issues until the checkpoint passes: run `scripts/test.sh --all`, walk every step of the draft `docs/testing/checkpoint-NN.md` in a browser on `main` with `scripts/try-it.sh`, correct the draft to what the screens really show and mark it "Run and checked" in `docs/testing/README.md`, and fix any failure first. The owner then runs the same document.
 9. **Shared machine.** Never run `docker compose up` from a second worktree, and never `scripts/smoke.sh` while others test: both recreate the shared containers. Use `--no-recreate`, as `scripts/test.sh` and `scripts/try-it.sh` do.
@@ -136,34 +136,34 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#244 Token store, creation, list and revoke (needs #86)~~ | M | ~~#247 Egress guard for every outbound call (needs #246)~~ | M |
 | #245 Token status cache, Keycloak listener and the 5-minute bound (needs ~~#244~~) | M | ~~#93 Data Operations (Oracle, PostgreSQL) (needs #246, #247)~~ | L |
 | ~~#89 Service Identities (needs #86)~~ | M | ~~#94 REST, SQL Server, SMTP Connectors (needs #93, #246, #247)~~ | M |
-| #91 Asynchronous Endpoints (needs ~~#86~~, ~~#87~~, ~~#244~~) | M | #95 Retries and Incidents (needs ~~#93~~, ~~#94~~) | L |
-| ~~#90 Step Endpoints~~ | L | #96 Partner Endpoint gateway (needs ~~#86~~, ~~#89~~, ~~#90~~, ~~#244~~) | M |
-|  |  | #233 Lookup Definition and Publish rules (needs ~~#93~~) | M |
-|  |  | #234 Options route, cache and outage behaviour (needs #96, #233) | M |
-|  |  | #235 Lookup renderer and server-side value check (needs #233, #234) | M |
-|  |  | #159 Dependent Lookups (needs #233, #234, #235) | M |
-|  |  | #160 Type-ahead Lookups (needs #159, #233, #234, #235) | M |
-|  |  | #97 API and integration demo (needs ~~#87~~, ~~#90~~, ~~#93~~, ~~#94~~, #95, ~~#244~~, #245, #402) | S |
+| #91 Asynchronous Endpoints (needs ~~#86~~, ~~#87~~, ~~#244~~) | M | ~~#95 Retries and Incidents~~ | L |
+| ~~#90 Step Endpoints~~ | L | ~~#96 Partner Endpoint gateway~~ | M |
+|  |  | ~~#233 Lookup Definition and Publish rules~~ | M |
+|  |  | #234 Options route, cache and outage behaviour (needs ~~#96~~, ~~#233~~) | M |
+|  |  | #235 Lookup renderer and server-side value check (needs ~~#233~~, #234) | M |
+|  |  | #159 Dependent Lookups (needs ~~#233~~, #234, #235) | M |
+|  |  | #160 Type-ahead Lookups (needs #159, ~~#233~~, #234, #235) | M |
+|  |  | #97 API and integration demo (needs ~~#87~~, ~~#90~~, ~~#93~~, ~~#94~~, ~~#95~~, ~~#244~~, #245, ~~#402~~) | S |
 
 ## Phase 5: Builders and data (A 33 · B 27)
 
 | Lane A | W | Lane B | W |
 |---|---|---|---|
 | ~~#98 Managed Table Entities~~ | L | ~~#203 Page schema and Component registry~~ | L |
-| #183 References between Entities (needs ~~#98~~, #101) | L | #101 Grids (needs ~~#98~~) | L |
+| #183 References between Entities (needs ~~#98~~, ~~#101~~) | L | ~~#101 Grids~~ | L |
 | #99 Migration planner (needs ~~#98~~) | L | ~~#204 Page editor (Puck) (needs #203)~~ | L |
 | ~~#363 Elsa Studio login for every new Application~~ | S | ~~#360 Design system~~ | L |
 | #117 Reporting Views (needs ~~#98~~) | L | ~~#205 Published Pages in the Runtime~~ | L |
-| #106 Custom domains | M | #102 Grid grouping and export (needs #101) | M |
+| #106 Custom domains | M | #102 Grid grouping and export (needs ~~#101~~) | M |
 | #100 Storage Mode switch (needs ~~#98~~, #99) | L | ~~#105 Themes and Layout Templates~~ | M |
-| #118 Telerik reports (needs #117, ~~#204~~) | L | #104 Dashboards (needs #101, ~~#203~~, ~~#205~~) | M |
+| #118 Telerik reports (needs #117, ~~#204~~) | L | #104 Dashboards (needs ~~#101~~, ~~#203~~, ~~#205~~) | M |
 | ~~#377 Detail List field type (ADR-0057)~~ | L | #378 Data Grid Form component (needs ~~#377~~) | L |
 | #379 Detail Lists on record page, history, Endpoints, OpenAPI (needs ~~#377~~) | M | ~~#382 Outcome Comment on Return/Reject~~ | M |
 | #380 Rule aggregates over Detail Rows (needs ~~#377~~) | M |  |  |
 | #381 Managed Table storage for Detail Lists (needs ~~#98~~, ~~#377~~) | M |  |  |
-| #402 Application API docs page: session access, Personal API Token, Genesis look | M | #400 Step Field Access: Read, Write or Hidden per field at a step | M |
+| ~~#402 Application API docs page: session access, Personal API Token, Genesis look~~ | M | ~~#400 Step Field Access: Read, Write or Hidden per field at a step~~ | M |
 | #401 Report authoring inside Genesis (needs #118, #117) | M |  |  |
-|  |  | #107 Builders demo (needs ~~#363~~, ~~#98~~, #101, #102, #104, ~~#105~~, #118, ~~#204~~, ~~#205~~) | M |
+|  |  | #107 Builders demo (needs ~~#363~~, ~~#98~~, ~~#101~~, #102, #104, ~~#105~~, #118, ~~#204~~, ~~#205~~) | M |
 
 ## Phase 6: Production readiness (A 17 · B 16)
 
