@@ -1,6 +1,9 @@
 {
   "realm": "egx-genesis",
   "enabled": true,
+  "eventsEnabled": true,
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": false,
   "displayName": "Genesis (dev)",
   "loginTheme": "genesis",
   "internationalizationEnabled": true,
@@ -357,6 +360,21 @@
       ]
     },
     {
+      "clientId": "egx-user-status",
+      "name": "EGX Genesis user status cache (#245)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "egx-user-status-dev-only",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ]
+    },
+    {
       "clientId": "platform-internal",
       "name": "EGX Genesis platform internal (ADR-0032, #89)",
       "enabled": true,
@@ -466,6 +484,18 @@
         "realm-management": [
           "view-users",
           "manage-users"
+        ]
+      }
+    },
+    {
+      "username": "service-account-egx-user-status",
+      "enabled": true,
+      "serviceAccountClientId": "egx-user-status",
+      "clientRoles": {
+        "realm-management": [
+          "view-users",
+          "view-realm",
+          "view-events"
         ]
       }
     },

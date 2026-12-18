@@ -37,6 +37,8 @@ DROP POLICY IF EXISTS isolation ON records.migration_quarantine;
 CREATE POLICY isolation ON records.migration_quarantine
     USING (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid)
     WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
+CREATE INDEX IF NOT EXISTS migration_quarantine_record
+    ON records.migration_quarantine (application_id, entity, record_id);
 GRANT SELECT, INSERT ON records.migration_quarantine TO egx_records;
 GRANT SELECT, INSERT ON records.migration_quarantine TO egx_ddl;
 GRANT USAGE ON SEQUENCE records.migration_quarantine_seq_seq TO egx_records, egx_ddl;

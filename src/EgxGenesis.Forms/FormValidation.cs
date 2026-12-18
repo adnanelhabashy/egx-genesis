@@ -220,6 +220,12 @@ public static class FormioValidation
 
     private static bool IsValidDay(string value, bool dayFirst)
     {
+        // A stored Business Record carries a canonical ISO date (#184, #211); a Task with no
+        // writable date field still validates that stored value against its pinned Form (#75).
+        if (value.Length == 10 && value[4] == '-' && value[7] == '-'
+            && DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out _))
+            return true;
         var parts = value.Split('/');
         if (parts.Length != 3 ||
             !int.TryParse(parts[dayFirst ? 1 : 0], NumberStyles.None, CultureInfo.InvariantCulture, out var month) ||

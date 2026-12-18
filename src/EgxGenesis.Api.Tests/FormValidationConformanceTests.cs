@@ -16,6 +16,15 @@ public class FormValidationConformanceTests
         .Select((c, i) => new object[] { c!["name"]!.GetValue<string>(), i });
 
     [Fact]
+    public void Canonical_ISO_day_validates_for_a_stored_record()
+    {
+        var component = JsonNode.Parse("""{"type":"day","key":"eventDate","validate":{"required":false}}""");
+
+        Assert.Empty(FormioValidation.Validate(component, "2026-12-18"));
+        Assert.Equal(["invalid_day"], FormioValidation.Validate(component, "2026-02-30"));
+    }
+
+    [Fact]
     public void Datetime_component_requires_an_offset()
     {
         var component = JsonNode.Parse("""{"type":"datetime","key":"at"}""");

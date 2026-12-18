@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using EgxGenesis.Modules.Access;
@@ -43,6 +45,17 @@ public static class TokenAuthentication
             var application = ApplicationHost.ApplicationOf(Context);
             if (principal is null || application is null || application.Id != principal.ApplicationId)
                 return AuthenticateResult.Fail("Invalid or expired Personal API Token.");
+
+            var status = await Context.RequestServices.GetRequiredService<IUserStatusCache>()
+                .GetOrRefreshAsync(principal.UserId, Context.RequestAborted);
+            if (!status.Enabled
+                || status.ApplicationRolesHash.Length == 0
+                || !CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(status.ApplicationRolesHash),
+                    Encoding.UTF8.GetBytes(principal.ApplicationRolesHash)))
+            {
+                return AuthenticateResult.Fail("Personal API Token owner is disabled or roles changed.");
+            }
 
             var username = await ResolveUsernameAsync(principal.UserId);
             var claims = new List<Claim>

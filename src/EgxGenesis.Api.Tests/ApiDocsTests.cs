@@ -225,7 +225,7 @@ public sealed class ApiDocsTests(BffLoginFixture fixture) : IClassFixture<BffLog
         await SeedOrderAsync(seed.ApplicationId, Guid.NewGuid());
         var tokens = fixture.Factory.Services.GetRequiredService<IPersonalTokens>();
         var created = await tokens.CreateAsync(seed.ApplicationId, seed.UserId, "docs-browser",
-            ["endpoints:invoke"], TimeSpan.FromDays(7), "roles-hash");
+            ["endpoints:invoke"], TimeSpan.FromDays(7), ApplicationRolesHash.Compute([], []));
         await using var proxy = await DocsProxy.StartAsync(fixture.Factory.Server.CreateHandler());
         var origin = new Uri($"https://{seed.Slug}.{BffLoginFixture.PlatformDomain}:{proxy.Port}");
         await fixture.Realm.AllowOriginAsync(origin);

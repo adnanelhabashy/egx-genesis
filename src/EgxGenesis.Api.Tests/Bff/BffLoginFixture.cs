@@ -330,6 +330,7 @@ public sealed class BffLoginFixture : IAsyncLifetime
             // In-memory config added last, so it overrides appsettings.json (UseSetting would not).
             builder.ConfigureAppConfiguration((_, config) =>
             {
+                var realmName = authority[(authority.LastIndexOf("/realms/", StringComparison.Ordinal) + "/realms/".Length)..];
                 var settings = new Dictionary<string, string?>
                 {
                     ["Auth:Authority"] = authority,
@@ -339,6 +340,10 @@ public sealed class BffLoginFixture : IAsyncLifetime
                     ["Auth:AdminClientSecret"] = KeycloakRealm.AdminClientSecret,
                     ["Auth:ManageUsersClientId"] = KeycloakRealm.ManageUsersClientId,
                     ["Auth:ManageUsersClientSecret"] = KeycloakRealm.ManageUsersClientSecret,
+                    ["Keycloak:AdminBaseUrl"] = KeycloakRealm.BaseUrl,
+                    ["Keycloak:AdminRealm"] = realmName,
+                    ["Keycloak:AdminClientId"] = KeycloakRealm.UserStatusClientId,
+                    ["Keycloak:AdminClientSecret"] = KeycloakRealm.UserStatusClientSecret,
                     ["Auth:RequireHttpsMetadata"] = "false", // throwaway dev realm over http
                     ["Platform:Domain"] = PlatformDomain,
                     ["Platform:RuntimeAudience"] = "egx-api",

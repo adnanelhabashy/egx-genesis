@@ -94,6 +94,7 @@ public static class WorkerHost
         builder.Services.AddHostedService<Worker>();
         builder.Services.AddHostedService<AuditJobs>();
         builder.Services.AddHostedService<OutboxWorker>();
+        builder.Services.AddHostedService<KeycloakStatusListener>();
         // #87: expired idempotency rows are deleted across Applications by egx_retention.
         if (builder.Configuration["Endpoints:RetentionConnectionString"] is { Length: > 0 } retentionConnection)
         {
