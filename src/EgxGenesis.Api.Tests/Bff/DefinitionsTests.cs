@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Persistence;
 using Npgsql;
@@ -179,10 +180,13 @@ public sealed class DefinitionsTests(BffLoginFixture fixture) : IClassFixture<Bf
 
         foreach (var kind in Enum.GetValues<DefinitionKind>())
         {
-            // A Data Model's content is validated on save (#175), so it needs its own shape.
-            var content = kind == DefinitionKind.DataModel
-                ? """{"fields":[{"name":"amount","type":"number"}]}"""
-                : Content;
+            // A Data Model (#175) and a Report (#401) validate their content on save.
+            var content = kind switch
+            {
+                DefinitionKind.DataModel => """{"fields":[{"name":"amount","type":"number"}]}""",
+                DefinitionKind.Report => """{"view":"orders_reader","title":"Round trip","layout":"<Report Width=\"6in\" Name=\"round-trip\" />","parameters":[]}""",
+                _ => Content,
+            };
             var url = DefinitionUrl(PlatformOrigin, slug, kind.ToString(), $"round.trip.{kind}");
             using var saved = await SendAsync(admin, HttpMethod.Put, url,
                 new { content, expectedRevision = 0 });
@@ -194,7 +198,11 @@ public sealed class DefinitionsTests(BffLoginFixture fixture) : IClassFixture<Bf
             Assert.Equal(HttpStatusCode.OK, loaded.StatusCode);
             var draft = JsonDocument.Parse(await loaded.Content.ReadAsStringAsync()).RootElement;
             Assert.Equal(kind.ToString(), draft.GetProperty("kind").GetString());
-            Assert.Equal(content, draft.GetProperty("content").GetString());
+            var loadedContent = draft.GetProperty("content").GetString()!;
+            if (kind == DefinitionKind.Report)
+                Assert.True(JsonNode.DeepEquals(JsonNode.Parse(content), JsonNode.Parse(loadedContent)));
+            else
+                Assert.Equal(content, loadedContent);
         }
     }
 
