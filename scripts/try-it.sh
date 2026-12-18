@@ -115,13 +115,32 @@ psql -d "$db" -v manager_id="$manager_id" -f - < docker/postgres/try-it-checkpoi
 
 echo "4/4 Start"
 pids=()
+cert_dir=""
 cleanup() {
   trap - EXIT TERM INT
   kill "${pids[@]}" 2>/dev/null || true
   wait "${pids[@]}" 2>/dev/null || true
+  if [[ -n "$cert_dir" ]]; then rm -rf "$cert_dir"; fi
 }
 trap cleanup EXIT
 trap 'exit 0' TERM INT
+if [[ "$(uname -s)" == Linux ]]; then
+  # Elsa Studio calls its own /elsa/api over HTTPS and the Api calls StudioHost over HTTPS.
+  # On Windows the dev certificate is trusted from the store; on Linux the SDK dev certificate
+  # has no OS trust store entry, so give the stack a local CA for its Application host names.
+  command -v openssl >/dev/null 2>&1 || { echo "openssl is required to start the HTTPS dev stack on Linux." >&2; exit 1; }
+  cert_dir=$(mktemp -d)
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout "$cert_dir/ca.key" -out "$cert_dir/ca.pem" \
+    -days 1 -subj "/CN=EGX dev CA" -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,keyCertSign" >/dev/null 2>&1
+  openssl req -newkey rsa:2048 -nodes -keyout "$cert_dir/server.key" -out "$cert_dir/server.csr" \
+    -subj "/CN=dev.localhost" >/dev/null 2>&1
+  printf '%s\n' 'subjectAltName=DNS:localhost,DNS:dev.localhost,DNS:*.dev.localhost,IP:127.0.0.1' \
+    'extendedKeyUsage=serverAuth' > "$cert_dir/server.ext"
+  openssl x509 -req -in "$cert_dir/server.csr" -CA "$cert_dir/ca.pem" -CAkey "$cert_dir/ca.key" \
+    -CAcreateserial -out "$cert_dir/server.pem" -days 1 -extfile "$cert_dir/server.ext" >/dev/null 2>&1
+  export ASPNETCORE_Kestrel__Certificates__Default__Path="${cert_dir:-}/server.pem" ASPNETCORE_Kestrel__Certificates__Default__KeyPath="${cert_dir:-}/server.key" SSL_CERT_FILE="${cert_dir:-}/ca.pem"
+fi
 start() { # name, extra arguments
   # bash rejects '-' in export names; env passes Secrets__directory-client-secret to .NET (#166).
   (cd "src/EgxGenesis.$1" && exec env "Secrets__directory-client-secret=$directory_secret" dotnet "$(dll "$1")" "${@:2}") > "$logs/$1.log" 2>&1 &

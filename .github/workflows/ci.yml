@@ -31,8 +31,8 @@ jobs:
         run: |
           shopt -s nullglob
           scripts/check-plugin-licences.sh samples/*/plugin.json plugins/*/plugin.json
-      # PRs run the fast suite; main also runs the Phase 0 spikes.
-      - run: scripts/test.sh ${{ github.event_name == 'push' && '--all' || '' }}
+      # PRs run the fast suite; main runs --all, and a PR carrying the run-all label runs it too.
+      - run: scripts/test.sh ${{ (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'run-all')) && '--all' || '' }}
 
   # Issue #69: the real Studio and Runtime bundles, with the network blocked (AC1, AC2, AC4).
   formio-bundles:

@@ -73,6 +73,48 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+async function dumpDiagnostics(page, stage) {
+  console.error(`[disclosure-flow] ${stage} failed at ${page.url()}`);
+  try {
+    console.error(`[disclosure-flow] title=${JSON.stringify(await page.title())}`);
+    const bodyText = await page.locator("body").innerText();
+    console.error(`[disclosure-flow] body=${JSON.stringify(bodyText.slice(0, 1500))}`);
+    const dialogs = page.locator('[role="dialog"]');
+    console.error(`[disclosure-flow] dialogs=${await dialogs.count()}`);
+    for (let index = 0; index < Math.min(await dialogs.count(), 2); index++) {
+      const html = await dialogs.nth(index).evaluate((element) => element.outerHTML);
+      console.error(`[disclosure-flow] dialog ${index}=${html.slice(0, 3000)}`);
+    }
+    const inputs = await page.locator("input:visible").evaluateAll((elements) =>
+      elements.map((element) => ({
+        type: element.type,
+        label: element.labels?.[0]?.innerText ?? null,
+        ariaLabel: element.getAttribute("aria-label"),
+        placeholder: element.getAttribute("placeholder"),
+      })));
+    console.error(`[disclosure-flow] inputs=${JSON.stringify(inputs)}`);
+  } catch (error) {
+    console.error(`[disclosure-flow] diagnostics failed: ${error.message}`);
+  }
+  try {
+    const screenshot = `web/tests/disclosure-${stage}-failure.png`;
+    await page.screenshot({ path: screenshot, fullPage: true });
+    console.error(`[disclosure-flow] screenshot=${screenshot}`);
+  } catch (error) {
+    console.error(`[disclosure-flow] screenshot failed: ${error.message}`);
+  }
+  for (const name of ["StudioHost.log", "Api.log"]) {
+    try {
+      const log = readFileSync(`out/try-it/${name}`, "utf8");
+      const relevant = log.split(/\r?\n/).filter((line) =>
+        /elsa\/api|workflow-definition|WorkflowDefinitions|POST |400|500|fail:|warn:|Exception|error/i.test(line));
+      console.error(`[disclosure-flow] ${name} relevant:\n${relevant.slice(-120).join("\n")}`);
+    } catch (error) {
+      console.error(`[disclosure-flow] ${name} unavailable: ${error.message}`);
+    }
+  }
+}
+
 async function saveDraft(page) {
   const [response] = await Promise.all([
     page.waitForResponse((res) => res.url().includes(`/api/design/applications/${APP}/definitions/`)
@@ -316,27 +358,42 @@ function platformWorkflowDocument() {
   };
 }
 
-async function readWorkflowCode(page, editUrl) {
-  await page.goto(editUrl);
-  await page.getByRole("tab", { name: "Code View" }).click();
-  await page.waitForFunction(() => globalThis.monaco?.editor?.getModels?.()
-    .some((model) => model.getValue().includes('"DefinitionId"')));
-  const text = await page.evaluate(() => {
-    const models = globalThis.monaco.editor.getModels();
-    return (models.find((model) => model.getValue().includes('"DefinitionId"')) ?? models.at(-1)).getValue();
+async function readDefinitionModel(page) {
+  return page.evaluate(() => {
+    const models = globalThis.monaco?.editor?.getModels?.() ?? [];
+    return (models.find((model) => model.getValue().includes('"DefinitionId"')) ?? models.at(-1))?.getValue() ?? "";
   });
-  return JSON.parse(text);
+}
+
+async function openWorkflowCode(page, editUrl) {
+  await page.goto(editUrl);
+  const codeTab = page.getByRole("tab", { name: /code view/i });
+  await codeTab.waitFor();
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    const current = await readDefinitionModel(page);
+    if (current.includes('"DefinitionId"')) return current;
+    // Blazor Server can render the tab before the click handler is attached; retry until Monaco loads.
+    await codeTab.click({ timeout: 5_000 }).catch(() => {});
+    try {
+      await page.waitForFunction(() => {
+        const models = globalThis.monaco?.editor?.getModels?.() ?? [];
+        return models.some((model) => model.getValue().includes('"DefinitionId"'));
+      }, null, { timeout: 5_000 });
+      return await readDefinitionModel(page);
+    } catch {
+      await page.waitForTimeout(500);
+    }
+  }
+  throw new Error(`Elsa Studio Code View did not load at ${page.url()}`);
+}
+
+async function readWorkflowCode(page, editUrl) {
+  return JSON.parse(await openWorkflowCode(page, editUrl));
 }
 
 async function writeWorkflowCode(page, editUrl) {
-  await page.goto(editUrl);
-  await page.getByRole("tab", { name: "Code View" }).click();
-  await page.waitForFunction(() => globalThis.monaco?.editor?.getModels?.()
-    .some((model) => model.getValue().includes('"DefinitionId"')));
-  const current = await page.evaluate(() => {
-    const models = globalThis.monaco.editor.getModels();
-    return (models.find((model) => model.getValue().includes('"DefinitionId"')) ?? models.at(-1)).getValue();
-  });
+  const current = await openWorkflowCode(page, editUrl);
   const next = workflowActivityDocument(JSON.parse(current));
   const json = JSON.stringify(next, null, 2);
   await page.evaluate((value) => {
@@ -345,48 +402,98 @@ async function writeWorkflowCode(page, editUrl) {
   }, json);
   await page.waitForTimeout(800);
   await page.locator('button[label="Apply"]').click();
-  await page.waitForFunction((expected) => {
-    const models = globalThis.monaco.editor.getModels();
-    return (models.find((model) => model.getValue().includes('"DefinitionId"')) ?? models.at(-1))
-      ?.getValue().includes(expected);
-  }, "موافقة الشركة", { timeout: 5_000 }).catch(() => {});
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(1_200);
+}
+
+async function submitCreateWorkflowDialog(page, dialog) {
+  const nameInput = dialog.locator('input[type="text"]:visible').first();
+  await nameInput.waitFor();
+  await nameInput.fill("Disclosure");
+  await nameInput.press("Tab");
+  await page.waitForTimeout(300);
+  const editedPath = /\/workflows\/definitions\/[^/]+\/edit$/;
+  let missingSince = null;
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    if (editedPath.test(new URL(page.url()).pathname)) return;
+    const openDialog = page.getByRole("dialog")
+      .filter({ has: page.locator('input[type="text"]') }).last();
+    if (!(await openDialog.isVisible().catch(() => false))) {
+      if (missingSince === null) missingSince = Date.now();
+      if (Date.now() - missingSince > 10_000) break;
+      await page.waitForTimeout(250);
+      continue;
+    }
+    missingSince = null;
+    const input = openDialog.locator('input[type="text"]:visible').first();
+    if (await input.isVisible().catch(() => false) && (await input.inputValue()) !== "Disclosure") {
+      await input.fill("Disclosure");
+      await input.press("Tab");
+    }
+    const confirm = openDialog.getByRole("button", { name: /^(ok|create|confirm)$/i }).last();
+    const fallback = openDialog.locator("button.mud-button-text-primary, button.mud-button-filled-primary").last();
+    const button = (await confirm.count()) ? confirm : fallback;
+    // Blazor can replace the button while Playwright waits for stability; force avoids that race.
+    await button.click({ force: true, timeout: 5_000 }).catch(() => {});
+    await page.waitForTimeout(500);
+  }
+  throw new Error(`Elsa Studio did not open the new workflow editor (url=${page.url()})`);
+}
+
+async function openCreateWorkflowDialog(page) {
+  const trigger = page.getByRole("button", { name: /create workflow/i });
+  await trigger.waitFor();
+  const dialogForName = () => page.getByRole("dialog")
+    .filter({ has: page.locator('input[type="text"]') }).last();
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    if (await dialogForName().isVisible().catch(() => false)) return dialogForName();
+    // Blazor Server renders the button before the circuit is interactive; a click can be lost.
+    await trigger.click({ timeout: 5_000 }).catch(() => {});
+    try {
+      await dialogForName().waitFor({ state: "visible", timeout: 4_000 });
+      return dialogForName();
+    } catch {
+      await page.waitForTimeout(500);
+    }
+  }
+  throw new Error(`Elsa Studio did not open the New workflow dialog at ${page.url()}`);
 }
 
 async function buildWorkflow() {
-  await creatorPage.goto(`${platformOrigin}/studio/${APP}`);
-  const workflowLink = creatorPage.getByRole("link", { name: "Workflow designer" });
-  await workflowLink.waitFor();
-  await expect.poll(() => workflowLink.getAttribute("href")).toMatch(/^https:\/\//);
-  elsaDefinitionsUrl = (await workflowLink.getAttribute("href")).replace(/\/+$/, "");
+  try {
+    await creatorPage.goto(`${platformOrigin}/studio/${APP}`);
+    const workflowLink = creatorPage.getByRole("link", { name: "Workflow designer" });
+    await workflowLink.waitFor();
+    await expect.poll(() => workflowLink.getAttribute("href")).toMatch(/^https:\/\//);
+    elsaDefinitionsUrl = (await workflowLink.getAttribute("href")).replace(/\/+$/, "");
 
-  // Elsa Studio shares Keycloak's SSO session with the Creator's BFF login; log in if asked.
-  await creatorPage.goto(elsaDefinitionsUrl);
-  if (new URL(creatorPage.url()).origin !== new URL(elsaDefinitionsUrl).origin) {
-    if (await creatorPage.locator("#username").count()) {
-      await creatorPage.locator("#username").fill(users.creator.username);
-      await creatorPage.locator("#password").fill(users.creator.password);
-      await creatorPage.locator("#kc-login").click();
+    // Elsa Studio shares Keycloak's SSO session with the Creator's BFF login; log in if asked.
+    await creatorPage.goto(elsaDefinitionsUrl);
+    if (new URL(creatorPage.url()).origin !== new URL(elsaDefinitionsUrl).origin) {
+      if (await creatorPage.locator("#username").count()) {
+        await creatorPage.locator("#username").fill(users.creator.username);
+        await creatorPage.locator("#password").fill(users.creator.password);
+        await creatorPage.locator("#kc-login").click();
+      }
+      await creatorPage.waitForURL((url) => url.origin === new URL(elsaDefinitionsUrl).origin, { timeout: 30_000 });
     }
-    await creatorPage.waitForURL((url) => url.origin === new URL(elsaDefinitionsUrl).origin, { timeout: 30_000 });
-  }
-  await creatorPage.getByRole("button", { name: "Create workflow" }).waitFor();
-  await creatorPage.getByRole("button", { name: "Create workflow" }).click();
-  const dialog = creatorPage.getByRole("dialog");
-  await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Disclosure");
-  await dialog.getByRole("button", { name: "Ok", exact: true }).click();
-  await creatorPage.waitForURL(/\/workflows\/definitions\/[^/]+\/edit$/);
-  workflowDefinitionId = new URL(creatorPage.url()).pathname.split("/").at(-2);
-  const editUrl = creatorPage.url();
-  await creatorPage.locator(".x6-node, .graph-container").first().waitFor();
-  await writeWorkflowCode(creatorPage, editUrl);
+    const dialog = await openCreateWorkflowDialog(creatorPage);
+    await submitCreateWorkflowDialog(creatorPage, dialog);
+    workflowDefinitionId = new URL(creatorPage.url()).pathname.split("/").at(-2);
+    const editUrl = creatorPage.url();
+    await writeWorkflowCode(creatorPage, editUrl);
 
-  // The platform-side Workflow Draft that Publish validates (#176).
-  await creatorPage.goto(`${platformOrigin}/studio/${APP}/Workflow/${encodeURIComponent(workflowDefinitionId)}`);
-  const textarea = creatorPage.locator(`textarea[aria-label="Workflow ${workflowDefinitionId} JSON"]`);
-  await textarea.waitFor();
-  await textarea.fill(JSON.stringify(platformWorkflowDocument(), null, 2));
-  await saveDraft(creatorPage);
+    // The platform-side Workflow Draft that Publish validates (#176).
+    await creatorPage.goto(`${platformOrigin}/studio/${APP}/Workflow/${encodeURIComponent(workflowDefinitionId)}`);
+    const textarea = creatorPage.locator(`textarea[aria-label="Workflow ${workflowDefinitionId} JSON"]`);
+    await textarea.waitFor();
+    await textarea.fill(JSON.stringify(platformWorkflowDocument(), null, 2));
+    await saveDraft(creatorPage);
+  } catch (error) {
+    await dumpDiagnostics(creatorPage, "workflow");
+    throw error;
+  }
 }
 
 async function configureRole(role, { preset, examinerNotes }) {
