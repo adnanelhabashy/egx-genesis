@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!-- Without TELERIK_MIRROR (CI), the Telerik packages are not restored; the adapter still
+       enforces view/role/parameter rules and audit, and licensed runs compile the renderer. -->
+  <PropertyGroup Condition="'$(TELERIK_MIRROR)' != ''">
+    <DefineConstants>$(DefineConstants);TELERIK</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TELERIK_MIRROR)' != ''">
+    <PackageReference Include="Telerik.Reporting" Version="20.3.26.1216" />
+    <PackageReference Include="Telerik.Reporting.OpenXmlRendering" Version="20.3.26.1216" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Records\EgxGenesis.Modules.Records.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -41,7 +41,7 @@ Audit of every ADR-named dependency (including the ones ADR-0046 left unverified
 | Microsoft.AspNetCore.Mvc.Testing | 10.0.15 | MIT | nuget.org | API smoke tests |
 | Microsoft.Extensions.TimeProvider.Testing | 10.0.0 | MIT | nuget.org | FakeTimeProvider for BFF session revalidation, idle-timeout and cleanup tests (#192) |
 | xunit | 2.9.3 | Apache-2.0 | nuget.org | .NET tests |
-| Xunit.SkippableFact | 1.5.0 | MIT | nuget.org | [SkippableFact] tests skipped without the Telerik mirror (#118) |
+| Xunit.SkippableFact | 1.5.23 | MIT | nuget.org | [SkippableFact] tests skipped without the Telerik mirror (#118; 1.5.0 resolves to 1.5.23) |
 | xunit.runner.visualstudio | 3.1.x | Apache-2.0 | nuget.org | xunit VSTest adapter |
 | Microsoft.NET.Test.Sdk | 17.14.x | MIT | nuget.org | .NET test runner |
 | coverlet.collector | 6.0.4 | MIT | nuget.org | .NET coverage |

@@ -15,6 +15,7 @@
   <Project Path="EgxGenesis.Observability/EgxGenesis.Observability.csproj" />
   <Project Path="EgxGenesis.Pages/EgxGenesis.Pages.csproj" />
   <Project Path="EgxGenesis.Persistence/EgxGenesis.Persistence.csproj" />
+  <Project Path="EgxGenesis.Reporting/EgxGenesis.Reporting.csproj" />
   <Project Path="EgxGenesis.Plugins/EgxGenesis.Plugins.csproj" />
   <Project Path="EgxGenesis.Rules/EgxGenesis.Rules.csproj" />
   <Project Path="EgxGenesis.StudioHost/EgxGenesis.StudioHost.csproj" />

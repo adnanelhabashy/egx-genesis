@@ -24,6 +24,7 @@ public enum DefinitionKind
     Menu,
     DataOperation,
     Lookup,
+    Report,
 }
 
 public sealed record DefinitionKey(DefinitionKind Kind, string Key);
