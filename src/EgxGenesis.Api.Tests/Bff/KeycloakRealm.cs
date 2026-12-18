@@ -708,6 +708,16 @@ public sealed class KeycloakRealm
             .Select(entry => entry.GetProperty("name").GetString() ?? "").ToList();
     }
 
+    /// <summary>Adds a user to a realm group by name (#245: tests role/group hash change).</summary>
+    public async Task AddUserToGroupAsync(Guid userId, string group)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var groupId = await GroupIdAsync(http, adminToken, group);
+        await SendAsync(http, HttpMethod.Put,
+            $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}/groups/{groupId}", adminToken);
+    }
+
     private async Task<string> GroupIdAsync(HttpClient http, string adminToken, string group)
     {
         using var response = await http.SendAsync(new HttpRequestMessage(
