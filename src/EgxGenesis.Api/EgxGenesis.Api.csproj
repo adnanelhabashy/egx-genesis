@@ -17,6 +17,7 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
     <ProjectReference Include="..\EgxGenesis.Observability\EgxGenesis.Observability.csproj" />
     <ProjectReference Include="..\EgxGenesis.Reporting\EgxGenesis.Reporting.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Export\EgxGenesis.Export.csproj" />
     <!-- #163: the sample Code Plugin ships in the platform image; each host copies it to plugins/. -->
     <ProjectReference Include="..\..\samples\EgxGenesis.SamplePlugin\EgxGenesis.SamplePlugin.csproj" />
   </ItemGroup>

@@ -46,6 +46,29 @@ The API and the worker each read the same settings; the worker additionally need
 - **Scanner.** ClamAV over clamd INSTREAM, signatures from the internal mirror. A timeout, a closed
   connection or a partial reply is `Failed`, never `Clean`; the Attachment stays unopenable.
 
+## Application Packages (#224, ADR-0035)
+
+An Admin exports any Release as a credential-free zip with
+`POST /api/admin/applications/{applicationId}/packages?releaseNo={n}`. The response is
+`application/zip` with `Content-Disposition: attachment; filename="{slug}-{releaseNo}.zip"`.
+Each successful export appends a `package.exported` audit row with the Application id, Release
+number and manifest `contentSha256`.
+
+The zip contains `manifest.json` and one `definitions/{kind}/{key}.json` per pinned Definition
+Version. The manifest is UTF-8 JSON without indentation: `packageVersion`, the Application
+`key` (slug) and `name`, `releaseNo`, `definitions` (`kind`, `key`, `version`), `workflows`
+(`key`, `versionId`), `plugins` (`[]` in this phase) and `contentSha256`. The hash is the
+lowercase SHA-256 of the manifest with `contentSha256` set to `""` followed by every
+`definitions/*.json` entry in ordinal path order, so the same Release exports the same bytes.
+Entries carry a fixed timestamp.
+
+The package holds data only: it never reads or includes Memberships, role grants, Data Sources
+or their Secret References, or Business Records. When the requested Release is the active one,
+each pinned Form Version is validated against the schema allowlist before any bytes are
+written; an invalid active Release answers 409 `release_invalid` with the errors. Unknown
+Applications or Releases answer 404 `release_not_found`, and a missing pinned Version answers
+409 `release_incomplete`.
+
 ## Configuring a host
 
 `deploy/.env.example` lists every key. On a host the file is `deploy/.env`, filled from the
