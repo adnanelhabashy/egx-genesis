@@ -360,6 +360,7 @@ app.MapBffEndpoints();
 app.MapPersonalTokenEndpoints();
 app.MapAdminEndpoints();
 app.MapExportEndpoints();
+AdminDataModel.MapEndpoints(app);
 app.MapIncidentEndpoints();
 app.MapAdminPlugins();
 app.MapAdminServiceIdentities();

@@ -366,6 +366,19 @@ public static class ReleaseEndpoints
                     {
                         var version = await applications.GetNextDataModelVersionAsync(application.Id, draft.Key,
                             context.RequestAborted);
+                        if (await records.GetLatestDefinitionAsync(application.Id, draft.Key, context.RequestAborted)
+                                is { } previous)
+                        {
+                            var planned = await ddl.PlanAsync(application.Id, draft.Key, version, draft.Content,
+                                previous, context.RequestAborted);
+                            if (!planned.Success)
+                                return Results.Json(new
+                                {
+                                    error = "ddl_failed",
+                                    message = planned.Message ?? planned.Error
+                                        ?? "The DDL worker did not apply the migration plan.",
+                                }, statusCode: StatusCodes.Status502BadGateway);
+                        }
                         var applied = await ddl.ApplyAsync(application.Id, draft.Key, version, draft.Content,
                             context.RequestAborted);
                         if (applied.Success)
@@ -440,6 +453,18 @@ public static class ReleaseEndpoints
             catch (InvalidDataModelChangeException exception)
             {
                 return Results.BadRequest(new { error = "invalid_data_model_change", errors = exception.Errors });
+            }
+            catch (AllowlistViolationException exception)
+            {
+                return Results.BadRequest(new
+                {
+                    error = "invalid_data_model_change",
+                    errors = new[]
+                    {
+                        new DataModelChangeError(exception.Field ?? "fields", exception.Rule ?? "allowlist",
+                            exception.Message),
+                    },
+                });
             }
             catch (DuplicateReleaseNumberException)
             {
