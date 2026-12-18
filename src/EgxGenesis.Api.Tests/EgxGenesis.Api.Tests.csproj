@@ -30,6 +30,7 @@
     <PackageReference Include="Npgsql" Version="10.0.3" />
     <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="10.3.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="Xunit.SkippableFact" Version="1.5.23" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
 
@@ -49,6 +50,7 @@
     <ProjectReference Include="..\EgxGenesis.Export\EgxGenesis.Export.csproj" />
     <ProjectReference Include="..\EgxGenesis.Forms\EgxGenesis.Forms.csproj" />
     <ProjectReference Include="..\EgxGenesis.Pages\EgxGenesis.Pages.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Reporting\EgxGenesis.Reporting.csproj" />
     <ProjectReference Include="..\EgxGenesis.Rules\EgxGenesis.Rules.csproj" />
     <ProjectReference Include="..\EgxGenesis.Themes\EgxGenesis.Themes.csproj" />
     <!-- #163: the sample Code Plugin is discovered from plugins/ in the test hosts. -->

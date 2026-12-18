@@ -56,11 +56,13 @@ public sealed class SharedTablesFixture : IAsyncLifetime
         await seed.ExecuteNonQueryAsync();
     }
 
-    public async Task<IReadOnlyList<T>> AdminQueryAsync<T>(string sql, Func<NpgsqlDataReader, T> read)
+    public async Task<IReadOnlyList<T>> AdminQueryAsync<T>(string sql, Func<NpgsqlDataReader, T> read,
+        params object[] args)
     {
         await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
         var rows = new List<T>();
         await using var reader = await cmd.ExecuteReaderAsync();
         while (await reader.ReadAsync()) rows.Add(read(reader));

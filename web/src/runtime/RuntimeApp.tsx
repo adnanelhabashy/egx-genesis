@@ -38,6 +38,7 @@ import Delegation from './Delegation'
 import { NotificationsBell, type NotificationItem } from './Notifications'
 import { PrivacyPage } from './PrivacyPage'
 import RecordPage from './RecordPage'
+import ReportViewer from './ReportViewer'
 import defaultRenderers from './defaultRenderers'
 import { isPageDefinition, type PageDefinition } from './pageSchema'
 import PageNav, { type PageLink } from './PageNav'
@@ -70,6 +71,7 @@ function readContent(body: unknown): string | undefined {
 
 const TASK_PATH = /^\/tasks\/([^/]+)$/
 const RECORD_PATH = /^\/records\/([^/]+)\/([^/]+)$/
+const REPORT_PATH = /^\/reports\/([^/]+)$/
 const PAGE_PATH = /^(?:\/runtime)?\/pages\/([^/]+)$/
 const ENTRY_POINT_PATH = /^\/runtime\/entry-points\/([^/]+)$/
 const RELEASES_PATH = /^\/admin\/applications\/([^/]+)\/releases$/
@@ -576,6 +578,9 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
       />
     }
     if (path === '/privacy') return <PrivacyPage lang={locale} />
+    const reportKey = REPORT_PATH.exec(path)?.[1]
+    if (reportKey)
+      return <ReportViewer key={reportKey} reportKey={decodeURIComponent(reportKey)} lang={locale} />
     if (pageKey) {
       const key = decodeURIComponent(pageKey)
       return <PageView key={key} pageKey={key} />

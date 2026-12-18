@@ -59,7 +59,8 @@ public sealed class StudioFixture : IAsyncLifetime
             ModuleSchemaFixture.ConnectionStringFor("records"),
             ModuleSchemaFixture.ConnectionStringFor("workflows"),
             "egx-api",
-            certificate);
+            certificate,
+            ReportingConnectionString: ModuleSchemaFixture.ConnectionStringFor("reporting"));
         studio = StudioHostFactory.Create(Options, ["--environment=Development"], services =>
             services.ConfigureAll<HttpClientFactoryOptions>(options =>
                 options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = StudioTransport())));

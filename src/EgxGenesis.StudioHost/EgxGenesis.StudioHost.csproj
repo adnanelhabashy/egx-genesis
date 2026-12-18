@@ -24,6 +24,11 @@
     <PackageReference Include="Microsoft.AspNetCore.App.Internal.Assets" Version="10.0.10" GeneratePathProperty="true" PrivateAssets="all" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(TELERIK_MIRROR)' != ''">
+    <PackageReference Include="Telerik.WebReportDesigner.Services" Version="20.3.26.1216" />
+    <PackageReference Include="Telerik.WebReportDesigner.Blazor" Version="20.3.26.1216" />
+  </ItemGroup>
+
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <!-- The .NET SDK only includes its Blazor boot script automatically for executable web projects. -->
@@ -41,6 +46,7 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Records\EgxGenesis.Modules.Records.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Workflows\EgxGenesis.Modules.Workflows.csproj" />
     <ProjectReference Include="..\EgxGenesis.Observability\EgxGenesis.Observability.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Reporting\EgxGenesis.Reporting.csproj" />
     <!-- #163: the sample Code Plugin ships in the platform image; each host copies it to plugins/. -->
     <ProjectReference Include="..\..\samples\EgxGenesis.SamplePlugin\EgxGenesis.SamplePlugin.csproj" />
   </ItemGroup>

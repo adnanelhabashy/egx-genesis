@@ -17,6 +17,7 @@ using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Observability;
 using EgxGenesis.Pages;
 using EgxGenesis.Persistence;
+using EgxGenesis.Reporting;
 using PersistenceSecretStore = EgxGenesis.Persistence.ISecretStore;
 using Microsoft.AspNetCore.HttpOverrides;
 
@@ -144,6 +145,21 @@ builder.Services.AddSingleton<IReportingViews>(sp =>
         sp.GetRequiredService<IAccess>(),
         sp.GetRequiredService<DdlClient>().CreateViewAsync);
 });
+builder.Services.AddSingleton<TelerikReportingAdapter>(sp =>
+{
+    var configuration = sp.GetRequiredService<IConfiguration>();
+    return new TelerikReportingAdapter(
+        sp.GetRequiredService<IApplications>(),
+        sp.GetRequiredService<IReportingViews>(),
+        () => configuration["Reporting:ConnectionString"]
+            ?? throw new InvalidOperationException("Reporting:ConnectionString is required (Reports, #118)."),
+        sp.GetRequiredService<IPartnerScope>());
+});
+builder.Services.AddSingleton<IReports>(sp => sp.GetRequiredService<TelerikReportingAdapter>());
+#if TELERIK
+ReportEndpoints.AddTelerikControllers(builder.Services);
+builder.Services.AddHttpContextAccessor();
+#endif
 builder.Services.AddSingleton(sp => new WorkflowReleaseClient(
     sp.GetRequiredService<IHttpClientFactory>().CreateClient(WorkflowReleaseClient.HttpClientName),
     builder.Configuration["Platform:StudioUrl"], sp.GetRequiredService<PlatformInternalTokens>().GetAsync));
@@ -248,7 +264,7 @@ app.UseRequestLocalization("en", "ar");
 // answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
 // its normal headers.
 var runtimeShellRoute = new Regex(
-    @"^/(tasks(/[^/]+)?|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources|incidents))?|delegations|account/tokens|records/[^/]+/[^/]+)$",
+    @"^/(tasks(/[^/]+)?|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources|incidents))?|delegations|account/tokens|records/[^/]+/[^/]+|reports/[^/]+)$",
     RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
@@ -349,6 +365,10 @@ app.MapPartnerEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
 app.MapReportingEndpoints();
+app.MapReportEndpoints();
+#if TELERIK
+app.MapControllers();
+#endif
 app.MapAttachmentEndpoints();
 app.MapHistoryEndpoints();
 app.MapFormEndpoints();

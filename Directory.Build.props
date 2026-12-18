@@ -1,0 +1,7 @@
+<Project>
+  <!-- Licensed builds (ADR-0051): hosts and EgxGenesis.Reporting compile the Telerik controllers
+       only when the mirror is configured; CI restores and builds without them. -->
+  <PropertyGroup Condition="'$(TELERIK_MIRROR)' != ''">
+    <DefineConstants>$(DefineConstants);TELERIK</DefineConstants>
+  </PropertyGroup>
+</Project>

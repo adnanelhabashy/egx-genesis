@@ -1,0 +1,21 @@
+/* Single Genesis theme hook for the Telerik designer and viewer (#118; extended by #401). */
+:root,
+body {
+  --kendo-color-primary: #0f766e;
+  --kendo-color-primary-hover: #115e59;
+  --kendo-color-primary-active: #0f5c55;
+  --kendo-color-on-primary: #ffffff;
+  --kendo-color-app-surface: #f8fafc;
+  --kendo-color-on-app-surface: #0f172a;
+  --kendo-color-surface: #ffffff;
+  --kendo-color-surface-alt: #f1f5f9;
+  --kendo-color-subtle: #64748b;
+  --kendo-color-border: #cbd5e1;
+  --kendo-border-radius-base: 0.5rem;
+}
+
+/* Kendo widgets mirror under k-rtl; .twd-* / .trv-* chrome stays LTR until #401. */
+[dir="rtl"] .twd-designer,
+[dir="rtl"] .trv-report-viewer {
+  font-family: "Noto Sans Arabic", system-ui, sans-serif;
+}

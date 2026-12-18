@@ -1,11 +1,25 @@
-import { createElement } from 'react'
+import { createElement, lazy, Suspense } from 'react'
 import { csrfToken } from '../csrf'
+import { useLocale } from '../i18n/LocaleProvider'
 import Grid, {
   type GridColumn,
   type GridFilterSpec,
   type GridSortSpec,
 } from './Grid'
 import type { PageComponentRenderer } from './PageRenderer'
+
+const ReportViewer = lazy(() => import('./ReportViewer'))
+
+const reportViewer: PageComponentRenderer = ({ report }) => (
+  <Suspense fallback={null}>
+    {typeof report === 'string' ? <PageReportViewer reportKey={report} /> : null}
+  </Suspense>
+)
+
+function PageReportViewer({ reportKey }: { reportKey: string }) {
+  const { locale } = useLocale()
+  return <ReportViewer reportKey={reportKey} lang={locale} />
+}
 
 function safeHref(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length === 0) return undefined
@@ -121,7 +135,7 @@ const defaultRenderers: Record<string, PageComponentRenderer> = {
   kpi: placeholder('kpi'),
   chart: placeholder('chart'),
   taskInbox: placeholder('taskInbox'),
-  reportViewer: placeholder('reportViewer'),
+  reportViewer,
 }
 
 export default defaultRenderers

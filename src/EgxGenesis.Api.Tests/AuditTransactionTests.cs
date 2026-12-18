@@ -55,7 +55,7 @@ public sealed class AuditTransactionTests(AuditTransactionFixture db) : IClassFi
     private static readonly string[] AppendingRoles =
     [
         "egx_applications", "egx_access", "egx_records", "egx_workflows",
-        "egx_rules", "egx_integrations", "egx_endpoints",
+        "egx_rules", "egx_integrations", "egx_endpoints", "egx_reporting",
     ];
 
     [Fact]
@@ -93,7 +93,7 @@ public sealed class AuditTransactionTests(AuditTransactionFixture db) : IClassFi
         foreach (var role in new[]
         {
             "egx_audit", "egx_deploy", "egx_app",
-            "egx_ddl", "egx_reporting", "egx_audit_reader",
+            "egx_ddl", "egx_audit_reader",
         })
         {
             await using var cmd = new NpgsqlCommand(

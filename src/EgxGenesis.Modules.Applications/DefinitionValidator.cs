@@ -199,6 +199,18 @@ public static class DefinitionValidator
                     foreach (var error in ThemeTokens.ValidateJson(draft.Content))
                         errors.Add(new DefinitionError(DefinitionKind.Theme, draft.Key, error));
                     break;
+                case DefinitionKind.Report:
+                {
+                    if (!TryReadReportView(draft.Content, out var reportView))
+                        throw new ReportingViewValidationException("report_invalid_definition",
+                            $"Report \"{draft.Key}\" needs a title, view, parameters and layout.");
+                    var changedView = drafts.Any(d => d.Kind == DefinitionKind.ReportingView && d.Key == reportView);
+                    if (!changedView && await applications.GetActiveDefinitionAsync(applicationId,
+                            DefinitionKind.ReportingView, reportView, cancellationToken) is null)
+                        throw new ReportingViewValidationException("reporting_view_required",
+                            $"Report \"{draft.Key}\" must reference a Reporting View Definition of the same Application.");
+                    break;
+                }
                 case DefinitionKind.Menu:
                     if (MenuDefinition.Validate(draft.Content) is { } menuError)
                         errors.Add(new DefinitionError(DefinitionKind.Menu, draft.Key, menuError));
@@ -281,6 +293,27 @@ public static class DefinitionValidator
         throw new DefinitionValidationException(first.Kind, first.Key,
             errors.Where(error => error.Kind == first.Kind && error.Key == first.Key)
                 .Select(error => error.Message).ToArray());
+    }
+
+    private static bool TryReadReportView(string content, out string view)
+    {
+        view = "";
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("title", out var title) || title.ValueKind != JsonValueKind.String
+                || !root.TryGetProperty("view", out var viewElement) || viewElement.ValueKind != JsonValueKind.String
+                || !root.TryGetProperty("layout", out var layout) || layout.ValueKind != JsonValueKind.String)
+                return false;
+            view = viewElement.GetString()!;
+            return view.Length > 0;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static async Task<IReadOnlyList<string>> ValidateFormAsync(Guid applicationId,

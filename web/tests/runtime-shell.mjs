@@ -346,6 +346,72 @@ test("Runtime_start_sends_the_Form_io_day_value", { timeout: 90_000 }, async () 
   });
 });
 
+// #118: the Report viewer route renders in Arabic RTL offline, exports PDF/Excel with the CSRF
+// token, and starts the Telerik viewer without any outbound request.
+test("Viewer_offline_rtl_export", { timeout: 90_000 }, async () => {
+  await withDistServer(async (origin) => {
+    const offline = offlineReport();
+    await withOfflineBrowser(origin, offline, async (page) => {
+      const runs = [];
+      page.route("**/bff/preferences", (route) => route.fulfill(json({ language: "ar" })));
+      page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
+      page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
+      page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/context", (route) => route.fulfill(json({
+        applicationId, slug: "hr", name: "الموارد البشرية", partnerMode: "internal",
+      })));
+      page.route("**/api/runtime/pages", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/navigation", (route) => route.fulfill(json({ theme: null, menu: [] })));
+      page.route("**/api/runtime/reports/orders-by-partner?**", (route) => route.fulfill(json({
+        key: "orders-by-partner",
+        title: "الطلبات حسب الشريك",
+        parameters: [{ name: "from", type: "date", required: true }],
+        viewer: { serviceUrl: "/api/runtime/reports/orders-by-partner/telerik", language: "ar" },
+      })));
+      page.route("**/api/runtime/reports/orders-by-partner/telerik/**", (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path.endsWith("/configuration")) return route.fulfill(json({ serviceVersion: "20.3.26.1216" }));
+        if (path.endsWith("/formats")) return route.fulfill(json([{ name: "PDF", extension: ".pdf" }]));
+        if (path.endsWith("/clients")) return route.fulfill(json({ clientId: "c1", keepAlive: true, sessionTimeout: 600 }));
+        if (path.endsWith("/instances")) return route.fulfill(json({ instanceId: "i1" }));
+        return route.fulfill(json({}));
+      });
+      page.route("**/api/runtime/reports/orders-by-partner/run", async (route) => {
+        const body = JSON.parse(route.request().postData() ?? "{}");
+        runs.push({ body, csrf: route.request().headers()["x-csrf-token"] });
+        if (body.format === "viewer")
+          return route.fulfill(json({ runId: recordId, serviceUrl: "/api/runtime/reports/orders-by-partner/telerik", language: "ar" }));
+        const bytes = body.format === "pdf" ? Buffer.from("%PDF-1.4\n%egx\n") : Buffer.from("PK\x03\x04egx");
+        return route.fulfill({
+          status: 200,
+          contentType: body.format === "pdf"
+            ? "application/pdf"
+            : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          body: bytes,
+        });
+      });
+
+      await page.goto(`${origin}/reports/orders-by-partner`);
+      await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+      await expect(page.getByRole("region", { name: "الطلبات حسب الشريك" })).toBeVisible();
+      await page.getByLabel(/from/).fill("2026-01-01");
+
+      for (const format of ["pdf", "xlsx"]) {
+        const download = page.waitForEvent("download");
+        await page.getByRole("button", { name: format === "pdf" ? "تصدير PDF" : "تصدير Excel" }).click();
+        const file = await download;
+        assert.equal(file.suggestedFilename(), `orders-by-partner.${format}`);
+      }
+      await page.getByRole("button", { name: "معاينة" }).click();
+      await expect(page.locator("section[aria-labelledby='report-title'] [dir='rtl'].k-rtl")).toBeVisible();
+      assert.deepEqual(runs.map((run) => run.body.format), ["pdf", "xlsx", "viewer"]);
+      assert.ok(runs.every((run) => run.csrf === "test-token" && run.body.parameters.from === "2026-01-01"));
+    });
+    assert.deepEqual(offline.externalRequests, [], "external network was attempted");
+    assert.deepEqual(offline.pageErrors, [], "a page error was thrown");
+  });
+});
+
 // #76 (ADR-0027): the External login links a bilingual privacy notice; /privacy renders it in
 // the language the shell is in, with the account, cookie, audit and retention facts.
 test("Privacy_page_renders", { timeout: 90_000 }, async () => {

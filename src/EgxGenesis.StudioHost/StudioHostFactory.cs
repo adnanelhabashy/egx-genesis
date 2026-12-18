@@ -50,7 +50,8 @@ public sealed record StudioHostOptions(
     string WorkflowsConnectionString,
     string RuntimeAudience,
     X509Certificate2? TlsCertificate,
-    string? ListenUrl = null)
+    string? ListenUrl = null,
+    string? ReportingConnectionString = null)
 {
     public static StudioHostOptions FromConfiguration(IConfiguration configuration)
     {
@@ -61,7 +62,8 @@ public sealed record StudioHostOptions(
             Required("Applications:ConnectionString"), Required("Access:ConnectionString"),
             Required("Records:ConnectionString"), Required("Workflows:ConnectionString"),
             configuration["Platform:RuntimeAudience"] ?? "egx-api",
-            TlsCertificate: null, configuration["Studio:ListenUrl"]);
+            TlsCertificate: null, configuration["Studio:ListenUrl"],
+            Required("Reporting:ConnectionString"));
     }
 }
 
@@ -184,6 +186,11 @@ public static class StudioHostFactory
                 pageComponents: ComponentRegistry.FromUrlAllowlist(builder.Configuration["Pages:UrlAllowlist"]))
             .AddAccessModule(_ => options.AccessConnectionString)
             .AddRecordsModule(_ => options.RecordsConnectionString);
+#if TELERIK
+        ReportDesignerEndpoints.AddTelerikDesigner(builder.Services,
+            options.ReportingConnectionString ?? throw new InvalidOperationException(
+                "Reporting:ConnectionString is required (Report designer, #118)."));
+#endif
         builder.Services.AddWorkflowDesignHost(options.WorkflowsConnectionString, elsa =>
         {
             elsa.UseTenants(tenants => tenants.ConfigureMultitenancy(multitenancy =>
@@ -257,6 +264,10 @@ public static class StudioHostFactory
             .AllowAnonymous(); // #190 allowlist: health probes carry no credentials.
         app.MapControllers();
         app.MapWorkflowReleaseEndpoints();
+        app.MapReportDesignerEndpoints();
+#if TELERIK
+        app.MapControllers();
+#endif
 
         app.Services.GetRequiredService<Config>().Endpoints.Configurator = endpoint =>
         {

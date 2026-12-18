@@ -163,6 +163,16 @@
         "resolved": "3.1.4",
         "contentHash": "5mj99LvCqrq3CNi06xYdyIAXOEh+5b33F2nErCzI5zWiDdLHXiPXEWFSUAF8zlIv0ZWqjZNCwHTQeAPYbF3pCg=="
       },
+      "Xunit.SkippableFact": {
+        "type": "Direct",
+        "requested": "[1.5.23, )",
+        "resolved": "1.5.23",
+        "contentHash": "JlKobLTlsGcuJ8OtoodxL63bUagHSVBnF+oQ2GgnkwNqK+XYjeYyhQasULi5Ebx1MNDGNbOMplQYr89mR+nItQ==",
+        "dependencies": {
+          "Validation": "2.5.51",
+          "xunit.extensibility.execution": "2.4.0"
+        }
+      },
       "Acornima": {
         "type": "Transitive",
         "resolved": "1.2.0",
@@ -1543,6 +1553,11 @@
         "resolved": "7.2.0",
         "contentHash": "4Poqu79dTmacVETqUJ53g3x4U21V/cmWPSlehdsVE4Q00akavvlRq+SRjcg/CmfO9ibOCjRl6TeUV7hkC5RC4w=="
       },
+      "Validation": {
+        "type": "Transitive",
+        "resolved": "2.5.51",
+        "contentHash": "g/Aug7PVWaenlJ0QUyt/mEetngkQNsMCuNeRVXbcJED1nZS7JcK+GTU4kz3jcQ7bFuKfi8PF4ExXH7XSFNuSLQ=="
+      },
       "xunit.abstractions": {
         "type": "Transitive",
         "resolved": "2.0.3",
@@ -1605,6 +1620,7 @@
           "EgxGenesis.Modules.Rules": "[1.0.0, )",
           "EgxGenesis.Modules.Workflows": "[1.0.0, )",
           "EgxGenesis.Observability": "[1.0.0, )",
+          "EgxGenesis.Reporting": "[1.0.0, )",
           "EgxGenesis.SamplePlugin": "[1.0.0, )",
           "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.3, )",
           "Swashbuckle.AspNetCore.SwaggerUI": "[10.3.1, )"
@@ -1749,6 +1765,16 @@
           "Elsa": "[3.7.1, )"
         }
       },
+      "egxgenesis.reporting": {
+        "type": "Project",
+        "dependencies": {
+          "EgxGenesis.Export": "[1.0.0, )",
+          "EgxGenesis.Modules.Access": "[1.0.0, )",
+          "EgxGenesis.Modules.Applications": "[1.0.0, )",
+          "EgxGenesis.Modules.Records": "[1.0.0, )",
+          "EgxGenesis.Persistence": "[1.0.0, )"
+        }
+      },
       "egxgenesis.rules": {
         "type": "Project"
       },
@@ -1767,6 +1793,7 @@
           "EgxGenesis.Modules.Records": "[1.0.0, )",
           "EgxGenesis.Modules.Workflows": "[1.0.0, )",
           "EgxGenesis.Observability": "[1.0.0, )",
+          "EgxGenesis.Reporting": "[1.0.0, )",
           "EgxGenesis.SamplePlugin": "[1.0.0, )",
           "Elsa.Studio": "[3.7.1, )",
           "Elsa.Studio.Authentication.OpenIdConnect": "[3.7.1, )",

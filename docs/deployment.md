@@ -54,7 +54,7 @@ deployment's secret provider and never committed (ADR-0039).
 | Key | Purpose |
 |---|---|
 | `PLATFORM_DOMAIN`, `ASPNETCORE_ENVIRONMENT` | the platform domain Applications are subdomains of (ADR-0020) |
-| `ACCESS_CONNECTION_STRING`, `APPLICATIONS_CONNECTION_STRING`, `AUDIT_CONNECTION_STRING`, `RECORDS_CONNECTION_STRING` | the corresponding module runtime roles (ADR-0005) |
+| `ACCESS_CONNECTION_STRING`, `APPLICATIONS_CONNECTION_STRING`, `AUDIT_CONNECTION_STRING`, `RECORDS_CONNECTION_STRING`, `REPORTING_CONNECTION_STRING` | the corresponding module runtime roles (ADR-0005; `egx_reporting` reads Reporting Views for Reports, #118) |
 | `AUDIT_READER_CONNECTION_STRING` | the SELECT-only `egx_audit_reader` login: the Admin audit search and chain verification (#240), the Task Inbox's cross-Application read and the worker's audit job. The writer role never reads |
 | `APPLICATIONS_APP_CONNECTION_STRING` | the `egx_app` login for the one Publish transaction across modules (ADR-0053) |
 | `WORKFLOWS_CONNECTION_STRING` | the Workflows runtime role on the shared PostgreSQL database, using the same database on every host |
