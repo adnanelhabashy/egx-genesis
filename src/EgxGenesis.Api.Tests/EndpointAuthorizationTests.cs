@@ -125,7 +125,8 @@ public sealed class EndpointAuthorizationTests : IClassFixture<WebApplicationFac
             WorkflowsConnectionString: "Host=127.0.0.1;Port=5432;Database=egx_genesis",
             RuntimeAudience: "egx-api",
             TlsCertificate: null,
-            ListenUrl: "http://127.0.0.1:0");
+            ListenUrl: "http://127.0.0.1:0",
+            ReportingConnectionString: "Host=127.0.0.1;Port=5432;Database=egx_genesis");
 
     private static void AssertEndpoints(IEnumerable<EndpointDataSource> dataSources, IServiceProvider services,
         bool expectFallbackPolicy, HashSet<(string Method, string Route)> anonymous)

@@ -182,6 +182,7 @@ PLATFORM_DDL_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_ddl;Password
 AUDIT_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_audit;Password=egx-audit-dev-only;Database=egx_genesis
 AUDIT_READER_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_audit_reader;Password=egx-audit-reader-dev-only;Database=egx_genesis
 RECORDS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_records;Password=egx-records-dev-only;Database=egx_genesis
+REPORTING_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_reporting;Password=egx-reporting-dev-only;Database=egx_genesis
 INTEGRATIONS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_integrations;Password=egx-integrations-dev-only;Database=egx_genesis
 MIGRATIONS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx_deploy;Password=egx-deploy-dev-only;Database=egx_genesis
 MIGRATIONS_WORKFLOWS_CONNECTION_STRING=Host=postgres;Port=5432;Username=egx;Password=throwaway;Database=egx_genesis

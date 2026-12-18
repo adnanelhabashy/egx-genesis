@@ -1620,6 +1620,7 @@
           "EgxGenesis.Modules.Rules": "[1.0.0, )",
           "EgxGenesis.Modules.Workflows": "[1.0.0, )",
           "EgxGenesis.Observability": "[1.0.0, )",
+          "EgxGenesis.Reporting": "[1.0.0, )",
           "EgxGenesis.SamplePlugin": "[1.0.0, )",
           "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.3, )",
           "Swashbuckle.AspNetCore.SwaggerUI": "[10.3.1, )"
@@ -1767,6 +1768,7 @@
       "egxgenesis.reporting": {
         "type": "Project",
         "dependencies": {
+          "EgxGenesis.Export": "[1.0.0, )",
           "EgxGenesis.Modules.Access": "[1.0.0, )",
           "EgxGenesis.Modules.Applications": "[1.0.0, )",
           "EgxGenesis.Modules.Records": "[1.0.0, )",
@@ -1791,6 +1793,7 @@
           "EgxGenesis.Modules.Records": "[1.0.0, )",
           "EgxGenesis.Modules.Workflows": "[1.0.0, )",
           "EgxGenesis.Observability": "[1.0.0, )",
+          "EgxGenesis.Reporting": "[1.0.0, )",
           "EgxGenesis.SamplePlugin": "[1.0.0, )",
           "Elsa.Studio": "[3.7.1, )",
           "Elsa.Studio.Authentication.OpenIdConnect": "[3.7.1, )",

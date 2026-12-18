@@ -13,6 +13,8 @@
   "dependencies": {
     "@fontsource/noto-sans-arabic": "5.3.1",
     "@formio/js": "5.7.3",
+    "@progress/telerik-jquery-report-viewer": "32.26.1216",
+    "@progress/telerik-react-report-viewer": "32.26.1216",
     "@puckeditor/core": "0.24.2",
     "@tailwindcss/vite": "4.3.5",
     "@tanstack/react-table": "9.3.1",
@@ -21,6 +23,7 @@
     "clsx": "2.1.1",
     "decimal.js": "10.6.0",
     "echarts": "6.1.0",
+    "jquery": "3.7.1",
     "lucide-react": "1.91.0",
     "radix-ui": "1.8.4",
     "react": "^19.3.1",

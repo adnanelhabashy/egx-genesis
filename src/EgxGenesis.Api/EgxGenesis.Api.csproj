@@ -16,6 +16,7 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Endpoints\EgxGenesis.Modules.Endpoints.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
     <ProjectReference Include="..\EgxGenesis.Observability\EgxGenesis.Observability.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Reporting\EgxGenesis.Reporting.csproj" />
     <!-- #163: the sample Code Plugin ships in the platform image; each host copies it to plugins/. -->
     <ProjectReference Include="..\..\samples\EgxGenesis.SamplePlugin\EgxGenesis.SamplePlugin.csproj" />
   </ItemGroup>
@@ -25,6 +26,10 @@
     <!-- Built-in OIDC handler for the BFF (ADR-0025, ADR-0050; replaces Duende.BFF). -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.3" />
     <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="10.3.1" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TELERIK_MIRROR)' != ''">
+    <PackageReference Include="Telerik.Reporting.Services.AspNetCore" Version="20.3.26.1216" />
   </ItemGroup>
 
 </Project>

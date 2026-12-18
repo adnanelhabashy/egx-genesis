@@ -38,27 +38,59 @@ public sealed class TelerikReportingAdapter(IApplications applications, IReporti
         IReadOnlyDictionary<string, string?> parameters, ReportFormat format,
         CancellationToken cancellationToken = default)
     {
+        var (error, content, table) = await LoadAuthorizedDataAsync(applicationId, actorId, groups, reportKey,
+            parameters, cancellationToken);
+        if (error is not null) return error;
+        if (format == ReportFormat.Xlsx)
+        {
+            var sheetName = System.Text.RegularExpressions.Regex.Replace(content!.Title, @"[\[\]:*?/\\]", "").Trim();
+            return new ReportRunResult(ReportRunOutcome.Ok,
+                EgxGenesis.Export.ExcelExport.ToXlsx(table!, sheetName.Length is > 0 and <= 31 ? sheetName : "Report"));
+        }
+        return Render(content!, table!, parameters, format);
+    }
+
+#if TELERIK
+    public async Task<Telerik.Reporting.ReportSource> ResolveReportSourceAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string reportKey, IDictionary<string, object> parameters,
+        CancellationToken cancellationToken)
+    {
+        var values = parameters.ToDictionary(pair => pair.Key,
+            pair => pair.Value is null ? null : Convert.ToString(pair.Value, CultureInfo.InvariantCulture),
+            StringComparer.Ordinal);
+        var (error, content, table) = await LoadAuthorizedDataAsync(applicationId, actorId, groups, reportKey,
+            values, cancellationToken);
+        if (error is not null)
+            throw new ArgumentException(error.Error, nameof(reportKey));
+        return new InstanceReportSource { ReportDocument = BuildDocument(content!, table!, values) };
+    }
+#endif
+
+    private async Task<(ReportRunResult? Error, ReportContent? Content, DataTable? Data)> LoadAuthorizedDataAsync(
+        Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups, string reportKey,
+        IReadOnlyDictionary<string, string?> parameters, CancellationToken cancellationToken)
+    {
         var report = await LoadAsync(applicationId, reportKey, cancellationToken);
         if (report is null)
-            return new ReportRunResult(ReportRunOutcome.NotFound, Error: "report_not_found");
+            return (new ReportRunResult(ReportRunOutcome.NotFound, Error: "report_not_found"), null, null);
         if (!ReportDefinitionParser.IsReportingViewKey(report.Content.View)
             || await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.ReportingView,
                 report.Content.View, cancellationToken) is null)
-            return new ReportRunResult(ReportRunOutcome.InvalidSource, Error: "reporting_view_required");
+            return (new ReportRunResult(ReportRunOutcome.InvalidSource, Error: "reporting_view_required"), null, null);
 
         var resolved = await views.ResolveAsync(applicationId, actorId, groups, report.Content.View,
             cancellationToken);
         if (resolved.Outcome == ReportingViewOutcome.Denied)
-            return new ReportRunResult(ReportRunOutcome.NotFound, Error: "report_not_found");
+            return (new ReportRunResult(ReportRunOutcome.NotFound, Error: "report_not_found"), null, null);
         if (resolved.Outcome != ReportingViewOutcome.Ok)
-            return new ReportRunResult(ReportRunOutcome.InvalidSource, Error: "reporting_view_required");
+            return (new ReportRunResult(ReportRunOutcome.InvalidSource, Error: "reporting_view_required"), null, null);
 
         foreach (var parameter in report.Content.Parameters)
         {
             parameters.TryGetValue(parameter.Name, out var value);
             if (!ValidParameter(parameter, value))
-                return new ReportRunResult(ReportRunOutcome.InvalidParameter,
-                    Error: "report_parameter_invalid", Field: parameter.Name);
+                return (new ReportRunResult(ReportRunOutcome.InvalidParameter,
+                    Error: "report_parameter_invalid", Field: parameter.Name), null, null);
         }
 
         var scope = partnerScope is null
@@ -84,7 +116,7 @@ public sealed class TelerikReportingAdapter(IApplications applications, IReporti
                 return data;
             }, groups);
 
-        return Render(report.Content, table, parameters, format);
+        return (null, report.Content, table);
     }
 
     private async Task<ReportDefinition?> LoadAsync(Guid applicationId, string reportKey,
@@ -116,34 +148,17 @@ public sealed class TelerikReportingAdapter(IApplications applications, IReporti
 #if TELERIK
         try
         {
-            if (new ReportXmlSerializer().Deserialize(new StringReader(content.Layout)) is not Telerik.Reporting.Report report)
-                return new ReportRunResult(ReportRunOutcome.InvalidSource, Error: "report_layout_invalid");
-            report.DataSource = table;
-            foreach (var parameter in content.Parameters)
-            {
-                if (!parameters.TryGetValue(parameter.Name, out var value) || string.IsNullOrWhiteSpace(value))
-                    continue;
-                var existing = report.ReportParameters.FirstOrDefault(p => p.Name == parameter.Name);
-                var target = existing ?? new Telerik.Reporting.ReportParameter { Name = parameter.Name };
-                target.Value = parameter.Type switch
-                {
-                    "date" => DateOnly.Parse(value, CultureInfo.InvariantCulture).ToDateTime(TimeOnly.MinValue),
-                    "number" => decimal.Parse(value, NumberStyles.Number, CultureInfo.InvariantCulture),
-                    "boolean" => bool.Parse(value),
-                    _ => value,
-                };
-                if (existing is null) report.ReportParameters.Add(target);
-            }
+            var report = BuildDocument(content, table, parameters);
             var rendered = new ReportProcessor().RenderReport(
-                format == ReportFormat.Pdf ? "PDF" : "XLSX",
-                new InstanceReportSource { ReportDocument = report }, new Hashtable());
+                "PDF", new InstanceReportSource { ReportDocument = report }, new Hashtable());
             if (rendered.HasErrors || rendered.DocumentBytes is null)
                 return new ReportRunResult(ReportRunOutcome.InvalidSource, Error: "report_render_failed");
             return new ReportRunResult(ReportRunOutcome.Ok, rendered.DocumentBytes);
         }
-        catch (Exception exception) when (exception is XmlException or ArgumentException or InvalidOperationException)
+        catch (Exception exception) when (exception is XmlException or ArgumentException or InvalidOperationException
+            || exception.GetType().FullName?.StartsWith("Telerik.Reporting.", StringComparison.Ordinal) == true)
         {
-            return new ReportRunResult(ReportRunOutcome.UnreadableField, Error: "report_field_unreadable");
+            return new ReportRunResult(ReportRunOutcome.InvalidSource, Error: "report_layout_invalid");
         }
 #else
         _ = content;
@@ -154,4 +169,30 @@ public sealed class TelerikReportingAdapter(IApplications applications, IReporti
             : new ReportRunResult(ReportRunOutcome.InvalidSource, Error: "telerik_mirror_unavailable");
 #endif
     }
+
+#if TELERIK
+    private static Telerik.Reporting.Report BuildDocument(ReportContent content, DataTable table,
+        IReadOnlyDictionary<string, string?> parameters)
+    {
+        if (new ReportXmlSerializer().Deserialize(new StringReader(content.Layout)) is not Telerik.Reporting.Report report)
+            throw new ArgumentException("The Report layout is not a Telerik Report.", nameof(content));
+        report.DataSource = table;
+        foreach (var parameter in content.Parameters)
+        {
+            if (!parameters.TryGetValue(parameter.Name, out var value) || string.IsNullOrWhiteSpace(value))
+                continue;
+            var existing = report.ReportParameters.FirstOrDefault(p => p.Name == parameter.Name);
+            var target = existing ?? new Telerik.Reporting.ReportParameter { Name = parameter.Name };
+            target.Value = parameter.Type switch
+            {
+                "date" => DateOnly.Parse(value, CultureInfo.InvariantCulture).ToDateTime(TimeOnly.MinValue),
+                "number" => decimal.Parse(value, NumberStyles.Number, CultureInfo.InvariantCulture),
+                "boolean" => bool.Parse(value),
+                _ => value,
+            };
+            if (existing is null) report.ReportParameters.Add(target);
+        }
+        return report;
+    }
+#endif
 }
