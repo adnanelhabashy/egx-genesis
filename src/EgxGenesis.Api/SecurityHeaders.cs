@@ -17,14 +17,23 @@ public sealed class SecurityHeaders(RequestDelegate next, IConfiguration configu
 
     // Sign out is a form POST that the BFF redirects to Keycloak's end-session endpoint, and
     // form-action is checked against every redirect target. Name the trusted OIDC authority.
-    public static string ContentSecurityPolicyFor(string? authority) =>
-        Uri.TryCreate(authority, UriKind.Absolute, out var uri)
-        && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0
-            ? ContentSecurityPolicy.Replace("form-action 'self';",
-                $"form-action 'self' {uri.GetLeftPart(UriPartial.Authority)};")
-            : ContentSecurityPolicy;
+    public static string ContentSecurityPolicyFor(string? authority, string? platformDomain = null)
+    {
+        var policy = Uri.TryCreate(authority, UriKind.Absolute, out var uri)
+            && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0
+                ? ContentSecurityPolicy.Replace("form-action 'self';",
+                    $"form-action 'self' {uri.GetLeftPart(UriPartial.Authority)};")
+                : ContentSecurityPolicy;
+        // #401: the Studio embeds the Telerik designer from the Studio host on the same Application domain.
+        if (!string.IsNullOrWhiteSpace(platformDomain)
+            && platformDomain.All(character => char.IsLetterOrDigit(character) || character is '.' or '-'))
+            policy = policy.Replace("frame-ancestors 'none';",
+                $"frame-src 'self' https://*.{platformDomain}:* http://127.0.0.1:*; frame-ancestors 'none';");
+        return policy;
+    }
 
-    private readonly string contentSecurityPolicy = ContentSecurityPolicyFor(configuration["Auth:Authority"]);
+    private readonly string contentSecurityPolicy = ContentSecurityPolicyFor(
+        configuration["Auth:Authority"], configuration["Platform:Domain"]);
 
     public Task InvokeAsync(HttpContext context)
     {

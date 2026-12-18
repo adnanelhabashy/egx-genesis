@@ -25,7 +25,8 @@ public static class ReportDesignerEndpoints
 {
     public static IEndpointRouteBuilder MapReportDesignerEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/reports/{key}/designer", async (string key, HttpContext context, IApplications applications) =>
+        app.MapGet("/reports/{key}/designer", async (string key, string? lang, string? mode,
+            HttpContext context, IApplications applications) =>
         {
             if (ApplicationHost.ApplicationOf(context) is not { } application)
                 return Results.NotFound(new { error = "unknown_application" });
@@ -36,16 +37,22 @@ public static class ReportDesignerEndpoints
                 return Results.NotFound(new { error = "report_not_found" });
 
             var encodedKey = Uri.EscapeDataString(key);
+            var isArabic = lang == "ar";
+            var direction = isArabic ? "rtl" : "ltr";
+            var themeClass = mode == "dark" ? "dark" : "";
+            var rtlClass = isArabic ? "k-rtl" : "";
 #if TELERIK
             var serviceUrl = $"/reports/{encodedKey}/telerik/designer";
             var notice = "";
 #else
             var serviceUrl = "";
-            var notice = "<p role='note'>The Telerik designer backend requires a build with TELERIK_MIRROR (ADR-0051).</p>";
+            var notice = isArabic
+                ? "<p role='note'>مصمم Telerik يتطلب بناءً مع مرآة الترخيص (ADR-0051).</p>"
+                : "<p role='note'>The Telerik designer backend requires a build with TELERIK_MIRROR (ADR-0051).</p>";
 #endif
             return Results.Content($$"""
                 <!DOCTYPE html>
-                <html lang="en" dir="ltr">
+                <html lang="{{(isArabic ? "ar" : "en")}}" dir="{{direction}}" class="{{themeClass}}">
                 <head>
                   <meta charset="utf-8" />
                   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -54,7 +61,7 @@ public static class ReportDesignerEndpoints
                   <link href="/_content/Telerik.WebReportDesigner.Blazor/styles/webReportDesigner.min.css" rel="stylesheet" />
                   <link href="/vendor/egx-report-theme.css" rel="stylesheet" />
                 </head>
-                <body>
+                <body class="egx-report-theme {{rtlClass}}" style="margin:0;background:var(--kendo-color-app-surface)">
                   {{notice}}
                   <div id="report-designer" style="height:100vh"></div>
                   <script src="/vendor/jquery.min.js"></script>
@@ -71,6 +78,11 @@ public static class ReportDesignerEndpoints
                         useExternalTheme: true
                       });
                     }
+                    window.addEventListener('message', function (event) {
+                      if (event.source !== window.parent || !event.data || event.data.type !== 'egx-save-report') return;
+                      var button = document.querySelector('.twd-toolbar [data-action="save"], .twd-toolbar button[title*="Save" i]');
+                      if (button) button.click();
+                    });
                   </script>
                 </body>
                 </html>
@@ -143,6 +155,8 @@ public static class ReportDesignerEndpoints
             var layout = System.Text.Encoding.UTF8.GetString(resource);
             if (!layout.TrimStart().StartsWith("<", StringComparison.Ordinal))
                 throw new ArgumentException("A Report layout must be .trdx XML.");
+            if (ReportLayoutValidator.Validate(layout) is { } unsafeLayout)
+                throw new ArgumentException($"The Report layout is unsafe: {unsafeLayout}");
             var existing = await applications.GetDraftAsync(applicationId, new DefinitionKey(DefinitionKind.Report, key));
             var content = existing?.Content ?? (await applications.GetActiveDefinitionAsync(applicationId,
                 DefinitionKind.Report, key))?.Content;

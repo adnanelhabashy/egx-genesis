@@ -53,6 +53,7 @@ jobs:
       - run: node --test web/tests/a11y.mjs
       # #177: the Runtime shell and Task Inbox in a real browser, two users, network blocked.
       - run: node --test web/tests/runtime-shell.mjs
+      - run: node --test web/tests/report-authoring.mjs
       - run: node --test web/tests/csp.mjs
 
   compose-smoke:

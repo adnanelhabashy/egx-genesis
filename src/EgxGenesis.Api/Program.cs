@@ -366,6 +366,7 @@ app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
 app.MapReportingEndpoints();
 app.MapReportEndpoints();
+app.MapReportAuthoringEndpoints();
 #if TELERIK
 app.MapControllers();
 #endif
