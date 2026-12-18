@@ -56,11 +56,6 @@ async function newPage(locale) {
   const page = await context.newPage();
   page.setDefaultTimeout(20_000);
   page.on("pageerror", (error) => console.error(`[pageerror] ${error.message}`));
-  page.on("console", (message) => {
-    if (message.type() === "error") {
-      console.error(`[browser:error] ${message.text()} ${message.location().url ?? ""}`);
-    }
-  });
   return page;
 }
 

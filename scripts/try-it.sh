@@ -139,9 +139,7 @@ if [[ "$(uname -s)" == Linux ]]; then
     'extendedKeyUsage=serverAuth' > "$cert_dir/server.ext"
   openssl x509 -req -in "$cert_dir/server.csr" -CA "$cert_dir/ca.pem" -CAkey "$cert_dir/ca.key" \
     -CAcreateserial -out "$cert_dir/server.pem" -days 1 -extfile "$cert_dir/server.ext" >/dev/null 2>&1
-  export ASPNETCORE_Kestrel__Certificates__Default__Path="$cert_dir/server.pem"
-  export ASPNETCORE_Kestrel__Certificates__Default__KeyPath="$cert_dir/server.key"
-  export SSL_CERT_FILE="$cert_dir/ca.pem"
+  export ASPNETCORE_Kestrel__Certificates__Default__Path="${cert_dir:-}/server.pem" ASPNETCORE_Kestrel__Certificates__Default__KeyPath="${cert_dir:-}/server.key" SSL_CERT_FILE="${cert_dir:-}/ca.pem"
 fi
 start() { # name, extra arguments
   # bash rejects '-' in export names; env passes Secrets__directory-client-secret to .NET (#166).
