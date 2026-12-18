@@ -5,6 +5,7 @@ using EgxGenesis.Modules.Records;
 using EgxGenesis.Persistence;
 using EgxGenesis.Reporting;
 using EgxGenesis.Worker;
+using MigrationRunner = EgxGenesis.Worker.MigrationRunner;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 

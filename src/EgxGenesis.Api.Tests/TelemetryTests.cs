@@ -8,6 +8,7 @@ using EgxGenesis.Modules.Records;
 using EgxGenesis.Observability;
 using EgxGenesis.Persistence;
 using EgxGenesis.Worker;
+using MigrationRunner = EgxGenesis.Worker.MigrationRunner;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;

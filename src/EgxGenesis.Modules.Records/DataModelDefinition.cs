@@ -24,6 +24,7 @@ public static class DataModelDefinition
     [
         "name", "type", "required", "default", "min", "max", "minLength", "maxLength", "format",
         "precision", "scale", "requiredLanguages", "minRows", "maxRows", "fields",
+        "retired", "copyFrom",
     ];
     private static readonly string[] ListOnlyKeys = ["minRows", "maxRows", "fields"];
 
@@ -52,7 +53,10 @@ public static class DataModelDefinition
             field.TryGetProperty("requiredLanguages", out var languages) ? languages.GetString() : null,
             field.TryGetProperty("minRows", out var minRows) ? minRows.GetInt32() : null,
             field.TryGetProperty("maxRows", out var maxRows) ? maxRows.GetInt32() : null,
-            field.TryGetProperty("fields", out var subFields) ? ParseFields(subFields) : null))];
+            field.TryGetProperty("fields", out var subFields) ? ParseFields(subFields) : null,
+            field.TryGetProperty("retired", out var retired) && retired.ValueKind == JsonValueKind.True,
+            field.TryGetProperty("copyFrom", out var copyFrom) && copyFrom.ValueKind == JsonValueKind.String
+                ? copyFrom.GetString() : null))];
 
     /// <summary>The root "storage" mode; omitted means record_store (ADR-0009, #98).</summary>
     public static string StorageMode(string definition)
@@ -137,6 +141,14 @@ public static class DataModelDefinition
                     .FirstOrDefault(key => !FieldKeys.Contains(key)) is { } unknown)
                 errors.Add(new DataModelValidationError($"{path}.{unknown}",
                     $"""Field "{fieldName}": "{unknown}" constraints are not enforced yet."""));
+            if (field.TryGetProperty("retired", out var retired)
+                && retired.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                errors.Add(new DataModelValidationError($"{path}.retired",
+                    $"""Field "{fieldName}": "retired" must be a boolean."""));
+            if (field.TryGetProperty("copyFrom", out var copyFrom)
+                && (copyFrom.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(copyFrom.GetString())))
+                errors.Add(new DataModelValidationError($"{path}.copyFrom",
+                    $"""Field "{fieldName}": "copyFrom" must name the retired source field."""));
             // A constraint the field's type does not enforce is rejected, never stored and ignored.
             var rejected = new HashSet<string>(StringComparer.Ordinal);
             void NotEnforced(string key)

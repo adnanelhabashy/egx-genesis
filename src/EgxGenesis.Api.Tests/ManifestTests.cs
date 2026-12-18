@@ -4,6 +4,7 @@ using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Worker;
+using MigrationRunner = EgxGenesis.Worker.MigrationRunner;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EgxGenesis.Api.Tests;
