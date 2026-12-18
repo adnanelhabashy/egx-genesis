@@ -411,6 +411,193 @@ public sealed class ManagedMigrationRouteTests(BffLoginFixture fixture) : IClass
         }
     }
 
+    [Fact]
+    public async Task Drift_reported()
+    {
+        await new SharedTablesFixture().ResetDataAsync();
+        var (worker, host, admin) = await StartHostAndWorkerAsync();
+        try
+        {
+            var slug = "d" + Guid.NewGuid().ToString("N")[..12];
+            var applicationId = await CreateAppAsync(admin, slug);
+            const string model = """{"storage":"managed","fields":[{"name":"price","type":"decimal","precision":12,"scale":2}]}""";
+            await SaveDraftAndPublishAsync(admin, slug, model, 0);
+
+            using var clean = await SendAsync(admin, HttpMethod.Get,
+                new Uri(PlatformOrigin, $"/api/admin/applications/{applicationId}/entities/Disclosure/drift"));
+            Assert.Equal(HttpStatusCode.OK, clean.StatusCode);
+            using (var cleanBody = JsonDocument.Parse(await clean.Content.ReadAsStringAsync()))
+            {
+                Assert.False(cleanBody.RootElement.GetProperty("tableMissing").GetBoolean());
+                Assert.Empty(cleanBody.RootElement.GetProperty("differences").EnumerateArray());
+            }
+
+            await AdminExecuteAsync(
+                $"ALTER TABLE \"app_{slug}\".\"Disclosure\" ALTER COLUMN \"price\" TYPE numeric(12,4)");
+            using var drifted = await SendAsync(admin, HttpMethod.Get,
+                new Uri(PlatformOrigin, $"/api/admin/applications/{applicationId}/entities/Disclosure/drift"));
+            using (var body = JsonDocument.Parse(await drifted.Content.ReadAsStringAsync()))
+            {
+                Assert.Equal(1, body.RootElement.GetProperty("dataModelVersion").GetInt32());
+                var diff = Assert.Single(body.RootElement.GetProperty("differences").EnumerateArray());
+                Assert.Equal("price", diff.GetProperty("column").GetString());
+                Assert.Equal("numeric(12,2)", diff.GetProperty("expected").GetString());
+                Assert.Equal("numeric(12,4)", diff.GetProperty("actual").GetString());
+            }
+            // The drift check reports only; it never repairs the live column.
+            Assert.Equal("numeric", await AdminScalarAsync<string>(
+                $"SELECT data_type FROM information_schema.columns WHERE table_schema = 'app_{slug}' AND column_name = 'price'"));
+
+            // Anonymous and non-Admin callers never see drift metadata.
+            using var anonymous = fixture.CreateBrowser(host);
+            using (var denied = await anonymous.GetAsync(
+                       new Uri(PlatformOrigin, $"/api/admin/applications/{applicationId}/entities/Disclosure/drift")))
+                Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            using var member = fixture.CreateBrowser(host);
+            Assert.True((await KeycloakBrowser.TryLoginAsync(member, new Uri(PlatformOrigin, "/bff/login"),
+                KeycloakRealm.Username, KeycloakRealm.UserPassword)).LoggedIn);
+            using (var forbidden = await SendAsync(member, HttpMethod.Get,
+                       new Uri(PlatformOrigin, $"/api/admin/applications/{applicationId}/entities/Disclosure/drift")))
+                Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+            await AdminExecuteAsync($"DROP TABLE \"app_{slug}\".\"Disclosure\"");
+            using var missing = await SendAsync(admin, HttpMethod.Get,
+                new Uri(PlatformOrigin, $"/api/admin/applications/{applicationId}/entities/Disclosure/drift"));
+            using (var body = JsonDocument.Parse(await missing.Content.ReadAsStringAsync()))
+                Assert.True(body.RootElement.GetProperty("tableMissing").GetBoolean());
+        }
+        finally
+        {
+            await worker.StopAsync();
+            await worker.DisposeAsync();
+            await host.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Cleanup_requires_no_reference()
+    {
+        await new SharedTablesFixture().ResetDataAsync();
+        var (worker, host, admin) = await StartHostAndWorkerAsync();
+        try
+        {
+            var slug = "c" + Guid.NewGuid().ToString("N")[..12];
+            var applicationId = await CreateAppAsync(admin, slug);
+            const string v1 = """{"storage":"managed","fields":[{"name":"amount_egp","type":"number"}]}""";
+            await SaveDraftAndPublishAsync(admin, slug, v1, 0);
+            var adminId = await fixture.Realm.GetUserIdAsync("sara.adel");
+            var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+            var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+            var records = host.Services.GetRequiredService<IRecords>();
+            await access.GrantMembershipAsync(applicationId, adminId, creator: false, reviewer: false);
+            await access.DefineRoleAsync(applicationId, "clerk");
+            await access.GrantPermissionAsync(applicationId, "clerk", "create", "Disclosure");
+            await access.GrantPermissionAsync(applicationId, "clerk", "write", "Disclosure", "amount_egp");
+            await access.GrantRoleToUserAsync(applicationId, "clerk", adminId);
+            var row = await records.CreateAsync(applicationId, adminId, [], "Disclosure", 1, """{"amount_egp": 10}""");
+            Assert.Equal(RecordOutcome.Ok, row.Outcome);
+
+            const string v2 = """
+                {"storage":"managed","fields":[
+                  {"name":"amount_egp","type":"number","retired":true},
+                  {"name":"amount","type":"number","copyFrom":"amount_egp"}
+                ]}
+                """;
+            await SaveDraftAndPublishAsync(admin, slug, v2, 1);
+            Assert.Equal(10m, await AdminScalarAsync<decimal>(
+                $"SELECT \"amount\" FROM \"app_{slug}\".\"Disclosure\" WHERE id = '{row.Id}'"));
+
+            var cleanupUrl = new Uri(PlatformOrigin,
+                $"/api/admin/applications/{applicationId}/entities/Disclosure/retired-fields/amount_egp/cleanup");
+            using (var invalid = await SendAsync(admin, HttpMethod.Post, new Uri(PlatformOrigin,
+                       $"/api/admin/applications/{applicationId}/entities/Disclosure/retired-fields/bad-name/cleanup")))
+                Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+            using (var notRetired = await SendAsync(admin, HttpMethod.Post, new Uri(PlatformOrigin,
+                       $"/api/admin/applications/{applicationId}/entities/Disclosure/retired-fields/amount/cleanup")))
+                Assert.Equal(HttpStatusCode.NotFound, notRetired.StatusCode);
+
+            using (var inUse = await SendAsync(admin, HttpMethod.Post, cleanupUrl))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, inUse.StatusCode);
+                using var body = JsonDocument.Parse(await inUse.Content.ReadAsStringAsync());
+                Assert.Equal("field_in_use", body.RootElement.GetProperty("error").GetString());
+                Assert.Equal([1], body.RootElement.GetProperty("releases").EnumerateArray().Select(v => v.GetInt32()).ToArray());
+                Assert.Equal(1, body.RootElement.GetProperty("records").GetInt32());
+            }
+
+            // If the audit append fails, the column drop rolls back with the transaction.
+            await AdminExecuteAsync(
+                "REVOKE EXECUTE ON FUNCTION audit.append(text, text, jsonb) FROM egx_ddl");
+            try
+            {
+                await AdminExecuteAsync($"DELETE FROM applications.releases WHERE application_id = $1 AND release_no = 1",
+                    applicationId);
+                await AdminExecuteAsync(
+                    $"UPDATE \"app_{slug}\".\"Disclosure\" SET \"amount_egp\" = NULL WHERE application_id = $1", applicationId);
+                using var failedAudit = await SendAsync(admin, HttpMethod.Post, cleanupUrl);
+                Assert.Equal(HttpStatusCode.BadGateway, failedAudit.StatusCode);
+                Assert.Equal(1L, await AdminScalarAsync<long>(
+                    $"SELECT count(*) FROM information_schema.columns WHERE table_schema = 'app_{slug}' AND column_name = 'amount_egp'"));
+            }
+            finally
+            {
+                await AdminExecuteAsync(
+                    "GRANT EXECUTE ON FUNCTION audit.append(text, text, jsonb) TO egx_ddl");
+            }
+
+            using var dropped = await SendAsync(admin, HttpMethod.Post, cleanupUrl);
+            Assert.True(dropped.StatusCode == HttpStatusCode.OK, await dropped.Content.ReadAsStringAsync());
+            Assert.True(JsonDocument.Parse(await dropped.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("dropped").GetBoolean());
+            Assert.Equal(0L, await AdminScalarAsync<long>(
+                $"SELECT count(*) FROM information_schema.columns WHERE table_schema = 'app_{slug}' AND column_name = 'amount_egp'"));
+            Assert.Equal(1L, await AdminScalarAsync<long>(
+                "SELECT count(*) FROM audit.audit_records WHERE event_type = 'data_model.retired_field_dropped' AND actor = $1",
+                adminId.ToString()));
+        }
+        finally
+        {
+            await worker.StopAsync();
+            await worker.DisposeAsync();
+            await host.DisposeAsync();
+        }
+    }
+
+    private async Task<(WebApplication Worker, Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> Host, HttpClient Admin)>
+        StartHostAndWorkerAsync()
+    {
+        var (worker, address) = await StartWorkerAsync();
+        var host = fixture.CreateHost(new Dictionary<string, string?>
+        {
+            ["Platform:WorkerUrl"] = address.ToString(),
+            ["Platform:InternalClient:ClientId"] = KeycloakRealm.PlatformInternalClientId,
+            ["Platform:InternalClient:ClientSecret"] = KeycloakRealm.PlatformInternalClientSecret,
+        }).WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddHttpClient(nameof(EgxGenesis.Api.ReleaseRefreshClient))
+                .ConfigurePrimaryHttpMessageHandler(() => new OkHandler())));
+        var admin = fixture.CreateBrowser(host);
+        Assert.True((await KeycloakBrowser.TryLoginAsync(admin, new Uri(PlatformOrigin, "/bff/login"),
+            "sara.adel", "sara-dev-only")).LoggedIn);
+        return (worker, host, admin);
+    }
+
+    private async Task<Guid> CreateAppAsync(HttpClient admin, string slug)
+    {
+        using var created = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, "/api/admin/applications"), new { slug, name = "Migration Target" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        return (await fixture.Factory.Services.GetRequiredService<IApplications>().FindBySlugAsync(slug))!.Id;
+    }
+
+    private static async Task AdminExecuteAsync(string sql, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     private static async Task SaveDraftAndPublishAsync(HttpClient admin, string slug, string model, int revision)
     {
         using var draft = await SendAsync(admin, HttpMethod.Put,
