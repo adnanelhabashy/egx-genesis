@@ -1613,7 +1613,8 @@
           "EgxGenesis.Modules.Access": "[1.0.0, )",
           "EgxGenesis.Modules.Applications": "[1.0.0, )",
           "EgxGenesis.Modules.Records": "[1.0.0, )",
-          "EgxGenesis.Persistence": "[1.0.0, )"
+          "EgxGenesis.Persistence": "[1.0.0, )",
+          "EgxGenesis.Themes": "[1.0.0, )"
         }
       },
       "egxgenesis.rules": {

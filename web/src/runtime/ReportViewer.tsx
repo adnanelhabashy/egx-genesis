@@ -4,6 +4,7 @@ import { useLocale } from '../i18n/LocaleProvider'
 import { Alert, AlertDescription } from '../ui/components/alert'
 import { Button } from '../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
+import '../reporting/telerik-theme.css'
 
 const TelerikViewer = lazy(() => import('./TelerikViewer'))
 
@@ -101,7 +102,7 @@ export default function ReportViewer({ reportKey, lang, parameters, onError }: R
       : <p role="status" aria-live="polite">{t('common.loading')}</p>
 
   return (
-    <section aria-labelledby="report-title" dir={lang === 'ar' ? 'rtl' : 'ltr'} className="space-y-4">
+    <section aria-labelledby="report-title" dir={lang === 'ar' ? 'rtl' : 'ltr'} className="egx-report-theme space-y-4">
       {message && <Alert variant="destructive"><AlertDescription>{message}</AlertDescription></Alert>}
       <Card>
         <CardHeader>

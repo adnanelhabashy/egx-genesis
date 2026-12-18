@@ -12,7 +12,7 @@ if [[ "$mode" == "--all" ]]; then
   docker compose --profile openbao up -d --wait --no-recreate postgres keycloak clamav openbao
   npm exec --prefix web --no -- playwright install --only-shell chromium
   npm run build --prefix web
-  node --test web/tests/offline-browser-check.mjs web/tests/csp.mjs web/tests/formio-bundles.mjs web/tests/language-switch.mjs web/tests/a11y.mjs web/tests/runtime-shell.mjs web/tests/production-build.mjs
+  node --test web/tests/offline-browser-check.mjs web/tests/csp.mjs web/tests/formio-bundles.mjs web/tests/language-switch.mjs web/tests/a11y.mjs web/tests/runtime-shell.mjs web/tests/production-build.mjs web/tests/report-authoring.mjs
 else
   # The fast suite includes Keycloak login tests and the real Elsa Studio Chromium proof (#65).
   docker compose up -d --wait --no-recreate postgres keycloak
@@ -37,6 +37,6 @@ else
   dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName!~.Spikes.&Suite!=All&Suite!=Drill"
 fi
 npm test --prefix web
-node --test web/tests/formio-offline.mjs
+node --test web/tests/formio-offline.mjs web/tests/report-authoring.mjs
 node --test scripts/tests/*.test.mjs
 bash scripts/tests/studio-route.sh

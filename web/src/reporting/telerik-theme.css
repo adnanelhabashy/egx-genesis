@@ -1,0 +1,151 @@
+/*
+ * Issue #401: single Genesis theme bridge for the Telerik web designer (Studio) and viewer
+ * (Runtime). Loaded locally — no Telerik CDN. Mirrors into StudioHost wwwroot/vendor/egx-report-theme.css.
+ * Maps Genesis shell / Application Theme tokens onto Kendo UI variables, dark mode and partial RTL.
+ */
+:root,
+body,
+.egx-report-theme {
+  --kendo-color-primary: var(--primary, #0f766e);
+  --kendo-color-primary-hover: var(--primary-hover, #115e59);
+  --kendo-color-primary-active: var(--primary-active, #0f5c55);
+  --kendo-color-on-primary: var(--primary-foreground, #ffffff);
+  --kendo-color-app-surface: var(--background, #f8fafc);
+  --kendo-color-on-app-surface: var(--foreground, #0f172a);
+  --kendo-color-surface: var(--card, #ffffff);
+  --kendo-color-on-surface: var(--card-foreground, #0f172a);
+  --kendo-color-surface-alt: var(--muted, #f1f5f9);
+  --kendo-color-subtle: var(--muted-foreground, #64748b);
+  --kendo-color-border: var(--border, #cbd5e1);
+  --kendo-color-border-alt: var(--input, #94a3b8);
+  --kendo-color-base: var(--secondary, #f1f5f9);
+  --kendo-color-base-subtle: var(--muted, #f8fafc);
+  --kendo-color-base-hover: var(--accent, #e2e8f0);
+  --kendo-color-base-active: var(--accent, #cbd5e1);
+  --kendo-color-base-on-surface: var(--foreground, #0f172a);
+  --kendo-color-inverse: var(--foreground, #0f172a);
+  --kendo-color-error: var(--destructive, #b91c1c);
+  --kendo-border-radius-base: var(--radius, 0.5rem);
+  --kendo-border-radius-sm: calc(var(--radius, 0.5rem) * 0.75);
+  --kendo-border-radius-md: var(--radius, 0.5rem);
+  --kendo-border-radius-lg: calc(var(--radius, 0.5rem) * 1.25);
+  --kendo-border-radius-xl: var(--card-radius, calc(var(--radius, 0.5rem) * 1.5));
+  --kendo-font-family-sans-serif: var(--font-sans, "Noto Sans Arabic", ui-sans-serif, system-ui, sans-serif);
+  --twd-scrollbar-thumb-color: color-mix(in srgb, var(--muted-foreground, #64748b) 55%, transparent);
+}
+
+.twd-designer,
+.twd-designer-parts,
+.trv-report-viewer,
+.trv-report-viewer-wrapper,
+.k-window.twd-designer-parts,
+.k-popup.twd-designer-parts {
+  font-family: var(--kendo-font-family-sans-serif);
+  color: var(--kendo-color-on-app-surface);
+}
+
+/* Kendo widgets append popups to <body>; keep them on the same Genesis surface tokens. */
+body > .k-popup,
+body > .k-window,
+body > .k-animation-container {
+  --kendo-color-surface: var(--card, #ffffff);
+  --kendo-color-on-surface: var(--card-foreground, #0f172a);
+  --kendo-color-app-surface: var(--background, #f8fafc);
+  --kendo-color-on-app-surface: var(--foreground, #0f172a);
+  --kendo-color-border: var(--border, #cbd5e1);
+  font-family: var(--kendo-font-family-sans-serif);
+}
+
+/* Dark mode: the package ships light-only CSS; override its hardcoded light chrome surfaces. */
+.dark .twd-designer,
+.dark .twd-designer-parts,
+.dark .trv-report-viewer,
+.dark .trv-report-viewer-wrapper,
+.dark body > .k-popup,
+.dark body > .k-window,
+.dark .twd-designer-parts.k-window,
+.dark .twd-designer-parts.k-popup {
+  color-scheme: dark;
+  background-color: var(--card, #111a2b);
+  color: var(--foreground, #f8fafc);
+}
+
+.dark .twd-canvas,
+.dark .twd-design-surface,
+.dark .trv-pages-area,
+.dark .trv-content-wrapper {
+  background-color: var(--muted, #0b1220);
+}
+
+.dark .twd-properties,
+.dark .twd-toolbox,
+.dark .twd-tabs,
+.dark .twd-tab,
+.dark .twd-toolbar,
+.dark .trv-toolbar,
+.dark .trv-parameters-wrapper,
+.dark .trv-document-map-pane,
+.dark .twd-slide-panel {
+  background-color: var(--card, #111a2b);
+  border-color: var(--border, rgba(148, 163, 184, 0.2));
+  color: var(--foreground, #f8fafc);
+}
+
+.dark .twd-tab.-active,
+.dark .twd-menu-box-tab.-active,
+.dark .twd-properties .k-panelbar .k-content,
+.dark .twd-toolbox .k-panelbar .k-content,
+.dark .trv-page-container {
+  background-color: var(--accent, #1e293b);
+  color: var(--accent-foreground, #f8fafc);
+}
+
+.dark .twd-design-surface .twd-page,
+.dark .trv-report-page {
+  background-color: #ffffff;
+}
+
+/* Partial RTL: Kendo widgets mirror via .k-rtl; .twd-* / .trv-* chrome uses physical left/right.
+   The report canvas itself keeps LTR coordinates so report item Left/Top stay faithful. */
+[dir="rtl"] .twd-designer-parts,
+[dir="rtl"] .trv-report-viewer,
+[dir="rtl"] .trv-report-viewer-wrapper,
+[dir="rtl"] .k-rtl {
+  direction: rtl;
+}
+
+[dir="rtl"] .twd-designer-parts .k-rtl .twd-toolbox,
+[dir="rtl"] .twd-toolbox {
+  border-right-width: 0;
+  border-left-width: 1px;
+}
+
+[dir="rtl"] .twd-properties,
+[dir="rtl"] .twd-properties input,
+[dir="rtl"] .twd-properties textarea,
+[dir="rtl"] .trv-parameter-container {
+  text-align: right;
+}
+
+[dir="rtl"] .twd-toolbar-right {
+  margin-left: 5px;
+  margin-right: auto;
+}
+
+[dir="rtl"] .twd-tabs,
+[dir="rtl"] .twd-tab,
+[dir="rtl"] .trv-toolbar {
+  flex-direction: row-reverse;
+}
+
+[dir="rtl"] .twd-design-surface,
+[dir="rtl"] .twd-canvas,
+[dir="rtl"] .trv-pages-area,
+[dir="rtl"] .trv-page-container {
+  direction: ltr;
+}
+
+[dir="rtl"] .trv-report-page [dir="rtl"],
+[dir="rtl"] .twd-page .k-textbox[dir="rtl"] {
+  direction: rtl;
+}

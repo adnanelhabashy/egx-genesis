@@ -52,6 +52,7 @@ import {
   TableRow,
 } from '../ui/components/table'
 import { cn } from '../ui/lib/utils'
+import '../reporting/telerik-theme.css'
 import DataModelDesigner from './DataModelDesigner'
 import { DeleteDraftDialog } from './DeleteDraftDialog'
 import { EntryPointEditor } from './EntryPointEditor'
@@ -59,6 +60,8 @@ import JsonDefinitionEditor from './JsonDefinitionEditor'
 import { MenuEditor } from './MenuEditor'
 import NewDefinition from './NewDefinition'
 import { PageDefinitionEditor } from './PageEditor'
+import ReportDesignerFrame from './ReportDesignerFrame'
+import ReportsPage from './ReportsPage'
 import ReviewScreen from './ReviewScreen'
 import { RolePermissionsEditor } from './RolePermissionsEditor'
 import StudioApp from './StudioApp'
@@ -89,7 +92,7 @@ interface Route {
   slug?: string
   kind?: string
   key?: string
-  screen?: 'review'
+  screen?: 'review' | 'reports'
 }
 
 type Notice = { key: StringKey; detail?: string; variant?: 'destructive' | 'success' }
@@ -114,6 +117,8 @@ function readRoute(pathname: string, initialSlug?: string): Route {
     return { slug: search.get('application') ?? initialSlug, screen: 'review' }
   if (search.get('screen') === 'data-model')
     return { slug: initialSlug, kind: 'DataModel', key: search.get('entity') ?? '' }
+  if (pathname === '/studio/reports' || (pathname.startsWith('/studio/') && pathname.endsWith('/reports')))
+    return { slug: pathname.split('/')[2] ?? search.get('application') ?? initialSlug, screen: 'reports' }
   if (pathname === '/studio.html' || pathname === '/studio') return { slug: initialSlug }
   const path = pathname.startsWith('/studio/') ? pathname.slice('/studio'.length) : pathname
   const [slug, kind, ...rest] = path.split('/').filter(Boolean).map(decodeURIComponent)
@@ -433,6 +438,20 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
             <LayersIcon className="size-4 shrink-0" aria-hidden="true" />
             <span>{t('studio.definitions')}</span>
           </ShellLink>
+          <ShellLink
+            href={`/studio/${encodeURIComponent(slug)}/reports`}
+            current={route.screen === 'reports'}
+            onNavigate={navigate}
+            className={cn(
+              navItemClass,
+              route.screen === 'reports'
+                ? 'bg-[var(--primary-soft)] font-semibold text-primary'
+                : 'text-sidebar-foreground hover:bg-accent/60 hover:text-accent-foreground',
+            )}
+          >
+            <FileTextIcon className="size-4 shrink-0" aria-hidden="true" />
+            <span>{t('studio.reports')}</span>
+          </ShellLink>
           <a
             href={elsa ? `https://${encodeURIComponent(slug)}.${elsa.platformDomain}:${elsa.port}/workflows/definitions` : '/workflows/definitions'}
             className={cn(navItemClass, 'text-sidebar-foreground hover:bg-accent/60 hover:text-accent-foreground')}
@@ -497,6 +516,37 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
           />
         ) : route.screen === 'review' ? (
           <ReviewScreen application={slug} lang={locale} />
+        ) : route.screen === 'reports' ? (
+          <ReportsPage
+            key={slug}
+            application={slug}
+            canCreate={!selectedApp || selectedApp.roles.some((role) => role === 'creator' || role === 'admin')}
+            onOpen={(key) => navigate(definitionHref(slug, 'Report', key))}
+          />
+        ) : route.kind === 'Report' && route.key !== undefined ? (
+          <section aria-labelledby="editor-title" className="space-y-5">
+            <PageHeader
+              title={`${t('studio.designerTitle')} · ${route.key}`}
+              headingId="editor-title"
+              eyebrow={selectedApp?.name ?? slug}
+              breadcrumbs={[
+                {
+                  label: t('studio.reports'),
+                  href: `/studio/${encodeURIComponent(slug)}/reports`,
+                  onNavigate: () => navigate(`/studio/${encodeURIComponent(slug)}/reports`),
+                },
+                { label: `${t('studio.designerTitle')} · ${route.key}` },
+              ]}
+            />
+            <ReportDesignerFrame
+              key={`${slug}/${route.key}`}
+              application={slug}
+              definitionKey={route.key}
+              elsa={elsa}
+              onSaved={() => setListVersion((version) => version + 1)}
+              onSubmit={() => navigate(`/review?application=${encodeURIComponent(slug)}`)}
+            />
+          </section>
         ) : route.kind && route.key !== undefined ? (
           <section aria-labelledby="editor-title" className="space-y-5">
             <PageHeader

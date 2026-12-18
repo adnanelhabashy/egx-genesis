@@ -25,6 +25,8 @@ public class SecurityHeadersTests
         Assert.Contains("script-src 'self';", SecurityHeaders.ContentSecurityPolicy);
         Assert.Contains("frame-ancestors 'none'", SecurityHeaders.ContentSecurityPolicy);
         Assert.Contains("report-uri /api/csp-report", SecurityHeaders.ContentSecurityPolicy);
+        Assert.Contains("frame-src 'self' https://*.egx.test:*",
+            SecurityHeaders.ContentSecurityPolicyFor(null, "egx.test"));
 
         using var factory = new WebApplicationFactory<Program>();
         var policy = ExpectedPolicy(factory);
@@ -117,7 +119,8 @@ public class SecurityHeadersTests
 
     private static string ExpectedPolicy(WebApplicationFactory<Program> factory) =>
         SecurityHeaders.ContentSecurityPolicyFor(
-            factory.Services.GetRequiredService<IConfiguration>()["Auth:Authority"]);
+            factory.Services.GetRequiredService<IConfiguration>()["Auth:Authority"],
+            factory.Services.GetRequiredService<IConfiguration>()["Platform:Domain"]);
 
     private static void AssertHeaders(HttpResponseMessage response, bool https, string policy)
     {
