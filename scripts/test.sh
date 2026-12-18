@@ -13,6 +13,42 @@ if [[ "$mode" == "--all" ]]; then
   npm exec --prefix web --no -- playwright install --only-shell chromium
   npm run build --prefix web
   node --test web/tests/offline-browser-check.mjs web/tests/csp.mjs web/tests/formio-bundles.mjs web/tests/language-switch.mjs web/tests/a11y.mjs web/tests/runtime-shell.mjs web/tests/production-build.mjs web/tests/report-authoring.mjs
+  # #75: the Disclosure browser proof runs against the built dev stack, only in the slow suite.
+  if [[ -z "${EGX_DISCLOSURE_STACK:-}" ]]; then
+    disclosure_log=$(mktemp)
+    stack_pid=""
+    cleanup_disclosure_stack() {
+      if [[ -n "$stack_pid" ]]; then
+        kill "$stack_pid" 2>/dev/null || true
+        wait "$stack_pid" 2>/dev/null || true
+      fi
+      rm -f "$disclosure_log"
+    }
+    trap cleanup_disclosure_stack EXIT
+    node scripts/lib/disclosure-stack.mjs > "$disclosure_log" 2>&1 &
+    stack_pid=$!
+    for attempt in $(seq 300); do
+      if grep -q '^DISCLOSURE_STACK ' "$disclosure_log"; then break; fi
+      if ! kill -0 "$stack_pid" 2>/dev/null; then
+        cat "$disclosure_log" >&2
+        echo "The Disclosure dev stack exited before it was ready." >&2
+        exit 1
+      fi
+      sleep 1
+    done
+    if ! grep -q '^DISCLOSURE_STACK ' "$disclosure_log"; then
+      cat "$disclosure_log" >&2
+      echo "The Disclosure dev stack was not ready after 300 seconds." >&2
+      exit 1
+    fi
+    EGX_DISCLOSURE_STACK=$(sed -n 's/^DISCLOSURE_STACK //p' "$disclosure_log" | tail -1)
+    export EGX_DISCLOSURE_STACK
+  fi
+  echo "$EGX_DISCLOSURE_STACK" | node --test web/tests/disclosure-flow.mjs
+  if [[ -n "${stack_pid:-}" ]]; then
+    cleanup_disclosure_stack
+    trap - EXIT
+  fi
 else
   # The fast suite includes Keycloak login tests and the real Elsa Studio Chromium proof (#65).
   docker compose up -d --wait --no-recreate postgres keycloak

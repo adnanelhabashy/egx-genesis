@@ -3,10 +3,23 @@
 #   scripts/try-it.sh          start; Ctrl+C stops it
 #   scripts/try-it.sh --reset  start with an empty test database
 # It uses its own database, egx_genesis_try, so the automated tests never touch your test data.
+# --skip-build uses the binaries and web/dist already built by scripts/build.sh.
+# --keep prints the running stack as DISCLOSURE_STACK <json> once ready (#75).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(pwd)
 db=egx_genesis_try
+reset=0
+keep=0
+skip_build=0
+for arg in "$@"; do
+  case "$arg" in
+    --reset) reset=1 ;;
+    --keep) keep=1 ;;
+    --skip-build) skip_build=1 ;;
+    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
 psql() { docker compose exec -T postgres psql -U "${POSTGRES_USER:-egx}" -v ON_ERROR_STOP=1 -q "$@"; }
 
 for port in 5235 5237; do
@@ -21,7 +34,7 @@ docker compose up -d --wait --no-recreate postgres keycloak seaweedfs clamav
 # Keycloak imports the realm only on first boot; converge the directory client and manager on re-runs (#270).
 directory_secret=egx-directory-dev-only
 manager_id=$(DIRECTORY_CLIENT_SECRET="$directory_secret" node scripts/lib/ensure-dev-directory.mjs)
-if [[ "${1:-}" == "--reset" ]]; then
+if (( reset )); then
   psql -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)"
 fi
 if [[ -z "$(psql -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname = '$db'")" ]]; then
@@ -33,10 +46,12 @@ for role in applications access records workflows rules integrations endpoints a
 done
 psql -d "$db" "${bootstrap_args[@]}" -f - < docker/postgres/bootstrap.sql > /dev/null
 
-echo "2/4 Build"
-[[ -d web/node_modules ]] || npm ci --prefix web
-npm run build --prefix web > /dev/null
-dotnet build src/EgxGenesis.slnx -v quiet -nologo
+if (( skip_build == 0 )); then
+  echo "2/4 Build"
+  [[ -d web/node_modules ]] || npm ci --prefix web
+  npm run build --prefix web > /dev/null
+  dotnet build src/EgxGenesis.slnx -v quiet -nologo
+fi
 
 export ASPNETCORE_ENVIRONMENT=Development
 for module in Access Applications Records Workflows Audit; do
@@ -100,7 +115,13 @@ psql -d "$db" -v manager_id="$manager_id" -f - < docker/postgres/try-it-checkpoi
 
 echo "4/4 Start"
 pids=()
-trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
+cleanup() {
+  trap - EXIT TERM INT
+  kill "${pids[@]}" 2>/dev/null || true
+  wait "${pids[@]}" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 0' TERM INT
 start() { # name, extra arguments
   # bash rejects '-' in export names; env passes Secrets__directory-client-secret to .NET (#166).
   (cd "src/EgxGenesis.$1" && exec env "Secrets__directory-client-secret=$directory_secret" dotnet "$(dll "$1")" "${@:2}") > "$logs/$1.log" 2>&1 &
@@ -126,4 +147,7 @@ Ready.
   Logs:         $logs
 Press Ctrl+C to stop.
 TEXT
+if (( keep )); then
+  printf 'DISCLOSURE_STACK {"studioUrl":"https://dev.localhost:5235/studio/","runtimeUrl":"https://disclosure.dev.localhost:5235/runtime.html","keycloakUrl":"http://127.0.0.1:8080","realm":"egx-genesis"}\n'
+fi
 wait

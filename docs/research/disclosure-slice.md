@@ -4,7 +4,8 @@ Research doc for issue #53 (spec §6 Phase 0 "Work"). Composes the proven gates 
 thin Disclosure flow: Preparer → Company Approver → EGX Examiner L1 → EGX Examiner L2,
 completed once through Forms and once through Step Endpoints, on two hosts with outbound
 internet blocked. **Verdict: PASS.** Code: `src/EgxGenesis.Api.Tests/Spikes/Disclosure/`
-(worker, store, outbox, harness) and `DisclosureSliceTests.cs`.
+(worker, store, outbox, harness) and `DisclosureSliceTests.cs` (both deleted when #75
+replaced the spike with the browser proof in `web/tests/disclosure-flow.mjs`).
 
 ## 1. What was built
 
