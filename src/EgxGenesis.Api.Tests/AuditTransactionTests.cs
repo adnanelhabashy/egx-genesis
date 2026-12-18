@@ -56,6 +56,8 @@ public sealed class AuditTransactionTests(AuditTransactionFixture db) : IClassFi
     [
         "egx_applications", "egx_access", "egx_records", "egx_workflows",
         "egx_rules", "egx_integrations", "egx_endpoints", "egx_reporting",
+        // #99: the worker's retired-field cleanup drops the column and appends its audit row in one transaction.
+        "egx_ddl",
     ];
 
     [Fact]
@@ -93,7 +95,7 @@ public sealed class AuditTransactionTests(AuditTransactionFixture db) : IClassFi
         foreach (var role in new[]
         {
             "egx_audit", "egx_deploy", "egx_app",
-            "egx_ddl", "egx_audit_reader",
+            "egx_audit_reader",
         })
         {
             await using var cmd = new NpgsqlCommand(
