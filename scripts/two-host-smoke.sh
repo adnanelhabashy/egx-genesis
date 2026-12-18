@@ -307,7 +307,7 @@ response=$(curl -sS --max-time 5 -X POST -H 'Host: egx.test' -H 'Origin: https:/
 grep -q '"origin_mismatch"' <<< "$response" || fail "client-supplied forwarding reached the API: $response"
 runtime_asset() {
     curl -fsS --max-time 5 "http://127.0.0.1:$lb_port/runtime/" |
-        sed -n 's/.*href="\(\/runtime\/assets\/[^"]*\)".*/\1/p'
+        sed -n 's/.*<link rel="stylesheet"[^>]*href="\(\/runtime\/assets\/[^"]*\)".*/\1/p' | head -n 1
 }
 old_asset=$(runtime_asset)
 [[ -n $old_asset ]] || fail "the Runtime entry does not reference its stylesheet"
