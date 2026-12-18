@@ -597,6 +597,7 @@ public static class AccessModuleRegistration
                 sp.GetRequiredService<IKeycloakAdmin>(),
                 sp.GetRequiredService<TimeProvider>(),
                 sp.GetRequiredService<ILogger<UserStatusCache>>()))
+            .AddSingleton<KeycloakStatusPoller>()
             .AddSingleton<IAccess>(sp => new AccessModule(
                 () => connectionString(sp), sp.GetRequiredService<IUserStatusCache>()))
             .AddSingleton<IPersonalTokens>(sp => new PersonalTokens(
