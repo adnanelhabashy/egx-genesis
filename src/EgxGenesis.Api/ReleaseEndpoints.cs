@@ -202,6 +202,8 @@ public static class ReleaseEndpoints
             if (parsed == DefinitionKind.DataModel && DataModelDefinition.Validate(body.Content) is { Count: > 0 } errors)
                 return Results.ValidationProblem(errors.ToDictionary(error => error.Path,
                     error => new[] { error.Message }));
+            if (parsed == DefinitionKind.Report && ReportAuthoringEndpoints.ValidateReportContent(body.Content) is { } reportError)
+                return Results.BadRequest(new { error = reportError });
 
             Draft saved;
             try

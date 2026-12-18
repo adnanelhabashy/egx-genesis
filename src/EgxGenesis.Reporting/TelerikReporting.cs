@@ -23,7 +23,7 @@ public sealed class TelerikReportingAdapter(IApplications applications, IReporti
         IReadOnlyCollection<string> groups, string reportKey,
         CancellationToken cancellationToken = default)
     {
-        var report = await LoadAsync(applicationId, reportKey, cancellationToken);
+        var report = await LoadAsync(applicationId, reportKey, includeDraft: false, cancellationToken);
         if (report is null || !ReportDefinitionParser.IsReportingViewKey(report.Content.View))
             return null;
         var resolved = await views.ResolveAsync(applicationId, actorId, groups, report.Content.View,
@@ -33,13 +33,27 @@ public sealed class TelerikReportingAdapter(IApplications applications, IReporti
             : null;
     }
 
-    public async Task<ReportRunResult> RunAsync(Guid applicationId, Guid actorId,
+    public Task<ReportRunResult> RunAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string reportKey,
         IReadOnlyDictionary<string, string?> parameters, ReportFormat format,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RunCoreAsync(applicationId, actorId, groups, reportKey, parameters, format, includeDraft: false,
+            cancellationToken);
+
+    public Task<ReportRunResult> RunDraftAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string reportKey,
+        IReadOnlyDictionary<string, string?> parameters, ReportFormat format,
+        CancellationToken cancellationToken = default) =>
+        RunCoreAsync(applicationId, actorId, groups, reportKey, parameters, format, includeDraft: true,
+            cancellationToken);
+
+    private async Task<ReportRunResult> RunCoreAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string reportKey,
+        IReadOnlyDictionary<string, string?> parameters, ReportFormat format, bool includeDraft,
+        CancellationToken cancellationToken)
     {
         var (error, content, table) = await LoadAuthorizedDataAsync(applicationId, actorId, groups, reportKey,
-            parameters, cancellationToken);
+            parameters, includeDraft, cancellationToken);
         if (error is not null) return error;
         if (format == ReportFormat.Xlsx)
         {
@@ -59,7 +73,7 @@ public sealed class TelerikReportingAdapter(IApplications applications, IReporti
             pair => pair.Value is null ? null : Convert.ToString(pair.Value, CultureInfo.InvariantCulture),
             StringComparer.Ordinal);
         var (error, content, table) = await LoadAuthorizedDataAsync(applicationId, actorId, groups, reportKey,
-            values, cancellationToken);
+            values, includeDraft: false, cancellationToken);
         if (error is not null)
             throw new ArgumentException(error.Error, nameof(reportKey));
         return new InstanceReportSource { ReportDocument = BuildDocument(content!, table!, values) };
@@ -68,14 +82,19 @@ public sealed class TelerikReportingAdapter(IApplications applications, IReporti
 
     private async Task<(ReportRunResult? Error, ReportContent? Content, DataTable? Data)> LoadAuthorizedDataAsync(
         Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups, string reportKey,
-        IReadOnlyDictionary<string, string?> parameters, CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, string?> parameters, bool includeDraft, CancellationToken cancellationToken)
     {
-        var report = await LoadAsync(applicationId, reportKey, cancellationToken);
+        var report = await LoadAsync(applicationId, reportKey, includeDraft, cancellationToken);
         if (report is null)
             return (new ReportRunResult(ReportRunOutcome.NotFound, Error: "report_not_found"), null, null);
-        if (!ReportDefinitionParser.IsReportingViewKey(report.Content.View)
-            || await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.ReportingView,
-                report.Content.View, cancellationToken) is null)
+        if (ReportLayoutValidator.Validate(report.Content.Layout) is { } unsafeLayout)
+            return (new ReportRunResult(ReportRunOutcome.InvalidSource, Error: unsafeLayout), null, null);
+        var viewExists = ReportDefinitionParser.IsReportingViewKey(report.Content.View)
+            && (await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.ReportingView,
+                    report.Content.View, cancellationToken) is not null
+                || (includeDraft && await applications.GetDraftAsync(applicationId,
+                    new DefinitionKey(DefinitionKind.ReportingView, report.Content.View), cancellationToken) is not null));
+        if (!viewExists)
             return (new ReportRunResult(ReportRunOutcome.InvalidSource, Error: "reporting_view_required"), null, null);
 
         var resolved = await views.ResolveAsync(applicationId, actorId, groups, report.Content.View,
@@ -120,8 +139,18 @@ public sealed class TelerikReportingAdapter(IApplications applications, IReporti
     }
 
     private async Task<ReportDefinition?> LoadAsync(Guid applicationId, string reportKey,
-        CancellationToken cancellationToken)
+        bool includeDraft, CancellationToken cancellationToken)
     {
+        if (includeDraft)
+        {
+            var draft = await applications.GetDraftAsync(applicationId,
+                new DefinitionKey(DefinitionKind.Report, reportKey), cancellationToken);
+            if (draft is not null)
+            {
+                var draftContent = ReportDefinitionParser.Parse(draft.Content);
+                return draftContent is null ? null : new ReportDefinition(applicationId, draft.Key.Key, 0, draftContent);
+            }
+        }
         var definition = await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.Report, reportKey,
             cancellationToken);
         if (definition is null) return null;

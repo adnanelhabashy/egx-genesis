@@ -143,6 +143,8 @@ public static class ReportDesignerEndpoints
             var layout = System.Text.Encoding.UTF8.GetString(resource);
             if (!layout.TrimStart().StartsWith("<", StringComparison.Ordinal))
                 throw new ArgumentException("A Report layout must be .trdx XML.");
+            if (ReportLayoutValidator.Validate(layout) is { } unsafeLayout)
+                throw new ArgumentException($"The Report layout is unsafe: {unsafeLayout}");
             var existing = await applications.GetDraftAsync(applicationId, new DefinitionKey(DefinitionKind.Report, key));
             var content = existing?.Content ?? (await applications.GetActiveDefinitionAsync(applicationId,
                 DefinitionKind.Report, key))?.Content;
