@@ -7,7 +7,59 @@ namespace EgxGenesis.Modules.Records;
 
 public sealed class AllowlistViolationException(string message) : InvalidOperationException(message);
 
-public sealed record PlanStep(string Description, string Sql, bool InTransaction);
+public sealed record PlanStep(string Description, string Sql, bool InTransaction)
+{
+    public string? IndexName { get; init; }
+    public string? TableName { get; init; }
+}
+
+public sealed class MigrationJournal(NpgsqlConnection connection, NpgsqlTransaction transaction)
+{
+    public async Task<int> LastCompletedStepAsync(
+        Guid applicationId, string entity, int version, CancellationToken cancellationToken = default)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT coalesce(max(step), -1) FROM records.migration_journal
+            WHERE application_id = $1 AND entity = $2 AND version = $3 AND state = 'done'
+            """, connection, transaction);
+        command.Parameters.AddWithValue(applicationId);
+        command.Parameters.AddWithValue(entity);
+        command.Parameters.AddWithValue(version);
+        return (int)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    public Task MarkRunningAsync(Guid applicationId, string entity, int version, int step,
+        CancellationToken cancellationToken = default) =>
+        UpsertAsync(applicationId, entity, version, step, "running", null, cancellationToken);
+
+    public Task MarkDoneAsync(Guid applicationId, string entity, int version, int step,
+        CancellationToken cancellationToken = default) =>
+        UpsertAsync(applicationId, entity, version, step, "done", null, cancellationToken);
+
+    public Task MarkFailedAsync(Guid applicationId, string entity, int version, int step, string error,
+        CancellationToken cancellationToken = default) =>
+        UpsertAsync(applicationId, entity, version, step, "failed", error, cancellationToken);
+
+    private async Task UpsertAsync(Guid applicationId, string entity, int version, int step,
+        string state, string? error, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO records.migration_journal (application_id, entity, version, step, state, error)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (application_id, entity, version, step)
+            DO UPDATE SET state = EXCLUDED.state, error = EXCLUDED.error, updated_at = now()
+            """, connection, transaction);
+        command.Parameters.AddWithValue(applicationId);
+        command.Parameters.AddWithValue(entity);
+        command.Parameters.AddWithValue(version);
+        command.Parameters.AddWithValue(step);
+        command.Parameters.AddWithValue(state);
+        command.Parameters.AddWithValue((object?)error ?? DBNull.Value);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+}
 
 // ADR-0018: a closed set of pre-reviewed DDL templates. Anything destructive or table-rewriting
 // throws AllowlistViolationException before any SQL exists.
@@ -135,7 +187,14 @@ public static class MigrationPlanner
     public static PlanStep AddIndex(string table, string name, string column) =>
         new($"add index {name}",
             $"CREATE INDEX CONCURRENTLY {QuoteIdentifier(name)} ON {QuoteIdentifier(table)} ({QuoteIdentifier(column)})",
-            InTransaction: false);
+            InTransaction: false)
+        {
+            IndexName = QualifiedIndexName(table, name),
+            TableName = table,
+        };
+
+    private static string QualifiedIndexName(string table, string name) =>
+        table.Contains('.') ? $"{QuoteIdentifier(table.Split('.')[0])}.{QuoteIdentifier(name)}" : QuoteIdentifier(name);
 
     private static AllowlistViolationException Violation(string message) => new(message);
 
@@ -223,5 +282,122 @@ public static class MigrationRunner
             await using (var command = new NpgsqlCommand(step.Sql, connection))
                 await command.ExecuteNonQueryAsync(cancellationToken);
         }
+    }
+
+    public static async Task ExecutePlanAsync(
+        NpgsqlConnection connection, Guid applicationId, string entity, int version,
+        IReadOnlyList<PlanStep> steps, CancellationToken cancellationToken)
+    {
+        int start;
+        await using (var readTx = await connection.BeginTransactionAsync(cancellationToken))
+        {
+            await DeclareApplicationAsync(connection, readTx, applicationId, cancellationToken);
+            start = await new MigrationJournal(connection, readTx)
+                .LastCompletedStepAsync(applicationId, entity, version, cancellationToken) + 1;
+            await readTx.CommitAsync(cancellationToken);
+        }
+
+        for (var index = start; index < steps.Count; index++)
+        {
+            var step = steps[index];
+            if (step.InTransaction)
+            {
+                await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+                try
+                {
+                    await using (var timeout = new NpgsqlCommand(
+                        $"SET LOCAL lock_timeout = '{MigrationPlanner.LockTimeout}'", connection, transaction))
+                        await timeout.ExecuteNonQueryAsync(cancellationToken);
+                    await DeclareApplicationAsync(connection, transaction, applicationId, cancellationToken);
+                    var journal = new MigrationJournal(connection, transaction);
+                    await journal.MarkRunningAsync(applicationId, entity, version, index, cancellationToken);
+                    await using (var command = new NpgsqlCommand(step.Sql, connection, transaction))
+                        await command.ExecuteNonQueryAsync(cancellationToken);
+                    await journal.MarkDoneAsync(applicationId, entity, version, index, cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    await MarkInNewTransactionAsync(connection, applicationId, entity, version, index,
+                        journal => journal.MarkFailedAsync(applicationId, entity, version, index, exception.Message));
+                    throw;
+                }
+            }
+            else
+            {
+                await using (var timeout = new NpgsqlCommand(
+                    $"SET lock_timeout = '{MigrationPlanner.LockTimeout}'", connection))
+                    await timeout.ExecuteNonQueryAsync(cancellationToken);
+                await using (var declare = new NpgsqlCommand(
+                    "SELECT set_config('app.application_id', $1, false)", connection))
+                {
+                    declare.Parameters.AddWithValue(applicationId.ToString());
+                    await declare.ExecuteNonQueryAsync(cancellationToken);
+                }
+                await MarkInNewTransactionAsync(connection, applicationId, entity, version, index,
+                    journal => journal.MarkRunningAsync(applicationId, entity, version, index));
+                try
+                {
+                    if (step.IndexName is { } indexName
+                        && await IsInvalidIndexAsync(connection, table: step.TableName!, indexName, cancellationToken))
+                    {
+                        await using var drop = new NpgsqlCommand(
+                            $"DROP INDEX CONCURRENTLY IF EXISTS {indexName}", connection);
+                        await drop.ExecuteNonQueryAsync(cancellationToken);
+                    }
+                    await using (var command = new NpgsqlCommand(step.Sql, connection))
+                        await command.ExecuteNonQueryAsync(cancellationToken);
+                    await MarkInNewTransactionAsync(connection, applicationId, entity, version, index,
+                        journal => journal.MarkDoneAsync(applicationId, entity, version, index));
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    await MarkInNewTransactionAsync(connection, applicationId, entity, version, index,
+                        journal => journal.MarkFailedAsync(applicationId, entity, version, index, exception.Message));
+                    throw;
+                }
+                finally
+                {
+                    await using var reset = new NpgsqlCommand(
+                        "RESET lock_timeout; SELECT set_config('app.application_id', '', false)", connection);
+                    await reset.ExecuteNonQueryAsync(CancellationToken.None);
+                }
+            }
+        }
+    }
+
+    private static async Task<bool> IsInvalidIndexAsync(NpgsqlConnection connection, string table, string indexName,
+        CancellationToken cancellationToken)
+    {
+        var bareName = indexName.Contains('.') ? indexName.Split('.')[1].Trim('"') : indexName.Trim('"');
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM pg_index i
+                JOIN pg_class c ON c.oid = i.indexrelid
+                WHERE i.indrelid = to_regclass($1) AND c.relname = $2 AND NOT i.indisvalid)
+            """, connection);
+        command.Parameters.AddWithValue(table);
+        command.Parameters.AddWithValue(bareName);
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    private static async Task MarkInNewTransactionAsync(NpgsqlConnection connection, Guid applicationId,
+        string entity, int version, int step, Func<MigrationJournal, Task> mark)
+    {
+        await using var transaction = await connection.BeginTransactionAsync();
+        await DeclareApplicationAsync(connection, transaction, applicationId, CancellationToken.None);
+        await mark(new MigrationJournal(connection, transaction));
+        await transaction.CommitAsync();
+    }
+
+    private static async Task DeclareApplicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid applicationId, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT set_config('app.application_id', $1, true)", connection, transaction);
+        command.Parameters.AddWithValue(applicationId.ToString());
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 }

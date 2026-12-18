@@ -49,6 +49,10 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             "INSERT INTO records.submission_counters (application_id, last_no) VALUES ($1, 0)"],
         ["records.reporting_views", "records",
             "INSERT INTO records.reporting_views (application_id, release_no, definition_key, entity, role_name, view_name, columns) VALUES ($1, 1, 'clerk-report', 'Disclosure', 'clerk', 'v_11111111111111111111111111111111_1_ab12cd34ef56', ARRAY['amount'])"],
+        ["records.migration_journal", "records",
+            "INSERT INTO records.migration_journal (application_id, entity, version, step, state) VALUES ($1, 'Disclosure', 1, 0, 'done')"],
+        ["records.migration_quarantine", "records",
+            "INSERT INTO records.migration_quarantine (application_id, entity, field, record_id, raw_value, reason) VALUES ($1, 'Disclosure', 'amount', gen_random_uuid(), '1'::jsonb, 'test')"],
         ["workflows.human_tasks", "workflows",
             "INSERT INTO workflows.human_tasks (id, application_id, assignee_id) VALUES (gen_random_uuid(), $1, NULL)"],
         ["workflows.human_task_events", "workflows",
@@ -157,6 +161,7 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         Tables.Where(t => (string)t[0] is not
             ("applications.releases" or "applications.definition_versions"
                 or "records.data_model_versions" or "records.form_submissions" or "records.reporting_views"
+                or "records.migration_journal" or "records.migration_quarantine"
                 or "records.submission_counters" or "workflows.human_task_events"
                 or "access.delegations" or "workflows.workflow_starts"
                 or "workflows.workflow_instances" or "workflows.instance_cancel_requests"
