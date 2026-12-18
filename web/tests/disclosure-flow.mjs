@@ -57,7 +57,9 @@ async function newPage(locale) {
   page.setDefaultTimeout(20_000);
   page.on("pageerror", (error) => console.error(`[pageerror] ${error.message}`));
   page.on("console", (message) => {
-    if (message.type() === "error") console.error(`[browser:error] ${message.text()}`);
+    if (message.type() === "error") {
+      console.error(`[browser:error] ${message.text()} ${message.location().url ?? ""}`);
+    }
   });
   return page;
 }
@@ -106,10 +108,12 @@ async function dumpDiagnostics(page, stage) {
   } catch (error) {
     console.error(`[disclosure-flow] screenshot failed: ${error.message}`);
   }
-  for (const name of ["StudioHost.log", "Api.log", "Worker.log"]) {
+  for (const name of ["StudioHost.log", "Api.log"]) {
     try {
       const log = readFileSync(`out/try-it/${name}`, "utf8");
-      console.error(`[disclosure-flow] ${name} tail=${log.slice(-3000)}`);
+      const relevant = log.split(/\r?\n/).filter((line) =>
+        /elsa\/api|workflow-definition|WorkflowDefinitions|POST |400|500|fail:|warn:|Exception|error/i.test(line));
+      console.error(`[disclosure-flow] ${name} relevant:\n${relevant.slice(-120).join("\n")}`);
     } catch (error) {
       console.error(`[disclosure-flow] ${name} unavailable: ${error.message}`);
     }
