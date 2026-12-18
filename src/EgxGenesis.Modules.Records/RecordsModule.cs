@@ -143,6 +143,13 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             var errors = DataModelChanges.Validate(previous, definition);
             if (errors.Count > 0)
                 throw new InvalidDataModelChangeException(errors);
+            // egx_records has no grant on applications.applications; the worker resolves the
+            // slug from the registry. Here records.managed_tables already names the live table.
+            var table = storage == ManagedTables.ManagedStorage
+                ? await ManagedTableNameAsync(transaction.Connection, applicationId, entity,
+                    transaction.Transaction, cancellationToken) ?? $"app_pending.{entity}"
+                : "records.business_records";
+            MigrationPlanner.Plan(table, previous, definition);
         }
         await using var cmd = new NpgsqlCommand(
             """
@@ -763,6 +770,13 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     private static string QualifiedTarget((string Schema, string Table) target) =>
         $"{ManagedTables.QuoteSchemaName(target.Schema)}.{ManagedTables.QuoteIdentifier(target.Table)}";
 
+    private static async Task<string?> ManagedTableNameAsync(NpgsqlConnection conn, Guid applicationId,
+        string entity, NpgsqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
+        return target is { } value ? $"{value.Schema}.{value.Table}" : null;
+    }
+
     private static async Task<(string Schema, string Table)?> ManagedTargetAsync(NpgsqlConnection conn,
         NpgsqlTransaction? transaction, Guid applicationId, string entity, CancellationToken cancellationToken)
     {
@@ -1130,11 +1144,13 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         => await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             var model = await LatestVersionAsync(conn, applicationId, entity, cancellationToken);
-            IReadOnlyList<DataModelField>? definitions = model?.Fields.Select(field => new DataModelField(
-                field.Name, field.Type, field.Required,
-                field.Min, field.Max, field.MinLength, field.MaxLength, field.Format,
-                field.Precision, field.Scale, field.RequiredLanguages,
-                field.MinRows, field.MaxRows, field.Fields)).ToArray();
+            IReadOnlyList<DataModelField>? definitions = model?.Fields.Where(field => !field.Retired)
+                .Select(field => new DataModelField(
+                    field.Name, field.Type, field.Required,
+                    field.Min, field.Max, field.MinLength, field.MaxLength, field.Format,
+                    field.Precision, field.Scale, field.RequiredLanguages,
+                    field.MinRows, field.MaxRows, field.Fields,
+                    field.Retired, field.CopyFrom)).ToArray();
             return definitions;
         });
 
@@ -1278,7 +1294,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 if (!missing) continue;
                 if (field.Type == "localisedText")
                     ValidateLocalised(errors, field, null, field.Name);
-                else if (field.Required)
+                else if (field.Required && !field.Retired)
                     errors.Add(new RecordError(field.Name, "Required."));
                 continue;
             }
@@ -1286,7 +1302,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             {
                 if (field.Type == "localisedText")
                     ValidateLocalised(errors, field, null, field.Name);
-                else if (field.Required)
+                else if (field.Required && !field.Retired)
                     errors.Add(new RecordError(field.Name, "Required."));
                 continue;
             }

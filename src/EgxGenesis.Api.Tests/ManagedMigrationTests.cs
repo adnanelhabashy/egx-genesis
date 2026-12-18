@@ -1,4 +1,19 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using EgxGenesis.Api;
+using EgxGenesis.Api.Tests.Bff;
+using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 
 namespace EgxGenesis.Api.Tests;
@@ -196,5 +211,146 @@ public sealed class ManagedMigrationTests(SharedTablesFixture db) : IClassFixtur
                 WITH CHECK (application_id = (SELECT NULLIF(current_setting('app.application_id', true), ''))::uuid);
             """ : "")}
             """);
+    }
+}
+
+/// <summary>#99 host-level tests: Publish plans through the worker's egx_ddl route, and Rollback
+/// re-pins an older Data Model Version without rewriting or dropping newer Versions.</summary>
+[Collection("Postgres")]
+public sealed class ManagedMigrationRouteTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
+{
+    private static readonly Uri PlatformOrigin = BffLoginFixture.PlatformOrigin;
+
+    [Fact]
+    public async Task Rollback_after_migration()
+    {
+        await new SharedTablesFixture().ResetDataAsync();
+        var (worker, address) = await StartWorkerAsync();
+        try
+        {
+            await using var host = fixture.CreateHost(new Dictionary<string, string?>
+            {
+                ["Platform:WorkerUrl"] = address.ToString(),
+                ["Platform:InternalClient:ClientId"] = KeycloakRealm.PlatformInternalClientId,
+                ["Platform:InternalClient:ClientSecret"] = KeycloakRealm.PlatformInternalClientSecret,
+            }).WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+                services.AddHttpClient(nameof(EgxGenesis.Api.ReleaseRefreshClient))
+                    .ConfigurePrimaryHttpMessageHandler(() => new OkHandler())));
+            using var admin = fixture.CreateBrowser(host);
+            var login = await KeycloakBrowser.TryLoginAsync(admin, new Uri(PlatformOrigin, "/bff/login"),
+                "sara.adel", "sara-dev-only");
+            Assert.True(login.LoggedIn);
+
+            var slug = "r" + Guid.NewGuid().ToString("N")[..12];
+            using (var created = await SendAsync(admin, HttpMethod.Post,
+                       new Uri(PlatformOrigin, "/api/admin/applications"), new { slug, name = "Rollback Migration" }))
+                Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            var applicationId = (await fixture.Factory.Services.GetRequiredService<IApplications>()
+                .FindBySlugAsync(slug))!.Id;
+
+            const string v1 = """{"storage":"managed","fields":[{"name":"amount_egp","type":"number","required":true}]}""";
+            var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+            var adminId = await fixture.Realm.GetUserIdAsync("sara.adel");
+            await applications.SaveDraftAsync(applicationId, adminId, DefinitionKind.DataModel, "Disclosure", v1, 0);
+            await applications.SaveDraftAsync(applicationId, adminId, DefinitionKind.RolePermissions, "clerk",
+                """{"role":"clerk","permissions":[{"action":"create","entity":"Disclosure"},{"action":"read","entity":"Disclosure"},{"action":"read","entity":"Disclosure","field":"amount_egp"},{"action":"write","entity":"Disclosure","field":"amount_egp"}]}""", 0);
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(admin, HttpMethod.Post,
+                new Uri(PlatformOrigin, $"/api/design/applications/{slug}/publish"))).StatusCode);
+
+            // Insert a record pinned to Data Model Version 1.
+            var records = host.Services.GetRequiredService<IRecords>();
+            var access = fixture.Factory.Services.GetRequiredService<EgxGenesis.Modules.Access.IAccess>();
+            await access.GrantMembershipAsync(applicationId, adminId, creator: false, reviewer: false);
+            await access.GrantRoleToUserAsync(applicationId, "clerk", adminId);
+            var createdRecord = await records.CreateAsync(applicationId, adminId, [],
+                "Disclosure", 1, """{"amount_egp": 42}""");
+            Assert.Equal(RecordOutcome.Ok, createdRecord.Outcome);
+
+            const string v2 = """{"storage":"managed","fields":[{"name":"amount_egp","type":"number","required":false}]}""";
+            await SaveDraftAndPublishAsync(admin, slug, v2, 1);
+
+            using var rollback = await SendAsync(admin, HttpMethod.Post,
+                new Uri(PlatformOrigin, $"/api/design/applications/{slug}/rollback"),
+                new { releaseNo = 1, reason = "Back to v1" });
+            Assert.True(rollback.StatusCode == HttpStatusCode.OK, await rollback.Content.ReadAsStringAsync());
+
+            Assert.Equal(1, await applications.GetActiveReleaseNoAsync(applicationId));
+            Assert.Equal(2L, await AdminScalarAsync<long>(
+                "SELECT count(*) FROM records.data_model_versions WHERE application_id = $1 AND entity = 'Disclosure'",
+                applicationId));
+            var pinned = await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.DataModel, "Disclosure");
+            Assert.Equal(1, pinned!.Version);
+
+            // A record created under the rolled-back Release still validates against Version 1.
+            var afterRollback = await records.CreateAsync(applicationId, adminId, [],
+                "Disclosure", 1, """{"amount_egp": 7}""");
+            Assert.Equal(RecordOutcome.Ok, afterRollback.Outcome);
+            var read = await records.GetAsync(applicationId, adminId, [], "Disclosure", createdRecord.Id!.Value);
+            Assert.True(read.Outcome == RecordOutcome.Ok, $"Expected Ok, got {read.Outcome}");
+            Assert.Equal(42m, read.Record!.Data["amount_egp"]!.GetValue<decimal>());
+        }
+        finally
+        {
+            await worker.StopAsync();
+            await worker.DisposeAsync();
+        }
+    }
+
+    private static async Task SaveDraftAndPublishAsync(HttpClient admin, string slug, string model, int revision)
+    {
+        using var draft = await SendAsync(admin, HttpMethod.Put,
+            new Uri(PlatformOrigin, $"/api/design/applications/{slug}/definitions/DataModel/Disclosure"),
+            new { content = model, expectedRevision = revision });
+        Assert.True(draft.StatusCode == HttpStatusCode.OK, await draft.Content.ReadAsStringAsync());
+        using var published = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/design/applications/{slug}/publish"));
+        Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+    }
+
+    private async Task<(WebApplication Worker, Uri Address)> StartWorkerAsync()
+    {
+        var worker = EgxGenesis.Worker.WorkerHost.Build(
+        [
+            $"--Applications:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("applications")}",
+            $"--Access:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("access")}",
+            $"--Records:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("records")}",
+            $"--Endpoints:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("app")}",
+            $"--Audit:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("audit")}",
+            $"--Auth:Authority={fixture.Realm.Authority}",
+            "--Auth:RequireHttpsMetadata=false",
+            "--Platform:RuntimeAudience=egx-api",
+            $"--Platform:DdlConnectionString={PostgresTestSettings.DdlConnectionString}",
+        ], services => services.RemoveAll<IHostedService>());
+        await worker.StartAsync();
+        var address = worker.Services.GetRequiredService<IServer>().Features
+            .Get<IServerAddressesFeature>()!.Addresses.Single();
+        return (worker, new Uri(address));
+    }
+
+    internal static async Task<HttpResponseMessage> SendAsync(HttpClient browser, HttpMethod method,
+        Uri url, object? body = null)
+    {
+        var csrf = await BffLoginFixture.CsrfTokenAsync(browser, url);
+        using var request = new HttpRequestMessage(method, url);
+        if (body is not null) request.Content = JsonContent.Create(body);
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", csrf);
+        return await browser.SendAsync(request);
+    }
+
+    internal static async Task<T> AdminScalarAsync<T>(string sql, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        var result = await cmd.ExecuteScalarAsync();
+        return result is null or DBNull ? default! : (T)result;
+    }
+
+    private sealed class OkHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
     }
 }

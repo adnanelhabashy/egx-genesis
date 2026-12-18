@@ -5,7 +5,12 @@ using Npgsql;
 
 namespace EgxGenesis.Modules.Records;
 
-public sealed class AllowlistViolationException(string message) : InvalidOperationException(message);
+public sealed class AllowlistViolationException(string message, string? field = null, string? rule = null)
+    : InvalidOperationException(message)
+{
+    public string? Field { get; } = field;
+    public string? Rule { get; } = rule;
+}
 
 public sealed record PlanStep(string Description, string Sql, bool InTransaction)
 {
@@ -84,7 +89,7 @@ public static class MigrationPlanner
 
     public static IReadOnlyList<PlanStep> Plan(string table, string previousDefinition, string nextDefinition)
     {
-        var quotedTable = QuoteIdentifier(table);
+        QuoteIdentifier(table);
         var storage = DataModelDefinition.StorageMode(nextDefinition);
         var previous = DataModelDefinition.Parse(previousDefinition);
         var next = DataModelDefinition.Parse(nextDefinition);
@@ -96,24 +101,26 @@ public static class MigrationPlanner
         foreach (var field in previous)
         {
             if (!nextByName.TryGetValue(field.Name, out var updated))
-                throw Violation($"Field \"{field.Name}\" was removed; {ExpandAndContract}.");
+                throw Violation($"Field \"{field.Name}\" was removed; {ExpandAndContract}.", field.Name, "removed");
             if (!string.Equals(field.Type, updated.Type, StringComparison.Ordinal))
                 throw Violation(
-                    $"Field \"{field.Name}\" changed type from {field.Type} to {updated.Type}; {ExpandAndContract}.");
+                    $"Field \"{field.Name}\" changed type from {field.Type} to {updated.Type}; {ExpandAndContract}.",
+                    field.Name, "type_changed");
             if (Narrowed(field, updated))
-                throw Violation($"Field \"{field.Name}\" was narrowed; {ExpandAndContract}.");
+                throw Violation($"Field \"{field.Name}\" was narrowed; {ExpandAndContract}.", field.Name, "narrowed");
             if (updated.Required && !field.Required && DefaultJson(nextDocument, field.Name) is null)
-                throw Violation($"Field \"{field.Name}\" became required without a default; {ExpandAndContract}.");
+                throw Violation($"Field \"{field.Name}\" became required without a default; {ExpandAndContract}.",
+                    field.Name, "required_without_default");
             if (updated.Retired || storage != ManagedTables.ManagedStorage)
                 continue;
             if (field.Required && !updated.Required)
             {
                 foreach (var column in FieldColumns(updated))
-                    steps.Add(MakeFieldOptional(quotedTable, column.Name));
+                    steps.Add(MakeFieldOptional(table, column.Name));
             }
             if (field.Type == "string" && field.MaxLength is { } currentLength
                 && updated.MaxLength is { } newLength && newLength > currentLength)
-                steps.Add(WidenTextType(quotedTable, updated.Name, currentLength, newLength));
+                steps.Add(WidenTextType(table, updated.Name, currentLength, newLength));
         }
 
         foreach (var field in next)
@@ -122,7 +129,7 @@ public static class MigrationPlanner
                 && (!nextByName.TryGetValue(source, out var sourceField) || !sourceField.Retired))
                 throw Violation(
                     $"Field \"{field.Name}\" copies from \"{source}\", which must be retired in the same definition; " +
-                    ExpandAndContract + ".");
+                    ExpandAndContract + ".", field.Name, "copy_from_not_retired");
             if (previousByName.ContainsKey(field.Name) || storage != ManagedTables.ManagedStorage)
                 continue;
             var defaultJson = DefaultJson(nextDocument, field.Name);
@@ -133,13 +140,13 @@ public static class MigrationPlanner
             {
                 if (!field.Required)
                 {
-                    steps.Add(AddOptionalField(quotedTable, column.Name, column.Type));
+                    steps.Add(AddOptionalField(table, column.Name, column.Type));
                     continue;
                 }
                 var literal = column.Language is null
                     ? QuoteDefault(defaultJson!.Value)
                     : QuoteDefaultProperty(defaultJson!.Value, column.Language);
-                steps.Add(AddRequiredFieldWithDefault(quotedTable, column.Name, column.Type, literal));
+                steps.Add(AddRequiredFieldWithDefault(table, column.Name, column.Type, literal));
             }
         }
         return steps;
@@ -196,7 +203,8 @@ public static class MigrationPlanner
     private static string QualifiedIndexName(string table, string name) =>
         table.Contains('.') ? $"{QuoteIdentifier(table.Split('.')[0])}.{QuoteIdentifier(name)}" : QuoteIdentifier(name);
 
-    private static AllowlistViolationException Violation(string message) => new(message);
+    private static AllowlistViolationException Violation(string message, string? field = null, string? rule = null) =>
+        new(message, field, rule);
 
     private static string CheckedType(string type) =>
         SafeSqlType.IsMatch(type)

@@ -47,7 +47,7 @@ public static class DataModelChanges
                 errors.Add(Error(path, "type_changed"));
                 continue;
             }
-            if (!field.Required && updated.Required && !defaults.Contains(path))
+            if (!field.Required && updated.Required && !updated.Retired && !defaults.Contains(path))
             {
                 errors.Add(Error(path, "required_without_default"));
                 continue;
@@ -64,9 +64,12 @@ public static class DataModelChanges
         foreach (var field in after)
         {
             var path = pathPrefix + field.Name;
+            if (field.CopyFrom is { } source
+                && (!nextByName.TryGetValue(source, out var sourceField) || !sourceField.Retired))
+                errors.Add(Error(path, "copy_from_not_retired"));
             if (previousNames.Contains(field.Name))
                 continue;
-            if (field.Required && !defaults.Contains(path))
+            if (field.Required && !field.Retired && !defaults.Contains(path))
                 errors.Add(Error(path, "required_without_default"));
         }
     }

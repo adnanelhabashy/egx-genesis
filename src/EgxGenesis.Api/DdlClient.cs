@@ -59,6 +59,54 @@ public sealed class DdlClient(HttpClient http, Uri? workerUrl,
         }
     }
 
+    public async Task<DdlCallResult> PlanAsync(Guid applicationId, string entityKey, int dataModelVersion,
+        string definition, string previousDefinition, CancellationToken cancellationToken)
+    {
+        if (workerUrl is null)
+            return new DdlCallResult(false, 502, "ddl_failed", "Platform:WorkerUrl is not configured for Managed Tables.");
+        try
+        {
+            using var document = JsonDocument.Parse(definition);
+            using var previous = JsonDocument.Parse(previousDefinition);
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(workerUrl, "/internal/ddl/plan"))
+            {
+                Content = JsonContent.Create(new
+                {
+                    applicationId,
+                    entityKey,
+                    dataModelVersion,
+                    definition = document.RootElement.Clone(),
+                    previousDefinition = previous.RootElement.Clone(),
+                }),
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+                await internalToken(cancellationToken));
+            using var response = await http.SendAsync(request, cancellationToken);
+            if (response.IsSuccessStatusCode)
+                return new DdlCallResult(true, (int)response.StatusCode, null, null);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            string? error = null, message = null;
+            try
+            {
+                using var parsed = JsonDocument.Parse(body);
+                if (parsed.RootElement.TryGetProperty("error", out var code))
+                    error = code.GetString();
+                if (parsed.RootElement.TryGetProperty("message", out var detail))
+                    message = detail.GetString();
+            }
+            catch (JsonException)
+            {
+            }
+            return new DdlCallResult(false, (int)response.StatusCode, error,
+                message ?? (string.IsNullOrWhiteSpace(body) ? null : body));
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+            && exception is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return new DdlCallResult(false, 502, "ddl_failed", exception.Message);
+        }
+    }
+
     public async Task<bool> CreateViewAsync(ReportingViewDdlRequest view, CancellationToken cancellationToken)
     {
         if (workerUrl is null)
