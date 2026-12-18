@@ -6,6 +6,7 @@ using System.Threading.RateLimiting;
 using EgxGenesis.Api;
 using EgxGenesis.Api.Account;
 using EgxGenesis.Api.Auth;
+using EgxGenesis.Export;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Audit;
@@ -82,6 +83,8 @@ builder.Services
         ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."))
     .AddAuditSearchModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ReaderConnectionString"]
         ?? throw new InvalidOperationException("Audit:ReaderConnectionString is required (audit search, ADR-0023)."));
+builder.Services.AddExportModule(sp => sp.GetRequiredService<IConfiguration>()["Applications:ConnectionString"]
+    ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application packages, #224)."));
 // #218: a dedicated least-privileged Keycloak client manages the BFF client's redirect URIs.
 builder.Services.AddKeycloakRedirects(builder.Configuration);
 
@@ -356,6 +359,7 @@ app.UseMiddleware<CsrfMiddleware>();
 app.MapBffEndpoints();
 app.MapPersonalTokenEndpoints();
 app.MapAdminEndpoints();
+app.MapExportEndpoints();
 app.MapIncidentEndpoints();
 app.MapAdminPlugins();
 app.MapAdminServiceIdentities();

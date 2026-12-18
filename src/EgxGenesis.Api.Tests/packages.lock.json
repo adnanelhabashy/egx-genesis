@@ -1611,6 +1611,7 @@
       "egxgenesis.api": {
         "type": "Project",
         "dependencies": {
+          "EgxGenesis.Export": "[1.0.0, )",
           "EgxGenesis.Modules.Access": "[1.0.0, )",
           "EgxGenesis.Modules.Applications": "[1.0.0, )",
           "EgxGenesis.Modules.Audit": "[1.0.0, )",
@@ -1629,7 +1630,10 @@
       "egxgenesis.export": {
         "type": "Project",
         "dependencies": {
-          "ClosedXML": "[0.105.1, )"
+          "ClosedXML": "[0.105.1, )",
+          "EgxGenesis.Forms": "[1.0.0, )",
+          "EgxGenesis.Persistence": "[1.0.0, )",
+          "Npgsql": "[10.0.3, )"
         }
       },
       "egxgenesis.forms": {
