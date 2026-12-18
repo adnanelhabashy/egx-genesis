@@ -44,13 +44,6 @@ internal static class TwoHostElsaWorker
 
     public static async Task Main(string[] args)
     {
-        // The Disclosure proof still runs its own runtime in an independent process.
-        if (Environment.GetEnvironmentVariable(EgxGenesis.Api.Tests.Spikes.Disclosure.DisclosureWorker.SwitchVariable) is not null)
-        {
-            await EgxGenesis.Api.Tests.Spikes.Disclosure.DisclosureWorker.Main(args);
-            return;
-        }
-
         if (args.Length != 1)
             throw new ArgumentException("Expected one P3 worker name.");
 
