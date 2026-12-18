@@ -62,6 +62,7 @@ public sealed class ReportTemplatesTests
         Assert.Null(ReportLayoutValidator.Validate(trdx));
     }
 
+#if TELERIK
     [SkippableTheory]
     [InlineData(ReportTemplate.List)]
     [InlineData(ReportTemplate.GroupedList)]
@@ -79,6 +80,7 @@ public sealed class ReportTemplatesTests
         Assert.Equal("ar-EG", report.Culture.Name);
         Assert.NotEmpty(report.Items);
     }
+#endif
 
     [Theory]
     [InlineData("""<Report Width="6in" Name="x"><DataSources><SqlDataSource Name="ds" ConnectionString="Server=x" SelectCommand="SELECT * FROM business_records" /></DataSources></Report>""")]

@@ -116,20 +116,20 @@ body > .k-animation-container {
 
 [dir="rtl"] .twd-designer-parts .k-rtl .twd-toolbox,
 [dir="rtl"] .twd-toolbox {
-  border-right-width: 0;
-  border-left-width: 1px;
+  border-inline-end-width: 0;
+  border-inline-start-width: 1px;
 }
 
 [dir="rtl"] .twd-properties,
 [dir="rtl"] .twd-properties input,
 [dir="rtl"] .twd-properties textarea,
 [dir="rtl"] .trv-parameter-container {
-  text-align: right;
+  text-align: start;
 }
 
 [dir="rtl"] .twd-toolbar-right {
-  margin-left: 5px;
-  margin-right: auto;
+  margin-inline-end: 5px;
+  margin-inline-start: auto;
 }
 
 [dir="rtl"] .twd-tabs,

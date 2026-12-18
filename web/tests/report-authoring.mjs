@@ -67,7 +67,7 @@ test("Report_designer_matches_theme", { timeout: 90_000 }, async (t) => {
                 font: getComputedStyle(designer).fontFamily,
                 radius: root.getPropertyValue("--kendo-border-radius-base").trim(),
                 direction: getComputedStyle(designer).direction,
-                toolboxBorderLeft: getComputedStyle(toolbox).borderLeftWidth,
+                toolboxBorderInlineStart: getComputedStyle(toolbox).borderInlineStartWidth,
               };
             });
             assert.equal(styles.primary, "#0f766e");
@@ -75,7 +75,7 @@ test("Report_designer_matches_theme", { timeout: 90_000 }, async (t) => {
             assert.ok(styles.font.includes("Noto Sans Arabic"));
             assert.equal(styles.radius, "0.5rem");
             assert.equal(styles.direction, direction);
-            if (direction === "rtl") assert.equal(styles.toolboxBorderLeft, "1px");
+            if (direction === "rtl") assert.equal(styles.toolboxBorderInlineStart, "1px");
             probes.push({ width, mode, direction });
           }
         }

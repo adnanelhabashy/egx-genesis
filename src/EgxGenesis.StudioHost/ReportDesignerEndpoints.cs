@@ -80,7 +80,7 @@ public static class ReportDesignerEndpoints
                     }
                     window.addEventListener('message', function (event) {
                       if (event.source !== window.parent || !event.data || event.data.type !== 'egx-save-report') return;
-                      var button = document.querySelector('.twd-toolbar button[title*="Save" i], .twd-toolbar [data-command="DocumentSave"]');
+                      var button = document.querySelector('.twd-toolbar [data-action="save"], .twd-toolbar button[title*="Save" i]');
                       if (button) button.click();
                     });
                   </script>
