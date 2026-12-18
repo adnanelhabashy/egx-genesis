@@ -18,6 +18,7 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
     <ProjectReference Include="..\EgxGenesis.Modules.Records\EgxGenesis.Modules.Records.csproj" />
     <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Themes\EgxGenesis.Themes.csproj" />
   </ItemGroup>
 
 </Project>
