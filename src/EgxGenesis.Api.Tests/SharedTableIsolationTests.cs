@@ -329,6 +329,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         // consulted before any Application scope exists (ADR-0020, issue #59) and is
         // grant-isolated; ApplicationsAdminTests guards it. The schema's other tables
         // (drafts and releases, issue #61) are ordinary Application data and must carry RLS.
+        // access.user_status_cache is excluded for the same reason (#245): Keycloak account
+        // status is platform data with no application_id and is grant-isolated to egx_access.
         var schemas = string.Join(", ",
             SharedTablesFixture.Modules.Where(m => m is not ("audit" or "applications")).Select(m => $"'{m}'"));
         var rows = await db.AdminQueryAsync(
@@ -341,6 +343,7 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE (n.nspname IN ({schemas})
                    OR (n.nspname = 'applications' AND c.relname <> 'applications'))
+              AND NOT (n.nspname = 'access' AND c.relname = 'user_status_cache')
               AND c.relkind = 'r'
             """,
             reader => (Table: reader.GetString(0), Owner: reader.GetString(1),

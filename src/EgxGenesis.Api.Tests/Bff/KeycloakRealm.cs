@@ -31,6 +31,10 @@ public sealed class KeycloakRealm
     /// manage-users only.</summary>
     public const string ManageUsersClientId = "egx-manage-users";
     public const string ManageUsersClientSecret = "egx-manage-users-dev-only";
+    /// <summary>The dedicated user-status client (#245): realm-management view-users, view-realm and
+    /// view-events only.</summary>
+    public const string UserStatusClientId = "egx-user-status";
+    public const string UserStatusClientSecret = "egx-user-status-dev-only";
     /// <summary>#89: the reserved platform-internal Service Identity client in the dev realm.</summary>
     public const string PlatformInternalClientId = "platform-internal";
     public const string PlatformInternalClientSecret = "platform-internal-dev-only";
@@ -52,6 +56,8 @@ public sealed class KeycloakRealm
         var adminToken = await AdminTokenAsync(http);
         var realm = JsonNode.Parse(await File.ReadAllTextAsync("egx-genesis-realm.json"))!.AsObject();
         realm["realm"] = RealmName;
+        realm["eventsEnabled"] = true;
+        realm["adminEventsEnabled"] = true;
         if (accessTokenLifespanSeconds is { } seconds)
             realm["accessTokenLifespan"] = seconds;
         // Dev user ids make the local Membership seed deterministic; Keycloak ids are global,
@@ -794,11 +800,10 @@ public sealed class KeycloakRealm
             adminToken, allowNotFound: true);
     }
 
-    private async Task SetUserEnabledAsync(string username, bool enabled)
+    public async Task SetUserEnabledAsync(Guid userId, bool enabled)
     {
         using var http = new HttpClient();
         var adminToken = await AdminTokenAsync(http);
-        var userId = await GetUserIdAsync(username);
 
         using var full = await http.SendAsync(new HttpRequestMessage(
             HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}")
@@ -811,6 +816,9 @@ public sealed class KeycloakRealm
         await SendAsync(http, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}", adminToken,
             content: new StringContent(user.ToJsonString(), Encoding.UTF8, "application/json"));
     }
+
+    private async Task SetUserEnabledAsync(string username, bool enabled) =>
+        await SetUserEnabledAsync(await GetUserIdAsync(username), enabled);
 
     private async Task<JsonObject> FindClientAsync(HttpClient http, string adminToken, string clientId)
     {
