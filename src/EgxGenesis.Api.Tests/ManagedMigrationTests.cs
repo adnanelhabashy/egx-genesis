@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Api;
 using EgxGenesis.Api.Tests.Bff;
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
 using Microsoft.AspNetCore.Builder;
@@ -19,8 +20,27 @@ using Npgsql;
 namespace EgxGenesis.Api.Tests;
 
 [Collection("Postgres")]
-public sealed class ManagedMigrationTests(SharedTablesFixture db) : IClassFixture<SharedTablesFixture>
+public sealed class ManagedMigrationTests : IClassFixture<SharedTablesFixture>
 {
+    private static readonly Guid Actor = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+    private readonly SharedTablesFixture db;
+    private readonly IAccess access;
+    private readonly IRecords records;
+
+    public ManagedMigrationTests(SharedTablesFixture db)
+    {
+        this.db = db;
+        var accessProvider = new ServiceCollection()
+            .AddAccessModule(_ => SharedTablesFixture.ConnectionStringFor("access"))
+            .BuildServiceProvider();
+        access = accessProvider.GetRequiredService<IAccess>();
+        var services = new ServiceCollection();
+        services.AddSingleton(access);
+        services.AddSingleton(accessProvider.GetRequiredService<IPartnerScope>());
+        services.AddRecordsModule(_ => SharedTablesFixture.ConnectionStringFor("records"));
+        records = services.BuildServiceProvider().GetRequiredService<IRecords>();
+    }
+
     [Fact]
     public async Task Lock_timeout_fails_fast()
     {
@@ -87,6 +107,101 @@ public sealed class ManagedMigrationTests(SharedTablesFixture db) : IClassFixtur
     }
 
     private static readonly Guid AppA = Guid.Parse("11111111-1111-1111-1111-111111111111");
+
+    [Fact]
+    public async Task Retired_field_hidden_from_creators()
+    {
+        await db.ResetDataAsync();
+        const string v1 = """{"fields":[{"name":"amount_egp","type":"number","required":true}]}""";
+        const string v2 = """
+            {"fields":[
+              {"name":"amount_egp","type":"number","retired":true},
+              {"name":"amount","type":"number","copyFrom":"amount_egp"}
+            ]}
+            """;
+        await SaveModelAsync(AppA, "Disclosure", 1, v1);
+        await SeedClerkAsync(AppA, "amount_egp", "amount");
+        var created = await records.CreateAsync(AppA, Actor, [], "Disclosure", 1, """{"amount_egp": 100}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+
+        await SaveModelAsync(AppA, "Disclosure", 2, v2);
+
+        var visible = await records.GetFieldDefinitionsAsync(AppA, "Disclosure");
+        Assert.Equal("amount", Assert.Single(visible!).Name);
+
+        // Older pinned readers and granted reads still see the retired field's stored value.
+        var query = await records.QueryAsync(AppA, Actor, [], "Disclosure", 2, new RecordQuery());
+        Assert.Equal(RecordOutcome.Ok, query.Outcome);
+        var data = Assert.Single(query.Records!).Data;
+        Assert.Equal(100m, data["amount"]!.GetValue<decimal>());
+        Assert.Equal(100m, data["amount_egp"]!.GetValue<decimal>());
+
+        // A retired required field is no longer demanded from new v2 writes.
+        var next = await records.CreateAsync(AppA, Actor, [], "Disclosure", 2, """{"amount": 50}""");
+        Assert.Equal(RecordOutcome.Ok, next.Outcome);
+    }
+
+    [Fact]
+    public async Task Bad_row_quarantined()
+    {
+        await db.ResetDataAsync();
+        const string v1 = """{"fields":[{"name":"amount_egp","type":"string"}]}""";
+        const string v2 = """
+            {"fields":[
+              {"name":"amount_egp","type":"string","retired":true},
+              {"name":"amount","type":"number","copyFrom":"amount_egp"}
+            ]}
+            """;
+        await SaveModelAsync(AppA, "Disclosure", 1, v1);
+        await SeedClerkAsync(AppA, "amount_egp", "amount");
+        var good = await records.CreateAsync(AppA, Actor, [], "Disclosure", 1, """{"amount_egp": "12.5"}""");
+        var bad = await records.CreateAsync(AppA, Actor, [], "Disclosure", 1, """{"amount_egp": "not-a-number"}""");
+        Assert.Equal(RecordOutcome.Ok, bad.Outcome);
+
+        await SaveModelAsync(AppA, "Disclosure", 2, v2);
+
+        var rows = await records.QueryAsync(AppA, Actor, [], "Disclosure", 2, new RecordQuery());
+        Assert.Equal(2, rows.Records!.Count);
+        Assert.Equal(12.5m, rows.Records.Single(r => r.Id == good.Id)!.Data["amount"]!.GetValue<decimal>());
+        Assert.False(rows.Records.Single(r => r.Id == bad.Id)!.Data.ContainsKey("amount"));
+
+        var quarantine = await db.AdminQueryAsync(
+            "SELECT record_id, field, raw_value::text, reason FROM records.migration_quarantine WHERE application_id = $1",
+            reader => (RecordId: reader.GetGuid(0), Field: reader.GetString(1),
+                       Raw: reader.GetString(2), Reason: reader.GetString(3)), AppA);
+        var entry = Assert.Single(quarantine);
+        Assert.Equal(bad.Id, entry.RecordId);
+        Assert.Equal("amount", entry.Field);
+        Assert.Equal("\"not-a-number\"", entry.Raw);
+        Assert.NotEmpty(entry.Reason);
+
+        // Retrying the same copy never duplicates the already copied value or deletes the bad row.
+        var stillBad = await records.GetAsync(AppA, Actor, [], "Disclosure", bad.Id!.Value);
+        Assert.Equal(RecordOutcome.Ok, stillBad.Outcome);
+    }
+
+    private async Task SaveModelAsync(Guid app, string entity, int version, string definition)
+    {
+        await using var scope = await EgxGenesis.Persistence.ApplicationScope.BeginAsync(
+            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", app, null,
+            EgxGenesis.Persistence.PartnerScope.Internal);
+        await records.SaveDataModelVersionAsync(app, Actor, entity, version, definition, scope);
+        await scope.Transaction.CommitAsync();
+    }
+
+    private async Task SeedClerkAsync(Guid app, params string[] fields)
+    {
+        await access.GrantMembershipAsync(app, Actor, creator: false, reviewer: false);
+        await access.DefineRoleAsync(app, "clerk");
+        await access.GrantPermissionAsync(app, "clerk", "create", "Disclosure");
+        await access.GrantPermissionAsync(app, "clerk", "read", "Disclosure");
+        foreach (var field in fields)
+        {
+            await access.GrantPermissionAsync(app, "clerk", "write", "Disclosure", field);
+            await access.GrantPermissionAsync(app, "clerk", "read", "Disclosure", field);
+        }
+        await access.GrantRoleToUserAsync(app, "clerk", Actor);
+    }
 
     [Fact]
     public async Task Resume_from_journal()

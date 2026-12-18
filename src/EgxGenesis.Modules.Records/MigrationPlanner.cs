@@ -12,10 +12,13 @@ public sealed class AllowlistViolationException(string message, string? field = 
     public string? Rule { get; } = rule;
 }
 
+public sealed record CopySpec(string SourceColumn, DataModelField TargetField, string TargetColumn, bool RecordStore);
+
 public sealed record PlanStep(string Description, string Sql, bool InTransaction)
 {
     public string? IndexName { get; init; }
     public string? TableName { get; init; }
+    public CopySpec? Copy { get; init; }
 }
 
 public sealed class MigrationJournal(NpgsqlConnection connection, NpgsqlTransaction transaction)
@@ -130,10 +133,43 @@ public static class MigrationPlanner
                 throw Violation(
                     $"Field \"{field.Name}\" copies from \"{source}\", which must be retired in the same definition; " +
                     ExpandAndContract + ".", field.Name, "copy_from_not_retired");
-            if (previousByName.ContainsKey(field.Name) || storage != ManagedTables.ManagedStorage)
+            if (previousByName.ContainsKey(field.Name))
+                continue;
+            if (field.CopyFrom is { } copySource)
+            {
+                if (storage == ManagedTables.ManagedStorage)
+                {
+                    var targetColumns = FieldColumns(field);
+                    if (targetColumns.Length > 1)
+                        throw Violation($"Field \"{field.Name}\" has multiple columns; copy each language separately.",
+                            field.Name, "copy_unsupported");
+                    var sourceColumn = SourceColumn(copySource, nextByName[copySource], targetColumns[0].Language);
+                    steps.Add(AddOptionalField(table, targetColumns[0].Name, targetColumns[0].Type));
+                    steps.Add(new PlanStep($"copy {copySource} to {field.Name}",
+                        $"UPDATE {QuoteIdentifier(table)} SET {QuoteIdentifier(targetColumns[0].Name)} = $1 WHERE id = ANY($2)",
+                        InTransaction: false)
+                    {
+                        Copy = new CopySpec(sourceColumn, field, targetColumns[0].Name, RecordStore: false),
+                        TableName = table,
+                    });
+                }
+                else
+                {
+                    steps.Add(new PlanStep($"copy {copySource} to {field.Name}",
+                        "UPDATE records.business_records SET data = jsonb_set(data, $2::text[], to_jsonb($3)) WHERE id = ANY($1)",
+                        InTransaction: false)
+                    {
+                        Copy = new CopySpec(copySource, field, field.Name, RecordStore: true),
+                        TableName = table,
+                    });
+                }
+            }
+            if (storage != ManagedTables.ManagedStorage)
                 continue;
             var defaultJson = DefaultJson(nextDocument, field.Name);
             var columns = FieldColumns(field);
+            if (field.CopyFrom is not null)
+                continue;
             if (field.Required && defaultJson is null)
                 throw Violation($"Field \"{field.Name}\" is required without a default; {ExpandAndContract}.");
             foreach (var column in columns)
@@ -198,6 +234,177 @@ public static class MigrationPlanner
         {
             IndexName = QualifiedIndexName(table, name),
             TableName = table,
+        };
+
+    internal static async Task ExecuteCopyLoopAsync(
+        NpgsqlConnection connection, Guid applicationId, string entity, int version, int stepIndex, string stepSql,
+        string table, CopySpec copy, CancellationToken cancellationToken, NpgsqlTransaction? ambientTransaction = null)
+    {
+        var quotedTable = QuoteIdentifier(table);
+        var source = QuoteIdentifier(copy.SourceColumn);
+        var target = QuoteIdentifier(copy.TargetColumn);
+        var lastId = Guid.Empty;
+        while (true)
+        {
+            await using var ownedTransaction = ambientTransaction is null
+                ? await connection.BeginTransactionAsync(cancellationToken)
+                : null;
+            var transaction = ambientTransaction ?? ownedTransaction!;
+            await using (var timeout = new NpgsqlCommand(
+                $"SET LOCAL lock_timeout = '{MigrationPlanner.LockTimeout}'", connection, transaction))
+                await timeout.ExecuteNonQueryAsync(cancellationToken);
+            await MigrationRunner.DeclareApplicationAsync(connection, transaction, applicationId, cancellationToken);
+
+            var batch = new List<(Guid Id, JsonElement? Raw)>();
+            await using (var read = copy.RecordStore
+                             ? new NpgsqlCommand(
+                                 $"""
+                                 SELECT id, data -> $3 FROM {quotedTable}
+                                 WHERE application_id = $1 AND entity = $2 AND id > $4
+                                   AND data -> $3 IS NOT NULL AND NOT (data ? $5)
+                                 ORDER BY id LIMIT 1000
+                                 """, connection, transaction)
+                             : new NpgsqlCommand(
+                                 $"""
+                                 SELECT id, to_jsonb({source}) FROM {quotedTable}
+                                 WHERE application_id = $1 AND {target} IS NULL AND id > $2
+                                 ORDER BY id LIMIT 1000
+                                 """, connection, transaction))
+            {
+                read.Parameters.AddWithValue(applicationId);
+                if (copy.RecordStore)
+                {
+                    read.Parameters.AddWithValue(entity);
+                    read.Parameters.AddWithValue(copy.SourceColumn);
+                }
+                read.Parameters.AddWithValue(lastId);
+                if (copy.RecordStore)
+                    read.Parameters.AddWithValue(copy.TargetColumn);
+                await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    var raw = reader.IsDBNull(1) ? (JsonElement?)null
+                        : JsonDocument.Parse(reader.GetString(1)).RootElement.Clone();
+                    batch.Add((reader.GetGuid(0), raw));
+                }
+            }
+            if (batch.Count == 0)
+            {
+                if (ownedTransaction is not null)
+                    await ownedTransaction.CommitAsync(cancellationToken);
+                break;
+            }
+            lastId = batch[^1].Id;
+
+            foreach (var (id, raw) in batch)
+            {
+                if (!TryConvert(raw, copy.TargetField, out var converted, out var reason))
+                {
+                    await using var quarantine = new NpgsqlCommand(
+                        """
+                        INSERT INTO records.migration_quarantine
+                            (application_id, entity, field, record_id, raw_value, reason)
+                        VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+                        """, connection, transaction);
+                    quarantine.Parameters.AddWithValue(applicationId);
+                    quarantine.Parameters.AddWithValue(entity);
+                    quarantine.Parameters.AddWithValue(copy.TargetColumn);
+                    quarantine.Parameters.AddWithValue(id);
+                    quarantine.Parameters.AddWithValue(raw?.GetRawText() ?? "null");
+                    quarantine.Parameters.AddWithValue(reason!);
+                    await quarantine.ExecuteNonQueryAsync(cancellationToken);
+                    continue;
+                }
+                if (converted is null)
+                    continue;
+                await using var update = new NpgsqlCommand(stepSql, connection, transaction);
+                if (copy.RecordStore)
+                {
+                    update.Parameters.AddWithValue(new[] { id });
+                    update.Parameters.AddWithValue(new[] { copy.TargetColumn });
+                    update.Parameters.AddWithValue(converted);
+                    update.Parameters.AddWithValue(applicationId);
+                }
+                else
+                {
+                    update.Parameters.AddWithValue(converted);
+                    update.Parameters.AddWithValue(new[] { id });
+                }
+                await update.ExecuteNonQueryAsync(cancellationToken);
+            }
+            if (ownedTransaction is not null)
+                await ownedTransaction.CommitAsync(cancellationToken);
+        }
+        if (ambientTransaction is not null)
+        {
+            await new MigrationJournal(connection, ambientTransaction)
+                .MarkDoneAsync(applicationId, entity, version, stepIndex, cancellationToken);
+        }
+        else
+        {
+            await MigrationRunner.MarkInNewTransactionAsync(connection, applicationId, entity, version, stepIndex,
+                journal => journal.MarkDoneAsync(applicationId, entity, version, stepIndex));
+        }
+    }
+
+    private static bool TryConvert(JsonElement? raw, DataModelField target,
+        out object? converted, out string? reason)
+    {
+        converted = null;
+        reason = null;
+        if (raw is not { } value || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return true;
+
+        var text = value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        switch (target.Type)
+        {
+            case "string" when text is not null:
+                if (target.MaxLength is { } max && text.Length > max)
+                    reason = $"String exceeds maxLength {max}.";
+                else
+                    converted = text;
+                break;
+            case "number" or "decimal" when (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var num))
+                    || (text is not null && decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out num)):
+                if (target.Min is { } min && num < min)
+                    reason = $"Value is below min {target.Min}.";
+                else if (target.Max is { } maxNum && num > maxNum)
+                    reason = $"Value exceeds max {target.Max}.";
+                else if (target.Scale is { } scale && decimal.Round(num, scale) != num)
+                    reason = $"Value has more than {scale} decimal places.";
+                else
+                    converted = num;
+                break;
+            case "integer" when (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var whole))
+                    || (text is not null && long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out whole)):
+                converted = whole;
+                break;
+            case "boolean" when value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                converted = value.GetBoolean();
+                break;
+            case "date" when text is not null && DateOnly.TryParseExact(text, "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var date):
+                converted = date;
+                break;
+            case "datetime" when text is not null && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind, out var timestamp):
+                converted = timestamp.UtcDateTime;
+                break;
+            case "attachment" when text is not null && Guid.TryParse(text, out var attachmentId):
+                converted = attachmentId;
+                break;
+        }
+        if (converted is null && reason is null)
+            reason = $"Value is not a valid {target.Type} for field \"{target.Name}\".";
+        return converted is not null || reason is null;
+    }
+
+    private static string SourceColumn(string sourceField, DataModelField source, string? language) =>
+        source.Type switch
+        {
+            "attachment" => $"{sourceField}_id",
+            "localisedText" when language is not null => $"{sourceField}_{language}",
+            _ => sourceField,
         };
 
     private static string QualifiedIndexName(string table, string name) =>
@@ -308,7 +515,12 @@ public static class MigrationRunner
         for (var index = start; index < steps.Count; index++)
         {
             var step = steps[index];
-            if (step.InTransaction)
+            if (step.Copy is { } copy)
+            {
+                await MigrationPlanner.ExecuteCopyLoopAsync(connection, applicationId, entity, version, index, step.Sql,
+                    step.TableName!, copy, cancellationToken);
+            }
+            else if (step.InTransaction)
             {
                 await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
                 try
@@ -391,7 +603,7 @@ public static class MigrationRunner
         return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
-    private static async Task MarkInNewTransactionAsync(NpgsqlConnection connection, Guid applicationId,
+    internal static async Task MarkInNewTransactionAsync(NpgsqlConnection connection, Guid applicationId,
         string entity, int version, int step, Func<MigrationJournal, Task> mark)
     {
         await using var transaction = await connection.BeginTransactionAsync();
@@ -400,7 +612,7 @@ public static class MigrationRunner
         await transaction.CommitAsync();
     }
 
-    private static async Task DeclareApplicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    internal static async Task DeclareApplicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         Guid applicationId, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(

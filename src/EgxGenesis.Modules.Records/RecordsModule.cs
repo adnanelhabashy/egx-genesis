@@ -134,6 +134,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             ManagedTables.ValidateManagedTypes(fields);
         transaction.SetRole("egx_records");
         // The pre-Publish pass collects every error; this is the append that cannot skip it.
+        string? table = null;
+        IReadOnlyList<PlanStep>? plan = null;
         var previous = await LatestDefinitionJsonAsync(transaction.Connection, applicationId, entity,
             cancellationToken, transaction.Transaction);
         if (previous is not null)
@@ -145,11 +147,11 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 throw new InvalidDataModelChangeException(errors);
             // egx_records has no grant on applications.applications; the worker resolves the
             // slug from the registry. Here records.managed_tables already names the live table.
-            var table = storage == ManagedTables.ManagedStorage
+            table = storage == ManagedTables.ManagedStorage
                 ? await ManagedTableNameAsync(transaction.Connection, applicationId, entity,
                     transaction.Transaction, cancellationToken) ?? $"app_pending.{entity}"
                 : "records.business_records";
-            MigrationPlanner.Plan(table, previous, definition);
+            plan = MigrationPlanner.Plan(table, previous, definition);
         }
         await using var cmd = new NpgsqlCommand(
             """
@@ -162,6 +164,13 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         cmd.Parameters.AddWithValue(definition);
         cmd.Parameters.AddWithValue(actorId);
         await cmd.ExecuteNonQueryAsync(cancellationToken);
+        if (plan is not null)
+        {
+            for (var step = 0; step < plan.Count; step++)
+                if (plan[step].Copy is { } copy)
+                    await MigrationPlanner.ExecuteCopyLoopAsync(transaction.Connection, applicationId, entity,
+                        version, step, plan[step].Sql, table!, copy, cancellationToken, transaction.Transaction);
+        }
     }
 
     public async Task<RecordWriteResult> CreateAsync(Guid applicationId, Guid actorId,
