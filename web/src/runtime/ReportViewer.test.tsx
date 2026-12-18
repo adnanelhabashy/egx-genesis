@@ -1,7 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { LocaleProvider } from '../i18n/LocaleProvider'
-import ReportViewer from './ReportViewer'
+import ReportViewer, { type ReportViewerProps } from './ReportViewer'
+
+const ar: ReportViewerProps['lang'] = 'ar'
 
 vi.mock('./TelerikViewer', () => ({
   default: ({ serviceUrl, lang }: { serviceUrl: string; lang: string }) => (
@@ -44,7 +46,7 @@ test('ReportViewer_exports_pdf_in_arabic_rtl_with_csrf', async () => {
   const onError = vi.fn()
   render(
     <LocaleProvider initialLocale="ar">
-      <ReportViewer reportKey="orders-by-partner" lang="ar" parameters={{ from: '2026-01-01' }} onError={onError} />
+      <ReportViewer reportKey="orders-by-partner" lang={ar} parameters={{ from: '2026-01-01' }} onError={onError} />
     </LocaleProvider>,
   )
 
@@ -52,7 +54,7 @@ test('ReportViewer_exports_pdf_in_arabic_rtl_with_csrf', async () => {
   await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled())
   const runCall = vi.mocked(fetch).mock.calls.find(([input]) => String(input).endsWith('/run'))
   expect(runCall?.[1]?.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-token' })
-  expect(JSON.parse(String(runCall?.[1]?.body))).toMatchObject({ format: 'pdf', lang: 'ar' })
+  expect(JSON.parse(String(runCall?.[1]?.body))).toMatchObject({ format: 'pdf', lang: ar })
   expect(onError).not.toHaveBeenCalled()
 })
 
@@ -60,7 +62,7 @@ test('ReportViewer_shows_missing_parameter_and_opens_viewer', async () => {
   const onError = vi.fn()
   render(
     <LocaleProvider initialLocale="ar">
-      <ReportViewer reportKey="orders-by-partner" lang="ar" onError={onError} />
+      <ReportViewer reportKey="orders-by-partner" lang={ar} onError={onError} />
     </LocaleProvider>,
   )
 
