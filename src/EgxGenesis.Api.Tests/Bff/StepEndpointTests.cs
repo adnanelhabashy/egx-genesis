@@ -644,7 +644,7 @@ public sealed class StepEndpointTests(BffLoginFixture fixture) : IClassFixture<B
 
         var tokens = fixture.Factory.Services.GetRequiredService<IPersonalTokens>();
         var createdToken = await tokens.CreateAsync(applicationId, actorId, "step-api-token",
-            ["endpoints:invoke"], TimeSpan.FromDays(7), "hash");
+            ["endpoints:invoke"], TimeSpan.FromDays(7), ApplicationRolesHash.Compute([], []));
 
         return new SeededStepApp(
             slug,

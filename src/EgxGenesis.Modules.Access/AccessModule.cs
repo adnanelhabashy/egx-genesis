@@ -1,5 +1,6 @@
 using EgxGenesis.Modules.Audit;
 using EgxGenesis.Persistence;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -591,12 +592,14 @@ public static class AccessModuleRegistration
         services.TryAddSingleton(TimeProvider.System);
         services.AddHttpClient(KeycloakAdmin.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(10));
         return services
-            .AddSingleton<IKeycloakAdmin, KeycloakAdmin>()
+            .AddSingleton<IKeycloakAdmin>(sp => new KeycloakAdmin(
+                sp.GetRequiredService<IHttpClientFactory>(),
+                sp.GetService<IConfiguration>()))
             .AddSingleton<IUserStatusCache>(sp => new UserStatusCache(
                 () => connectionString(sp),
                 sp.GetRequiredService<IKeycloakAdmin>(),
                 sp.GetRequiredService<TimeProvider>(),
-                sp.GetRequiredService<ILogger<UserStatusCache>>()))
+                sp.GetService<ILogger<UserStatusCache>>()))
             .AddSingleton<KeycloakStatusPoller>()
             .AddSingleton<IAccess>(sp => new AccessModule(
                 () => connectionString(sp), sp.GetRequiredService<IUserStatusCache>()))

@@ -98,7 +98,7 @@ internal sealed class UserStatusCache(
     Func<string> connectionString,
     IKeycloakAdmin keycloak,
     TimeProvider time,
-    ILogger<UserStatusCache> logger) : IUserStatusCache
+    ILogger<UserStatusCache>? logger = null) : IUserStatusCache
 {
     public static readonly TimeSpan Bound = TimeSpan.FromSeconds(300);
 
@@ -141,7 +141,7 @@ internal sealed class UserStatusCache(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "Keycloak user-status refresh failed for {UserId}; denying closed.", userId);
+            logger?.LogWarning(ex, "Keycloak user-status refresh failed for {UserId}; denying closed.", userId);
             return new UserStatus(false, "", now);
         }
 
@@ -211,7 +211,7 @@ internal sealed class UserStatusCache(
 /// Read-only Keycloak Admin REST client for user-status checks and admin-event polling (#245).
 /// Authenticates by client credentials using <c>Keycloak:Admin*</c> settings; never logs secrets.
 /// </summary>
-internal sealed class KeycloakAdmin(IHttpClientFactory httpFactory, IConfiguration configuration) : IKeycloakAdmin
+internal sealed class KeycloakAdmin(IHttpClientFactory httpFactory, IConfiguration? configuration = null) : IKeycloakAdmin
 {
     public const string HttpClientName = "KeycloakUserStatusAdmin";
 
@@ -350,7 +350,7 @@ internal sealed class KeycloakAdmin(IHttpClientFactory httpFactory, IConfigurati
     }
 
     private string Required(string key) =>
-        !string.IsNullOrWhiteSpace(configuration[key])
-            ? configuration[key]!
+        !string.IsNullOrWhiteSpace(configuration?[key])
+            ? configuration![key]!
             : throw new InvalidOperationException($"{key} is required (User status cache, #245).");
 }
