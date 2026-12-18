@@ -56,6 +56,9 @@ async function newPage(locale) {
   const page = await context.newPage();
   page.setDefaultTimeout(20_000);
   page.on("pageerror", (error) => console.error(`[pageerror] ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error") console.error(`[browser:error] ${message.text()}`);
+  });
   return page;
 }
 
@@ -102,6 +105,14 @@ async function dumpDiagnostics(page, stage) {
     console.error(`[disclosure-flow] screenshot=${screenshot}`);
   } catch (error) {
     console.error(`[disclosure-flow] screenshot failed: ${error.message}`);
+  }
+  for (const name of ["StudioHost.log", "Api.log", "Worker.log"]) {
+    try {
+      const log = readFileSync(`out/try-it/${name}`, "utf8");
+      console.error(`[disclosure-flow] ${name} tail=${log.slice(-3000)}`);
+    } catch (error) {
+      console.error(`[disclosure-flow] ${name} unavailable: ${error.message}`);
+    }
   }
 }
 
@@ -395,6 +406,41 @@ async function writeWorkflowCode(page, editUrl) {
   await page.waitForTimeout(1_200);
 }
 
+async function submitCreateWorkflowDialog(page, dialog) {
+  const nameInput = dialog.locator('input[type="text"]:visible').first();
+  await nameInput.waitFor();
+  await nameInput.fill("Disclosure");
+  await nameInput.press("Tab");
+  await page.waitForTimeout(300);
+  const editedPath = /\/workflows\/definitions\/[^/]+\/edit$/;
+  let missingSince = null;
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    if (editedPath.test(new URL(page.url()).pathname)) return;
+    const openDialog = page.getByRole("dialog")
+      .filter({ has: page.locator('input[type="text"]') }).last();
+    if (!(await openDialog.isVisible().catch(() => false))) {
+      if (missingSince === null) missingSince = Date.now();
+      if (Date.now() - missingSince > 10_000) break;
+      await page.waitForTimeout(250);
+      continue;
+    }
+    missingSince = null;
+    const input = openDialog.locator('input[type="text"]:visible').first();
+    if (await input.isVisible().catch(() => false) && (await input.inputValue()) !== "Disclosure") {
+      await input.fill("Disclosure");
+      await input.press("Tab");
+    }
+    const confirm = openDialog.getByRole("button", { name: /^(ok|create|confirm)$/i }).last();
+    const fallback = openDialog.locator("button.mud-button-text-primary, button.mud-button-filled-primary").last();
+    const button = (await confirm.count()) ? confirm : fallback;
+    // Blazor can replace the button while Playwright waits for stability; force avoids that race.
+    await button.click({ force: true, timeout: 5_000 }).catch(() => {});
+    await page.waitForTimeout(500);
+  }
+  throw new Error(`Elsa Studio did not open the new workflow editor (url=${page.url()})`);
+}
+
 async function openCreateWorkflowDialog(page) {
   const trigger = page.getByRole("button", { name: /create workflow/i });
   await trigger.waitFor();
@@ -434,13 +480,7 @@ async function buildWorkflow() {
       await creatorPage.waitForURL((url) => url.origin === new URL(elsaDefinitionsUrl).origin, { timeout: 30_000 });
     }
     const dialog = await openCreateWorkflowDialog(creatorPage);
-    const nameInput = dialog.locator('input[type="text"]:visible').first();
-    await nameInput.waitFor();
-    await nameInput.fill("Disclosure");
-    const confirm = dialog.getByRole("button", { name: /^(ok|create|confirm)$/i }).last();
-    if (await confirm.count()) await confirm.click();
-    else await dialog.locator("button.mud-button-filled-primary").last().click();
-    await creatorPage.waitForURL(/\/workflows\/definitions\/[^/]+\/edit$/, { timeout: 45_000 });
+    await submitCreateWorkflowDialog(creatorPage, dialog);
     workflowDefinitionId = new URL(creatorPage.url()).pathname.split("/").at(-2);
     const editUrl = creatorPage.url();
     await writeWorkflowCode(creatorPage, editUrl);
