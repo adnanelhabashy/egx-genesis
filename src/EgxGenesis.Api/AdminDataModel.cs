@@ -249,15 +249,19 @@ public static class AdminDataModel
     }
 
     private static bool Matches(DataModelField field, string expected,
-        (string Type, int? Precision, int? Scale, int? Length) actual) => expected switch
+        (string Type, int? Precision, int? Scale, int? Length) actual)
     {
-        _ when field.Type == "decimal" =>
-            actual.Type == "numeric" && actual.Precision == (field.Precision ?? 28) && actual.Scale == (field.Scale ?? 0),
-        "numeric" => actual.Type == "numeric" && actual.Precision is null,
-        "text" => actual.Type == "text"
-            || (field.MaxLength is { } max && actual.Type == "character varying" && actual.Length == max),
-        _ => actual.Type == expected,
-    };
+        if (field.Type == "decimal")
+            return actual.Type == "numeric"
+                && actual.Precision == (field.Precision ?? 28) && actual.Scale == (field.Scale ?? 0);
+        return expected switch
+        {
+            "numeric" => actual.Type == "numeric" && actual.Precision is null,
+            "text" => actual.Type == "text"
+                || (field.MaxLength is { } max && actual.Type == "character varying" && actual.Length == max),
+            _ => actual.Type == expected,
+        };
+    }
 
     private static string FormatType((string Type, int? Precision, int? Scale, int? Length) column) =>
         column.Type switch
