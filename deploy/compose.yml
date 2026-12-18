@@ -55,6 +55,11 @@ services:
       # inviting, disabling and ending Partner users' sessions.
       Auth__ManageUsersClientId: ${AUTH_MANAGE_USERS_CLIENT_ID:?AUTH_MANAGE_USERS_CLIENT_ID is required}
       Auth__ManageUsersClientSecret: ${AUTH_MANAGE_USERS_CLIENT_SECRET:?AUTH_MANAGE_USERS_CLIENT_SECRET is required}
+      # #245: read-only client (view-users, view-realm, view-events) for the Personal API Token status cache.
+      Keycloak__AdminBaseUrl: ${KEYCLOAK_ADMIN_BASE_URL:-}
+      Keycloak__AdminRealm: ${KEYCLOAK_ADMIN_REALM:-egx-genesis}
+      Keycloak__AdminClientId: ${KEYCLOAK_ADMIN_CLIENT_ID:-egx-user-status}
+      Keycloak__AdminClientSecret: ${KEYCLOAK_ADMIN_CLIENT_SECRET:-}
       # A Data Protection key ring shared by every host: without it a session started on one
       # host cannot be read on the other (docs/deployment.md).
       Auth__KeyRingDirectory: /var/lib/egx/keyring
@@ -132,6 +137,12 @@ services:
       Auth__Authority: ${AUTH_AUTHORITY:?AUTH_AUTHORITY is required}
       Auth__ManageUsersClientId: ${AUTH_MANAGE_USERS_CLIENT_ID:?AUTH_MANAGE_USERS_CLIENT_ID is required}
       Auth__ManageUsersClientSecret: ${AUTH_MANAGE_USERS_CLIENT_SECRET:?AUTH_MANAGE_USERS_CLIENT_SECRET is required}
+      # #245: read-only client (view-users, view-realm, view-events) for the Keycloak admin-events listener.
+      Keycloak__AdminBaseUrl: ${KEYCLOAK_ADMIN_BASE_URL:-}
+      Keycloak__AdminRealm: ${KEYCLOAK_ADMIN_REALM:-egx-genesis}
+      Keycloak__AdminClientId: ${KEYCLOAK_ADMIN_CLIENT_ID:-egx-user-status}
+      Keycloak__AdminClientSecret: ${KEYCLOAK_ADMIN_CLIENT_SECRET:-}
+      UserStatus__PollSeconds: ${USER_STATUS_POLL_SECONDS:-15}
       # Notifications outbox (#82, ADR-0037). Unset RelayHost disables the relay worker; the
       # password stays a secret reference resolved at send time, never a value in the host file.
       Outbox__RelayHost: ${OUTBOX_RELAY_HOST:-}

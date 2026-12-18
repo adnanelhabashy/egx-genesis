@@ -1,7 +1,4 @@
 using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
@@ -115,30 +112,9 @@ public static class PersonalTokenEndpoints
         principal.FindAll("amr").Any(claim => claim.Value is "otp" or "mfa")
         || principal.FindFirst("acr")?.Value is "mfa" or "2";
 
-    // #245 compares this on every call: SHA-256 over the sorted group paths and realm roles.
-    internal static string ApplicationRolesHash(ClaimsPrincipal principal)
-    {
-        var names = principal.FindAll("groups").Select(claim => claim.Value)
-            .Concat(RoleNames(principal))
-            .OrderBy(name => name, StringComparer.Ordinal);
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", names))))
-            .ToLowerInvariant();
-    }
-
-    private static IEnumerable<string> RoleNames(ClaimsPrincipal principal)
-    {
-        foreach (var claim in principal.FindAll("realm_access"))
-        {
-            using var document = JsonDocument.Parse(claim.Value);
-            if (document.RootElement.TryGetProperty("roles", out var roles)
-                && roles.ValueKind == JsonValueKind.Array)
-                foreach (var role in roles.EnumerateArray())
-                    if (role.ValueKind == JsonValueKind.String && role.GetString() is { } name)
-                        yield return name;
-        }
-        foreach (var claim in principal.FindAll("realm_access.roles").Concat(principal.FindAll("role")))
-            yield return claim.Value;
-    }
+    // #245 compares this on every call using the shared normalization helper in EgxGenesis.Modules.Access.
+    internal static string ApplicationRolesHash(ClaimsPrincipal principal) =>
+        EgxGenesis.Modules.Access.ApplicationRolesHash.FromPrincipal(principal);
 
     private static bool TryUserId(HttpContext context, out Guid userId) =>
         Guid.TryParse(context.User.FindFirst("sub")?.Value, out userId);

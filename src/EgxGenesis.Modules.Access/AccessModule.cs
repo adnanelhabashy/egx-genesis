@@ -1,7 +1,9 @@
 using EgxGenesis.Modules.Audit;
 using EgxGenesis.Persistence;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace EgxGenesis.Modules.Access;
@@ -129,7 +131,7 @@ public sealed record MembershipList(IReadOnlyList<MembershipSummary> Memberships
 // (001_shared_tables.sql) see exactly the Application being read or granted into.
 // The connection string is read lazily so composing the host never requires database
 // configuration.
-internal sealed class AccessModule(Func<string> connectionString) : IAccess
+internal sealed class AccessModule(Func<string> connectionString, IUserStatusCache userStatusCache) : IAccess
 {
     private string? resolved;
 
@@ -436,13 +438,23 @@ internal sealed class AccessModule(Func<string> connectionString) : IAccess
         string group, CancellationToken cancellationToken = default) =>
         GrantRoleAsync(tx, applicationId, roleName, "group", group, cancellationToken);
 
-    public Task<bool> RevokeRoleFromUserAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
-        Guid userId, CancellationToken cancellationToken = default) =>
-        RevokeRoleAsync(tx, applicationId, roleName, "user", userId.ToString(), cancellationToken);
+    public async Task<bool> RevokeRoleFromUserAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        Guid userId, CancellationToken cancellationToken = default)
+    {
+        if (!await RevokeRoleAsync(tx, applicationId, roleName, "user", userId.ToString(), cancellationToken))
+            return false;
+        await userStatusCache.EvictAsync(tx, userId, cancellationToken);
+        return true;
+    }
 
-    public Task<bool> RevokeRoleFromGroupAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
-        string group, CancellationToken cancellationToken = default) =>
-        RevokeRoleAsync(tx, applicationId, roleName, "group", group, cancellationToken);
+    public async Task<bool> RevokeRoleFromGroupAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        string group, CancellationToken cancellationToken = default)
+    {
+        if (!await RevokeRoleAsync(tx, applicationId, roleName, "group", group, cancellationToken))
+            return false;
+        await userStatusCache.EvictAllAsync(tx, cancellationToken);
+        return true;
+    }
 
     // A grant on an undefined role is refused, not created: the routes answer 404 unknown_role.
     private async Task<bool> GrantRoleAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
@@ -578,7 +590,19 @@ public static class AccessModuleRegistration
         this IServiceCollection services, Func<IServiceProvider, string> connectionString)
     {
         services.TryAddSingleton(TimeProvider.System);
-        return services.AddSingleton<IAccess>(sp => new AccessModule(() => connectionString(sp)))
+        services.AddHttpClient(KeycloakAdmin.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(10));
+        return services
+            .AddSingleton<IKeycloakAdmin>(sp => new KeycloakAdmin(
+                sp.GetRequiredService<IHttpClientFactory>(),
+                sp.GetService<IConfiguration>()))
+            .AddSingleton<IUserStatusCache>(sp => new UserStatusCache(
+                () => connectionString(sp),
+                sp.GetRequiredService<IKeycloakAdmin>(),
+                sp.GetRequiredService<TimeProvider>(),
+                sp.GetService<ILogger<UserStatusCache>>()))
+            .AddSingleton<KeycloakStatusPoller>()
+            .AddSingleton<IAccess>(sp => new AccessModule(
+                () => connectionString(sp), sp.GetRequiredService<IUserStatusCache>()))
             .AddSingleton<IPersonalTokens>(sp => new PersonalTokens(
                 () => connectionString(sp), sp.GetRequiredService<IAudit>(), sp.GetRequiredService<TimeProvider>()))
             .AddSingleton<IPartnerScope>(sp => new PartnerScopeResolver(() => connectionString(sp)))
