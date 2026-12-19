@@ -47,6 +47,7 @@ jobs:
       - run: npm ci --prefix web
       - run: npm exec --prefix web --no -- playwright install --with-deps --only-shell chromium
       - run: npm run build --prefix web
+      - run: node --test web/tests/lookup-secrets.mjs
       - run: node --test web/tests/formio-bundles.mjs
       - run: node --test web/tests/formio-offline.mjs
       - run: node --test web/tests/language-switch.mjs

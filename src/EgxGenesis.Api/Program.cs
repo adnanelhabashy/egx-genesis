@@ -405,6 +405,7 @@ app.MapDataOperationEndpoints();
 app.MapPartnerEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
+app.MapLookupsEndpoints();
 app.MapStorageSwitchEndpoints();
 app.MapReportingEndpoints();
 app.MapReportEndpoints();
