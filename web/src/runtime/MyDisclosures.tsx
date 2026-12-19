@@ -202,6 +202,7 @@ export function MyDisclosures(_props: MyDisclosuresProps) {
                       type="button"
                       variant="outline"
                       size="sm"
+                      aria-label={`${t('disclosures.receipt')} #${row.receipt.submissionNo} — ${row.reference}`}
                       onClick={() => setSelected(row)}
                     >
                       {t('disclosures.receipt')} #{row.receipt.submissionNo}

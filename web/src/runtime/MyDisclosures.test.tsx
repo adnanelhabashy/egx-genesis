@@ -57,6 +57,7 @@ test('MyDisclosures_component', async () => {
 
   const refLink = screen.getByRole('link', { name: 'DISC-2026-000001' })
   expect(refLink.getAttribute('href')).toBe(`/records/Disclosure/${page1[0].id}`)
+  expect(screen.getByRole('button', { name: 'Receipt #1 — DISC-2026-000001' })).toBeTruthy()
 
   // Load more fetches skip=10, then skip=20, and stops before skip >= 25.
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
