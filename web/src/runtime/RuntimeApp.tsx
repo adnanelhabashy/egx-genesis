@@ -39,6 +39,7 @@ import Delegation from './Delegation'
 import { NotificationsBell, type NotificationItem } from './Notifications'
 import OutageBanner, { type OutageNotice } from './OutageBanner'
 import { PrivacyPage } from './PrivacyPage'
+import MyDisclosures from './MyDisclosures'
 import RecordPage from './RecordPage'
 import ReportViewer from './ReportViewer'
 import defaultRenderers from './defaultRenderers'
@@ -594,17 +595,23 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           )}
         </section>
       )
-      return <StartSection
-        formKey={formKey}
-        theme={activeTheme}
-        entryPointKey={entryPointKey ? decodeURIComponent(entryPointKey) : undefined}
-        userName={userName}
-        appTitle={appName}
-        notifications={notifications}
-        onNavigateTasks={navigate('/tasks')}
-        onOpenNotification={openNotification}
-      />
+      return (
+        <div className="space-y-6">
+          <StartSection
+            formKey={formKey}
+            theme={activeTheme}
+            entryPointKey={entryPointKey ? decodeURIComponent(entryPointKey) : undefined}
+            userName={userName}
+            appTitle={appName}
+            notifications={notifications}
+            onNavigateTasks={navigate('/tasks')}
+            onOpenNotification={openNotification}
+          />
+          {!entryPointKey && context?.partnerMode === 'partner' && <MyDisclosures />}
+        </div>
+      )
     }
+    if (path === '/disclosures') return <MyDisclosures />
     if (path === '/privacy') return <PrivacyPage lang={locale} />
     const reportKey = REPORT_PATH.exec(path)?.[1]
     if (reportKey)

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
@@ -121,6 +122,14 @@ public static class RecordsEndpoints
                     return Results.NotFound(new { error = "not_an_application_host" });
                 if (ActorAuthorization.ActorId(context) is not { } actorId)
                     return Results.Forbid();
+                // Foreign partners or missing records must see 404 rather than leaking 409 (#85).
+                var visible = await records.GetAsync(application.Id, actorId, Groups(context), entity, id,
+                    context.RequestAborted);
+                if (visible.Outcome == RecordOutcome.NotFound)
+                    return Results.NotFound(new { error = "record_not_found" });
+                if (visible.Outcome == RecordOutcome.UnknownEntity)
+                    return Results.NotFound(new { error = "unknown_entity" });
+
                 // #176: a record a Workflow owns changes only through a Human Task step, a
                 // Step Endpoint or an Endpoint — while the instance runs and after it ends.
                 if (await workflows.HasOpenTaskForRecordAsync(application.Id, id, actorId,
@@ -206,6 +215,84 @@ public static class RecordsEndpoints
                         statusCode: StatusCodes.Status202Accepted),
                     _ => Results.NotFound(new { error = "record_not_found" }),
                 };
+            })
+            .RequireAuthorization(sessionRequired);
+
+        // #85: Partner-scoped Disclosure summary feed — never returns cross-partner totals or
+        // examinerNotes, and ignores any partner query parameter in favour of RLS PartnerScope.
+        app.MapGet("/api/records/disclosure/mine",
+            async (HttpContext context, IApplications applications, IPartnerScope partnerScope,
+                IRecords records, ISubmissions submissions) =>
+            {
+                if (await RuntimeApplicationAsync(context, applications) is not { } application)
+                    return Results.NotFound(new { error = "not_an_application_host" });
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
+                    return Results.Forbid();
+
+                var groups = Groups(context);
+                var scope = await partnerScope.ResolveAsync(application.Id, actorId, groups,
+                    context.RequestAborted);
+                if (scope.Mode != "partner" || scope.PartnerId is null)
+                    return Results.Json(new { error = "partner_only" },
+                        statusCode: StatusCodes.Status403Forbidden);
+
+                if (!TryParseBounds(context.Request.Query, "take", 10, 1, 25, out var take)
+                    || !TryParseBounds(context.Request.Query, "skip", 0, 0, 25, out var skip))
+                    return Results.Json(new { error = "range_out_of_bounds", max = 25 },
+                        statusCode: StatusCodes.Status400BadRequest);
+
+                var model = await applications.GetActiveDefinitionAsync(application.Id,
+                    DefinitionKind.DataModel, "Disclosure", context.RequestAborted);
+                if (model is null)
+                    return Results.NotFound(new { error = "entity_not_found" });
+
+                var result = await records.QueryAsync(
+                    application.Id,
+                    actorId,
+                    groups,
+                    "Disclosure",
+                    model.Version,
+                    new RecordQuery(
+                        Sort: [new RecordSort("submittedAt", Descending: true)],
+                        Take: take + skip),
+                    context.RequestAborted);
+
+                if (result.Outcome != RecordOutcome.Ok)
+                    return result.Outcome switch
+                    {
+                        RecordOutcome.UnknownEntity => Results.NotFound(new { error = "unknown_entity" }),
+                        RecordOutcome.Invalid => QueryError(result.Error ?? "query_failed", result.ErrorField),
+                        _ => Results.Forbid(),
+                    };
+
+                var items = new List<object>();
+                foreach (var record in result.Records!.Skip(skip))
+                {
+                    var receipts = await submissions.ListAsync(application.Id, actorId, groups,
+                        "Disclosure", record.Id, take: 1, context.RequestAborted);
+                    var latest = receipts.FirstOrDefault();
+                    var submittedAt = ReadDisclosureTimestamp(record.Data, "submittedAt")
+                        ?? latest?.SubmittedAt.UtcDateTime;
+
+                    items.Add(new
+                    {
+                        id = record.Id,
+                        reference = ReadDisclosureText(record.Data, "reference")
+                            ?? latest?.ReceiptRef ?? record.Id.ToString(),
+                        title = ReadDisclosureText(record.Data, "title") ?? "",
+                        submittedAt,
+                        status = ReadDisclosureText(record.Data, "status") ?? "Draft",
+                        receipt = latest is null ? null : new
+                        {
+                            submissionNo = latest.SubmissionNo,
+                            submittedAt = latest.SubmittedAt.UtcDateTime,
+                            contentHash = $"sha256:{latest.ContentSha256}",
+                        },
+                        returnNote = ReadDisclosureText(record.Data, "returnNote"),
+                    });
+                }
+
+                return Results.Ok(new { items });
             })
             .RequireAuthorization(sessionRequired);
 
@@ -302,5 +389,40 @@ public static class RecordsEndpoints
         if (field is not null)
             body["field"] = field;
         return Results.Json(body, statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    private static bool TryParseBounds(
+        IQueryCollection values, string key, int defaultValue, int min, int max, out int result)
+    {
+        result = defaultValue;
+        if (!values.TryGetValue(key, out var raw) || raw.Count == 0 || string.IsNullOrWhiteSpace(raw[0]))
+            return true;
+        return int.TryParse(raw[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out result)
+            && result >= min && result <= max;
+    }
+
+    private static string? ReadDisclosureText(JsonObject data, string key)
+    {
+        if (!data.TryGetPropertyValue(key, out var node) || node is null)
+            return null;
+        if (node is JsonValue value && value.TryGetValue<string>(out var text))
+            return string.IsNullOrWhiteSpace(text) ? null : text;
+        if (node is JsonObject obj)
+        {
+            foreach (var lang in new[] { "en", "ar" })
+                if (obj.TryGetPropertyValue(lang, out var localized) && localized is JsonValue lv
+                    && lv.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+                    return s;
+        }
+        return null;
+    }
+
+    private static DateTime? ReadDisclosureTimestamp(JsonObject data, string key)
+    {
+        var raw = ReadDisclosureText(data, key);
+        return raw is not null && DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture,
+            DateTimeStyles.RoundtripKind, out var dto)
+            ? dto.UtcDateTime
+            : null;
     }
 }
