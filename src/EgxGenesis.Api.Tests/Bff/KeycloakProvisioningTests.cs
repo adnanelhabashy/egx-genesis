@@ -15,7 +15,9 @@ namespace EgxGenesis.Api.Tests.Bff;
 public sealed class KeycloakProvisioningTests(KeycloakProvisioningFixture fixture)
     : IClassFixture<KeycloakProvisioningFixture>
 {
-    [Fact]
+    private static readonly HttpClient KeycloakHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
+
+    [Fact(Timeout = 120_000)]
     public async Task Rendered_realm_logs_in_a_creator_and_a_partner()
     {
         var creatorUsername = $"creator.{Guid.NewGuid():N}"[..20];
@@ -83,13 +85,12 @@ public sealed class KeycloakProvisioningTests(KeycloakProvisioningFixture fixtur
             JsonDocument.Parse(await partnerUser.Content.ReadAsStringAsync()).RootElement.GetProperty("username").GetString());
     }
 
-    [Fact]
+    [Fact(Timeout = 120_000)]
     public async Task Federation_claims()
     {
-        using var http = new HttpClient();
-        var admin = await KeycloakRealm.AdminTokenAsync(http);
+        var admin = await KeycloakRealm.AdminTokenAsync(KeycloakHttp);
 
-        var components = await GetJsonAsync(http, admin,
+        var components = await GetJsonAsync(KeycloakHttp, admin,
             $"{KeycloakRealm.BaseUrl}/admin/realms/{fixture.Realm.RealmName}/components");
         var ldap = components.EnumerateArray().Single(c =>
             c.TryGetProperty("name", out var n) && n.GetString() == "egx-ad"
@@ -125,7 +126,7 @@ public sealed class KeycloakProvisioningTests(KeycloakProvisioningFixture fixtur
         Assert.Equal(KeycloakProvisioningFixture.LdapGroupsDn, groupCfg.GetProperty("groups.dn")[0].GetString());
 
         // BFF clients expose department, manager and groups; Elsa Studio keeps groups.
-        var clients = await GetJsonAsync(http, admin,
+        var clients = await GetJsonAsync(KeycloakHttp, admin,
             $"{KeycloakRealm.BaseUrl}/admin/realms/{fixture.Realm.RealmName}/clients");
         foreach (var bffId in new[] { KeycloakRealm.ClientId, KeycloakRealm.ExternalClientId })
         {
@@ -171,16 +172,15 @@ public sealed class KeycloakProvisioningTests(KeycloakProvisioningFixture fixtur
         Assert.Contains("egx-admins", profile.GetProperty("groups").EnumerateArray().Select(g => g.GetString()));
     }
 
-    [Fact]
+    [Fact(Timeout = 120_000)]
     public async Task Partner_user_requires_mfa()
     {
         var representation = await fixture.Realm.RealmAsync();
         // #222 review finding: realm browserFlow stays "browser" so internal Admins are not blocked.
         Assert.Equal("browser", representation.GetProperty("browserFlow").GetString());
 
-        using var http = new HttpClient();
-        var admin = await KeycloakRealm.AdminTokenAsync(http);
-        var flows = await GetJsonAsync(http, admin,
+        var admin = await KeycloakRealm.AdminTokenAsync(KeycloakHttp);
+        var flows = await GetJsonAsync(KeycloakHttp, admin,
             $"{KeycloakRealm.BaseUrl}/admin/realms/{fixture.Realm.RealmName}/authentication/flows");
         Assert.Contains(flows.EnumerateArray(), f => f.GetProperty("alias").GetString() == "browser-partner-mfa");
 
@@ -214,7 +214,7 @@ public sealed class KeycloakProvisioningTests(KeycloakProvisioningFixture fixtur
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
     }
 
-    [Fact]
+    [Fact(Timeout = 120_000)]
     public async Task Admin_in_egx_admins_can_log_in_on_platform_host()
     {
         var adminUsername = $"admin.{Guid.NewGuid():N}"[..20];
@@ -244,7 +244,7 @@ public sealed class KeycloakProvisioningTests(KeycloakProvisioningFixture fixtur
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
     }
 
-    [Fact]
+    [Fact(Timeout = 120_000)]
     public async Task Non_admin_group_is_not_admin()
     {
         await fixture.Realm.EnsureGroupAsync("finance");
@@ -271,7 +271,7 @@ public sealed class KeycloakProvisioningTests(KeycloakProvisioningFixture fixtur
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
     }
 
-    [Fact]
+    [Fact(Timeout = 120_000)]
     public async Task Render_rejects_missing_placeholder()
     {
         var incomplete = new Dictionary<string, string>(KeycloakProvisioningFixture.TemplateValues);
@@ -282,13 +282,12 @@ public sealed class KeycloakProvisioningTests(KeycloakProvisioningFixture fixtur
 
     private static async Task<IReadOnlyList<string>> FlowNamesAsync(KeycloakRealm realm, params string[] clientIds)
     {
-        using var http = new HttpClient();
-        var admin = await KeycloakRealm.AdminTokenAsync(http);
-        var flows = (await GetJsonAsync(http, admin,
+        var admin = await KeycloakRealm.AdminTokenAsync(KeycloakHttp);
+        var flows = (await GetJsonAsync(KeycloakHttp, admin,
                 $"{KeycloakRealm.BaseUrl}/admin/realms/{realm.RealmName}/authentication/flows"))
             .EnumerateArray()
             .ToDictionary(f => f.GetProperty("id").GetString()!, f => f.GetProperty("alias").GetString()!);
-        var clients = await GetJsonAsync(http, admin,
+        var clients = await GetJsonAsync(KeycloakHttp, admin,
             $"{KeycloakRealm.BaseUrl}/admin/realms/{realm.RealmName}/clients");
 
         var bound = new List<string>();
@@ -393,6 +392,21 @@ public sealed class KeycloakProvisioningFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        try
+        {
+            await InitializeCoreAsync().WaitAsync(TimeSpan.FromSeconds(90));
+        }
+        catch (Exception ex)
+        {
+            var logs = await TryReadKeycloakLogsAsync();
+            await DisposeAsync();
+            throw new InvalidOperationException(
+                $"KeycloakProvisioningFixture failed/timed out ({ex.GetType().Name}: {ex.Message}).\n{logs}", ex);
+        }
+    }
+
+    private async Task InitializeCoreAsync()
+    {
         await BffLoginFixture.SeedDatabaseAsync();
         var rendered = await KeycloakRealm.RenderAsync("realm.template.json", TemplateValues);
         Realm = await KeycloakRealm.ImportAsync(rendered);
@@ -423,11 +437,51 @@ public sealed class KeycloakProvisioningFixture : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        try
+        {
+            await DisposeCoreAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        catch (TimeoutException)
+        {
+            // Keep teardown bounded so a hung container cannot stall the test runner.
+        }
+    }
+
+    private async Task DisposeCoreAsync()
+    {
         if (ExternalFactory is not null)
             await ExternalFactory.DisposeAsync();
         if (InternalFactory is not null)
             await InternalFactory.DisposeAsync();
         if (Realm is not null)
             await Realm.DeleteAsync();
+        NpgsqlConnection.ClearAllPools();
+    }
+
+    private static async Task<string> TryReadKeycloakLogsAsync()
+    {
+        try
+        {
+            using var process = new System.Diagnostics.Process
+            {
+                StartInfo = new("docker", "compose logs --no-color --tail=40 keycloak")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                },
+            };
+            if (!process.Start())
+                return "";
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var stdout = await process.StandardOutput.ReadToEndAsync(cts.Token);
+            var stderr = await process.StandardError.ReadToEndAsync(cts.Token);
+            await process.WaitForExitAsync(cts.Token);
+            return $"--- keycloak logs ---\n{stdout}\n{stderr}\n--- end keycloak logs ---";
+        }
+        catch
+        {
+            return "";
+        }
     }
 }

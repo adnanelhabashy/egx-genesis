@@ -33,23 +33,58 @@ KEYCLOAK_ADMIN_USER="${KEYCLOAK_ADMIN_USER:-admin}"
 : "${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD is required}"
 : "${PLATFORM_DOMAIN:?PLATFORM_DOMAIN is required}"
 
+CURL_OPTS=(--connect-timeout 5 --max-time 30)
+
 jqr() {
   jq -r "$@" | tr -d '\r'
 }
 
+dump_keycloak_logs() {
+  if command -v docker >/dev/null 2>&1; then
+    echo "--- keycloak logs (tail 80) ---" >&2
+    docker compose logs --no-color --tail=80 keycloak >&2 2>/dev/null || true
+    echo "--- end keycloak logs ---" >&2
+  fi
+}
+
+fail() {
+  echo "verify.sh: $1" >&2
+  dump_keycloak_logs
+  exit 1
+}
+
 token=""
 token_at=0
-refresh_token() {
-  token=$(curl -fsS \
+fetch_token() {
+  curl -fsS "${CURL_OPTS[@]}" \
     -d "grant_type=password" \
     -d "client_id=admin-cli" \
     --data-urlencode "username=$KEYCLOAK_ADMIN_USER" \
     --data-urlencode "password=$KEYCLOAK_ADMIN_PASSWORD" \
-    "$KEYCLOAK_URL/realms/master/protocol/openid-connect/token" | jqr '.access_token // empty')
-  [ -n "$token" ] || { echo "verify.sh: failed to obtain master admin token" >&2; exit 1; }
+    "$KEYCLOAK_URL/realms/master/protocol/openid-connect/token" | jqr '.access_token // empty'
+}
+
+wait_for_keycloak() {
+  local attempt=1 max_attempts="${VERIFY_WAIT_ATTEMPTS:-15}"
+  while [ "$attempt" -le "$max_attempts" ]; do
+    if token=$(fetch_token 2>/dev/null) && [ -n "$token" ]; then
+      token_at=$SECONDS
+      return 0
+    fi
+    if [ "$attempt" -eq "$max_attempts" ]; then
+      fail "timed out waiting for Keycloak admin token at $KEYCLOAK_URL after $((max_attempts * 2))s"
+    fi
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+}
+
+refresh_token() {
+  token=$(fetch_token) || fail "failed to obtain master admin token from $KEYCLOAK_URL"
+  [ -n "$token" ] || fail "master admin token response was empty"
   token_at=$SECONDS
 }
-refresh_token
+wait_for_keycloak
 
 imported=false
 cleanup() {
@@ -57,7 +92,7 @@ cleanup() {
     if [ $((SECONDS - token_at)) -ge 40 ]; then
       refresh_token || true
     fi
-    curl -fsS -X DELETE -H "Authorization: Bearer $token" "$KEYCLOAK_URL/admin/realms/$REALM" >/dev/null 2>&1 || true
+    curl -fsS "${CURL_OPTS[@]}" -X DELETE -H "Authorization: Bearer $token" "$KEYCLOAK_URL/admin/realms/$REALM" >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
@@ -100,15 +135,17 @@ if [ -n "$realm_file" ]; then
     | if .users then .users |= map(del(.id)) else . end
   ' "$realm_file")
 
-  status=$(printf '%s' "$payload" | curl -sS -o /dev/null -w '%{http_code}' \
+  import_body_file=$(mktemp)
+  status=$(printf '%s' "$payload" | curl -sS "${CURL_OPTS[@]}" --max-time 60 -o "$import_body_file" -w '%{http_code}' \
     -X POST \
     -H "Authorization: Bearer $token" \
     -H "Content-Type: application/json" \
     -d @- \
-    "$KEYCLOAK_URL/admin/realms")
+    "$KEYCLOAK_URL/admin/realms" || true)
+  import_body=$(cat "$import_body_file" 2>/dev/null || true)
+  rm -f "$import_body_file"
   if [ "$status" != "201" ]; then
-    echo "verify.sh: realm import failed with HTTP $status" >&2
-    exit 1
+    fail "realm import failed with HTTP ${status:-000}: $import_body"
   fi
   imported=true
 else
@@ -119,12 +156,10 @@ api_get() {
   if [ $((SECONDS - token_at)) -ge 40 ]; then
     refresh_token
   fi
-  curl -fsS -H "Authorization: Bearer $token" "$KEYCLOAK_URL/admin/realms/$REALM$1"
-}
-
-fail() {
-  echo "verify.sh: $1" >&2
-  exit 1
+  local body
+  body=$(curl -fsS "${CURL_OPTS[@]}" -H "Authorization: Bearer $token" "$KEYCLOAK_URL/admin/realms/$REALM$1") \
+    || fail "GET /admin/realms/$REALM$1 failed"
+  printf '%s' "$body"
 }
 
 realm=$(api_get "")

@@ -48,6 +48,8 @@ public sealed class KeycloakRealm
     public const string UserPassword = "amira-dev-only";
     private bool created;
 
+    private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
+
     public string Authority => $"{BaseUrl}/realms/{RealmName}";
 
     public async Task InitializeAsync(int? accessTokenLifespanSeconds = null)
@@ -96,9 +98,7 @@ public sealed class KeycloakRealm
 
     private async Task ImportRealmObjectAsync(JsonObject realm)
     {
-        using var http = new HttpClient();
-
-        var adminToken = await AdminTokenAsync(http);
+        var adminToken = await AdminTokenAsync(SharedHttp);
         realm["realm"] = RealmName;
         realm["eventsEnabled"] = true;
         realm["adminEventsEnabled"] = true;
@@ -138,14 +138,14 @@ public sealed class KeycloakRealm
             }
         }
 
-        await SendAsync(http, HttpMethod.Post, $"{BaseUrl}/admin/realms", adminToken,
+        await SendAsync(SharedHttp, HttpMethod.Post, $"{BaseUrl}/admin/realms", adminToken,
             content: new StringContent(realm.ToJsonString(), Encoding.UTF8, "application/json"));
         created = true;
 
         // The realm needs a moment before it answers discovery; poll, don't sleep a fixed time.
         for (var attempt = 0; ; attempt++)
         {
-            using var probe = await http.GetAsync($"{Authority}/.well-known/openid-configuration");
+            using var probe = await SharedHttp.GetAsync($"{Authority}/.well-known/openid-configuration");
             if (probe.IsSuccessStatusCode)
                 break;
             if (attempt >= 30)
@@ -158,8 +158,8 @@ public sealed class KeycloakRealm
         // (and this fixture, standing in for the sync) to set unmanaged attributes (ADR-0016).
         // The profile resource is replaced wholesale, so read it, set the policy, write it back.
         // Refresh the 60-second admin-cli token in case realm import + discovery took close to a minute.
-        adminToken = await AdminTokenAsync(http);
-        using var profile = await http.SendAsync(new HttpRequestMessage(
+        adminToken = await AdminTokenAsync(SharedHttp);
+        using var profile = await SharedHttp.SendAsync(new HttpRequestMessage(
             HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/profile")
         {
             Headers = { Authorization = new("Bearer", adminToken) },
@@ -168,7 +168,7 @@ public sealed class KeycloakRealm
         var profileConfig = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
             await profile.Content.ReadAsStringAsync()) ?? [];
         profileConfig["unmanagedAttributePolicy"] = JsonSerializer.SerializeToElement("ADMIN_EDIT");
-        await SendAsync(http, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/profile", adminToken,
+        await SendAsync(SharedHttp, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/profile", adminToken,
             content: JsonContent.Create(profileConfig));
     }
 
@@ -424,8 +424,7 @@ public sealed class KeycloakRealm
     public async Task<Guid> CreateUserAsync(string username, string name, string? password,
         IReadOnlyDictionary<string, string>? attributes = null, IReadOnlyList<string>? requiredActions = null)
     {
-        using var http = new HttpClient();
-        var adminToken = await AdminTokenAsync(http);
+        var adminToken = await AdminTokenAsync(SharedHttp);
         var space = name.IndexOf(' ');
         var payload = new JsonObject
         {
@@ -452,7 +451,7 @@ public sealed class KeycloakRealm
         }
         if (requiredActions is { Count: > 0 })
             payload["requiredActions"] = new JsonArray([.. requiredActions.Select(a => JsonValue.Create(a))]);
-        using var response = await http.SendAsync(new HttpRequestMessage(
+        using var response = await SharedHttp.SendAsync(new HttpRequestMessage(
             HttpMethod.Post, $"{BaseUrl}/admin/realms/{RealmName}/users")
         {
             Headers = { Authorization = new("Bearer", adminToken) },
@@ -467,9 +466,8 @@ public sealed class KeycloakRealm
     /// <summary>Creates a realm group when absent (#222).</summary>
     public async Task EnsureGroupAsync(string name)
     {
-        using var http = new HttpClient();
-        var adminToken = await AdminTokenAsync(http);
-        using var search = await http.SendAsync(new HttpRequestMessage(
+        var adminToken = await AdminTokenAsync(SharedHttp);
+        using var search = await SharedHttp.SendAsync(new HttpRequestMessage(
             HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/groups?search={Uri.EscapeDataString(name)}&exact=true")
         {
             Headers = { Authorization = new("Bearer", adminToken) },
@@ -478,7 +476,7 @@ public sealed class KeycloakRealm
         using var found = JsonDocument.Parse(await search.Content.ReadAsStringAsync());
         if (found.RootElement.EnumerateArray().Any(g => g.GetProperty("name").GetString() == name))
             return;
-        await SendAsync(http, HttpMethod.Post, $"{BaseUrl}/admin/realms/{RealmName}/groups", adminToken,
+        await SendAsync(SharedHttp, HttpMethod.Post, $"{BaseUrl}/admin/realms/{RealmName}/groups", adminToken,
             content: JsonContent.Create(new { name }));
     }
 
