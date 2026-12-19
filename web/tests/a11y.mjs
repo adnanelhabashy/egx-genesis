@@ -106,6 +106,25 @@ test("a11y_baseline", async (t) => {
             canEdit: true,
           }),
         }));
+        await page.route("**/api/records/disclosure/mine**", (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            items: [{
+              id: "6f1c2a44-3b7e-4b0e-9a2f-1f7f2f0c9d11",
+              reference: "DISC-2026-000123",
+              title: "Board meeting minutes",
+              submittedAt: "2026-12-11T09:00:00Z",
+              status: "Submitted",
+              receipt: {
+                submissionNo: 1,
+                submittedAt: "2026-12-11T09:00:00Z",
+                contentHash: "sha256:5f0c1e6f0f6e1c9c2a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f",
+              },
+              returnNote: null,
+            }],
+          }),
+        }));
         try {
           await page.goto(`${origin}${entry.path}`);
           await page.waitForLoadState("networkidle");

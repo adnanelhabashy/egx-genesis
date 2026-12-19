@@ -267,13 +267,20 @@ app.UseRequestLocalization("en", "ar");
 // answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
 // its normal headers.
 var runtimeShellRoute = new Regex(
-    @"^/(tasks(/[^/]+)?|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources|incidents))?|delegations|account/tokens|records/[^/]+/[^/]+|reports/[^/]+)$",
+    @"^/(tasks(/[^/]+)?|disclosures|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources|incidents))?|delegations|account/tokens|records/[^/]+/[^/]+|reports/[^/]+)$",
     RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
+    var isExternalApp = ApplicationHost.ApplicationOf(context)?.External == true;
     if (HttpMethods.IsGet(context.Request.Method)
-        && runtimeShellRoute.IsMatch(context.Request.Path.Value ?? ""))
+        && (runtimeShellRoute.IsMatch(context.Request.Path.Value ?? "")
+            || (context.Request.Path == "/" && isExternalApp)))
+    {
         context.Request.Path = "/runtime.html";
+        // WebApplication's implicit UseRouting already matched /Index on "/"; clear it so
+        // StaticFileMiddleware serves runtime.html instead of falling through to Razor Pages.
+        context.SetEndpoint(null);
+    }
     await next(context);
 });
 

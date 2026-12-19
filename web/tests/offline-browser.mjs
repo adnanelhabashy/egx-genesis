@@ -39,7 +39,7 @@ export function offlineReport() {
   return { externalRequests: [], sameOriginFailures: [], consoleErrors: [], pageErrors: [] };
 }
 
-export async function withOfflineBrowsers(allowedOrigin, offline, count, run) {
+export async function withOfflineBrowsers(allowedOrigin, offline, count, run, options = {}) {
   // Chromium follows redirects below Playwright's request routing layer.
   // Bypass the proxy only for the preview origin, and reject every other
   // connection here, including tunnels and WebSocket upgrades.
@@ -60,13 +60,17 @@ export async function withOfflineBrowsers(allowedOrigin, offline, count, run) {
 
   let browser;
   try {
+    const bypassList = [`<-loopback>`, allowedOrigin, ...(options.bypass ?? [])].join(",");
     browser = await chromium.launch({
       proxy: { server: `http://127.0.0.1:${proxy.address().port}` },
-      args: [`--proxy-bypass-list=<-loopback>;${allowedOrigin}`],
+      args: [`--proxy-bypass-list=${bypassList}`, ...(options.args ?? [])],
     });
     const pages = [];
     for (let index = 0; index < count; index++) {
-      const context = await browser.newContext({ serviceWorkers: "block" });
+      const context = await browser.newContext({
+        serviceWorkers: "block",
+        ignoreHTTPSErrors: Boolean(options.ignoreHTTPSErrors),
+      });
       context.on("response", (response) => {
         if (new URL(response.url()).origin === allowedOrigin && response.status() >= 400) {
           offline.sameOriginFailures.push({ url: response.url(), status: response.status() });
@@ -98,8 +102,8 @@ export async function withOfflineBrowsers(allowedOrigin, offline, count, run) {
   }
 }
 
-export async function withOfflineBrowser(allowedOrigin, offline, run) {
-  return withOfflineBrowsers(allowedOrigin, offline, 1, ([page]) => run(page));
+export async function withOfflineBrowser(allowedOrigin, offline, run, options = {}) {
+  return withOfflineBrowsers(allowedOrigin, offline, 1, ([page]) => run(page), options);
 }
 
 export async function withDistServer(run) {
