@@ -145,6 +145,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             """],
         ["endpoints.idempotency", "endpoints",
             "INSERT INTO endpoints.idempotency (application_id, caller_kind, caller_id, endpoint_key, idempotency_key, payload_hash) VALUES ($1, 'user', gen_random_uuid()::text, 'disclosures/approve', 'key-1', decode('00', 'hex'))"],
+        ["endpoints.executions", "endpoints",
+            "INSERT INTO endpoints.executions (id, application_id, endpoint_key, caller_kind, caller_id, state, status_url) VALUES (gen_random_uuid(), $1, 'leave-request', 'user', gen_random_uuid()::text, 'Accepted', '/api/runtime/executions/' || gen_random_uuid()::text)"],
     ];
 
     // applications.releases, applications.definition_versions, records.data_model_versions and

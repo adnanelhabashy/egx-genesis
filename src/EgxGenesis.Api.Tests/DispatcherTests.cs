@@ -20,11 +20,22 @@ public sealed class DispatcherTests
     [InlineData("data-operation", "{\"query\":\"x\"}", false)]
     [InlineData("records", "{\"entity\":\"orders\",\"operation\":\"get\",\"extra\":1}", false)]
     [InlineData("records", "{\"entity\":\"orders\"}", false)]
-    [InlineData("records", "{\"entity\":\"orders\",\"operation\":\"get\"}", true)]
     public void Invalid_endpoint_definitions_are_rejected(string mode, string target, bool async)
     {
         var json = $$"""{"method":"GET","path":"orders/{id:guid}","mode":"{{mode}}","target":{{target}},"async":{{async.ToString().ToLowerInvariant()}}}""";
         Assert.Throws<EndpointDefinitionException>(() => EndpointDefinition.Parse("get-order", JsonDocument.Parse(json).RootElement));
+    }
+
+    [Fact]
+    public void Async_endpoint_is_accepted()
+    {
+        var endpoint = EndpointDefinition.Parse("leave-request",
+            JsonDocument.Parse("""
+                {"method":"POST","path":"leave-request","mode":"records",
+                 "target":{"entity":"orders","operation":"create"},"async":true}
+                """).RootElement);
+        Assert.True(endpoint.Async);
+        Assert.False(endpoint.Idempotent);
     }
 
     [Fact]

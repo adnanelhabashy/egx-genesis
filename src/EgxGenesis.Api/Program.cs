@@ -383,6 +383,7 @@ app.MapNavigationEndpoints();
 app.MapTaskInboxEndpoints();
 app.MapEntryPointEndpoints();
 app.MapRuntimeEndpoints();
+app.MapExecutionEndpoints();
 app.UseRuntimeSwaggerAssets();
 app.MapNotificationEndpoints();
 app.MapDelegationEndpoints();
