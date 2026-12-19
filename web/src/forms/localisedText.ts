@@ -11,9 +11,10 @@ interface LocalisedTextFieldBase {
   component: { key?: string; label?: string }
   key: string
   dataValue: unknown
-  refs: Record<string, HTMLInputElement[] | undefined>
+  // loadRefs(..., 'single') stores the element itself, not a list.
+  refs: Record<string, HTMLInputElement | undefined>
   loadRefs(element: HTMLElement, refs: Record<string, 'single' | 'multiple'>): void
-  addEventListener(elements: HTMLElement[] | undefined, event: string, callback: () => void): void
+  addEventListener(element: HTMLElement | undefined, event: string, callback: () => void): void
   updateComponentValue(value: unknown, flags?: Record<string, unknown>): boolean
   updateValue(value: unknown, flags?: Record<string, unknown>): boolean
   attach(element: HTMLElement): Promise<unknown>
@@ -101,14 +102,14 @@ class LocalisedTextComponent extends TextFieldBase {
 
   private readInputs(): LocalisedValue {
     return {
-      ar: this.refs.arInput?.[0]?.value ?? '',
-      en: this.refs.enInput?.[0]?.value ?? '',
+      ar: this.refs.arInput?.value ?? '',
+      en: this.refs.enInput?.value ?? '',
     }
   }
 
   private syncInputs(value: LocalisedValue): void {
-    if (this.refs.arInput?.[0]) this.refs.arInput[0].value = value.ar
-    if (this.refs.enInput?.[0]) this.refs.enInput[0].value = value.en
+    if (this.refs.arInput) this.refs.arInput.value = value.ar
+    if (this.refs.enInput) this.refs.enInput.value = value.en
   }
 }
 

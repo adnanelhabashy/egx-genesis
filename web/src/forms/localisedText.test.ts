@@ -29,4 +29,25 @@ describe('Localised Text component', () => {
 
     form.destroy()
   })
+
+  test('Typed_values_reach_the_submission for both languages', async () => {
+    registerLocalisedTextComponent()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+
+    const form = await Formio.createForm(host, {
+      components: [{ type: 'localisedText', key: 'title', label: 'Title', requiredLanguages: 'both' }],
+    })
+
+    const arabic = host.querySelector<HTMLInputElement>('input[lang="ar"]')!
+    const english = host.querySelector<HTMLInputElement>('input[lang="en"]')!
+    arabic.value = 'ملخص'
+    arabic.dispatchEvent(new Event('input', { bubbles: true }))
+    english.value = 'Summary'
+    english.dispatchEvent(new Event('input', { bubbles: true }))
+
+    expect(form.submission.data.title).toEqual({ ar: 'ملخص', en: 'Summary' })
+
+    form.destroy()
+  })
 })

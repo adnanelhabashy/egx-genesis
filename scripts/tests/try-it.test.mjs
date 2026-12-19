@@ -34,6 +34,31 @@ test("try-it exports the egx_app Publish connection on egx_genesis_try and direc
   assert.match(script, /exec env "Secrets__directory-client-secret=\$directory_secret" dotnet/);
 });
 
+test("try-it points every Api database connection at egx_genesis_try", () => {
+  const script = readFileSync(scriptPath, "utf8");
+  const exportLines = script.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("export "));
+  const env = JSON.parse(execFileSync("bash", [
+    "-c",
+    `set -euo pipefail; db=egx_genesis_try; module=Test; low=test\n${exportLines.join("\n")}\nnode -e "console.log(JSON.stringify(process.env))"`,
+  ], { encoding: "utf8" }));
+  // The per-module loop exports <Module>__ConnectionString for each name it lists.
+  const looped = script.match(/^for module in (.+); do$/m)[1].split(" ");
+  const settings = JSON.parse(readFileSync(
+    fileURLToPath(new URL("../../src/EgxGenesis.Api/appsettings.Development.json", import.meta.url)), "utf8"));
+  const keys = [];
+  const walk = (node, path) => {
+    for (const [key, value] of Object.entries(node)) {
+      const name = path ? `${path}__${key}` : key;
+      if (value && typeof value === "object") walk(value, name);
+      else if (typeof value === "string" && value.includes("Database=egx_genesis")) keys.push(name);
+    }
+  };
+  walk(settings, "");
+  assert.ok(keys.length > 0);
+  for (const key of keys.filter((k) => !looped.some((m) => k === `${m}__ConnectionString`)))
+    assert.match(env[key] ?? "", /Database=egx_genesis_try$/, `${key} still uses the test database`);
+});
+
 test("dev realm import defines the directory client and Amira's manager", () => {
   const realm = JSON.parse(readFileSync(realmPath, "utf8"));
   const directory = realm.clients.find((client) => client.clientId === "egx-directory");
