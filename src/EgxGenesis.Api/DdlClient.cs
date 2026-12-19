@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
 
 namespace EgxGenesis.Api;
@@ -8,7 +9,7 @@ namespace EgxGenesis.Api;
 /// <summary>Calls the worker's /internal/ddl route as the platform-internal Service
 /// Identity (#89, #98). The API host never holds the DDL login.</summary>
 public sealed class DdlClient(HttpClient http, Uri? workerUrl,
-    Func<CancellationToken, Task<string>> internalToken)
+    Func<CancellationToken, Task<string>> internalToken) : IManagedTableDdl
 {
     public const string HttpClientName = "EgxGenesis.Ddl";
 
@@ -110,6 +111,21 @@ public sealed class DdlClient(HttpClient http, Uri? workerUrl,
             return false;
         }
     }
+
+    // #225: the Applications module's seam onto this client, so an imported Release's Managed
+    // Tables go through the worker's DDL login exactly as a Publish does.
+    async Task<ManagedTableDdlResult> IManagedTableDdl.PlanAsync(Guid applicationId, string entityKey,
+        int dataModelVersion, string definition, string previousDefinition,
+        CancellationToken cancellationToken) =>
+        Managed(await PlanAsync(applicationId, entityKey, dataModelVersion, definition, previousDefinition,
+            cancellationToken));
+
+    async Task<ManagedTableDdlResult> IManagedTableDdl.ApplyAsync(Guid applicationId, string entityKey,
+        int dataModelVersion, string definition, CancellationToken cancellationToken) =>
+        Managed(await ApplyAsync(applicationId, entityKey, dataModelVersion, definition, cancellationToken));
+
+    private static ManagedTableDdlResult Managed(DdlCallResult result) =>
+        new(result.Success, result.StatusCode, result.Error, result.Message);
 }
 
 public sealed record DdlCallResult(bool Success, int StatusCode, string? Error, string? Message);

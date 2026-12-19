@@ -71,6 +71,8 @@
     <Content Include="..\..\docker\postgres\migrations\*.sql" Link="migrations\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The throwaway dev realm shared with compose (issue #57); the login tests re-create it via Admin REST. -->
     <Content Include="..\..\docker\keycloak\egx-genesis-realm.json" Link="egx-genesis-realm.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Per-environment realm template (#222); rendered and imported by KeycloakProvisioningTests. -->
+    <Content Include="..\..\deploy\keycloak\realm.template.json" Link="realm.template.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Dev Applications hr/procurement (issue #59); applied by BffLoginFixture. -->
     <Content Include="..\..\docker\postgres\dev-seeds.sql" Link="dev-seeds.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

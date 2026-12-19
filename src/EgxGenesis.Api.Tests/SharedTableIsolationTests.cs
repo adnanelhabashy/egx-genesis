@@ -154,6 +154,12 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             "INSERT INTO endpoints.idempotency (application_id, caller_kind, caller_id, endpoint_key, idempotency_key, payload_hash) VALUES ($1, 'user', gen_random_uuid()::text, 'disclosures/approve', 'key-1', decode('00', 'hex'))"],
         ["endpoints.executions", "endpoints",
             "INSERT INTO endpoints.executions (id, application_id, endpoint_key, caller_kind, caller_id, state, status_url) VALUES (gen_random_uuid(), $1, 'leave-request', 'user', gen_random_uuid()::text, 'Accepted', '/api/runtime/executions/' || gen_random_uuid()::text)"],
+        ["workflows.deadline_extensions", "workflows",
+            """
+            INSERT INTO workflows.deadline_extensions
+                (notice_id, application_id, human_task_id, old_due_at, new_due_at)
+            VALUES (gen_random_uuid(), $1, gen_random_uuid(), now(), now() + interval '1 hour')
+            """],
     ];
 
     // applications.releases, applications.definition_versions, records.data_model_versions and
@@ -177,7 +183,8 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
                 or "access.delegations" or "workflows.workflow_starts"
                 or "workflows.workflow_instances" or "workflows.instance_cancel_requests"
                 or "workflows.instance_restarts" or "workflows.record_write_outcomes"
-                or "integrations.incidents" or "integrations.incident_actions"));
+                or "integrations.incidents" or "integrations.incident_actions"
+                or "workflows.deadline_extensions"));
 
     [Theory]
     [MemberData(nameof(Tables))]
@@ -358,7 +365,7 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
                    (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid)
             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE (n.nspname IN ({schemas})
-                   OR (n.nspname = 'applications' AND c.relname <> 'applications'))
+                   OR (n.nspname = 'applications' AND c.relname NOT IN ('applications', 'outage_notices')))
               AND NOT (n.nspname = 'access' AND c.relname = 'user_status_cache')
               AND c.relkind = 'r'
             """,

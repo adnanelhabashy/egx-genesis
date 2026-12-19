@@ -37,6 +37,7 @@ import { AdminOffboard } from './admin/OffboardScreen'
 import TokensScreen from './account/TokensScreen'
 import Delegation from './Delegation'
 import { NotificationsBell, type NotificationItem } from './Notifications'
+import OutageBanner, { type OutageNotice } from './OutageBanner'
 import { PrivacyPage } from './PrivacyPage'
 import MyDisclosures from './MyDisclosures'
 import RecordPage from './RecordPage'
@@ -92,6 +93,13 @@ function isNotificationItem(value: unknown): value is NotificationItem {
   if (typeof value !== 'object' || value === null) return false
   const item = value as Partial<NotificationItem>
   return typeof item.id === 'string' && typeof item.message === 'string' && typeof item.link === 'string'
+}
+
+function isOutageNotice(value: unknown): value is OutageNotice {
+  if (typeof value !== 'object' || value === null) return false
+  const item = value as Partial<OutageNotice>
+  return typeof item.id === 'string' && typeof item.startsAt === 'string'
+    && typeof item.endsAt === 'string' && typeof item.reason === 'string'
 }
 
 function isPageLink(value: unknown): value is PageLink {
@@ -390,6 +398,24 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
     menu: [],
   })
   const [modeOverride, setModeOverride] = useState<'light' | 'dark' | null>(null)
+  const [outageNotices, setOutageNotices] = useState<OutageNotice[]>([])
+
+  // #111: global notices and this Application's notices; the server filters by host.
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch('/api/runtime/outage-notices', { credentials: 'same-origin' })
+        if (!active || !response.ok) return
+        const body: unknown = await response.json()
+        if (typeof body === 'object' && body !== null && 'notices' in body && Array.isArray(body.notices))
+          setOutageNotices(body.notices.filter(isOutageNotice))
+      } catch {
+        // A failed notice fetch never blocks the Runtime shell.
+      }
+    })()
+    return () => { active = false }
+  }, [])
 
   // #105: the active Release's Theme and the Menu items the caller may open.
   useEffect(() => {
@@ -762,6 +788,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
         </a>
       )}
     >
+      <OutageBanner notices={outageNotices} />
       {record
         ? (
           <RecordPage

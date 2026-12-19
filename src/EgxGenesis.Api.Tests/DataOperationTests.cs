@@ -380,4 +380,12 @@ internal sealed class FakeApplications(string activeContent, (string Content, in
         CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<bool> IApplications.SetExternalAsync(Guid applicationId, bool external,
         ApplicationTransaction transaction, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<string?> IApplications.GetReleasePackageHashAsync(Guid applicationId, int releaseNo,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<int> IApplications.ImportReleaseAsync(Guid applicationId, Guid actorId, int releaseNo, string manifest,
+        IReadOnlyList<PackageDefinition> definitions, IReadOnlyDictionary<string, string> dataSources,
+        IReadOnlyList<WorkflowReleasePin> workflows, string packageHash,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<int> IApplications.PublishImportedAsync(Guid applicationId, Guid actorId, int releaseNo,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
 }

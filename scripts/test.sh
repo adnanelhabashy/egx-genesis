@@ -56,6 +56,17 @@ else
   npm exec --prefix web --no -- playwright install --only-shell chromium
 fi
 
+# Verify the per-environment Keycloak realm template renders, imports and enforces all policies (#222).
+(
+  tmp_realm=$(mktemp)
+  trap 'rm -f "$tmp_realm"' EXIT
+  set -a
+  . deploy/keycloak/test.env
+  set +a
+  sh deploy/keycloak/render.sh > "$tmp_realm"
+  bash deploy/keycloak/verify.sh --realm-file "$tmp_realm"
+)
+
 # DBA bootstrap once per database with throwaway dev passwords (never committed as SQL literals).
 # An array, not "set -- $@": the script's own arguments (--all) must not reach psql.
 verifiers=()

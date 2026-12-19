@@ -12,6 +12,8 @@ export const strings = {
   'notifications.empty': { ar: 'لا توجد إشعارات.', en: 'No notifications.' },
   'notifications.markRead': { ar: 'تحديد كمقروء', en: 'Mark read' },
   'notifications.loadFailed': { ar: 'تعذّر تحميل الإشعارات', en: 'Could not load notifications' },
+  'outage.title': { ar: 'إشعار انقطاع EGX Genesis', en: 'EGX Genesis outage notice' },
+  'outage.to': { ar: 'إلى', en: 'to' },
   'runtime.platformHome': { ar: 'هذه الصفحة الرئيسية للمنصة. افتح تطبيقًا من الإدارة أو صمّمه من الاستوديو.', en: 'This is the platform home. Open an application from Administration, or design one in Studio.' },
   'runtime.nothingToStart': { ar: 'لا يوجد ما يمكنك بدءه بدورك الحالي. افتح مهامي.', en: 'Your roles cannot start anything here. Open My tasks for your work.' },
   'runtime.noMembership': { ar: 'ليس لديك عضوية في هذا التطبيق.', en: 'You are not a member of this Application.' },

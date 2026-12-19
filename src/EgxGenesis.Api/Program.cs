@@ -82,7 +82,9 @@ builder.Services
     .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
         ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."))
     .AddAuditSearchModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ReaderConnectionString"]
-        ?? throw new InvalidOperationException("Audit:ReaderConnectionString is required (audit search, ADR-0023)."));
+        ?? throw new InvalidOperationException("Audit:ReaderConnectionString is required (audit search, ADR-0023)."))
+    .AddOutageNoticesModule(() => builder.Configuration["OutageNotices:ConnectionString"]
+        ?? throw new InvalidOperationException("OutageNotices:ConnectionString is required (egx_app Outage Notice close, ADR-0033)."));
 builder.Services.AddExportModule(sp => sp.GetRequiredService<IConfiguration>()["Applications:ConnectionString"]
     ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application packages, #224)."));
 // #218: a dedicated least-privileged Keycloak client manages the BFF client's redirect URIs.
@@ -137,7 +139,18 @@ builder.Services.AddSingleton(sp =>
         string.IsNullOrWhiteSpace(workerUrl) ? null : new Uri(workerUrl),
         sp.GetRequiredService<PlatformInternalTokens>().GetAsync);
 });
+// #225: the Applications module plans and applies an imported Managed Table through this seam.
+builder.Services.AddSingleton<IManagedTableDdl>(sp => sp.GetRequiredService<DdlClient>());
 builder.Services.AddSingleton<PlatformInternalTokens>();
+// #225: an import's Workflow Definition Versions are saved by the worker; the Api host holds
+// only the worker URL and the platform-internal Service Identity.
+builder.Services.AddHttpClient(WorkflowImportClient.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton<IWorkflowImportClient>(sp => new WorkflowImportClient(
+    sp.GetRequiredService<IHttpClientFactory>().CreateClient(WorkflowImportClient.HttpClientName),
+    sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<PlatformInternalTokens>().GetAsync));
+builder.Services.AddSingleton<ApplicationPackageImport>();
+// #100: a Storage Mode switch runs its DDL through the same worker client.
 builder.Services.AddSingleton<IStorageSwitches>(sp =>
 {
     var configuration = sp.GetRequiredService<IConfiguration>();
@@ -380,7 +393,9 @@ app.UseMiddleware<CsrfMiddleware>();
 app.MapBffEndpoints();
 app.MapPersonalTokenEndpoints();
 app.MapAdminEndpoints();
+app.MapAdminOutageEndpoints();
 app.MapExportEndpoints();
+app.MapPackageImportEndpoints();
 AdminDataModel.MapEndpoints(app);
 app.MapIncidentEndpoints();
 app.MapAdminPlugins();

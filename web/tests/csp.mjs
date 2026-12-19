@@ -50,6 +50,7 @@ async function stubPlatform(page) {
     partnerMode: "internal",
   }));
   await page.route("**/api/runtime/pages", (route) => fulfill(route, { items: [] }));
+  await page.route("**/api/runtime/outage-notices", (route) => fulfill(route, { notices: [] }));
   await page.route("**/api/runtime/navigation", (route) => fulfill(route, { theme: null, menu: [], landingPage: null }));
   await page.route("**/api/runtime/forms/main", (route) => fulfill(route, {
     kind: "Form",
