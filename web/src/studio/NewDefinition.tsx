@@ -5,7 +5,7 @@ import { Button } from '../ui/components/button'
 import { Input } from '../ui/components/input'
 
 // The kinds a Creator starts from the Studio list; Workflows are drawn in Elsa Studio.
-export const creatableKinds = ['DataModel', 'Form', 'RolePermissions', 'EntryPoint', 'Endpoint', 'Rule', 'Page', 'Theme', 'Menu', 'Workflow'] as const
+export const creatableKinds = ['DataModel', 'Form', 'RolePermissions', 'EntryPoint', 'Endpoint', 'Rule', 'Page', 'Theme', 'Menu', 'Lookup', 'Workflow'] as const
 
 // The Runtime reads exactly one Theme and one Menu per Application, under these keys.
 const fixedKeys: Record<string, string> = { Theme: 'theme', Menu: 'menu' }

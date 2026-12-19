@@ -1,3 +1,4 @@
+using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -37,15 +38,32 @@ public static class FormEndpoints
 
             var form = await applications.GetActiveDefinitionAsync(application.Id, DefinitionKind.Form, key,
                 context.RequestAborted);
-            return form is null
-                ? Results.NotFound(new { error = "form_not_found" })
-                : Results.Ok(new
+            if (form is null)
+                return Results.NotFound(new { error = "form_not_found" });
+            // #159: the renderer receives each Lookup's input mapping from the active Release.
+            var lookups = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (var lookup in await applications.GetActiveDefinitionsAsync(application.Id,
+                         DefinitionKind.Lookup, context.RequestAborted))
+            {
+                try
                 {
-                    kind = form.Kind.ToString(),
-                    key = form.Key,
-                    version = form.Version,
-                    content = form.Content,
-                });
+                    lookups[lookup.Key] = DependentLookup.Parse(lookup.Content)
+                        .Select(input => new { name = input.Name, from = input.From, source = input.Source, type = input.Type })
+                        .ToArray();
+                }
+                catch (InvalidOperationException)
+                {
+                    lookups[lookup.Key] = Array.Empty<object>();
+                }
+            }
+            return Results.Ok(new
+            {
+                kind = form.Kind.ToString(),
+                key = form.Key,
+                version = form.Version,
+                content = form.Content,
+                lookups,
+            });
         }).RequireAuthorization(sessionRequired);
 
         return app;

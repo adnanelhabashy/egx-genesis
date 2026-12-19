@@ -14,6 +14,9 @@ public sealed class FakeDataOperation : IDataSourceConnector
 
     public List<(DataOperation Operation, IReadOnlyDictionary<string, object?> Input)> Calls { get; } = [];
 
+    /// <summary>Overrides the queued results for dependent lookups whose answer depends on inputs.</summary>
+    public Func<DataOperation, IReadOnlyDictionary<string, object?>, OperationResult>? Handler { get; set; }
+
     public void Enqueue(OperationResult result) => results.Enqueue(_ => Task.FromResult(result));
 
     public void EnqueueOk(params IReadOnlyDictionary<string, object?>[] rows) =>
@@ -29,6 +32,8 @@ public sealed class FakeDataOperation : IDataSourceConnector
         IReadOnlyDictionary<string, object?> input, CancellationToken ct)
     {
         Calls.Add((operation, input));
+        if (Handler is not null)
+            return Task.FromResult(Handler(operation, input));
         return results.TryDequeue(out var result)
             ? result(ct)
             : throw new InvalidOperationException("No queued FakeDataOperation result.");

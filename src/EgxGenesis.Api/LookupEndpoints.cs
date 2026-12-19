@@ -1,4 +1,5 @@
 using System.Globalization;
+using EgxGenesis.Forms;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Integrations;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -41,8 +42,29 @@ public static class LookupEndpoints
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Json(new { error = "forbidden" }, statusCode: StatusCodes.Status403Forbidden);
 
+            // #159: only the Lookup's declared input names are accepted as query parameters;
+            // unknown parameters are ignored and never forwarded to the Data Operation.
+            var inputs = new Dictionary<string, string?>(StringComparer.Ordinal);
+            if (context.Request.Query.Keys.Any(name => name is not ("q" or "lang")))
+            {
+                var lookupDefinition = await applications.GetReleaseDefinitionAsync(application.Id,
+                    release.ReleaseNo, DefinitionKind.Lookup, key, context.RequestAborted);
+                if (lookupDefinition is not null)
+                {
+                    try
+                    {
+                        foreach (var input in DependentLookup.Parse(lookupDefinition.Content))
+                            if (context.Request.Query.TryGetValue(input.Name, out var values))
+                                inputs[input.Name] = values.Count > 0 ? values[0] : null;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // LookupsModule reports the invalid definition as unavailable.
+                    }
+                }
+            }
             var result = await lookups.GetAsync(application.Id, release.ReleaseNo, actorId,
-                RecordsEndpoints.Groups(context), key, context.Request.Query["q"].ToString(), lang,
+                RecordsEndpoints.Groups(context), key, context.Request.Query["q"].ToString(), lang, inputs,
                 context.RequestAborted);
             return result.Outcome switch
             {

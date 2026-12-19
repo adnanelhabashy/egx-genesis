@@ -49,12 +49,17 @@ public static class DefinitionValidator
 
         var lookups = new Dictionary<string, string>(StringComparer.Ordinal);
         var operations = new Dictionary<string, string>(StringComparer.Ordinal);
+        var forms = new Dictionary<string, string>(StringComparer.Ordinal);
         if (drafts.Any(draft => draft.Kind is DefinitionKind.Lookup or DefinitionKind.Form or DefinitionKind.DataOperation))
         {
             foreach (var draft in await applications.GetDraftsAsync(applicationId, DefinitionKind.Lookup, cancellationToken))
                 lookups[draft.Key] = draft.Content;
             foreach (var draft in drafts.Where(draft => draft.Kind == DefinitionKind.Lookup))
                 lookups[draft.Key] = draft.Content;
+            foreach (var draft in await applications.GetDraftsAsync(applicationId, DefinitionKind.Form, cancellationToken))
+                forms[draft.Key] = draft.Content;
+            foreach (var draft in drafts.Where(draft => draft.Kind == DefinitionKind.Form))
+                forms[draft.Key] = draft.Content;
             if (lookups.Count > 0)
             {
                 foreach (var draft in await applications.GetDraftsAsync(applicationId, DefinitionKind.DataOperation, cancellationToken))
@@ -266,7 +271,24 @@ public static class DefinitionValidator
             }
         }
         foreach (var (lookupKey, content) in lookups.OrderBy(pair => pair.Key, StringComparer.Ordinal))
-            errors.AddRange(ValidateLookup(lookupKey, content, operations));
+        {
+            var lookupErrors = ValidateLookup(lookupKey, content, operations).ToList();
+            errors.AddRange(lookupErrors);
+            if (lookupErrors.Count > 0)
+                continue;
+            // #159: field/type/cycle/depth rules are checked against every Form Draft in the
+            // Release that binds this Lookup, with all Lookup Drafts visible to the graph.
+            var formErrors = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var formContent in forms.Values)
+            {
+                if (!FormioSchema.Lookups(formContent).Values.Contains(lookupKey, StringComparer.Ordinal))
+                    continue;
+                foreach (var error in DependentLookup.Validate(content, formContent, lookups))
+                    formErrors.Add($"lookup \"{lookupKey}\": {error}");
+            }
+            foreach (var message in formErrors)
+                errors.Add(new DefinitionError(DefinitionKind.Lookup, lookupKey, message));
+        }
         // One pass, before Elsa and before any row: a non-additive model activates nothing.
         if (changes.Count > 0)
             throw new InvalidDataModelChangeException(changes);
@@ -367,6 +389,22 @@ public static class DefinitionValidator
         }
 
         var definition = LookupDefinition.Parse(content);
+        IReadOnlyList<LookupInput> inputs = [];
+        string? inputError = null;
+        try
+        {
+            inputs = DependentLookup.Parse(content);
+        }
+        catch (InvalidOperationException exception)
+        {
+            inputError = exception.Message;
+        }
+        if (inputError is not null)
+        {
+            yield return new DefinitionError(DefinitionKind.Lookup, lookupKey,
+                $"lookup \"{lookupKey}\": {inputError}");
+            yield break;
+        }
         if (!operations.TryGetValue(definition.OperationKey, out var operationContent))
         {
             yield return new DefinitionError(DefinitionKind.Lookup, lookupKey,
@@ -374,7 +412,7 @@ public static class DefinitionValidator
             yield break;
         }
 
-        var (readOnly, outputs) = DataOperationShape(operationContent);
+        var (readOnly, outputs, inputNames) = DataOperationShape(operationContent);
         if (!readOnly)
             yield return new DefinitionError(DefinitionKind.Lookup, lookupKey,
                 $"lookup \"{lookupKey}\": Data Operation \"{definition.OperationKey}\" is not read-only");
@@ -383,17 +421,22 @@ public static class DefinitionValidator
             if (!outputs.Contains(column))
                 yield return new DefinitionError(DefinitionKind.Lookup, lookupKey,
                     $"lookup \"{lookupKey}\": Data Operation \"{definition.OperationKey}\" has no output \"{column}\"");
+        foreach (var input in inputs)
+            if (!inputNames.Contains(input.Name))
+                yield return new DefinitionError(DefinitionKind.Lookup, lookupKey,
+                    $"lookup \"{lookupKey}\": input \"{input.Name}\" is not an input of Data Operation \"{definition.OperationKey}\"");
     }
 
     // Reads only the Data Operation fields a Lookup checks; Integrations validates the rest (#93).
-    private static (bool ReadOnly, HashSet<string> Outputs) DataOperationShape(string content)
+    private static (bool ReadOnly, HashSet<string> Outputs, HashSet<string> Inputs) DataOperationShape(string content)
     {
+        var empty = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             using var document = JsonDocument.Parse(content);
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
-                return (false, new HashSet<string>(StringComparer.Ordinal));
+                return (false, empty, empty);
             var readOnly = !root.TryGetProperty("readOnly", out var flag) || flag.ValueKind == JsonValueKind.True;
             var outputs = new HashSet<string>(StringComparer.Ordinal);
             if (root.TryGetProperty("outputs", out var array) && array.ValueKind == JsonValueKind.Array)
@@ -403,11 +446,19 @@ public static class DefinitionValidator
                         && name.ValueKind == JsonValueKind.String
                         && name.GetString() is { Length: > 0 } output)
                         outputs.Add(output);
-            return (readOnly, outputs);
+            var inputs = new HashSet<string>(StringComparer.Ordinal);
+            if (root.TryGetProperty("inputs", out var inputArray) && inputArray.ValueKind == JsonValueKind.Array)
+                foreach (var item in inputArray.EnumerateArray())
+                    if (item.ValueKind == JsonValueKind.Object
+                        && item.TryGetProperty("name", out var name)
+                        && name.ValueKind == JsonValueKind.String
+                        && name.GetString() is { Length: > 0 } input)
+                        inputs.Add(input);
+            return (readOnly, outputs, inputs);
         }
         catch (JsonException)
         {
-            return (false, new HashSet<string>(StringComparer.Ordinal));
+            return (false, empty, empty);
         }
     }
 

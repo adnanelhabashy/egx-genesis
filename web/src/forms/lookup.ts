@@ -6,6 +6,15 @@ import { languageInfo, t, type Locale } from '../i18n/strings'
 
 export interface LookupItem { value: string; label: string }
 
+export type LookupInputDraft = {
+  name: string
+  from: 'field' | 'constant'
+  source: string
+  type: string
+}
+
+export type LookupMap = Record<string, LookupInputDraft[]>
+
 export type LookupState =
   | { state: 'loading' }
   | { state: 'ready'; items: LookupItem[] }
@@ -34,13 +43,51 @@ export function lookupState(status: number, body: unknown): LookupState {
   return items.length === 0 ? { state: 'empty' } : { state: 'ready', items }
 }
 
+function inputValue(input: LookupInputDraft, values: Record<string, unknown>): string {
+  const raw = input.from === 'constant' ? input.source : values[input.source]
+  if (raw === null || raw === undefined) return ''
+  if (typeof raw === 'boolean') return raw ? 'true' : 'false'
+  if (typeof raw === 'object') return JSON.stringify(raw)
+  return String(raw)
+}
+
+/** Builds the options URL from the declared inputs and current parent values (#159):
+ * one encoded query parameter per input, never an expression, then q and lang. */
+export function lookupUrl(
+  key: string, inputs: LookupInputDraft[], values: Record<string, unknown>, q: string, lang: string,
+): string {
+  const params = inputs.map((input) =>
+    `${encodeURIComponent(input.name)}=${encodeURIComponent(inputValue(input, values))}`)
+  params.push(`q=${encodeURIComponent(q)}`, `lang=${encodeURIComponent(lang)}`)
+  return `/api/lookups/${encodeURIComponent(key)}?${params.join('&')}`
+}
+
+/** Reads the active Form route's `lookups` map (Lookup key → declared inputs). */
+export function readLookupMap(body: unknown): LookupMap {
+  if (!isObject(body) || !isObject(body.lookups)) return {}
+  const map: LookupMap = {}
+  for (const [key, entries] of Object.entries(body.lookups)) {
+    if (!Array.isArray(entries)) continue
+    const inputs: LookupInputDraft[] = []
+    for (const entry of entries) {
+      if (!isObject(entry) || typeof entry.name !== 'string' || typeof entry.source !== 'string'
+        || typeof entry.type !== 'string') continue
+      const from = entry.from
+      if (from !== 'field' && from !== 'constant') continue
+      inputs.push({ name: entry.name, from, source: entry.source, type: entry.type })
+    }
+    map[key] = inputs
+  }
+  return map
+}
+
 /** Fetches items; 403, 404 and 503 become an error state, never a stale list. */
 export async function fetchLookup(
-  key: string, language: 'ar' | 'en', query: string, signal: AbortSignal,
+  key: string, language: 'ar' | 'en', query: string,
+  inputs: LookupInputDraft[], values: Record<string, unknown>, signal: AbortSignal,
 ): Promise<LookupState> {
-  const params = new URLSearchParams({ q: query, lang: language })
   try {
-    const response = await fetch(`/api/lookups/${encodeURIComponent(key)}?${params.toString()}`, {
+    const response = await fetch(lookupUrl(key, inputs, values, query, language), {
       credentials: 'same-origin',
       signal,
     })
@@ -62,13 +109,22 @@ interface LookupFieldBase {
   component: { type?: string; key?: string; label?: string; lookup?: unknown }
   key: string
   dataValue: unknown
-  options?: { lang?: Locale }
+  data?: Record<string, unknown>
+  root?: {
+    data?: Record<string, unknown>
+    on?: (event: string, callback: () => void) => void
+    off?: (event: string, callback: () => void) => void
+  }
+  options?: { lang?: Locale; lookups?: LookupMap }
   refs: Record<string, HTMLElement | HTMLElement[] | undefined>
   loadRefs(element: HTMLElement, refs: Record<string, 'single' | 'multiple'>): void
   addEventListener(element: HTMLElement | undefined, event: string,
     callback: (event?: Event) => void): void
+  on?(event: string, callback: () => void): void
+  off?(event: string, callback: () => void): void
   updateValue(value: unknown, flags?: Record<string, unknown>): boolean
   attach(element: HTMLElement): Promise<unknown>
+  destroy(): void
 }
 
 const TextFieldBase = Components.components
@@ -87,6 +143,9 @@ function isLookupComponent(component: unknown): boolean {
 class LookupComponent extends TextFieldBase {
   private state: LookupState = { state: 'loading' }
   private controller?: AbortController
+  private requestId = 0
+  private lastInputSignature: string | null = null
+  private readonly onRootChange = () => this.reload()
 
   private get lookupKey(): string {
     return typeof this.component.lookup === 'string' ? this.component.lookup.trim() : ''
@@ -98,6 +157,22 @@ class LookupComponent extends TextFieldBase {
 
   private get isRadio(): boolean {
     return this.component.type === 'radio'
+  }
+
+  private get inputs(): LookupInputDraft[] {
+    const declared = this.options?.lookups?.[this.lookupKey]
+    return Array.isArray(declared) ? declared : []
+  }
+
+  private currentValues(): Record<string, unknown> {
+    return this.root?.data ?? this.data ?? {}
+  }
+
+  private inputSignature(): string {
+    const values = this.currentValues()
+    return this.inputs
+      .map((input) => `${input.name}\u0000${inputValue(input, values)}`)
+      .join('\u0001')
   }
 
   get emptyValue(): string {
@@ -123,16 +198,52 @@ class LookupComponent extends TextFieldBase {
       if (!target?.hasAttribute('data-lookup-input')) return
       this.updateValue(target.value, { modified: true })
     })
+    if (this.root?.on) this.root.on('change', this.onRootChange)
+    else this.on?.('change', this.onRootChange)
+    this.reload(true)
+    return attached
+  }
+
+  destroy(): void {
+    this.controller?.abort()
+    this.controller = undefined
+    if (this.root?.off) this.root.off('change', this.onRootChange)
+    else this.off?.('change', this.onRootChange)
+    super.destroy()
+  }
+
+  private reload(force = false): void {
+    const root = this.rootElement()
+    if (!root) return
+    const signature = this.inputSignature()
+    if (!force && signature === this.lastInputSignature) return
+    this.lastInputSignature = signature
     this.controller?.abort()
     this.controller = new AbortController()
     const controller = this.controller
-    const locale = this.locale
-    void fetchLookup(this.lookupKey, locale, '', controller.signal).then((state) => {
-      if (controller.signal.aborted || !this.rootElement()) return
-      this.state = state
+    const requestId = ++this.requestId
+    const inputs = this.inputs
+    const values = this.currentValues()
+    if (this.state.state !== 'loading') {
+      this.state = { state: 'loading' }
       this.paint()
-    })
-    return attached
+    }
+    void fetchLookup(this.lookupKey, this.locale, '', inputs, values, controller.signal)
+      .then((state) => {
+        if (controller.signal.aborted || requestId !== this.requestId || !this.rootElement()) return
+        this.applyState(state)
+      })
+  }
+
+  private applyState(state: LookupState): void {
+    this.state = state
+    const current = this.dataValue
+    if (!this.isEmpty(current)) {
+      if (state.state === 'empty') super.updateValue(null, { resetValue: true, modified: true })
+      else if (state.state === 'ready' && !state.items.some((item) => item.value === current))
+        super.updateValue(null, { resetValue: true, modified: true })
+    }
+    this.paint()
   }
 
   updateValue(value: unknown, flags: Record<string, unknown> = {}): boolean {

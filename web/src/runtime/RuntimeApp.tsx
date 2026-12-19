@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { csrfToken } from '../csrf'
 import FormRenderer from '../forms/FormRenderer'
+import { readLookupMap, type LookupMap } from '../forms/lookup'
 import { isFormSchema, type FormSchema } from '../forms/schema'
 import { defaultTheme, type ThemeTokens } from '../forms/themeTokens'
 import { useLocale } from '../i18n/LocaleProvider'
@@ -191,6 +192,7 @@ function StartSection({
   const { t } = useLocale()
   const [entryPoints, setEntryPoints] = useState<EntryPoint[] | null>(null)
   const [form, setForm] = useState<FormSchema | null>(null)
+  const [lookups, setLookups] = useState<LookupMap>({})
   const [message, setMessage] = useState<Message | null>({ key: 'common.loading' })
   const [signIn, setSignIn] = useState(false)
 
@@ -235,10 +237,12 @@ function StartSection({
       if (response.status === 400) { setMessage({ key: 'runtime.platformHome' }); return }
       if (response.status === 404) { setMessage({ key: 'runtime.noForm' }); return }
       if (!response.ok) { setMessage({ key: 'runtime.loadFailed', detail: `${response.status}` }); return }
-      const content = readContent(await response.json())
+      const body: unknown = await response.json()
+      const content = readContent(body)
       const parsed: unknown = content === undefined ? undefined : JSON.parse(content)
       if (!isFormSchema(parsed)) { setMessage({ key: 'runtime.invalidSchema' }); return }
       setMessage(null)
+      setLookups(readLookupMap(body))
       setForm(parsed)
     })().catch(() => { if (active) setMessage({ key: 'runtime.loadFailed' }) })
     return () => { active = false }
@@ -375,7 +379,7 @@ function StartSection({
               <CardTitle className="text-sm font-semibold text-muted-foreground">{t('runtime.start')}</CardTitle>
             </CardHeader>
             <CardContent className="pt-5">
-              <FormRenderer schema={form} theme={theme} />
+              <FormRenderer schema={form} theme={theme} lookups={lookups} />
             </CardContent>
           </Card>
         )}

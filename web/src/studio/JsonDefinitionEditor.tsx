@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { FileCodeIcon, RotateCcwIcon, SaveIcon, Trash2Icon } from 'lucide-react'
 import { csrfToken } from '../csrf'
+import type { LookupInputDraft } from '../forms/lookup'
+import { formFields } from '../forms/schema'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
 import { Alert, AlertDescription } from '../ui/components/alert'
@@ -9,7 +11,9 @@ import { Button } from '../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
 import { Skeleton } from '../ui/components/skeleton'
 import { Textarea } from '../ui/components/textarea'
+import { fetchDefinitionJson, listAppDefinitions } from './definitionDraft'
 import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
+import { LookupEditor } from './LookupEditor'
 
 export interface JsonDefinitionEditorProps {
   application: string
@@ -26,6 +30,43 @@ const templates: Record<string, string> = {
     target: { entity: '', operation: 'list' }, async: false,
   }, null, 2),
   EntryPoint: JSON.stringify({ formKey: '', workflowKey: '', recordEntity: '' }, null, 2),
+  Lookup: JSON.stringify({
+    operationKey: '', entity: '', valueColumn: '', labelAr: '', labelEn: '',
+    external: false, cacheSeconds: 60, inputs: [],
+  }, null, 2),
+}
+
+function lookupInputsFrom(content: string): LookupInputDraft[] {
+  try {
+    const parsed: unknown = JSON.parse(content)
+    if (typeof parsed !== 'object' || parsed === null || !('inputs' in parsed) || !Array.isArray(parsed.inputs))
+      return []
+    const inputs: LookupInputDraft[] = []
+    for (const entry of parsed.inputs) {
+      if (typeof entry !== 'object' || entry === null) continue
+      const item = entry as Record<string, unknown>
+      const from = item.from
+      if (typeof item.name !== 'string' || typeof item.source !== 'string' || typeof item.type !== 'string'
+        || (from !== 'field' && from !== 'constant')) continue
+      inputs.push({ name: item.name, from, source: item.source, type: item.type })
+    }
+    return inputs
+  } catch {
+    return []
+  }
+}
+
+function bindsLookup(components: unknown, lookupKey: string): boolean {
+  let found = false
+  const walk = (node: unknown) => {
+    if (found) return
+    if (Array.isArray(node)) { node.forEach(walk); return }
+    if (typeof node !== 'object' || node === null) return
+    if ('lookup' in node && node.lookup === lookupKey) { found = true; return }
+    for (const value of Object.values(node)) walk(value)
+  }
+  walk(components)
+  return found
 }
 
 function problemMessages(body: unknown): string[] {
@@ -53,6 +94,8 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
   const [loadError, setLoadError] = useState<{ key: StringKey; detail?: string } | null>(null)
   const [notice, setNotice] = useState('')
   const [pendingAction, setPendingAction] = useState<DraftActionMode | null>(null)
+  const [lookupForms, setLookupForms] = useState<Array<{ key: string; fields: Array<{ key: string; type: string }> }>>([])
+  const [lookupFormKey, setLookupFormKey] = useState('')
   const actionButtonRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
@@ -93,6 +136,49 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
     })()
     return () => { active = false }
   }, [url])
+
+  useEffect(() => {
+    if (kind !== 'Lookup') return
+    let active = true
+    const controller = new AbortController()
+    void (async () => {
+      try {
+        const definitions = await listAppDefinitions(application, controller.signal)
+        const formKeys = definitions.filter((item) => item.kind === 'Form').map((item) => item.key).sort()
+        const forms = await Promise.all(formKeys.map(async (formKey) => {
+          const json = await fetchDefinitionJson(application, 'Form', formKey, controller.signal).catch(() => null)
+          if (typeof json !== 'object' || json === null || !('components' in json)) return null
+          const components = json.components
+          if (!bindsLookup(components, definitionKey)) return null
+          return {
+            key: formKey,
+            fields: formFields(Array.isArray(components) ? components : [])
+              .map((field) => ({ key: field.key, type: field.type })),
+          }
+        }))
+        if (!active) return
+        const bound = forms.filter((form): form is NonNullable<typeof form> => form !== null)
+        setLookupForms(bound)
+        setLookupFormKey((current) => bound.some((form) => form.key === current) ? current : bound[0]?.key ?? '')
+      } catch {
+        if (active) setLookupForms([])
+      }
+    })()
+    return () => { active = false; controller.abort() }
+  }, [application, definitionKey, kind])
+
+  function changeLookupInputs(next: LookupInputDraft[]) {
+    try {
+      const parsed: unknown = JSON.parse(content)
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return
+      setContent(JSON.stringify({ ...parsed, inputs: next }, null, 2))
+    } catch {
+      // Malformed JSON stays in the textarea until fixed there.
+    }
+  }
+
+  const lookupInputs = lookupInputsFrom(content)
+  const lookupFields = lookupForms.find((form) => form.key === lookupFormKey)?.fields ?? []
 
   async function discard() {
     setErrors([])
@@ -232,14 +318,36 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
               <Skeleton aria-hidden="true" className="h-64 w-full" />
             </div>
           ) : (
-            <Textarea
-              aria-label={`${kind} ${definitionKey} JSON`}
-              rows={16}
-              className="w-full font-mono text-sm leading-relaxed"
-              value={content}
-              disabled={!loaded || !canEdit}
-              onChange={(event) => setContent(event.target.value)}
-            />
+            <>
+              {kind === 'Lookup' && (
+                <fieldset disabled={!canEdit} className="space-y-3">
+                  {lookupForms.length > 1 && (
+                    <label className="flex min-w-56 flex-col gap-1.5 text-sm font-medium">
+                      <span>{t('lookupEditor.form')}</span>
+                      <select
+                        aria-label={t('lookupEditor.form')}
+                        className="h-10 rounded-lg border border-[var(--control-border)] bg-background px-3 text-sm shadow-[var(--shadow-xs)] outline-none transition-[border-color,box-shadow] duration-150 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-[var(--ring-soft)]"
+                        value={lookupFormKey}
+                        onChange={(event) => setLookupFormKey(event.target.value)}
+                      >
+                        {lookupForms.map((form) => (
+                          <option key={form.key} value={form.key}>{form.key}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <LookupEditor inputs={lookupInputs} fields={lookupFields} onChange={changeLookupInputs} />
+                </fieldset>
+              )}
+              <Textarea
+                aria-label={`${kind} ${definitionKey} JSON`}
+                rows={16}
+                className="w-full font-mono text-sm leading-relaxed"
+                value={content}
+                disabled={!loaded || !canEdit}
+                onChange={(event) => setContent(event.target.value)}
+              />
+            </>
           )}
           {notice && (
             <Alert variant="success">

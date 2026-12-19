@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { Formio } from '@formio/js/form'
-import { fetchLookup, lookupState, registerLookupComponent } from './lookup'
+import { fetchLookup, lookupState, lookupUrl, registerLookupComponent } from './lookup'
 
 function jsonResponse(status: number, body: unknown): Response {
   return { status, ok: status >= 200 && status < 300, json: async () => body } as Response
@@ -122,7 +122,118 @@ describe('Lookup component', () => {
 
   test('fetchLookup_maps_http_errors_to_error_state', async () => {
     mockFetch(() => jsonResponse(403, { error: 'forbidden' }))
-    const state = await fetchLookup('status', 'en', '', new AbortController().signal)
+    const state = await fetchLookup('status', 'en', '', [], {}, new AbortController().signal)
     expect(state).toEqual({ state: 'error', message: 'forbidden' })
+  })
+
+  test('Cascade_clears', async () => {
+    expect(lookupUrl('company', [{ name: 'sector', from: 'field', source: 'sector', type: 'string' }],
+      { sector: 'banking' }, 'ce', 'en'))
+      .toBe('/api/lookups/company?sector=banking&q=ce&lang=en')
+    expect(lookupUrl('company', [
+      { name: 'sector', from: 'field', source: 'sector', type: 'string' },
+      { name: 'kind', from: 'constant', source: 'listed', type: 'string' },
+    ], { sector: 'banking & co' }, '', 'en'))
+      .toBe('/api/lookups/company?sector=banking%20%26%20co&kind=listed&q=&lang=en')
+
+    // Promise.withResolvers is not in this project's TypeScript lib target.
+    let releaseBanking: (response: Response) => void = () => {}
+    const bankingPending = new Promise<Response>((resolve) => { releaseBanking = resolve })
+    const fetchMock = mockFetch((url) => {
+      const parsed = new URL(url, 'https://egx.test')
+      if (parsed.pathname === '/api/lookups/map-category') {
+        switch (parsed.searchParams.get('sector')) {
+          case 'banking': return bankingPending
+          case 'cement': return jsonResponse(200, { items: [{ value: 'cement-co', label: 'Cement Co' }] })
+          case 'finance': return jsonResponse(200, { items: [{ value: 'finance-co', label: 'Finance Co' }] })
+          default: return jsonResponse(200, { items: [] })
+        }
+      }
+      if (parsed.pathname === '/api/lookups/map-company') {
+        switch (parsed.searchParams.get('category')) {
+          case 'cement-co': return jsonResponse(200, { items: [{ value: 'cement-child', label: 'Cement Child' }] })
+          case 'bank-co': return jsonResponse(200, { items: [{ value: 'bank-child', label: 'Bank Child' }] })
+          default: return jsonResponse(200, { items: [] })
+        }
+      }
+      return jsonResponse(200, { items: [] })
+    })
+
+    registerLookupComponent()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const form = await Formio.createForm(host, {
+      display: 'form',
+      components: [
+        {
+          type: 'select', key: 'sector', label: 'Sector', input: true, dataSrc: 'values',
+          data: { values: [{ value: 'banking', label: 'Banking' }, { value: 'cement', label: 'Cement' },
+            { value: 'finance', label: 'Finance' }] },
+        },
+        { type: 'select', key: 'category', label: 'Category', input: true, dataSrc: 'values', lookup: 'map-category' },
+        { type: 'select', key: 'company', label: 'Company', input: true, dataSrc: 'values', lookup: 'map-company' },
+      ],
+    }, {
+      lang: 'en',
+      lookups: {
+        'map-category': [{ name: 'sector', from: 'field', source: 'sector', type: 'string' }],
+        'map-company': [{ name: 'category', from: 'field', source: 'category', type: 'string' }],
+      },
+    })
+    const mounted = form as unknown as MountedForm['form'] & {
+      getComponent: (key: string) => { setValue: (value: unknown, flags?: Record<string, unknown>) => void }
+    }
+    const setSector = (value: string) => mounted.getComponent('sector').setValue(value, { modified: true })
+
+    await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2))
+    setSector('banking')
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([url]) =>
+      String(url) === '/api/lookups/map-category?sector=banking&q=&lang=en')).toBe(true))
+
+    // A newer parent value wins; the older response is never shown even when it resolves last.
+    setSector('cement')
+    const lookupRoots = () => host.querySelectorAll<HTMLElement>('[data-lookup-root]')
+    const categoryRoot = lookupRoots()[0]
+    await vi.waitFor(() => {
+      const option = categoryRoot.querySelector('option[value="cement-co"]')
+      expect(option).not.toBeNull()
+    })
+    releaseBanking(jsonResponse(200, { items: [{ value: 'stale-co', label: 'Stale Co' }] }))
+    for (let tick = 0; tick < 5; tick++) await Promise.resolve()
+    expect(categoryRoot.querySelector('option[value="stale-co"]')).toBeNull()
+    expect(Array.from(categoryRoot.querySelectorAll('option')).map((option) => option.value))
+      .toEqual(['', 'cement-co'])
+
+    // Selecting the child advances the chain A -> B -> C.
+    const category = host.querySelector<HTMLSelectElement>('select#category')!
+    category.value = 'cement-co'
+    category.dispatchEvent(new Event('change', { bubbles: true }))
+    const companyRoot = lookupRoots()[1]
+    await vi.waitFor(() => expect(companyRoot.querySelector('option[value="cement-child"]')).not.toBeNull())
+    const company = host.querySelector<HTMLSelectElement>('select#company')!
+    company.value = 'cement-child'
+    company.dispatchEvent(new Event('change', { bubbles: true }))
+    await vi.waitFor(() => {
+      expect(mounted.submission.data.category).toBe('cement-co')
+      expect(mounted.submission.data.company).toBe('cement-child')
+    })
+
+    // Changing A invalidates B, and clearing B reloads and clears C.
+    setSector('finance')
+    await vi.waitFor(() => {
+      expect(mounted.submission.data.category ?? '').toBe('')
+      expect(mounted.submission.data.company ?? '').toBe('')
+    })
+    const urls = fetchMock.mock.calls.map(([url]) => String(url))
+    expect(urls).toContain('/api/lookups/map-category?sector=banking&q=&lang=en')
+    expect(urls).toContain('/api/lookups/map-category?sector=cement&q=&lang=en')
+    expect(urls).toContain('/api/lookups/map-category?sector=finance&q=&lang=en')
+    expect(urls).toContain('/api/lookups/map-company?category=cement-co&q=&lang=en')
+    expect(urls).toContain('/api/lookups/map-company?category=&q=&lang=en')
+    expect(Array.from(categoryRoot.querySelectorAll('option')).map((option) => option.value))
+      .toEqual(['', 'finance-co'])
+    expect(companyRoot.querySelector('option')).toBeNull()
+    expect(companyRoot.getAttribute('data-lookup-state')).toBe('empty')
+    mounted.destroy()
   })
 })
