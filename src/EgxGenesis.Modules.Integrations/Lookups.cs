@@ -61,7 +61,6 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
             return new LookupResult(LookupOutcome.Unavailable, []);
         var timeoutSeconds = Math.Clamp(parsed.TimeoutSeconds, 1, MaxTimeoutSeconds);
         var maxRows = Math.Clamp(parsed.MaxRows, 1, MaxRowCount);
-        var operation = parsed with { TimeoutSeconds = timeoutSeconds, MaxRows = maxRows };
 
         var cache = services.GetRequiredService<IMemoryCache>();
         var timeProvider = services.GetRequiredService<TimeProvider>();
@@ -72,17 +71,18 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
             && timeProvider.GetUtcNow() - cached.FetchedAt < TimeSpan.FromSeconds(cacheSeconds))
             return new LookupResult(LookupOutcome.Ok, Filter(cached.Items, query, maxRows));
 
-        // The fake host registers the connector unkeyed (#234 tests); production registers it by kind.
-        var connector = services.GetService<IDataSourceConnector>()
-            ?? services.GetRequiredKeyedService<IDataSourceConnector>(operation.Kind);
+        // RunAsync is the checked path (ADR-0024): it resolves the pinned Data Operation, checks
+        // that the Data Source exists and validates the Operation against its current mode.
+        var integrations = services.GetRequiredService<IIntegrations>();
         OperationResult result;
         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
             timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
             try
             {
-                result = await connector.ExecuteAsync(applicationId, operation,
-                    new Dictionary<string, object?> { ["lang"] = lang }, timeout.Token);
+                result = await integrations.RunAsync(applicationId, lookup.OperationKey,
+                    new Dictionary<string, object?> { ["lang"] = lang }, actorId, groups,
+                    timeout.Token, releaseNo: releaseNo);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {

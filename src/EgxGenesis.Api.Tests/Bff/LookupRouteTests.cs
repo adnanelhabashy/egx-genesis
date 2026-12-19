@@ -117,8 +117,6 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
         Assert.Equal("v250", Assert.Single(await ReadItemsAsync(filtered)).Value);
 
         var call = Assert.Single(fake.Calls);
-        Assert.Equal(30, call.Operation.TimeoutSeconds);
-        Assert.Equal(200, call.Operation.MaxRows);
         Assert.Equal(["lang"], call.Input.Keys.ToArray());
         Assert.Equal("en", call.Input["lang"]);
     }
@@ -241,6 +239,37 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
     }
 
     [Fact]
+    public async Task Refused_operation_is_unavailable()
+    {
+        var lookup = await PublishLookupAsync(fixture, "hr", "refused-" + Guid.NewGuid().ToString("N")[..8]);
+        var fake = new FakeDataOperation();
+        fake.EnqueueOk(Row("finance", "المالية", "Finance"));
+        using var host = FakeHost(fixture, fake);
+        using var browser = fixture.CreateBrowser(host);
+        await LoginAsync(browser, BffLoginFixture.HrOrigin,
+            KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        await GrantReadAsync(fixture, lookup.ApplicationId, lookup.Entity);
+        var dataSources = fixture.Factory.Services.GetRequiredService<IDataSources>();
+        var adminId = await SubOfAsync(AdminUsername);
+        try
+        {
+            await dataSources.UpdateAsync(lookup.ApplicationId, adminId, FakeDataOperation.DataSourceKey,
+                new UpdateDataSourceRequest(null, "read_write", null, null, null, null));
+            using var response = await browser.GetAsync(
+                new Uri(BffLoginFixture.HrOrigin, $"/api/lookups/{lookup.Key}?lang=en"));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal("lookup_unavailable", body.GetProperty("error").GetString());
+            Assert.Empty(fake.Calls);
+        }
+        finally
+        {
+            await dataSources.UpdateAsync(lookup.ApplicationId, adminId, FakeDataOperation.DataSourceKey,
+                new UpdateDataSourceRequest(null, "read_only", null, null, null, null));
+        }
+    }
+
+    [Fact]
     public async Task No_secrets_or_sql()
     {
         var lookup = await PublishLookupAsync(fixture, "hr", "secrets-" + Guid.NewGuid().ToString("N")[..8]);
@@ -279,20 +308,24 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var entity = "LookupEntity" + suffix;
         var operationKey = "lookup-op-" + suffix;
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var adminId = await SubOfAsync(AdminUsername);
         var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
         var application = await applications.FindBySlugAsync(slug)
             ?? throw new InvalidOperationException($"No Application {slug}.");
         var dataSources = fixture.Factory.Services.GetRequiredService<IDataSources>();
-        if (await dataSources.FindAsync(application.Id, FakeDataOperation.DataSourceKey) is null)
-            await dataSources.CreateAsync(application.Id, await SubOfAsync(AdminUsername),
+        var source = await dataSources.FindAsync(application.Id, FakeDataOperation.DataSourceKey);
+        if (source is null)
+            await dataSources.CreateAsync(application.Id, adminId,
                 new CreateDataSourceRequest(FakeDataOperation.DataSourceKey, "Lookup source", "postgres",
                     "read_only", false, "bao://secret/data/applications/lookup-secret-sentinel", [], null,
                     """
                     {"host":"lookup-secret-sentinel-host","port":5432,"database":"lookup-secret-sentinel-db","username":"lookup-secret-sentinel-user"}
                     """));
-
-        using var admin = fixture.CreateBrowser();
-        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        else if (source.Mode != "read_only")
+            await dataSources.UpdateAsync(application.Id, adminId, FakeDataOperation.DataSourceKey,
+                new UpdateDataSourceRequest(null, "read_only", null, null, null, null));
         var operation = $$"""
             {"dataSource":"{{FakeDataOperation.DataSourceKey}}","kind":"sql","sql":"{{FakeDataOperation.Sql}}",
              "inputs":[{"name":"lang","type":"string"}],
@@ -333,7 +366,8 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
         {
             if (clock is not null)
                 builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock));
-            builder.ConfigureTestServices(services => services.AddSingleton<IDataSourceConnector>(fake));
+            builder.ConfigureTestServices(services =>
+                services.AddKeyedSingleton<IDataSourceConnector>(DataOperationKind.Sql, fake));
         });
 
     private static async Task GrantReadAsync(BffLoginFixture fixture, Guid applicationId, string entity)
