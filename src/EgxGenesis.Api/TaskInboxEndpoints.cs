@@ -163,19 +163,16 @@ public static class TaskInboxEndpoints
             return Results.Ok(new { id, revision = result.Revision, state = "Queued" });
         }).RequireAuthorization(sessionRequired);
 
-        // Reassignment is explicit (ADR-0016), so it needs the platform Admin or the
-        // Application's 'reassign' permission on HumanTask; every change is audited.
+        // Reassignment is explicit (ADR-0016), so it needs the platform Admin, the
+        // Application's 'reassign' permission on HumanTask, or the Escalated task's
+        // Escalation Application Role (#447); every change is audited.
         app.MapPost("/api/tasks/{id:guid}/reassign", async (Guid id, ReassignHumanTaskRequest request,
             HttpContext context, IWorkflows workflows, IAccess access) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
 
-            var groups = Groups(context);
-            var admin = context.User.Claims.Any(claim =>
-                claim.Type == "groups" && claim.Value == AdminEndpoints.PlatformAdminGroup);
-            if (!admin && !await access.CanAsync(request.ApplicationId, actorId, groups, "reassign", "HumanTask",
-                    context.RequestAborted))
+            if (!await CanReassignAsync(context, request.ApplicationId, access, workflows, id))
                 return Results.Forbid();
             // The permission is checked first, then the reason: a refusal is still a 403.
             if (string.IsNullOrWhiteSpace(request.Reason))
@@ -227,7 +224,7 @@ public static class TaskInboxEndpoints
 
         // People the Reassign dialog may offer: holders of the requested Application Role (or
         // the task's own role), minus the task's current assignee, claimant and Distinct-Actor
-        // exclusions. Same permission as reassign; another Application's task is 404.
+        // exclusions. Same permission as reassign (#447 included); another Application's task is 404.
         app.MapGet("/api/tasks/{id:guid}/assignable", async (Guid id, Guid? applicationId, string? role,
             HttpContext context, IWorkflows workflows, IAccess access) =>
         {
@@ -235,7 +232,7 @@ public static class TaskInboxEndpoints
                 return Results.BadRequest(new { error = "invalid_query" });
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
-            if (!await CanReassignAsync(context, applicationId.Value, access))
+            if (!await CanReassignAsync(context, applicationId.Value, access, workflows, id))
                 return Results.Forbid();
 
             var roles = await access.ListRoleNamesAsync(applicationId.Value, context.RequestAborted);
@@ -420,7 +417,7 @@ public static class TaskInboxEndpoints
                 return Results.BadRequest(new { error = "invalid_query" });
             if (state is not null && state is not ("Pending" or "Queued" or "Claimed" or "Escalated"))
                 return Results.BadRequest(new { error = "invalid_query" });
-            if (!await CanReassignAsync(context, application.Value, access))
+            if (!await CanReassignAsync(context, application.Value, access, workflows))
                 return Results.Forbid();
 
             var tasks = await workflows.ListTasksAsync(application.Value,
@@ -441,7 +438,7 @@ public static class TaskInboxEndpoints
         admin.MapPost("/{id:guid}/force-release", async (Guid id, ForceReleaseTaskRequest request,
             HttpContext context, IWorkflows workflows, IAccess access) =>
         {
-            if (!await CanReassignAsync(context, request.ApplicationId, access))
+            if (!await CanReassignAsync(context, request.ApplicationId, access, workflows))
                 return Results.Forbid();
             if (string.IsNullOrWhiteSpace(request.Reason))
                 return Results.BadRequest(new { error = "invalid_reason" });
@@ -466,7 +463,7 @@ public static class TaskInboxEndpoints
         admin.MapPost("/reassign", async (BulkReassignTasksRequest request, HttpContext context,
             IWorkflows workflows, IAccess access) =>
         {
-            if (!await CanReassignAsync(context, request.ApplicationId, access))
+            if (!await CanReassignAsync(context, request.ApplicationId, access, workflows))
                 return Results.Forbid();
             if (string.IsNullOrWhiteSpace(request.Reason))
                 return Results.BadRequest(new { error = "invalid_reason" });
@@ -504,16 +501,21 @@ public static class TaskInboxEndpoints
         return app;
     }
 
-    /// <summary>Platform Admin, or the 'reassign' permission on the Application's HumanTask.</summary>
-    private static async Task<bool> CanReassignAsync(HttpContext context, Guid applicationId, IAccess access)
+    /// <summary>Platform Admin, the 'reassign' permission on the Application's HumanTask, or
+    /// the holder of an Escalated task's Escalation Application Role (#447).</summary>
+    private static async Task<bool> CanReassignAsync(HttpContext context, Guid applicationId, IAccess access,
+        IWorkflows workflows, Guid? taskId = null)
     {
         if (ActorAuthorization.ActorId(context) is not { } actorId)
             return false;
         if (context.User.Claims.Any(claim =>
                 claim.Type == "groups" && claim.Value == AdminEndpoints.PlatformAdminGroup))
             return true;
-        return await access.CanAsync(applicationId, actorId, Groups(context), "reassign", "HumanTask",
-            context.RequestAborted);
+        if (await access.CanAsync(applicationId, actorId, Groups(context), "reassign", "HumanTask",
+                context.RequestAborted))
+            return true;
+        return taskId is not null && await workflows.IsEscalationRoleHolderAsync(applicationId,
+            taskId.Value, actorId, Groups(context), context.RequestAborted);
     }
 
     // ADR-0012: listing tasks across Applications is a deliberate, audited policy. One row per
