@@ -82,7 +82,9 @@ builder.Services
     .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
         ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."))
     .AddAuditSearchModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ReaderConnectionString"]
-        ?? throw new InvalidOperationException("Audit:ReaderConnectionString is required (audit search, ADR-0023)."));
+        ?? throw new InvalidOperationException("Audit:ReaderConnectionString is required (audit search, ADR-0023)."))
+    .AddOutageNoticesModule(() => builder.Configuration["OutageNotices:ConnectionString"]
+        ?? throw new InvalidOperationException("OutageNotices:ConnectionString is required (egx_app Outage Notice close, ADR-0033)."));
 builder.Services.AddExportModule(sp => sp.GetRequiredService<IConfiguration>()["Applications:ConnectionString"]
     ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application packages, #224)."));
 // #218: a dedicated least-privileged Keycloak client manages the BFF client's redirect URIs.
@@ -373,6 +375,7 @@ app.UseMiddleware<CsrfMiddleware>();
 app.MapBffEndpoints();
 app.MapPersonalTokenEndpoints();
 app.MapAdminEndpoints();
+app.MapAdminOutageEndpoints();
 app.MapExportEndpoints();
 AdminDataModel.MapEndpoints(app);
 app.MapIncidentEndpoints();

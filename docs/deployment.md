@@ -80,6 +80,7 @@ deployment's secret provider and never committed (ADR-0039).
 | `ACCESS_CONNECTION_STRING`, `APPLICATIONS_CONNECTION_STRING`, `AUDIT_CONNECTION_STRING`, `RECORDS_CONNECTION_STRING`, `REPORTING_CONNECTION_STRING` | the corresponding module runtime roles (ADR-0005; `egx_reporting` reads Reporting Views for Reports, #118) |
 | `AUDIT_READER_CONNECTION_STRING` | the SELECT-only `egx_audit_reader` login: the Admin audit search and chain verification (#240), the Task Inbox's cross-Application read and the worker's audit job. The writer role never reads |
 | `APPLICATIONS_APP_CONNECTION_STRING` | the `egx_app` login for the one Publish transaction across modules (ADR-0053) |
+| `OUTAGE_NOTICES_CONNECTION_STRING` | the `egx_app` login for the Outage Notice close transaction across Applications and Workflows (#111, ADR-0033) |
 | `WORKFLOWS_CONNECTION_STRING` | the Workflows runtime role on the shared PostgreSQL database, using the same database on every host |
 | `ENDPOINTS_CONNECTION_STRING` | the `egx_app` login the dispatcher uses for its cross-module transaction (#87); it switches to each module role |
 | `ENDPOINTS_RETENTION_CONNECTION_STRING` | the dedicated `egx_retention` login that deletes expired idempotency rows across Applications (#87) |

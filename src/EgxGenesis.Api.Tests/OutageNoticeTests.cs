@@ -1,0 +1,220 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using EgxGenesis.Api.Tests.Bff;
+using EgxGenesis.Modules.Applications;
+using EgxGenesis.Persistence;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+
+namespace EgxGenesis.Api.Tests;
+
+[Collection("Postgres")]
+public sealed class OutageNoticeTests(SharedTablesFixture db, BffLoginFixture fixture)
+    : IClassFixture<SharedTablesFixture>, IClassFixture<BffLoginFixture>
+{
+    private static readonly Guid AppA = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    private static readonly Guid TaskId = Guid.Parse("33333333-3333-3333-3333-333333333333");
+    private static readonly Guid UserU = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+
+    private readonly IOutageNotices notices = new ServiceCollection()
+        .AddOutageNoticesModule(() => SharedTablesFixture.ConnectionStringFor("app"))
+        .BuildServiceProvider()
+        .GetRequiredService<IOutageNotices>();
+
+    private static readonly DateTimeOffset StartsAt = new(2026, 1, 10, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset EndsAt = new(2026, 1, 10, 11, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task Admin_creates_and_closes_notice()
+    {
+        await SeedApplicationsAsync();
+        using var browser = fixture.CreateBrowser();
+        await LoginAsAdminAsync(browser);
+
+        var created = await SendAsync(browser, HttpMethod.Post, "/api/admin/outage-notices",
+            new { scopeApplicationId = AppA, startsAt = StartsAt, endsAt = EndsAt, reason = "Database failover" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var notice = JsonDocument.Parse(await created.Content.ReadAsStringAsync()).RootElement;
+        var id = notice.GetProperty("id").GetGuid();
+        Assert.NotEqual(Guid.Empty, id);
+        Assert.Equal(AppA, notice.GetProperty("scopeApplicationId").GetGuid());
+        Assert.Equal("Open", notice.GetProperty("state").GetString());
+        Assert.Equal("Database failover", notice.GetProperty("reason").GetString());
+        Assert.True(notice.GetProperty("createdBy").GetGuid() != Guid.Empty);
+
+        var global = await SendAsync(browser, HttpMethod.Post, "/api/admin/outage-notices",
+            new { scopeApplicationId = (Guid?)null, startsAt = StartsAt, endsAt = EndsAt, reason = "Site maintenance" });
+        Assert.Equal(HttpStatusCode.Created, global.StatusCode);
+        var globalBody = JsonDocument.Parse(await global.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(JsonValueKind.Null, globalBody.GetProperty("scopeApplicationId").ValueKind);
+
+        var closed = await SendAsync(browser, HttpMethod.Post, $"/api/admin/outage-notices/{id}/close", new { });
+        Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
+        var closedBody = JsonDocument.Parse(await closed.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(id, closedBody.GetProperty("id").GetGuid());
+        Assert.Equal("Closed", closedBody.GetProperty("state").GetString());
+        Assert.Equal(0, closedBody.GetProperty("extendedTaskCount").GetInt32());
+
+        var again = await SendAsync(browser, HttpMethod.Post, $"/api/admin/outage-notices/{id}/close", new { });
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        Assert.Equal("notice_already_closed", await ErrorCodeAsync(again));
+
+        using var missing = await SendAsync(browser, HttpMethod.Post,
+            $"/api/admin/outage-notices/{Guid.NewGuid()}/close", new { });
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal("notice_not_found", await ErrorCodeAsync(missing));
+
+        using var emptyReason = await SendAsync(browser, HttpMethod.Post, "/api/admin/outage-notices",
+            new { scopeApplicationId = AppA, startsAt = StartsAt, endsAt = EndsAt, reason = "  " });
+        Assert.Equal(HttpStatusCode.BadRequest, emptyReason.StatusCode);
+        Assert.Equal("invalid_notice", await ErrorCodeAsync(emptyReason));
+
+        using var inverted = await SendAsync(browser, HttpMethod.Post, "/api/admin/outage-notices",
+            new { scopeApplicationId = AppA, startsAt = EndsAt, endsAt = StartsAt, reason = "Database failover" });
+        Assert.Equal(HttpStatusCode.BadRequest, inverted.StatusCode);
+        Assert.Equal("invalid_notice", await ErrorCodeAsync(inverted));
+
+        using var unknownApp = await SendAsync(browser, HttpMethod.Post, "/api/admin/outage-notices",
+            new { scopeApplicationId = Guid.NewGuid(), startsAt = StartsAt, endsAt = EndsAt, reason = "Database failover" });
+        Assert.Equal(HttpStatusCode.NotFound, unknownApp.StatusCode);
+        Assert.Equal("unknown_application", await ErrorCodeAsync(unknownApp));
+    }
+
+    [Fact]
+    public async Task Notice_audited()
+    {
+        await SeedApplicationsAsync();
+        var adminId = await fixture.Realm.GetUserIdAsync("sara.adel");
+        using var browser = fixture.CreateBrowser();
+        await LoginAsAdminAsync(browser);
+        var marker = await db.AdminQuerySingleAsync<long>("SELECT coalesce(max(seq), 0) FROM audit.audit_records");
+
+        using var created = await SendAsync(browser, HttpMethod.Post, "/api/admin/outage-notices",
+            new { scopeApplicationId = AppA, startsAt = StartsAt, endsAt = EndsAt, reason = "Database failover" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = JsonDocument.Parse(await created.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetGuid();
+
+        using var closed = await SendAsync(browser, HttpMethod.Post, $"/api/admin/outage-notices/{id}/close", new { });
+        Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
+
+        var rows = await db.AdminQueryAsync(
+            """
+            SELECT event_type, actor, details->>'notice', details->>'scope',
+                   details->>'startsAt', details->>'endsAt', details->>'reason',
+                   details->>'extendedTaskCount'
+            FROM audit.audit_records
+            WHERE seq > $1 AND event_type IN ('outage_notice.created', 'outage_notice.closed')
+            ORDER BY seq
+            """,
+            reader => new
+            {
+                EventType = reader.GetString(0),
+                Actor = reader.GetString(1),
+                Notice = reader.GetString(2),
+                Scope = reader.GetString(3),
+                StartsAt = reader.GetString(4),
+                EndsAt = reader.GetString(5),
+                Reason = reader.GetString(6),
+                ExtendedTaskCount = reader.IsDBNull(7) ? null : reader.GetString(7),
+            },
+            marker);
+
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(adminId.ToString(), row.Actor);
+            Assert.Equal(id.ToString(), row.Notice);
+            Assert.Equal(AppA.ToString(), row.Scope);
+            Assert.Equal("2026-01-10T09:00:00Z", row.StartsAt);
+            Assert.Equal("2026-01-10T11:00:00Z", row.EndsAt);
+            Assert.Equal("Database failover", row.Reason);
+        });
+        Assert.Equal("outage_notice.created", rows[0].EventType);
+        Assert.Null(rows[0].ExtendedTaskCount);
+        Assert.Equal("outage_notice.closed", rows[1].EventType);
+        Assert.Equal("0", rows[1].ExtendedTaskCount);
+    }
+
+    [Fact]
+    public async Task Non_admin_and_anonymous_callers_cannot_create_or_close_notices()
+    {
+        await SeedApplicationsAsync();
+        using var anonymous = fixture.CreateBrowser();
+        using var unauthenticated = await anonymous.PostAsJsonAsync(
+            new Uri(BffLoginFixture.PlatformOrigin, "/api/admin/outage-notices"),
+            new { scopeApplicationId = AppA, startsAt = StartsAt, endsAt = EndsAt, reason = "Database failover" });
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+
+        using var member = fixture.CreateBrowser();
+        await LoginAsync(member, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        using var forbidden = await SendAsync(member, HttpMethod.Post, "/api/admin/outage-notices",
+            new { scopeApplicationId = AppA, startsAt = StartsAt, endsAt = EndsAt, reason = "Database failover" });
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using var forbiddenClose = await SendAsync(member, HttpMethod.Post,
+            $"/api/admin/outage-notices/{Guid.NewGuid()}/close", new { });
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenClose.StatusCode);
+
+        Assert.Equal(0L, await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM applications.outage_notices"));
+    }
+
+    private async Task SeedApplicationsAsync()
+    {
+        await db.ResetDataAsync();
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("applications"), null,
+            null, PartnerScope.Internal, async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(
+                    "INSERT INTO applications.applications (id, slug, name) VALUES ($1, 'app-a', 'App A') ON CONFLICT (id) DO NOTHING",
+                    conn);
+                cmd.Parameters.AddWithValue(AppA);
+                return await cmd.ExecuteNonQueryAsync();
+            });
+    }
+
+    private static async Task<string?> ErrorCodeAsync(HttpResponseMessage response) =>
+        JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString();
+
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient browser, HttpMethod method, string path, object body)
+    {
+        var token = await BffLoginFixture.CsrfTokenAsync(browser, BffLoginFixture.PlatformOrigin);
+        using var request = new HttpRequestMessage(method, new Uri(BffLoginFixture.PlatformOrigin, path))
+        {
+            Content = JsonContent.Create(body),
+        };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        return await browser.SendAsync(request);
+    }
+
+    private async Task LoginAsAdminAsync(HttpClient browser) =>
+        await LoginAsync(browser, "sara.adel", "sara-dev-only");
+
+    private static async Task LoginAsync(HttpClient browser, string username, string password)
+    {
+        var attempt = await KeycloakBrowser.TryLoginAsync(
+            browser, new Uri(BffLoginFixture.PlatformOrigin, "/bff/login"), username, password);
+        Assert.True(attempt.LoggedIn, $"Login as {username} did not complete.");
+    }
+
+    private async Task SeedTaskAsync(Guid applicationId, Guid taskId, DateTimeOffset dueAt)
+    {
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), applicationId,
+            null, PartnerScope.Internal, async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(
+                    """
+                    INSERT INTO workflows.human_tasks (id, application_id, assignee_id, due_at)
+                    VALUES ($1, $2, $3, $4)
+                    """, conn);
+                cmd.Parameters.AddWithValue(taskId);
+                cmd.Parameters.AddWithValue(applicationId);
+                cmd.Parameters.AddWithValue(UserU);
+                cmd.Parameters.AddWithValue(dueAt);
+                return await cmd.ExecuteNonQueryAsync();
+            });
+    }
+
+    private async Task<DateTime> DueAtAsync(Guid taskId) =>
+        (await db.AdminQueryAsync("SELECT due_at FROM workflows.human_tasks WHERE id = $1",
+            reader => reader.GetDateTime(0), taskId)).Single();
+}
