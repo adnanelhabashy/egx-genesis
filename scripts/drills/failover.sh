@@ -205,6 +205,7 @@ PLATFORM_DOMAIN=egx.test
 ACCESS_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_access;Password=$access_pw;Database=egx_genesis;Target Session Attributes=read-write
 APPLICATIONS_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_applications;Password=$applications_pw;Database=egx_genesis;Target Session Attributes=read-write
 APPLICATIONS_APP_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_app;Password=$app_login_pw;Database=egx_genesis;Target Session Attributes=read-write
+OUTAGE_NOTICES_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_app;Password=$app_login_pw;Database=egx_genesis;Target Session Attributes=read-write
 ENDPOINTS_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_app;Password=$app_login_pw;Database=egx_genesis;Target Session Attributes=read-write
 ENDPOINTS_RETENTION_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_retention;Password=$retention_pw;Database=egx_genesis;Target Session Attributes=read-write
 PLATFORM_DDL_CONNECTION_STRING=Host=pg-1,pg-2,pg-3;Port=5432;Username=egx_ddl;Password=$ddl_pw;Database=egx_genesis;Target Session Attributes=read-write
