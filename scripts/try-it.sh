@@ -48,7 +48,8 @@ psql -d "$db" "${bootstrap_args[@]}" -f - < docker/postgres/bootstrap.sql > /dev
 
 if (( skip_build == 0 )); then
   echo "2/4 Build"
-  [[ -d web/node_modules ]] || npm ci --prefix web
+  # npm writes node_modules/.package-lock.json on install; an older one means the lock file moved on.
+  [[ web/node_modules/.package-lock.json -nt web/package-lock.json ]] || npm ci --prefix web
   npm run build --prefix web > /dev/null
   dotnet build src/EgxGenesis.slnx -v quiet -nologo
 fi
@@ -61,6 +62,10 @@ done
 export Applications__AppConnectionString="Host=127.0.0.1;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=$db"
 export Endpoints__ConnectionString="Host=127.0.0.1;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=$db"
 export Endpoints__RetentionConnectionString="Host=127.0.0.1;Port=5432;Username=egx_retention;Password=egx-retention-dev-only;Database=$db"
+# Every module the Api's appsettings point at the test database must point here instead.
+export Reporting__ConnectionString="Host=127.0.0.1;Port=5432;Username=egx_reporting;Password=egx-reporting-dev-only;Database=$db"
+export OutageNotices__ConnectionString="Host=127.0.0.1;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=$db"
+export Integrations__ConnectionString="Host=127.0.0.1;Port=5432;Username=egx_integrations;Password=egx-integrations-dev-only;Database=$db"
 export Directory__KeycloakAdminUrl=http://127.0.0.1:8080 Directory__Realm=egx-genesis
 # .NET on Windows tries ::1 first for localhost and waits ~20 s, longer than the Keycloak admin client's 10 s.
 export Auth__Authority=http://127.0.0.1:8080/realms/egx-genesis

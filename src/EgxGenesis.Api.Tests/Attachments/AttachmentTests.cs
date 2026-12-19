@@ -237,6 +237,43 @@ public sealed class AttachmentTests(BffLoginFixture fixture) : IClassFixture<Bff
     }
 
     [Fact]
+    public async Task Unchanged_bound_attachment_saves_for_another_writer()
+    {
+        using var seed = await SeedAsync();
+        var id = await UploadAsync(seed.Amira, seed.RecordId, "disclosure", Pdf());
+        await WaitUntilStateAsync(seed.Amira, id, "Clean");
+        using (var bound = await SendAsync(seed.Amira, HttpMethod.Put,
+                   new Uri(BffLoginFixture.HrOrigin, $"/api/records/{seed.Entity}/{seed.RecordId}"),
+                   new { revision = 1, data = new { disclosure = id } }))
+            Assert.Equal(HttpStatusCode.OK, bound.StatusCode);
+
+        // An internal writer (no Partner, not the uploader) saves the record with the same id,
+        // as a review Form that shows the Attachment does.
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantRoleToUserAsync(seed.ApplicationId, "attachment-clerk", seed.AdminSub);
+        try
+        {
+            using var saved = await SendAsync(seed.Reader, HttpMethod.Put,
+                new Uri(BffLoginFixture.HrOrigin, $"/api/records/{seed.Entity}/{seed.RecordId}"),
+                new { revision = 2, data = new { amount = 5, disclosure = id } });
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+
+            // An id the record does not already hold is still a new binding and is refused.
+            using var fresh = await SendAsync(seed.Reader, HttpMethod.Put,
+                new Uri(BffLoginFixture.HrOrigin, $"/api/records/{seed.Entity}/{seed.RecordId}"),
+                new { revision = 3, data = new { disclosure = Guid.NewGuid() } });
+            Assert.Equal(HttpStatusCode.BadRequest, fresh.StatusCode);
+        }
+        finally
+        {
+            // The seed is shared per class: later tests expect Sara to hold no write grant.
+            await AdminExecuteAsync(
+                "DELETE FROM access.role_grants WHERE role_name = 'attachment-clerk' AND grantee = $1",
+                seed.AdminSub.ToString());
+        }
+    }
+
+    [Fact]
     public async Task Quota_and_rate_limit_per_user()
     {
         using var seed = await SeedAsync();

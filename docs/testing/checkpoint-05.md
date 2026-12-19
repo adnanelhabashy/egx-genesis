@@ -1,74 +1,118 @@
 # Checkpoint 5: after #79, #82 and #243
 
-> **Draft, not yet run.** Written from the issues before the screens exist. When the last of these issues merges, we walk every step in a browser, correct the button names and messages, and remove this note.
+> **Run on 2026-12-19, not passed.** Walked in a browser on `main` (plus the fixes in this branch) with `scripts/try-it.sh`. Steps marked ✗ in [the results](#results-of-the-2026-12-19-run) fail or need a workaround; each has an open issue. The owner runs this document next.
 
-About 45 minutes. First do "Start the system" in the [README](README.md). This checkpoint also covers #77, #80, #81, #83, #84, #185, #192, #241 and #242. External access from the internet (#76) is in checkpoint 6.
+About 60 minutes, plus the setup. First do "Start the system" in the [README](README.md), including **Email** (this checkpoint reads invitation and notification emails). This checkpoint also covers #77, #80, #81, #83, #84, #185, #192, #241 and #242. External access from the internet (#76) is in checkpoint 6.
 
-**Users:** Sara (Admin); two Partners, Company A and Company B, each with a Partner Administrator and a Preparer; an Examiner. Section A creates the Partner users.
+**Users:** Sara (Admin) and Amira (Creator) from the README; two Partners, Company A and Company B, each with a Partner Administrator and a Preparer (section A creates them); three internal users made in setup: **Mona** (`examiner.one`) and **Tarek** (`examiner.two`), Examiners, and **Laila** (`supervisor.one`), the escalation Supervisor.
+
+**Addresses:** the Admin area is on https://dev.localhost:5235; the Disclosure Application is https://disclosure.dev.localhost:5235 (Partner users land on its home page; internal users open https://disclosure.dev.localhost:5235/runtime.html, because `/` is their profile page). Use one browser profile (or private window) per user.
+
+## Setup (once, about 15 minutes)
+
+Nothing in `try-it.sh` builds the External Disclosure Application, so make it first. Steps 3 to 5 use the Studio's definition editor (Amira, https://dev.localhost:5235/studio/disclosure).
+
+1. **Examiners.** In the Keycloak console (http://127.0.0.1:8080/admin, `admin` / `admin-dev-only`, realm `egx-genesis`) add the users `examiner.one` (Mona Examiner), `examiner.two` (Tarek Examiner) and `supervisor.one` (Laila Supervisor), each with an email, **Email verified** on and a non-temporary password.
+2. **Application.** As Sara, on https://dev.localhost:5235/admin create the Application `disclosure` (name "Disclosure"), mark it **External**, and grant Membership to Amira (Creator) and to Mona, Tarek and Laila.
+3. **Data Model `Disclosure`:** `title` (string, required), `summary` (localisedText, required languages `both`), `deed` (attachment), `status`, `returnNote`, `reference` (string) and `submittedAt` (datetime). My Disclosures sorts on `submittedAt` and shows `reference`; without them the Partner home page shows "Could not load your Disclosures (400)".
+4. **Forms:** `disclosure.submit` with `title`, `summary` (Localised text) and `deed` (Attachment, label "Board minutes"); `disclosure.reviewL1` with the same three plus a Text Area `returnNote`.
+5. **Workflow** (Elsa Studio, from **Workflow designer**): Human Task **Submit Disclosure** (Form `disclosure.submit`, rule `requester`, **Submission Point** on, outcome `Submit`) → Update Record `status = Submitted` → Human Task **Review Disclosure** (Form `disclosure.reviewL1`, role `Examiner`, outcomes `Accept`, `Return`; **Due after** `PT5M`, **Reminder offsets** `-1`, **Escalate after** `1`, **Escalation role** `Supervisor`) → `Accept` ends, `Return` sets `status = Returned` and goes back to **Submit Disclosure**. This is the #85 Workflow plus a Due Time; `web/tests/partner-disclosure.mjs` builds the same graph.
+6. **Roles:** `Preparer` (view Form; start the Workflow; read, create and write `Disclosure`; read every field; write `title`, `summary`, `deed`), `Examiner` and `Supervisor` (view Form; read and write `Disclosure` and every field), `Workflow` (read and write `Disclosure` and `status`, grantee `workflow:<id>`). Entry Point `submit`: Form `disclosure.submit`, the Workflow, Entity `Disclosure`.
+7. Amira submits for review; Sara publishes (**Release 1 published.**). Sara grants `Examiner` to Mona and Tarek and `Supervisor` to Laila.
+
+For E4 you also need a step assigned **by name** (Delegation only moves new tasks assigned to a person, never role queues or reassignments, ADR-0048). Make a second Application `notes` the same way: Data Model `Note` (`text`), Forms `note.start` and `note.approve`, a Workflow with one Human Task **Approve note** whose **Assignee** is Mona (rule `user`, outcome `Done`), role `Examiner` (view Form, start the Workflow, read, create and write `Note`) granted to Mona and Tarek, Entry Point `start`.
 
 ## A. Partners and their users (#243, #242)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| A1 | As Sara, open https://dev.localhost:5235/admin/partners and create Company A with its first Partner Administrator (an email) | Company A in the list; **Create** stays off until the name and a valid email are filled | ☐ |
-| A2 | Open the invitation email (the dev mail viewer named in the README) and set a password and second factor | The Partner Administrator logs in | ☐ |
-| A3 | As that Administrator, invite a Preparer; the Preparer completes the email setup | The Preparer logs in, with only the roles granted | ☐ |
-| A4 | As the Partner Administrator, try to grant an EGX or Studio role | Refused | ☐ |
-| A5 | Confirm the access review | "Last confirmed" shows today's date | ☐ |
-| A6 | Remove a user | Removed and audited | ☐ |
-| A7 | Repeat A1 to A3 for Company B | Company B with its own users | ☐ |
+| A1 | As Sara, open https://dev.localhost:5235/admin/partners, type Company A and its first Partner Administrator's email, press **Create Partner** | Company A and the email in the list. **Create Partner** stays greyed out until the name and a valid email are filled | ☐ |
+| A2 | In the mail viewer, open "Update Your Account" for that email and press the link. Set a password, scan the QR code into an OTP app and enter the code, then fill first and last name | "Your account has been updated." Then open https://dev.localhost:5235 and log in with password and OTP code: your profile page | ☐ |
+| A3 | As that Administrator, open https://dev.localhost:5235/admin/partners/{partner id} (the Partner's name in Sara's list links there; the Administrator has no menu link to it yet). Type the Preparer's email, press **Invite**; the Preparer completes the email as in A2. Sara grants the Preparer Membership of `disclosure`; the Administrator types `Preparer` in the Preparer's **Role** box and presses **Grant** | The Preparer in the table with Roles "Preparer". The Role box grants only roles of Applications the person is a Member of | ☐ |
+| A4 | As the Partner Administrator, grant `Creator`, then `Examiner` | `Creator`: "EGX and Studio roles cannot be granted or revoked here." `Examiner` (an internal EGX role) must be refused too | ☐ |
+| A5 | Press **Confirm review** (Review period start = today) | Every row shows "Last confirmed: <today, time>". A Partner made in the last hour shows "No access review starts on that date." until the Worker's hourly review job has run | ☐ |
+| A6 | Invite a throwaway email, then press **Remove** on its row | The row goes; Sara's Audit shows `partner.user_removed`; the Keycloak account is disabled | ☐ |
+| A7 | Repeat A1 to A3 for Company B | Company B with its own Administrator and Preparer | ☐ |
 
 ## B. Partner scoping (#77)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| B1 | Preparer A starts a Disclosure | Created, owned by Company A | ☐ |
-| B2 | Preparer B lists records and opens the Task Inbox | Nothing of Company A | ☐ |
-| B3 | Preparer B opens Company A's record by its address | "Not found" (404), not "forbidden" | ☐ |
-| B4 | Sara gives Preparer B an Application Role marked cross-Partner; Preparer B opens Company A's record again | It opens; the audit shows `partner.cross_access`. (EGX staff with no Partner already see every Partner's records; the cross-Partner role is for Partner Users.) | ☐ |
+| B1 | Preparer A, on https://disclosure.dev.localhost:5235, presses **submit**, fills the Form (C and D1 below) and presses **Start** | A new task **Submit Disclosure** in **My tasks**; the record belongs to Company A | ☐ |
+| B2 | Preparer B opens **My tasks** and the home page | "You have no tasks." and "No Disclosures yet." | ☐ |
+| B3 | Preparer B opens https://disclosure.dev.localhost:5235/records/Disclosure/{Company A's record id} | "Record not found or not available." (a 404, not "forbidden") | ☐ |
+| B4 | Mark the `Supervisor` role cross-Partner, grant it to Preparer B, and open Company A's record again. There is no screen for the mark yet: `UPDATE access.application_roles SET cross_partner = true WHERE role_name = 'Supervisor'` in `egx_genesis_try` | The record opens; Sara's Audit shows `partner.cross_access`. Revoke the role afterwards. (EGX staff with no Partner already see every Partner's records.) | ☐ |
 
 ## C. Attachments (#79, #241)
 
+Make the test files first: `minutes.pdf` (any small PDF), a file with an `.exe` header renamed `fake.pdf`, a PDF with an `/OpenAction` JavaScript entry, a `.docx` with more than 256 files inside, and a real `.docx` that also holds the EICAR test string (https://www.eicar.org) as an extra file. A bare EICAR file renamed `.pdf` is refused by the type check before it is scanned.
+
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| C1 | Preparer A uploads a PDF and tries to open it at once | Quarantined; it cannot be opened until the scan says Clean | ☐ |
-| C2 | Wait for the scan | Clean; now it opens | ☐ |
-| C3 | Upload a file renamed to .pdf that is not a PDF | Rejected | ☐ |
-| C4 | Upload a PDF with JavaScript inside, or a ZIP with very many files | Rejected before it is stored | ☐ |
-| C5 | Upload the EICAR test file (README says how) | Isolated as infected; the uploader is told | ☐ |
-| C6 | Preparer B opens Company A's attachment address | 404 | ☐ |
+| C1 | In **Board minutes**, choose `minutes.pdf` and at once open its download address | "The file is being scanned."; the download is 404 until the scan says Clean | ☐ |
+| C2 | Wait a few seconds | "The file is ready. Download the file"; the download opens the PDF | ☐ |
+| C3 | Choose `fake.pdf` | "This file type is not supported." | ☐ |
+| C4 | Choose the PDF with JavaScript, then the `.docx` with many files | "The file was refused: its type, size or content is not allowed." for both; nothing is stored | ☐ |
+| C5 | Choose the EICAR `.docx` | "The file is being scanned.", then "The file is infected and was not saved."; it cannot be downloaded | ☐ |
+| C6 | Preparer B opens Company A's attachment address (`/api/attachments/{id}`) | 404 | ☐ |
 
 ## D. Submissions and Receipts (#80, #81)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| D1 | Preparer A fills a Localised Text field: Arabic in one box, English in the other | Arabic right to left, English left to right | ☐ |
-| D2 | Submit at the Submission Point step | A Receipt with reference, number, server UTC time and content hash | ☐ |
-| D3 | The Examiner Returns it; Preparer A resubmits | Submission 2; Submission 1 and its Receipt unchanged | ☐ |
-| D4 | The Examiner opens the record page | Both Submissions newest first, with Receipts and Clean Attachment downloads only | ☐ |
-| D5 | Search for a name written with different alef forms and a diacritic | All spellings match | ☐ |
+| D1 | In **Summary**, type Arabic in **العربية (Arabic)** and English in **English (الإنجليزية)**, then **Start** | Arabic right to left, English left to right; both are saved (an empty box gives "Required.") | ☐ |
+| D2 | In **My tasks**, open **Submit Disclosure** and press **Submit** | On the home page, My Disclosures shows the reference, time and "Submitted"; **Receipt #1** shows reference `EGX-…-000001`, submission number #1, the time (in your time zone) and a `sha256:` content hash | ☐ |
+| D3 | Mona opens **Review Disclosure** from **My tasks**, writes a **Return note** and presses **Return**; Preparer A opens **Receipt #1**, then submits the returned task again | Receipt #1 shows the Return note; the row then shows **Receipt #2** (`…-000002`) and "Submitted" | ☐ |
+| D4 | Tarek opens the record page (the **Record** link in his task, or `/records/Disclosure/{id}`) | **Submissions**: #2 above #1, each with reference, hash and a `minutes.pdf` download; #1's hash unchanged | ☐ |
+| D5 | Search the Disclosures for `احمد` when the title says `أحمد`, and for `اِفصاح` (with a kasra) when it says `إفصاح` | All spellings match. The search is the Grid search (#101): add a Grid on `Disclosure` with search, or call `/api/records/Disclosure?q=…` while signed in | ☐ |
 
 ## E. Notifications, Delegation and Due Times (#82, #84, #83)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| E1 | Assign a task to a user; check the bell and the dev mail viewer | Both: a short message and a link that needs login; no business data in the email | ☐ |
-| E2 | Mark the notification read | The count clears | ☐ |
-| E3 | Open /delegations; delegate your Examiner tasks to a colleague who is also an Examiner, for this week | Saved; delegating to someone without the role is refused | ☐ |
-| E4 | Assign a new task to you | It goes to the colleague, marked "on behalf of" you; completing it audits both names | ☐ |
-| E5 | Set a step's Due Time to a few minutes, with a reminder and an escalation role; let it pass | Reminder, overdue badge, then Escalated and the role notified | ☐ |
+| E1 | After D2, look at Mona's bell and the mail viewer | The bell shows 1. The email "A new task is waiting in the queue · Disclosure." holds only that line and the path `/tasks`; no business data | ☐ |
+| E2 | Open the bell | The count clears | ☐ |
+| E3 | As Mona in `notes`, open **Delegations**, pick **Examiner**, pick Tarek, set From today and To in six days, press **Delegate** | The delegation in the list with **Revoke**. Only colleagues who hold the role are offered | ☐ |
+| E4 | Mona starts a note (**start**, then **Start**) | Tarek's **My tasks** shows "Approve note · on behalf of …"; when he completes it, Sara's Audit has `task.completed` with Tarek as actor and Mona as `onBehalfOf` | ☐ |
+| E5 | Leave the next **Review Disclosure** untouched for 7 minutes | At 4 minutes "A task assigned to you is due." to the Examiners; at 6 minutes Laila gets "A task assigned to you was escalated." and her **My tasks** shows it **Escalated** and **Overdue**. Laila can open it and **Reassign** it | ☐ |
 
 ## F. Sessions and browser security (#192, #185)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| F1 | Log in on hr and procurement; disable the user in the Keycloak console; wait up to 5 minutes | Both pages answer 401 with no logout click | ☐ |
-| F2 | Log in on two subdomains; log out on one | The other is logged out too | ☐ |
-| F3 | In the browser developer tools, look at any response, including a 404 | Content-Security-Policy, Strict-Transport-Security, X-Content-Type-Options and Referrer-Policy headers | ☐ |
+| F1 | Log in as Tarek on `disclosure` and `notes`; disable him in the Keycloak console; wait up to 5 minutes | Both answer 401 with no logout click. Enable him again afterwards | ☐ |
+| F2 | Log in as Mona on `disclosure` and `notes`; on `notes`, open the user menu and press **Sign out** | `disclosure` is logged out too | ☐ |
+| F3 | In the browser developer tools, look at any response, including a 404 | Content-Security-Policy, Strict-Transport-Security, X-Content-Type-Options and Referrer-Policy | ☐ |
 
 ## Known limits: do not report these
 
 - Access from the internet through the gateway with MFA is checkpoint 6 (#76, #85).
+- The record page shows an Attachment as its id, a Localised Text in one language, and actors as ids.
+
+## Results of the 2026-12-19 run
+
+Walked with Playwright against `try-it.sh` on `main` at 923494b, one browser context per user, screenshots kept locally. ✓ passed, ✗ failed or needed a workaround.
+
+| Step | Result |
+|---|---|
+| A1, A2, A3, A6, A7 | ✓ (A3: no menu link to the Partner Users screen, #450) |
+| A4 | ✗ `Creator` refused, but `Examiner` was **granted** to the Preparer: a Partner Administrator can hand out internal roles (ADR-0041 says never EGX roles). #445 |
+| A5 | ✓ after the Worker's review job ran; ✗ for a Partner created since the last run. #448 |
+| B1, B2, B3 | ✓ |
+| B4 | ✓ at runtime; ✗ no screen or API marks a role cross-Partner (SQL only). #446 |
+| C1 to C6 | ✓ (C5 with the EICAR `.docx`) |
+| D1 | ✗ then fixed here: typed Localised Text was dropped and the Form sent `{"ar":"","en":""}` |
+| D2 | ✓ |
+| D3 | ✗ then fixed here: **Return** failed with `attachment_not_bindable` because the review Form resent the already-bound Attachment |
+| D4 | ✓ |
+| D5 | ✓ through the search API; no Grid screen was walked |
+| E1 | ✓ bell and email; the link is the bare path `/tasks`, not clickable. #449 |
+| E2, E3, E4 | ✓ (E4 inbox shows "on behalf of" a user id, not the name) |
+| E5 | ✓ reminder, Overdue, Escalated and Laila's email; ✗ Laila's **My tasks** lists the task but opening it says "The task was not found.", and the claimant's list hides it: only an Admin's reassignment (API) got it moving. #447 |
+| F1 | ✓ both 401 between 282 s and 302 s after the disable |
+| F2, F3 | ✓ |
+
+Also found and fixed here: `try-it.sh` pointed the Reporting, Outage Notice and Integrations modules at the automated-test database (every Runtime page got a 500 from `/api/runtime/outage-notices`), and it kept a stale `web/node_modules` (the build failed on a missing Telerik package).
 
 ## If a step fails
 

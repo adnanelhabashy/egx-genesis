@@ -403,6 +403,11 @@ internal static class AttachmentBinding
         var errors = new List<RecordError>();
         foreach (var (field, id) in bindings)
         {
+            // Already bound to this record's same field: an unchanged value, not a new binding,
+            // so a reviewer who did not upload it (an Examiner, an internal user) can still save.
+            if (rows.TryGetValue(id, out var bound) && recordId is not null
+                && bound.RecordId == recordId && bound.Field == field)
+                continue;
             if (!rows.TryGetValue(id, out var row)
                 || row.Field != field
                 || row.ScanState != "Clean"
