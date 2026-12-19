@@ -488,6 +488,115 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
             seed.TaskId.ToString()));
     }
 
+    // #447: a holder of the task's Escalation Application Role opens an Escalated task and
+    // reassigns it (audited); anyone else, and any non-Escalated task, still needs the
+    // 'reassign' permission. The escalation role cannot complete the task itself.
+    [Fact]
+    public async Task Escalation_holder_opens_and_reassigns()
+    {
+        using var holder = await LoginAsync();
+        var holderId = await ActorIdAsync();
+        var seed = await SeedAsync();
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        var targetId = await fixture.Realm.GetUserIdAsync("ahmed.mahmoud");
+        await access.GrantMembershipAsync(seed.ApplicationId, targetId, false, false);
+        var escalationRole = $"supervisor-{Guid.NewGuid():N}";
+        await access.DefineRoleAsync(seed.ApplicationId, escalationRole);
+        await access.GrantRoleToUserAsync(seed.ApplicationId, escalationRole, holderId);
+        await ExecuteAsync(
+            """
+            UPDATE workflows.human_tasks
+            SET state = 'Escalated', assignee_id = NULL, assignment_role = 'step-clerk',
+                claimed_by = NULL, escalation_role = $3
+            WHERE id = $1 AND application_id = $2
+            """, seed.TaskId, seed.ApplicationId, escalationRole);
+        var queued = Guid.NewGuid();
+        await ExecuteAsync(
+            """
+            INSERT INTO workflows.human_tasks
+                (id, application_id, name, state, assignment_role, assignment_rule,
+                 workflow_instance_id, activity_id, escalation_role, allowed_outcomes)
+            VALUES ($1, $2, 'Review disclosure', 'Queued', 'step-clerk', 'role', $3, 'activity-1', $4, '{Accept}')
+            """, queued, seed.ApplicationId, $"instance-{queued:N}", escalationRole);
+
+        using var target = fixture.CreateBrowser();
+        Assert.True((await KeycloakBrowser.TryLoginAsync(target, new Uri(HrOrigin, "/bff/login"),
+            "ahmed.mahmoud", "ahmed-dev-only")).LoggedIn);
+
+        // A Member without the escalation role gets the same 404 and 403 as before.
+        using var targetOpen = await target.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
+        Assert.Equal(HttpStatusCode.NotFound, targetOpen.StatusCode);
+        using var targetReassign = await SendAsync(target, seed.TaskId, "reassign", new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            assigneeId = targetId,
+            reason = "Not mine",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, targetReassign.StatusCode);
+        using var targetAssignable = await target.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{seed.TaskId}/assignable?applicationId={seed.ApplicationId}"));
+        Assert.Equal(HttpStatusCode.Forbidden, targetAssignable.StatusCode);
+
+        // The escalation role cannot complete the Escalated task directly, nor reassign a
+        // task that is not Escalated.
+        using var directComplete = await SendAsync(holder, seed.TaskId, "complete", new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            outcome = "Accept",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, directComplete.StatusCode);
+        using var queuedReassign = await SendAsync(holder, queued, "reassign", new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            assigneeId = targetId,
+            reason = "Not escalated",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, queuedReassign.StatusCode);
+        using var queuedAssignable = await holder.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{queued}/assignable?applicationId={seed.ApplicationId}"));
+        Assert.Equal(HttpStatusCode.Forbidden, queuedAssignable.StatusCode);
+
+        using var opened = await holder.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
+        Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
+        Assert.Equal("Escalated", JsonDocument.Parse(await opened.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("task").GetProperty("state").GetString());
+        using var assignable = await holder.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{seed.TaskId}/assignable?applicationId={seed.ApplicationId}"));
+        Assert.Equal(HttpStatusCode.OK, assignable.StatusCode);
+
+        using var reassigned = await SendAsync(holder, seed.TaskId, "reassign", new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            assigneeId = targetId,
+            reason = "Escalation cover",
+        });
+        Assert.Equal(HttpStatusCode.OK, reassigned.StatusCode);
+        Assert.Equal("Pending:2", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+        Assert.True(await ScalarAsync<bool>(
+            """
+            SELECT EXISTS (SELECT 1 FROM audit.audit_records
+                           WHERE event_type = 'human_task.reassigned'
+                             AND details->>'humanTaskId' = $1)
+            """, seed.TaskId.ToString()));
+
+        using var completed = await SendAsync(target, seed.TaskId, "complete", new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 2,
+            outcome = "Accept",
+        });
+        Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+        Assert.Equal("Completed:3", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+    }
+
     private sealed record StepSeed(Guid ApplicationId, string Entity, string FormKey, Guid RecordId, Guid TaskId);
 
     private async Task<HttpClient> LoginAsync()

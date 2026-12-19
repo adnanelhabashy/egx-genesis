@@ -159,9 +159,16 @@ public interface IWorkflows
 
     /// <summary>One step for its assignee or claimer (#176): the pinned Form Version's schema,
     /// the Business Record with unreadable fields stripped, the fields the caller may write,
-    /// the allowed outcomes and the completion facts. Null (a 404) for anyone else, so an
+    /// the allowed outcomes and the completion facts. A holder of an Escalated task's
+    /// Escalation Application Role may open it too (#447). Null (a 404) for anyone else, so an
     /// unknown task and a task the caller may not see are indistinguishable.</summary>
     Task<HumanTaskStep?> GetTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
+
+    /// <summary>Whether the caller is a Member holding the Escalation Application Role of an
+    /// Escalated task (#447); such a holder may open and reassign that task without the
+    /// 'reassign' permission.</summary>
+    Task<bool> IsEscalationRoleHolderAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
 
     /// <summary>The keys marked <c>hidden</c> on a step (#400), so the Receipt route can omit
@@ -951,8 +958,11 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             }
             return 0;
         });
-        // The assignee or claimant only: anyone else gets the same 404 as an unknown task.
-        if (row is null || !row.Member || (row.AssigneeId != actorId && row.ClaimedBy != actorId))
+        // The assignee, the claimant or the holder of an Escalated task's Escalation
+        // Application Role (#447): anyone else gets the same 404 as an unknown task.
+        if (row is null || !row.Member
+            || (row.AssigneeId != actorId && row.ClaimedBy != actorId
+                && !(row.State == "Escalated" && row.EscalationRoleHolder)))
             return null;
         var form = await PinnedFormAsync(applicationId, row, cancellationToken);
         if (form is null)
@@ -990,6 +1000,35 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 row.FormVersion!.Value, row.RecordId.Value, row.AllowedOutcomes, row.CommentRequiredOutcomes),
             FormioSchema.WithoutFields(form.Content, hidden), read.Record, binding.Entity, writable, facts,
             processing, previous);
+    }
+
+    public async Task<bool> IsEscalationRoleHolderAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
+    {
+        groups ??= [];
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM workflows.human_tasks task
+                    WHERE task.application_id = $1 AND task.id = $2
+                      AND task.state = 'Escalated' AND task.escalation_role IS NOT NULL
+                      AND EXISTS (SELECT 1 FROM access.application_memberships m
+                                  WHERE m.application_id = task.application_id AND m.user_id = $3)
+                      AND EXISTS (SELECT 1 FROM access.role_grants g
+                                  WHERE g.application_id = task.application_id
+                                    AND g.role_name = task.escalation_role
+                                    AND ((g.grantee_type = 'user' AND g.grantee = $3::text)
+                                      OR (g.grantee_type = 'group' AND g.grantee = ANY($4)))))
+                """, conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(taskId);
+            cmd.Parameters.AddWithValue(actorId);
+            cmd.Parameters.AddWithValue(groups.ToArray());
+            return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+        });
     }
 
     public async Task<IReadOnlySet<string>> StepHiddenFieldsAsync(Guid applicationId, Guid taskId,
@@ -1333,7 +1372,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         Guid? CompletedBy, DateTimeOffset? CompletedAt, Guid[] Excluded, string? EscalationRole,
         string? FormKey, int? FormVersion, Guid? RecordId, string[] AllowedOutcomes, bool Member, bool RoleHolder,
         bool SubmissionPoint, string[] CommentRequiredOutcomes,
-        IReadOnlyDictionary<string, string> FieldAccess);
+        IReadOnlyDictionary<string, string> FieldAccess, bool EscalationRoleHolder);
 
     private static async Task<StepRow?> ReadStepAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
         Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups, bool lockRow,
@@ -1352,7 +1391,12 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                              AND g.role_name = task.assignment_role
                              AND ((g.grantee_type = 'user' AND g.grantee = $2::text)
                                OR (g.grantee_type = 'group' AND g.grantee = ANY($4)))),
-                   task.submission_point, task.comment_required_outcomes, task.field_access::text
+                   task.submission_point, task.comment_required_outcomes, task.field_access::text,
+                   EXISTS (SELECT 1 FROM access.role_grants g
+                           WHERE g.application_id = task.application_id
+                             AND g.role_name = task.escalation_role
+                             AND ((g.grantee_type = 'user' AND g.grantee = $2::text)
+                               OR (g.grantee_type = 'group' AND g.grantee = ANY($4))))
             FROM workflows.human_tasks task
             WHERE task.application_id = $1 AND task.id = $3
             {(lockRow ? "FOR UPDATE" : "")}
@@ -1374,7 +1418,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             row.IsDBNull(14) ? null : row.GetString(14), row.IsDBNull(15) ? null : row.GetInt32(15),
             row.IsDBNull(16) ? null : row.GetGuid(16), (string[])row.GetValue(17),
             row.GetBoolean(18), row.GetBoolean(19), row.GetBoolean(20), (string[])row.GetValue(21),
-            JsonSerializer.Deserialize<Dictionary<string, string>>(row.GetString(22)) ?? []);
+            JsonSerializer.Deserialize<Dictionary<string, string>>(row.GetString(22)) ?? [], row.GetBoolean(23));
     }
 
     // The cross-Application Task Inbox: the actor's Memberships are read through the
