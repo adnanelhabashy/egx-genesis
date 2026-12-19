@@ -70,7 +70,7 @@ Dependency decisions from the review:
 | ~~#48 P7 Migration planner (after #42)~~ | L | ~~#45 P3 Elsa on two hosts (after #43)~~ | L |
 | ~~#49 P8 Dynamic API~~ | L | ~~#46 P4 Form.io~~ | L |
 | ~~#52 Licence and version pinning~~ | S | ~~#50 P9 UI libraries + Telerik viewer~~ | M |
-| ~~#53 Thin Disclosure slice~~ (needs B's #43–#46) | L | ~~#51 P10 Attachments~~ | M |
+| ~~#53 Thin Disclosure slice (needs B's #43–#46)~~ | L | ~~#51 P10 Attachments~~ | M |
 
 **Both:** ~~#54 Phase 0 gate review~~ (passed).
 
@@ -132,10 +132,10 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | Lane A | W | Lane B | W |
 |---|---|---|---|
 | ~~#86 First published Endpoint~~ | L | ~~#186 Telemetry~~ | M |
-| ~~#87 Idempotency~~ (needs #86) | M | ~~#246 Data Sources, Secret References and the first OpenBao~~ | M |
-| ~~#244 Token store, creation, list and revoke~~ (needs #86) | M | ~~#247 Egress guard for every outbound call (needs #246)~~ | M |
-| ~~#245 Token status cache, Keycloak listener and the 5-minute bound~~ (needs #244) | M | ~~#93 Data Operations (Oracle, PostgreSQL) (needs #246, #247)~~ | L |
-| ~~#89 Service Identities~~ (needs #86) | M | ~~#94 REST, SQL Server, SMTP Connectors (needs #93, #246, #247)~~ | M |
+| ~~#87 Idempotency (needs #86)~~ | M | ~~#246 Data Sources, Secret References and the first OpenBao~~ | M |
+| ~~#244 Token store, creation, list and revoke (needs #86)~~ | M | ~~#247 Egress guard for every outbound call (needs #246)~~ | M |
+| ~~#245 Token status cache, Keycloak listener and the 5-minute bound (needs #244)~~ | M | ~~#93 Data Operations (Oracle, PostgreSQL) (needs #246, #247)~~ | L |
+| ~~#89 Service Identities (needs #86)~~ | M | ~~#94 REST, SQL Server, SMTP Connectors (needs #93, #246, #247)~~ | M |
 | ~~#91 Asynchronous Endpoints~~ (needs ~~#86~~, ~~#87~~, ~~#244~~) | M | ~~#95 Retries and Incidents~~ | L |
 | ~~#90 Step Endpoints~~ | L | ~~#96 Partner Endpoint gateway~~ | M |
 |  |  | ~~#233 Lookup Definition and Publish rules~~ | M |
@@ -151,7 +151,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 |---|---|---|---|
 | ~~#98 Managed Table Entities~~ | L | ~~#203 Page schema and Component registry~~ | L |
 | #183 References between Entities (needs ~~#98~~, ~~#101~~) | L | ~~#101 Grids~~ | L |
-| ~~#99 Migration planner~~ (needs #98) | L | ~~#204 Page editor (Puck) (needs #203)~~ | L |
+| ~~#99 Migration planner (needs #98)~~ | L | ~~#204 Page editor (Puck) (needs #203)~~ | L |
 | ~~#363 Elsa Studio login for every new Application~~ | S | ~~#360 Design system~~ | L |
 | ~~#117 Reporting Views (needs #98)~~ | L | ~~#205 Published Pages in the Runtime~~ | L |
 | #106 Custom domains | M | #102 Grid grouping and export (needs ~~#101~~) | M |
