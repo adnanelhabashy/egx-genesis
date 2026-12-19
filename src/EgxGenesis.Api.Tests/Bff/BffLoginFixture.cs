@@ -38,6 +38,12 @@ public sealed class BffLoginFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        await SeedDatabaseAsync();
+        await Realm.InitializeAsync();
+    }
+
+    internal static async Task SeedDatabaseAsync()
+    {
         // The versioned migrations provide the per-module schemas, Application registry,
         // Membership, BFF sessions and the audit trail; dev-seeds.sql registers hr and
         // procurement (issue #59: unregistered subdomains are rejected).
@@ -53,8 +59,6 @@ public sealed class BffLoginFixture : IAsyncLifetime
             ON CONFLICT (key) DO NOTHING
             """, conn);
         await platformIdentity.ExecuteNonQueryAsync();
-
-        await Realm.InitializeAsync();
     }
 
     public async Task DisposeAsync()
@@ -73,6 +77,13 @@ public sealed class BffLoginFixture : IAsyncLifetime
 
     public HttpClient CreateBrowser(HttpMessageHandler app) => new(
         new BrowserSession(new Uri(Realm.Authority), app));
+
+    internal static HttpClient CreateBrowser(WebApplicationFactory<Program> host, string authority) => new(
+        new BrowserSession(new Uri(authority), host.Server.CreateHandler()));
+
+    internal static WebApplicationFactory<Program> CreateApiFactory(
+        string authority, IReadOnlyDictionary<string, string?>? overrides = null) =>
+        new BffApiFactory(authority, new FakeAttachmentScanner(), new InMemoryAttachmentStore(), overrides);
 
     /// <summary>The antiforgery request token the SPA echoes in <c>X-CSRF-Token</c> (#244).</summary>
     public static async Task<string> CsrfTokenAsync(HttpClient browser, Uri? origin = null)

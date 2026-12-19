@@ -205,6 +205,41 @@ without the gateway marker keep #86's behaviour. `node --test scripts/tests/part
 renders the gateway and checks its allowlist, source guards and the load balancer's header
 stripping.
 
+### Keycloak realm provisioning (#222)
+
+Each environment renders its Keycloak realm from `deploy/keycloak/realm.template.json` using
+`deploy/keycloak/render.sh` with secrets supplied from the environment (never committed;
+`deploy/keycloak/*.rendered.json` is gitignored), then verifies the imported realm with
+`deploy/keycloak/verify.sh`:
+
+```bash
+sh deploy/keycloak/render.sh > /tmp/egx-realm.json
+# Import /tmp/egx-realm.json into Keycloak, then verify:
+bash deploy/keycloak/verify.sh --realm-file /tmp/egx-realm.json
+```
+
+| Key | Purpose |
+|---|---|
+| `PLATFORM_DOMAIN` | platform root domain; BFF registers `https://{PLATFORM_DOMAIN}/signin-oidc` for the shell and `https://{appSlug}.{PLATFORM_DOMAIN}/signin-oidc` per Application (exact URIs only; #218 updates Applications dynamically) |
+| `BFF_CLIENT_SECRET` | confidential internal `bff` client secret |
+| `BFF_EXTERNAL_CLIENT_SECRET` | confidential internet-gateway `bff-external` client secret |
+| `ELSA_STUDIO_CLIENT_SECRET` | confidential `elsa-studio` client secret (test environments only, ADR-0035) |
+| `EGX_DIRECTORY_CLIENT_SECRET` | `egx-directory` service account (`realm-management`: `view-users` only) |
+| `EGX_MANAGE_USERS_CLIENT_SECRET` | `egx-manage-users` service account (`realm-management`: `view-users`, `manage-users` only) |
+| `EGX_KEYCLOAK_ADMIN_CLIENT_SECRET` | `egx-keycloak-admin` service account (`realm-management`: `view-clients`, `manage-clients` only) |
+| `EGX_USER_STATUS_CLIENT_SECRET` | `egx-user-status` service account (`realm-management`: `view-users`, `view-realm`, `view-events` only) |
+| `PLATFORM_INTERNAL_CLIENT_SECRET` | `platform-internal` Service Identity (`egx-api` audience; no `realm-management` roles) |
+| `LDAP_HOST`, `LDAP_BIND_DN`, `LDAP_BIND_CREDENTIAL`, `LDAP_USERS_DN`, `LDAP_GROUPS_DN` | read-only Active Directory `egx-ad` federation (`ldaps://{LDAP_HOST}:636`, `department`/`manager` mappers, `group-ldap-mapper`, 24 h full / 1 h changed sync) |
+| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` | realm mail relay (`port=587`, `starttls=true`, `from=no-reply@{PLATFORM_DOMAIN}`, `resetPasswordAllowed=true`, locales `ar`/`en`) |
+
+The realm's `browserFlow` stays `browser` so internal Admins (`egx-admins`, mapped from the AD
+group to the `egx-admins` realm role) and Creators log in through `bff` and `elsa-studio`
+without being blocked. The internet-gateway client `bff-external` overrides its browser flow
+via `authenticationFlowBindingOverrides.browser` to `browser-partner-mfa`, which requires OTP
+(`auth-otp-form`) when `partner_id` is set and refuses `egx-admins`. Both BFF clients and
+`elsa-studio` expose `groups` in ID and access tokens (`id.token.claim=true`,
+`access.token.claim=true`).
+
 ### Ending sessions (OIDC back-channel logout and revalidation)
 
 Configure the Keycloak `bff` client's **Backchannel Logout URL** as
