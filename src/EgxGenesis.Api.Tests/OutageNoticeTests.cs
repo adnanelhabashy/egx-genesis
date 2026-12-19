@@ -280,6 +280,64 @@ public sealed class OutageNoticeTests(SharedTablesFixture db, BffLoginFixture fi
         Assert.Equal(NoticeCloseStatus.NotFound, missing.Status);
     }
 
+    [Fact]
+    public async Task Banner_shows_only_notice_text()
+    {
+        await SeedApplicationsAsync();
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var hr = (await applications.FindBySlugAsync("hr"))!;
+        var procurement = (await applications.FindBySlugAsync("procurement"))!;
+        var memberId = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+        await fixture.Factory.Services.GetRequiredService<EgxGenesis.Modules.Access.IAccess>()
+            .GrantMembershipAsync(hr.Id, memberId, creator: false, reviewer: false);
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("records"), hr.Id,
+            null, PartnerScope.Internal, async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(
+                    "INSERT INTO records.business_records (id, application_id, data) VALUES ($1, $2, '{\"salary\":\"999000\"}'::jsonb)",
+                    conn);
+                cmd.Parameters.AddWithValue(Guid.NewGuid());
+                cmd.Parameters.AddWithValue(hr.Id);
+                return await cmd.ExecuteNonQueryAsync();
+            });
+
+        var global = await notices.CreateAsync(null, StartsAt.UtcDateTime, EndsAt.UtcDateTime,
+            "Global maintenance", UserU);
+        var scopedA = await notices.CreateAsync(hr.Id, StartsAt.AddDays(1).UtcDateTime,
+            EndsAt.AddDays(1).UtcDateTime, "HR failover", UserU);
+        await notices.CreateAsync(procurement.Id, StartsAt.AddDays(2).UtcDateTime, EndsAt.AddDays(2).UtcDateTime,
+            "Procurement confidential outage", UserU);
+
+        using var anonymous = fixture.CreateBrowser();
+        using var denied = await anonymous.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/api/runtime/outage-notices"));
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+
+        using var browser = fixture.CreateBrowser();
+        var appOrigin = BffLoginFixture.HrOrigin;
+        var attempt = await KeycloakBrowser.TryLoginAsync(browser, new Uri(appOrigin, "/bff/login"),
+            KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(attempt.LoggedIn);
+        using var response = await browser.GetAsync(new Uri(appOrigin, "/api/runtime/outage-notices"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var body = await response.Content.ReadAsStringAsync();
+        using var json = JsonDocument.Parse(body);
+        var items = json.RootElement.GetProperty("notices").EnumerateArray().ToArray();
+        Assert.Equal(2, items.Length);
+        Assert.Equal(scopedA.Id, items[0].GetProperty("id").GetGuid());
+        Assert.Equal(global.Id, items[1].GetProperty("id").GetGuid());
+        Assert.Equal("HR failover", items[0].GetProperty("reason").GetString());
+        foreach (var item in items)
+        {
+            Assert.Equal(4, item.EnumerateObject().Count());
+            Assert.True(item.TryGetProperty("startsAt", out _));
+            Assert.True(item.TryGetProperty("endsAt", out _));
+        }
+        Assert.DoesNotContain("Procurement confidential outage", body);
+        Assert.DoesNotContain("999000", body);
+        Assert.DoesNotContain(procurement.Id.ToString(), body, StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task<long> CountAsync(string sql, Guid id) =>
         (await db.AdminQueryAsync(sql, reader => reader.GetInt64(0), id)).Single();
 

@@ -193,21 +193,23 @@ internal sealed class OutageNoticesModule(Func<string> connectionString) : IOuta
         return Convert.ToInt32(await extend.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
     }
 
-    public Task<IReadOnlyList<OutageNotice>> ListVisibleAsync(Guid? applicationId,
-        CancellationToken cancellationToken = default) =>
-        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+    public async Task<IReadOnlyList<OutageNotice>> ListVisibleAsync(Guid? applicationId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var scope = await ApplicationScope.BeginAsync(ConnectionString(), "egx_applications",
+            applicationId, null, PartnerScope.Internal, cancellationToken);
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT id, scope_application_id, starts_at, ends_at, reason, state, created_by, created_at
+            FROM applications.outage_notices
+            WHERE scope_application_id IS NULL OR scope_application_id = $1
+            ORDER BY ends_at DESC, created_at DESC
+            LIMIT 20
+            """, scope.Connection, scope.Transaction);
+        cmd.Parameters.AddWithValue(applicationId ?? (object)DBNull.Value);
+        var notices = new List<OutageNotice>();
+        await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
         {
-            await using var cmd = new NpgsqlCommand(
-                """
-                SELECT id, scope_application_id, starts_at, ends_at, reason, state, created_by, created_at
-                FROM applications.outage_notices
-                WHERE scope_application_id IS NULL OR scope_application_id = $1
-                ORDER BY ends_at DESC, created_at DESC
-                LIMIT 20
-                """, conn);
-            cmd.Parameters.AddWithValue(applicationId ?? (object)DBNull.Value);
-            var notices = new List<OutageNotice>();
-            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
                 notices.Add(new OutageNotice(reader.GetGuid(0),
@@ -216,8 +218,10 @@ internal sealed class OutageNoticesModule(Func<string> connectionString) : IOuta
                     reader.GetString(4), reader.GetString(5), reader.GetGuid(6),
                     reader.GetDateTime(7).ToUniversalTime()));
             }
-            return (IReadOnlyList<OutageNotice>)notices;
-        });
+        }
+        await scope.Transaction.CommitAsync(cancellationToken);
+        return notices;
+    }
 
     private static async Task AppendAuditAsync(ApplicationTransaction scope, string eventType,
         OutageNotice notice, Guid actorId, int? extendedTaskCount, CancellationToken cancellationToken)

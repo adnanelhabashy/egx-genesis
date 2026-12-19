@@ -1,5 +1,7 @@
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Applications;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 
 namespace EgxGenesis.Api;
 
@@ -48,6 +50,20 @@ public static class AdminOutages
                 _ => Results.Ok(new { id, state = "Closed", result.ExtendedTaskCount }),
             };
         });
+
+        var sessionRequired = new AuthorizationPolicyBuilder(CookieAuthenticationDefaults.AuthenticationScheme)
+            .RequireAuthenticatedUser().Build();
+        app.MapGet("/api/runtime/outage-notices", async (HttpContext context, IOutageNotices notices) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var list = await notices.ListVisibleAsync(ApplicationHost.ApplicationOf(context)?.Id,
+                context.RequestAborted);
+            return Results.Ok(new
+            {
+                notices = list.Select(notice => new { notice.Id, notice.StartsAt, notice.EndsAt, notice.Reason }),
+            });
+        }).RequireAuthorization(sessionRequired);
 
         return app;
     }
