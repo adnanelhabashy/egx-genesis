@@ -25,6 +25,16 @@ public static class EndpointsModuleRegistration
             .AddSingleton<ActiveRouteCache>(sp => new ActiveRouteCache(
                 sp.GetRequiredService<IApplications>(), sp.GetService<IInlineConstraintResolver>()))
             .AddSingleton<IEndpointIdempotency, EndpointIdempotency>()
+            .AddSingleton<IExecutions>(sp => new Executions(
+                connectionString is null
+                    ? () => throw new InvalidOperationException("Endpoints:ConnectionString is required (ADR-0053).")
+                    : () => connectionString(sp),
+                sp.GetService<EgxGenesis.Modules.Audit.IAudit>()))
+            .AddSingleton<IExecutionProcessor>(sp => new ExecutionProcessor(
+                connectionString is null
+                    ? throw new InvalidOperationException("Endpoints:ConnectionString is required (ADR-0053).")
+                    : connectionString(sp),
+                sp))
             .AddSingleton<IEndpointDispatcher>(sp => new EndpointDispatcher(
                 sp.GetRequiredService<EgxGenesis.Modules.Access.IAccess>(),
                 sp.GetRequiredService<EgxGenesis.Modules.Access.IPartnerScope>(),
@@ -34,7 +44,8 @@ public static class EndpointsModuleRegistration
                     ? () => throw new InvalidOperationException("Endpoints:ConnectionString is required (ADR-0053).")
                     : () => connectionString(sp),
                 sp.GetService<EgxGenesis.Modules.Access.IServiceIdentities>(),
-                sp.GetService<EgxGenesis.Modules.Audit.IAudit>()))
+                sp.GetService<EgxGenesis.Modules.Audit.IAudit>(),
+                sp.GetRequiredService<IExecutions>()))
             .AddSingleton<IEndpointCaller>(sp => new EndpointCaller(
                 sp.GetRequiredService<EgxGenesis.Modules.Access.IServiceIdentities>(),
                 sp.GetRequiredService<IApplications>(),

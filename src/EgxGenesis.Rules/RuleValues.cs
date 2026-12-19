@@ -9,7 +9,7 @@ namespace EgxGenesis.Rules;
 public static class RuleValues
 {
     private static readonly HashSet<string> Types =
-        new(StringComparer.Ordinal) { "null", "bool", "decimal", "string", "date", "datetime", "list" };
+        new(StringComparer.Ordinal) { "null", "bool", "decimal", "string", "date", "datetime", "list", "row" };
     // A datetime tagged value is UTC only (ADR-0007): the offset is the literal Z.
     private static readonly Regex UtcDateTime = new(
         @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?Z$", RegexOptions.CultureInvariant);
@@ -58,6 +58,11 @@ public static class RuleValues
                 if (value["v"] is not JsonArray list)
                     throw new RuleFormatException("list value must be an array");
                 return new RuleValue.ListValue(list.Select(Parse).ToList());
+            case "row":
+                if (value["v"] is not JsonObject row)
+                    throw new RuleFormatException("row value must be an object");
+                return new RuleValue.RowValue(row.ToDictionary(
+                    pair => pair.Key, pair => Parse(pair.Value), StringComparer.Ordinal));
             default:
                 throw new RuleFormatException($"unknown value type: {type}");
         }
@@ -81,6 +86,7 @@ public static class RuleValues
             ["v"] = CanonicalDateTime(dateTime.V),
         },
         RuleValue.ListValue l => new JsonObject { ["t"] = "list", ["v"] = new JsonArray(l.V.Select(v => (JsonNode)ToJson(v)).ToArray()) },
+        RuleValue.RowValue r => RowJson(r),
         _ => throw new ArgumentOutOfRangeException(nameof(value)),
     };
 
@@ -126,6 +132,18 @@ public static class RuleValues
                 }
                 builder.Append("]}");
                 break;
+            case RuleValue.RowValue row:
+                builder.Append("{\"t\":\"row\",\"v\":{");
+                var first = true;
+                foreach (var pair in row.V.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+                {
+                    if (!first) builder.Append(',');
+                    first = false;
+                    builder.Append(JsonValue.Create(pair.Key)!.ToJsonString()).Append(':');
+                    Append(builder, pair.Value);
+                }
+                builder.Append("}}");
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(value));
         }
@@ -163,9 +181,21 @@ public static class RuleValues
         return value != 0 || !text.Any(c => c is >= '1' and <= '9');
     }
 
+    private static JsonObject RowJson(RuleValue.RowValue row)
+    {
+        var fields = new JsonObject();
+        foreach (var pair in row.V.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+            fields[pair.Key] = ToJson(pair.Value);
+        return new JsonObject { ["t"] = "row", ["v"] = fields };
+    }
+
     internal static bool IsTagged(JsonNode? json) =>
         json is JsonObject o && o.TryGetPropertyValue("t", out var tag)
         && tag is JsonValue tv && tv.TryGetValue<string>(out var s) && Types.Contains(s);
+
+    internal static string? TagOf(JsonNode? json) =>
+        IsTagged(json) && json is JsonObject o && o["t"] is JsonValue tv
+        && tv.TryGetValue<string>(out var type) ? type : null;
 
     internal static bool IsNullValue(JsonNode? json) => IsTagged(json)
         && json is JsonObject o && o["t"] is JsonValue tv && tv.TryGetValue<string>(out var s) && s == "null";

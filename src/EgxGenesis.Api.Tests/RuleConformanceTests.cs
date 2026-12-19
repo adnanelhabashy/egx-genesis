@@ -145,8 +145,8 @@ public class RulesModuleTests
     public void The_function_registry_matches_the_TypeScript_side()
     {
         Assert.Equal(
-            ["add", "and", "date_add", "date_diff", "div", "duration", "empty", "eq", "gt", "gte", "in",
-             "is_null", "lt", "lte", "mul", "ne", "not", "or", "sub"],
+            ["add", "all", "and", "any", "count", "date_add", "date_diff", "div", "duration", "empty", "eq",
+             "gt", "gte", "in", "is_null", "lt", "lte", "max", "min", "mul", "ne", "not", "or", "sub", "sum"],
             Module().Functions);
     }
 }
