@@ -29,6 +29,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
 import { EmptyState, PageHeader } from '../ui/components/page-header'
 import { Skeleton } from '../ui/components/skeleton'
 import AdminApp, { AdminPartnerUsers, AdminPartners, AdminReleases } from './admin/AdminApp'
+import { AdminStorageSwitch } from './admin/StorageSwitchScreen'
 import { DataSourcesScreen } from './admin/DataSourcesScreen'
 import { IncidentsPage } from './admin/IncidentsScreen'
 import AuditScreen from './admin/AuditScreen'
@@ -79,6 +80,7 @@ const RELEASES_PATH = /^\/admin\/applications\/([^/]+)\/releases$/
 const DATA_SOURCES_PATH = /^\/admin\/applications\/([^/]+)\/data-sources$/
 const INCIDENTS_PATH = /^\/admin\/applications\/([^/]+)\/incidents$/
 const PARTNER_PATH = /^\/admin\/partners\/([^/]+)$/
+const STORAGE_SWITCH_PATH = /^\/admin\/applications\/([^/]+)\/entities\/([^/]+)\/storage-switch$/
 
 function readNotifications(body: unknown): NotificationItem[] | undefined {
   if (typeof body !== 'object' || body === null || !('items' in body)) return undefined
@@ -598,6 +600,9 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
     if (path === '/admin/partners') return <AdminPartners />
     const partner = PARTNER_PATH.exec(path)
     if (partner) return <AdminPartnerUsers partnerId={decodeURIComponent(partner[1])} />
+    const storageSwitch = STORAGE_SWITCH_PATH.exec(path)
+    if (storageSwitch)
+      return <AdminStorageSwitch applicationId={decodeURIComponent(storageSwitch[1])} entity={decodeURIComponent(storageSwitch[2])} />
     const releases = RELEASES_PATH.exec(path)
     if (releases) return <AdminReleases slug={decodeURIComponent(releases[1])} />
     const dataSources = DATA_SOURCES_PATH.exec(path)

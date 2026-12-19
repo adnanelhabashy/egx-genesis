@@ -73,6 +73,20 @@ public static class RuleFunctions
         });
         Register("date_diff", 2, v => new RuleValue.DecimalValue(
             (AsDate(v[1]).DayNumber - AsDate(v[0]).DayNumber) * 86400m));
+        Register("sum", 1, v =>
+        {
+            var total = 0m;
+            foreach (var item in AsList(v[0]).V)
+                if (item is not RuleValue.NullValue)
+                    total += AsDecimal(item);
+            return new RuleValue.DecimalValue(total);
+        });
+        Register("count", 1, v => new RuleValue.DecimalValue(
+            AsList(v[0]).V.Count(item => item is not RuleValue.NullValue)));
+        Register("min", 1, v => Extreme(AsList(v[0]), "lt"));
+        Register("max", 1, v => Extreme(AsList(v[0]), "gt"));
+        Register("any", 2, v => Predicate(v, all: false));
+        Register("all", 2, v => Predicate(v, all: true));
     }
 
     /// <summary>Registers a trusted function; built-ins cannot be replaced.</summary>
@@ -91,8 +105,8 @@ public static class RuleFunctions
 
     internal static bool CompareEq(RuleValue a, RuleValue b) => (a, b) switch
     {
-        (RuleValue.ListValue, _) or (_, RuleValue.ListValue) =>
-            throw new RuleException(RuleErrorCodes.Type, "eq/ne are not defined on lists"),
+        (RuleValue.ListValue or RuleValue.RowValue, _) or (_, RuleValue.ListValue or RuleValue.RowValue) =>
+            throw new RuleException(RuleErrorCodes.Type, "eq/ne are not defined on lists or rows"),
         (RuleValue.NullValue, RuleValue.NullValue) => true,
         (RuleValue.NullValue, _) or (_, RuleValue.NullValue) => false,
         (RuleValue.BoolValue x, RuleValue.BoolValue y) => x.V == y.V,
@@ -111,8 +125,8 @@ public static class RuleFunctions
                 throw new RuleException(RuleErrorCodes.Type, "ordered comparison with null"),
             (RuleValue.BoolValue, _) or (_, RuleValue.BoolValue) =>
                 throw new RuleException(RuleErrorCodes.Type, "ordered comparison is not defined on bool"),
-            (RuleValue.ListValue, _) or (_, RuleValue.ListValue) =>
-                throw new RuleException(RuleErrorCodes.Type, "ordered comparison is not defined on list"),
+            (RuleValue.ListValue or RuleValue.RowValue, _) or (_, RuleValue.ListValue or RuleValue.RowValue) =>
+                throw new RuleException(RuleErrorCodes.Type, "ordered comparison is not defined on list or row"),
             (RuleValue.DecimalValue x, RuleValue.DecimalValue y) => x.V.CompareTo(y.V),
             (RuleValue.StringValue x, RuleValue.StringValue y) => string.CompareOrdinal(x.V, y.V),
             (RuleValue.DateValue x, RuleValue.DateValue y) => x.V.CompareTo(y.V),
@@ -142,6 +156,38 @@ public static class RuleFunctions
         v is RuleValue.StringValue s
             ? s.V
             : throw new RuleException(RuleErrorCodes.Type, $"expected string, got {v.GetType().Name}");
+
+    private static RuleValue.ListValue AsList(RuleValue v) =>
+        v as RuleValue.ListValue
+        ?? throw new RuleException(RuleErrorCodes.Type, $"expected list, got {v.GetType().Name}");
+
+    private static RuleValue Extreme(RuleValue.ListValue list, string op)
+    {
+        RuleValue? best = null;
+        foreach (var item in list.V)
+        {
+            if (item is RuleValue.NullValue) continue;
+            if (best is null || CompareOrder(op, item, best)) best = item;
+        }
+        return best ?? new RuleValue.NullValue();
+    }
+
+    private static RuleValue Predicate(IReadOnlyList<RuleValue> args, bool all)
+    {
+        var list = AsList(args[0]);
+        var field = AsString(args[1]);
+        var result = all;
+        foreach (var item in list.V)
+        {
+            if (item is RuleValue.NullValue) continue;
+            var row = item as RuleValue.RowValue
+                ?? throw new RuleException(RuleErrorCodes.Type, $"expected row, got {item.GetType().Name}");
+            if (!row.V.TryGetValue(field, out var cell) || cell is RuleValue.NullValue) continue;
+            var value = AsBool(cell);
+            result = all ? result && value : result || value;
+        }
+        return new RuleValue.BoolValue(result);
+    }
 
     private static DateOnly AsDate(RuleValue v) =>
         v is RuleValue.DateValue date

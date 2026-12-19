@@ -932,6 +932,23 @@ export const strings = {
   'disclosures.contentHash': { ar: 'بصمة المحتوى', en: 'Content hash' },
   'disclosures.returnNote': { ar: 'ملاحظة الإرجاع', en: 'Return note' },
   'disclosures.close': { ar: 'إغلاق', en: 'Close' },
+  'storageSwitch.eyebrow': { ar: 'وضع التخزين', en: 'Storage Mode' },
+  'storageSwitch.title': { ar: 'التحويل إلى جدول مُدار', en: 'Switch to Managed Table' },
+  'storageSwitch.state': { ar: 'الحالة', en: 'State' },
+  'storageSwitch.state.Requested': { ar: 'مطلوب', en: 'Requested' },
+  'storageSwitch.state.Approved': { ar: 'معتمد', en: 'Approved' },
+  'storageSwitch.state.Backfilling': { ar: 'جارٍ نسخ البيانات', en: 'Backfilling' },
+  'storageSwitch.state.DualWrite': { ar: 'كتابة مزدوجة', en: 'Dual-write' },
+  'storageSwitch.state.CutOver': { ar: 'جارٍ التحويل', en: 'Cutting over' },
+  'storageSwitch.state.Done': { ar: 'تم التحويل', en: 'Done' },
+  'storageSwitch.approve': { ar: 'اعتماد التحويل', en: 'Approve switch' },
+  'storageSwitch.start': { ar: 'بدء النسخ', en: 'Start switch' },
+  'storageSwitch.cutOver': { ar: 'التحويل إلى الجدول المُدار', en: 'Cut over to Managed Table' },
+  'storageSwitch.backfilling': { ar: 'تُنسخ السجلات على دفعات دون إيقاف القراءة.', en: 'Records are copied in batches without blocking readers.' },
+  'storageSwitch.notRequested': { ar: 'لم يُطلب تحويل هذا الكيان بعد. يمكن للمراجع طلبه من الاستوديو.', en: 'No storage switch has been requested for this Entity yet. A Reviewer can request one in Studio.' },
+  'storageSwitch.mismatch': { ar: 'اختلاف بين المخزنين للسجل', en: 'Store mismatch for record' },
+  'storageSwitch.loadFailed': { ar: 'تعذّر تحميل حالة التحويل.', en: 'Could not load the storage switch status.' },
+  'storageSwitch.actionFailed': { ar: 'تعذّر تنفيذ خطوة التحويل.', en: 'The storage switch step failed.' },
 } satisfies Record<string, Record<Locale, string>>
 
 export type StringKey = keyof typeof strings

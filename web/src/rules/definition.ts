@@ -61,6 +61,11 @@ export function canonicalRuleValue(value: RuleValue): TaggedValue {
       return { t: 'datetime', v: value.v }
     case 'list':
       return { t: 'list', v: value.v.map(canonicalRuleValue) }
+    case 'row': {
+      const fields: Record<string, TaggedValue> = {}
+      for (const key of Object.keys(value.v).sort()) fields[key] = canonicalRuleValue(value.v[key])
+      return { t: 'row', v: fields }
+    }
   }
 }
 
@@ -111,6 +116,14 @@ export function sameTaggedValue(a: TaggedValue | null | undefined, b: TaggedValu
     case 'list': {
       const other = (b as { t: 'list'; v: TaggedValue[] }).v
       return a.v.length === other.length && a.v.every((item, index) => sameTaggedValue(item, other[index]))
+    }
+    case 'row': {
+      if (b.t !== 'row') return false
+      const other = b.v
+      const aKeys = Object.keys(a.v).sort()
+      const bKeys = Object.keys(other).sort()
+      return aKeys.length === bKeys.length
+        && aKeys.every((key, index) => key === bKeys[index] && sameTaggedValue(a.v[key], other[key]))
     }
   }
 }

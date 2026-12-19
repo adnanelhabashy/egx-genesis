@@ -65,7 +65,8 @@ public sealed class EndpointDispatcher(
     IEndpointTargets targets,
     Func<string> connectionString,
     IServiceIdentities? identityServices = null,
-    IAudit? identityAudit = null) : IEndpointDispatcher
+    IAudit? identityAudit = null,
+    IExecutions? executions = null) : IEndpointDispatcher
 {
     public async Task<IResult> DispatchAsync(HttpContext context, RouteTable table, CancellationToken ct)
     {
@@ -119,7 +120,7 @@ public sealed class EndpointDispatcher(
             TokenId: context.User.FindFirst("token_id")?.Value);
 
         string? idempotencyKey = null;
-        if (match.Entry.Idempotent || match.Entry.Mode is EndpointMode.Start or EndpointMode.Step)
+        if (match.Entry.Idempotent || match.Entry.Async || match.Entry.Mode is EndpointMode.Start or EndpointMode.Step)
         {
             idempotencyKey = context.Request.Headers["Idempotency-Key"].ToString();
             if (string.IsNullOrEmpty(idempotencyKey))
@@ -133,10 +134,10 @@ public sealed class EndpointDispatcher(
             await using var transaction = await ApplicationScope.BeginAsync(connectionString(), "egx_endpoints",
                 table.ApplicationId, actorId, partner, ct, groups);
 
+            var bodyText = body.ValueKind == JsonValueKind.Undefined ? "null" : body.GetRawText();
             IdempotencyRequest? request = null;
             if (idempotencyKey is not null)
             {
-                var bodyText = body.ValueKind == JsonValueKind.Undefined ? "null" : body.GetRawText();
                 // Scope the hash to the concrete method, route and matched values as well as
                 // the Definition key, so a Release that moves the route cannot replay an old row.
                 var fingerprintValues = new Dictionary<string, string>(values, StringComparer.Ordinal)
@@ -149,8 +150,23 @@ public sealed class EndpointDispatcher(
                     : match.Entry.EndpointKey;
                 request = new IdempotencyRequest(table.ApplicationId, "user", actorId.ToString(),
                     endpointKey, idempotencyKey, bodyText, partner.PartnerId, fingerprintValues);
-                if (await ClaimAsync(context, transaction, request, ct) is { } claimed)
+                if (await ClaimAsync(context, transaction, request, ct, match.Entry.Async) is { } claimed)
                     return claimed;
+            }
+
+            if (match.Entry.Async)
+            {
+                var accepted = await (executions ?? throw new InvalidOperationException(
+                    "Execution support is not registered (#91).")).AcceptAsync(transaction,
+                    table.ApplicationId, match.Entry.EndpointKey, "user", actorId.ToString(), groups,
+                    partner.PartnerId, bodyText, ct);
+                var payload = JsonSerializer.Serialize(new { id = accepted.Id, statusUrl = accepted.StatusUrl });
+                if (request is not null)
+                    await idempotency.CompleteAsync(transaction, request, StatusCodes.Status202Accepted, payload,
+                        "application/json", ct);
+                await transaction.Transaction.CommitAsync(ct);
+                return new CapturedResult(StatusCodes.Status202Accepted, "application/json",
+                    Encoding.UTF8.GetBytes(payload), accepted.StatusUrl);
             }
 
             var result = await targets.ExecuteAsync(match.Entry, values, body, caller, transaction, ct);
@@ -205,7 +221,7 @@ public sealed class EndpointDispatcher(
             service.PartnerId, crossPartner, partner);
 
         string? idempotencyKey = null;
-        if (route.Idempotent)
+        if (route.Idempotent || route.Async)
         {
             idempotencyKey = context.Request.Headers["Idempotency-Key"].ToString();
             if (string.IsNullOrEmpty(idempotencyKey))
@@ -216,10 +232,10 @@ public sealed class EndpointDispatcher(
 
         await using var transaction = await ApplicationScope.BeginAsync(connectionString(), "egx_endpoints",
             table.ApplicationId, service.Id, partner, ct, groups: []);
+        var bodyText = body.ValueKind == JsonValueKind.Undefined ? "null" : body.GetRawText();
         IdempotencyRequest? request = null;
         if (idempotencyKey is not null)
         {
-            var bodyText = body.ValueKind == JsonValueKind.Undefined ? "null" : body.GetRawText();
             var fingerprintValues = new Dictionary<string, string>(values, StringComparer.Ordinal)
             {
                 ["\u0000method"] = route.Method.Method,
@@ -227,8 +243,25 @@ public sealed class EndpointDispatcher(
             };
             request = new IdempotencyRequest(table.ApplicationId, "service", service.Id.ToString(),
                 route.EndpointKey, idempotencyKey, bodyText, service.PartnerId, fingerprintValues);
-            if (await ClaimAsync(context, transaction, request, ct) is { } claimed)
+            if (await ClaimAsync(context, transaction, request, ct, route.Async) is { } claimed)
                 return claimed;
+        }
+
+        if (route.Async)
+        {
+            var accepted = await (executions ?? throw new InvalidOperationException(
+                "Execution support is not registered (#91).")).AcceptAsync(transaction,
+                table.ApplicationId, route.EndpointKey, "service", service.Id.ToString(), [], service.PartnerId,
+                bodyText, ct);
+            var payload = JsonSerializer.Serialize(new { id = accepted.Id, statusUrl = accepted.StatusUrl });
+            if (request is not null)
+                await idempotency.CompleteAsync(transaction, request, StatusCodes.Status202Accepted, payload,
+                    "application/json", ct);
+            await AuditServiceCallAsync(transaction, table.ApplicationId, route, service, crossPartner,
+                StatusCodes.Status202Accepted, ct);
+            await transaction.Transaction.CommitAsync(ct);
+            return new CapturedResult(StatusCodes.Status202Accepted, "application/json",
+                Encoding.UTF8.GetBytes(payload), accepted.StatusUrl);
         }
 
         IResult result;
@@ -251,27 +284,8 @@ public sealed class EndpointDispatcher(
         var statusCode = captured?.Status
             ?? (result is IStatusCodeHttpResult { StatusCode: { } status } ? status : 200);
 
-        transaction.SetRole("egx_endpoints");
-        var audit = identityAudit
-            ?? throw new InvalidOperationException("Audit support is not registered (#89).");
-        if (crossPartner)
-            await audit.RecordAsync(transaction.Connection, transaction.Transaction, new AuditEvent(
-                "partner.cross_access", service.Id.ToString(),
-                new Dictionary<string, string?>
-                {
-                    ["application"] = table.ApplicationId.ToString(),
-                    ["endpointKey"] = route.EndpointKey,
-                    ["partner"] = service.PartnerId?.ToString() ?? "",
-                }), ct);
-        await audit.RecordAsync(transaction.Connection, transaction.Transaction, new AuditEvent(
-            "service.endpoint_called", service.Id.ToString(),
-            new Dictionary<string, string?>
-            {
-                ["applicationId"] = table.ApplicationId.ToString(),
-                ["endpointKey"] = route.EndpointKey,
-                ["statusCode"] = statusCode.ToString(CultureInfo.InvariantCulture),
-                ["crossPartner"] = crossPartner.ToString().ToLowerInvariant(),
-            }), ct);
+        await AuditServiceCallAsync(transaction, table.ApplicationId, route, service, crossPartner,
+            statusCode, ct);
 
         if (request is not null && captured is { } saved)
         {
@@ -287,16 +301,42 @@ public sealed class EndpointDispatcher(
         return result;
     }
 
+    private async Task AuditServiceCallAsync(ApplicationTransaction transaction, Guid applicationId,
+        RouteEntry route, ServiceIdentity service, bool crossPartner, int statusCode, CancellationToken ct)
+    {
+        transaction.SetRole("egx_endpoints");
+        var audit = identityAudit
+            ?? throw new InvalidOperationException("Audit support is not registered (#89).");
+        if (crossPartner)
+            await audit.RecordAsync(transaction.Connection, transaction.Transaction, new AuditEvent(
+                "partner.cross_access", service.Id.ToString(),
+                new Dictionary<string, string?>
+                {
+                    ["application"] = applicationId.ToString(),
+                    ["endpointKey"] = route.EndpointKey,
+                    ["partner"] = service.PartnerId?.ToString() ?? "",
+                }), ct);
+        await audit.RecordAsync(transaction.Connection, transaction.Transaction, new AuditEvent(
+            "service.endpoint_called", service.Id.ToString(),
+            new Dictionary<string, string?>
+            {
+                ["applicationId"] = applicationId.ToString(),
+                ["endpointKey"] = route.EndpointKey,
+                ["statusCode"] = statusCode.ToString(CultureInfo.InvariantCulture),
+                ["crossPartner"] = crossPartner.ToString().ToLowerInvariant(),
+            }), ct);
+    }
+
     // Returns a response for a refused/replayed claim, or null when this request owns the key.
     private async Task<IResult?> ClaimAsync(HttpContext context, ApplicationTransaction transaction,
-        IdempotencyRequest request, CancellationToken ct)
+        IdempotencyRequest request, CancellationToken ct, bool asyncRoute = false)
     {
         var claim = await idempotency.ClaimAsync(transaction, request, ct);
         return claim.Outcome switch
         {
             IdempotencyOutcome.Claimed => null,
             IdempotencyOutcome.Replayed => new CapturedResult(claim.StatusCode!.Value, claim.ContentType,
-                Encoding.UTF8.GetBytes(claim.Body!)),
+                Encoding.UTF8.GetBytes(claim.Body!), asyncRoute ? StatusUrlFromBody(claim.Body) : null),
             IdempotencyOutcome.KeyReused => Conflict(
                 EndpointProblems.Write(context, StatusCodes.Status422UnprocessableEntity,
                     "idempotency_key_reused", "Unprocessable Content",
@@ -345,11 +385,33 @@ public sealed class EndpointDispatcher(
         return (capture.Response.StatusCode, capture.Response.ContentType, stream.ToArray());
     }
 
-    private sealed class CapturedResult(int statusCode, string? contentType, byte[] body) : IResult
+    private static string? StatusUrlFromBody(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+            return null;
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("statusUrl", out var element)
+                && element.ValueKind == JsonValueKind.String
+                ? element.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private sealed class CapturedResult(int statusCode, string? contentType, byte[] body,
+        string? location = null) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
             httpContext.Response.StatusCode = statusCode;
+            if (!string.IsNullOrEmpty(location))
+                httpContext.Response.Headers.Location = location;
             if (!string.IsNullOrEmpty(contentType))
                 httpContext.Response.ContentType = contentType;
             httpContext.Response.ContentLength = body.Length;

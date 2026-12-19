@@ -690,6 +690,7 @@ function describeExpectation(expect: { value?: TaggedValue; error?: true }, t: (
     case 'date': return value.v
     case 'datetime': return value.v
     case 'list': return `[${value.v.map((item) => describeTagged(item)).join(', ')}]`
+    case 'row': return '{...}'
   }
 }
 

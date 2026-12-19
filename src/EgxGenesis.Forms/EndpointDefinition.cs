@@ -37,8 +37,6 @@ public sealed record EndpointDefinition(
             var other => throw new EndpointDefinitionException($"Unknown Endpoint mode \"{other}\"."),
         };
         var async = content.TryGetProperty("async", out var asyncElement) && asyncElement.ValueKind == JsonValueKind.True;
-        if (async)
-            throw new EndpointDefinitionException("Async Endpoints are not supported yet (#91).");
         var idempotent = content.TryGetProperty("idempotent", out var idempotentElement)
             && idempotentElement.ValueKind == JsonValueKind.True;
         if (!content.TryGetProperty("target", out var targetElement) || targetElement.ValueKind != JsonValueKind.Object)

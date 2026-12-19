@@ -12,6 +12,7 @@ export type TaggedValue =
   | { t: 'date'; v: string }
   | { t: 'datetime'; v: string }
   | { t: 'list'; v: TaggedValue[] }
+  | { t: 'row'; v: Record<string, TaggedValue> }
 
 export function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -32,6 +33,8 @@ export function isTaggedValue(value: unknown): value is TaggedValue {
       return typeof value.v === 'string'
     case 'list':
       return Array.isArray(value.v) && value.v.every(isTaggedValue)
+    case 'row':
+      return isJsonObject(value.v) && Object.values(value.v).every(isTaggedValue)
     default:
       return false
   }

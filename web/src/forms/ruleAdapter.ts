@@ -107,6 +107,8 @@ function toFormioValue(value: TaggedValue, componentType: string): unknown {
       return value.v
     case 'list':
       return value.v.map((item) => (item.t === 'string' ? item.v : null))
+    case 'row':
+      return value.v
   }
 }
 

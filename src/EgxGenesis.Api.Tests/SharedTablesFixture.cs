@@ -33,6 +33,7 @@ public sealed class SharedTablesFixture : IAsyncLifetime
             END $$;
             TRUNCATE records.form_submissions, records.submission_counters, records.managed_tables,
                 records.migration_journal, records.migration_quarantine,
+                records.storage_switch_journal, records.storage_switches,
                 records.reporting_views, records.attachments, records.business_records, records.data_model_versions,
                 workflows.human_task_timers, workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks,
                 workflows.workflow_starts, workflows.workflow_instances, workflows.instance_cancel_requests,
@@ -43,7 +44,7 @@ public sealed class SharedTablesFixture : IAsyncLifetime
                 applications.review_notes, applications.review_submissions,
                 audit.notifications, audit.outbox_messages,
                 integrations.incidents, integrations.incident_actions, integrations.data_sources,
-                endpoints.idempotency CASCADE
+                endpoints.executions, endpoints.idempotency CASCADE
             """, conn);
         await cmd.ExecuteNonQueryAsync();
         // The reserved platform-internal Service Identity (#89) is a migration seed, not test
