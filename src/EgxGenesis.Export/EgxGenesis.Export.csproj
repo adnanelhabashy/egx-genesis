@@ -18,6 +18,9 @@
   <ItemGroup>
     <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
     <ProjectReference Include="..\EgxGenesis.Forms\EgxGenesis.Forms.csproj" />
+    <!-- #225: an import writes the Release through the Applications module and maps Data Sources. -->
+    <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
+    <ProjectReference Include="..\EgxGenesis.Modules.Integrations\EgxGenesis.Modules.Integrations.csproj" />
   </ItemGroup>
 
 </Project>

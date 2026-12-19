@@ -52,6 +52,36 @@ public sealed record ActiveRelease(int ReleaseNo, long Sequence);
 public sealed class DuplicateReleaseNumberException(Guid applicationId, Exception innerException)
     : Exception($"Release number already exists for Application {applicationId}.", innerException);
 
+/// <summary>One Definition Version a package pins, with the content it carries (#225).</summary>
+public sealed record PackageDefinition(DefinitionPin Pin, string Content);
+
+/// <summary>Another package already holds this Release number with different content (#225).</summary>
+public sealed class ReleaseConflictException(int releaseNo, Exception? innerException = null)
+    : Exception($"Release {releaseNo} already exists with a different package hash.", innerException)
+{
+    public int ReleaseNo { get; } = releaseNo;
+}
+
+/// <summary>An imported Release failed the Publish validation path; nothing was activated (#225).</summary>
+public sealed class ImportedReleaseInvalidException(IReadOnlyList<string> errors)
+    : Exception(errors.FirstOrDefault() ?? "The imported Release is invalid.")
+{
+    public IReadOnlyList<string> Errors { get; } = errors;
+}
+
+/// <summary>The Applications module's seam onto the worker's Managed Table DDL route (#98, #99):
+/// implemented in the Api host, never in the module itself.</summary>
+public interface IManagedTableDdl
+{
+    Task<ManagedTableDdlResult> PlanAsync(Guid applicationId, string entityKey, int dataModelVersion,
+        string definition, string previousDefinition, CancellationToken cancellationToken = default);
+
+    Task<ManagedTableDdlResult> ApplyAsync(Guid applicationId, string entityKey, int dataModelVersion,
+        string definition, CancellationToken cancellationToken = default);
+}
+
+public sealed record ManagedTableDdlResult(bool Success, int StatusCode, string? Error, string? Message);
+
 /// <summary>One Release as the Releases screen lists it (#217): number, publisher, UTC
 /// publish time and the Manifest v2 that pins its Definition and Workflow Versions.</summary>
 public sealed record ReleaseInfo(int ReleaseNo, Guid PublishedBy, DateTimeOffset PublishedAt, JsonElement Manifest);
@@ -218,6 +248,24 @@ public interface IApplications
     /// so the audit row commits with the flag (ADR-0053); false when it does not exist.</summary>
     Task<bool> SetExternalAsync(Guid applicationId, bool external, ApplicationTransaction transaction,
         CancellationToken cancellationToken = default);
+
+    /// <summary>The package hash the Release was imported from, or null when it is not an import
+    /// or does not exist (#225).</summary>
+    Task<string?> GetReleasePackageHashAsync(Guid applicationId, int releaseNo,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Inserts each PackageDefinition as an immutable definition_versions row at its
+    /// pinned version before the inactive Release row, and appends package.imported in the same
+    /// transaction (#225); returns the Release number.</summary>
+    Task<int> ImportReleaseAsync(Guid applicationId, Guid actorId, int releaseNo, string manifest,
+        IReadOnlyList<PackageDefinition> definitions, IReadOnlyDictionary<string, string> dataSources,
+        IReadOnlyList<WorkflowReleasePin> workflows, string packageHash,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Runs the full Publish validation path against the target's active model for an
+    /// imported Release, then activates it with its audit row in one transaction (#225).</summary>
+    Task<int> PublishImportedAsync(Guid applicationId, Guid actorId, int releaseNo,
+        CancellationToken cancellationToken = default);
 }
 
 // Reads and writes the applications schema as egx_applications (001_shared_tables.sql): the
@@ -227,7 +275,8 @@ public interface IApplications
 internal sealed class ApplicationsModule(
     Func<string> connectionString, IRecords records, Func<string>? appConnectionString = null,
     IAccess? access = null, IOutbox? outbox = null, ComponentRegistry? pageComponents = null,
-    PluginRegistry? plugins = null) : IApplications
+    PluginRegistry? plugins = null, IManagedTableDdl? ddl = null,
+    IReportingViews? reportingViews = null, IDataOperationValidator? dataOperations = null) : IApplications
 {
     private readonly DefinitionsModule definitions = new(connectionString);
     private readonly ComponentRegistry pages = pageComponents ?? ComponentRegistry.BuiltIn;
@@ -1487,6 +1536,305 @@ internal sealed class ApplicationsModule(
         }
     }
 
+    public Task<string?> GetReleasePackageHashAsync(Guid applicationId, int releaseNo,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                "SELECT package_hash FROM applications.releases WHERE application_id = $1 AND release_no = $2",
+                conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(releaseNo);
+            return await cmd.ExecuteScalarAsync(cancellationToken) as string;
+        });
+
+    // #225: an import writes the package's Definition Versions at their pinned versions and an
+    // inactive Release, with its audit row, in one transaction. It never moves active_release.
+    public async Task<int> ImportReleaseAsync(Guid applicationId, Guid actorId, int releaseNo, string manifest,
+        IReadOnlyList<PackageDefinition> definitions, IReadOnlyDictionary<string, string> dataSources,
+        IReadOnlyList<WorkflowReleasePin> workflows, string packageHash,
+        CancellationToken cancellationToken = default)
+    {
+        await using var scope = await ApplicationScope.BeginAsync(
+            appConnectionString?.Invoke() ?? ConnectionString(), "egx_applications", applicationId, null,
+            PartnerScope.Internal, cancellationToken);
+        var conn = scope.Connection;
+        var tx = scope.Transaction;
+
+        string? slug;
+        await using (var lockApp = new NpgsqlCommand(
+            "SELECT slug FROM applications.applications WHERE id = $1 FOR UPDATE", conn, tx))
+        {
+            lockApp.Parameters.AddWithValue(applicationId);
+            slug = await lockApp.ExecuteScalarAsync(cancellationToken) as string;
+        }
+        if (slug is null)
+            throw new InvalidOperationException($"unknown_application: {applicationId}");
+
+        int? inserted;
+        try
+        {
+            foreach (var definition in definitions)
+            {
+                await using var insert = new NpgsqlCommand(
+                    """
+                    INSERT INTO applications.definition_versions
+                        (application_id, kind, key, version, draft_revision, content, published_by)
+                    VALUES ($1, $2, $3, $4, 0, $5::jsonb, $6)
+                    """, conn, tx);
+                insert.Parameters.AddWithValue(applicationId);
+                insert.Parameters.AddWithValue(definition.Pin.Kind.ToString());
+                insert.Parameters.AddWithValue(definition.Pin.Key);
+                insert.Parameters.AddWithValue(definition.Pin.Version);
+                insert.Parameters.AddWithValue(definition.Content);
+                insert.Parameters.AddWithValue(actorId);
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using var insertRelease = new NpgsqlCommand(
+                """
+                INSERT INTO applications.releases
+                    (application_id, release_no, manifest, published_by, package_hash)
+                VALUES ($1, $2, $3::jsonb, $4, $5)
+                ON CONFLICT (application_id, release_no) DO NOTHING
+                RETURNING release_no
+                """, conn, tx);
+            insertRelease.Parameters.AddWithValue(applicationId);
+            insertRelease.Parameters.AddWithValue(releaseNo);
+            insertRelease.Parameters.AddWithValue(manifest);
+            insertRelease.Parameters.AddWithValue(actorId);
+            insertRelease.Parameters.AddWithValue(packageHash);
+            // A missing row is a concurrent insert, never a number to cast (#225).
+            inserted = await insertRelease.ExecuteScalarAsync(cancellationToken) is int number ? number : null;
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            // The target already holds one of the pinned Definition Versions.
+            throw new ReleaseConflictException(releaseNo, exception);
+        }
+
+        if (inserted is null)
+        {
+            await using var existing = new NpgsqlCommand(
+                "SELECT package_hash FROM applications.releases WHERE application_id = $1 AND release_no = $2",
+                conn, tx);
+            existing.Parameters.AddWithValue(applicationId);
+            existing.Parameters.AddWithValue(releaseNo);
+            if (await existing.ExecuteScalarAsync(cancellationToken) as string != packageHash)
+                throw new ReleaseConflictException(releaseNo);
+            await tx.CommitAsync(cancellationToken);
+            return releaseNo;
+        }
+
+        // ADR-0023 / #220: the audit row commits with the Release, never on a second connection.
+        try
+        {
+            await using (var auditTimeout = new NpgsqlCommand("SET LOCAL lock_timeout = '2s'", conn, tx))
+                await auditTimeout.ExecuteNonQueryAsync(cancellationToken);
+            await using var audit = new NpgsqlCommand(
+                """
+                SELECT audit.append('package.imported', $2::text,
+                    jsonb_build_object('application', $1::text, 'application_slug', $3,
+                                       'release', $4::text, 'packageHash', $5,
+                                       'dataSources', $6::jsonb, 'workflows', $7::jsonb))
+                """, conn, tx);
+            audit.Parameters.AddWithValue(applicationId);
+            audit.Parameters.AddWithValue(actorId.ToString());
+            audit.Parameters.AddWithValue(slug);
+            audit.Parameters.AddWithValue(releaseNo.ToString(CultureInfo.InvariantCulture));
+            audit.Parameters.AddWithValue(packageHash);
+            audit.Parameters.Add(Jsonb(dataSources));
+            audit.Parameters.Add(Jsonb(workflows));
+            await audit.ExecuteScalarAsync(cancellationToken);
+        }
+        catch (NpgsqlException exception)
+        {
+            throw new AuditUnavailableException(exception);
+        }
+
+        await tx.CommitAsync(cancellationToken);
+        return releaseNo;
+    }
+
+    private static NpgsqlParameter Jsonb(object value) => new()
+    {
+        Value = JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+        NpgsqlDbType = NpgsqlDbType.Jsonb,
+    };
+
+    // #225: an imported Release goes through the same validation path as a Publish, against the
+    // target's own model, and only then is activated with its audit row in one transaction.
+    public async Task<int> PublishImportedAsync(Guid applicationId, Guid actorId, int releaseNo,
+        CancellationToken cancellationToken = default)
+    {
+        await CheckImportedManifestAsync(applicationId, releaseNo, cancellationToken);
+        var application = await GetAsync(applicationId, cancellationToken)
+            ?? throw new ImportedReleaseInvalidException(["The Application does not exist."]);
+        var definitions = await GetReleaseDefinitionsAsync(applicationId, releaseNo, null, cancellationToken);
+        var drafts = definitions.Select(definition =>
+            new DraftDefinition(definition.Kind, definition.Key, definition.Content, 0)).ToArray();
+        var models = definitions.Where(definition => definition.Kind == DefinitionKind.DataModel).ToArray();
+        var previous = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var model in models)
+            previous[model.Key] = await records.GetLatestDefinitionAsync(applicationId, model.Key,
+                cancellationToken);
+
+        try
+        {
+            DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(applicationId, drafts,
+                records, this, pages, cancellationToken, dataOperations));
+
+            // #210: every imported Data Model pin becomes a Data Model Version before the DDL call.
+            if (models.Length > 0)
+            {
+                await using var versions = await BeginAsync(applicationId, cancellationToken);
+                foreach (var model in models)
+                    await records.SaveDataModelVersionAsync(applicationId, actorId, model.Key, model.Version,
+                        model.Content, versions, cancellationToken);
+                await versions.Transaction.CommitAsync(cancellationToken);
+            }
+
+            // #98 / #99: a Managed Table is planned and provisioned by the worker's DDL login.
+            foreach (var model in models.Where(model =>
+                         DataModelDefinition.StorageMode(model.Content) == ManagedTables.ManagedStorage))
+            {
+                if (ddl is null)
+                    throw new ImportedReleaseInvalidException(["Managed Table DDL is not configured."]);
+                if (ManagedTables.ValidateSlug(application.Slug) is { } slugError)
+                    throw new ArgumentException(slugError.Message);
+                if (previous[model.Key] is { } before)
+                {
+                    var planned = await ddl.PlanAsync(applicationId, model.Key, model.Version, model.Content,
+                        before, cancellationToken);
+                    if (!planned.Success)
+                        throw new ImportedReleaseInvalidException(
+                            [planned.Message ?? planned.Error ?? "The DDL worker did not apply the migration plan."]);
+                }
+                var applied = await ddl.ApplyAsync(applicationId, model.Key, model.Version, model.Content,
+                    cancellationToken);
+                if (!applied.Success)
+                    throw new ImportedReleaseInvalidException(
+                        [applied.Message ?? applied.Error ?? "The DDL worker did not apply the Data Model."]);
+            }
+        }
+        catch (Exception exception) when (exception is DefinitionValidationException or InvalidPageSchemaException
+            or InvalidPermissionException or ReportingViewValidationException or ArgumentException
+            or InvalidDataModelChangeException or AllowlistViolationException)
+        {
+            throw new ImportedReleaseInvalidException(ValidationErrors(exception));
+        }
+
+        await using var scope = await BeginAsync(applicationId, cancellationToken);
+        var conn = scope.Connection;
+        var tx = scope.Transaction;
+        scope.SetRole("egx_applications");
+        await using (var activate = new NpgsqlCommand(
+            """
+            UPDATE applications.applications
+            SET active_release = $2, activation_seq = activation_seq + 1
+            WHERE id = $1 AND EXISTS (
+                SELECT 1 FROM applications.releases
+                WHERE application_id = $1 AND release_no = $2)
+            """, conn, tx))
+        {
+            activate.Parameters.AddWithValue(applicationId);
+            activate.Parameters.AddWithValue(releaseNo);
+            if (await activate.ExecuteNonQueryAsync(cancellationToken) != 1)
+                throw new ImportedReleaseInvalidException([$"Release {releaseNo} does not exist."]);
+        }
+
+        // #174: the imported Release's RolePermissions and Page permissions become the live set.
+        await MaterialiseRolePermissionsAsync(scope, applicationId,
+            ParseRoleDefinitions(definitions.Where(definition => definition.Kind == DefinitionKind.RolePermissions)
+                .ToArray()), cancellationToken);
+        await MaterialisePagePermissionsAsync(scope, applicationId, ParsePageRoles(definitions), cancellationToken);
+        scope.SetRole("egx_applications");
+
+        // Workflow principals are granted after materialisation: their roles exist only now (#174).
+        foreach (var workflow in definitions.Where(definition => definition.Kind == DefinitionKind.Workflow))
+        {
+            await GrantWorkflowPrincipalAsync(applicationId, workflow.Key, scope, cancellationToken);
+            scope.SetRole("egx_applications");
+        }
+
+        // ADR-0023 / #220: the audit row commits with the activation.
+        try
+        {
+            await using (var auditTimeout = new NpgsqlCommand("SET LOCAL lock_timeout = '2s'", conn, tx))
+                await auditTimeout.ExecuteNonQueryAsync(cancellationToken);
+            await using var audit = new NpgsqlCommand(
+                """
+                SELECT audit.append('release.published', $2::text,
+                    jsonb_build_object('application', $1::text, 'application_slug', $3,
+                                       'release', $4::text, 'imported', true))
+                """, conn, tx);
+            audit.Parameters.AddWithValue(applicationId);
+            audit.Parameters.AddWithValue(actorId.ToString());
+            audit.Parameters.AddWithValue(application.Slug);
+            audit.Parameters.AddWithValue(releaseNo.ToString(CultureInfo.InvariantCulture));
+            await audit.ExecuteScalarAsync(cancellationToken);
+        }
+        catch (NpgsqlException exception)
+        {
+            throw new AuditUnavailableException(exception);
+        }
+        await tx.CommitAsync(cancellationToken);
+
+        // #117: the Reporting Views see the committed Release and its role permissions.
+        if (reportingViews is not null)
+        {
+            foreach (var view in definitions.Where(definition => definition.Kind == DefinitionKind.ReportingView))
+            {
+                if ((await reportingViews.CreateAsync(applicationId, actorId, releaseNo, view.Key, view.Content,
+                        cancellationToken)).Outcome == ReportingViewOutcome.DdlFailed)
+                    throw new ImportedReleaseInvalidException(
+                        [$"The DDL worker did not create Reporting View \"{view.Key}\"."]);
+            }
+        }
+        return releaseNo;
+    }
+
+    // #171-c: an imported Release is only activated when its Manifest v2 pins resolve.
+    private async Task CheckImportedManifestAsync(Guid applicationId, int releaseNo,
+        CancellationToken cancellationToken) =>
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT r.manifest->>'schemaVersion',
+                       (SELECT count(*) FROM jsonb_array_elements(coalesce(r.manifest->'definitions', '[]'::jsonb)) pin
+                        WHERE NOT EXISTS (SELECT 1 FROM applications.definition_versions v
+                                          WHERE v.application_id = r.application_id
+                                            AND v.kind = pin->>'kind' AND v.key = pin->>'key'
+                                            AND v.version = (pin->>'version')::int))
+                FROM applications.releases r WHERE r.application_id = $1 AND r.release_no = $2
+                """, conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(releaseNo);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+                throw new ImportedReleaseInvalidException([$"Release {releaseNo} does not exist."]);
+            if (reader.IsDBNull(0) || reader.GetString(0) != "2")
+                throw new ImportedReleaseInvalidException(["The Release manifest is not schemaVersion 2."]);
+            if (reader.GetInt64(1) > 0)
+                throw new ImportedReleaseInvalidException(
+                    ["The Release manifest pins a Definition Version that is missing."]);
+            return true;
+        });
+
+    // Every validation failure of the Publish path, as the flat list the import answers with.
+    private static IReadOnlyList<string> ValidationErrors(Exception exception) => exception switch
+    {
+        DefinitionValidationException validation => validation.Errors
+            .Select(error => $"{validation.Kind} {validation.Key}: {error}").ToArray(),
+        InvalidPageSchemaException page => page.Errors,
+        InvalidPermissionException permission => [permission.Detail],
+        ReportingViewValidationException view => [view.Message],
+        InvalidDataModelChangeException changes => changes.Errors
+            .Select(error => $"{error.Field}: {error.Message}").ToArray(),
+        _ => [exception.Message],
+    };
+
     private async Task<NpgsqlConnection> OpenAsync(CancellationToken cancellationToken)
     {
         var connection = new NpgsqlConnection(ConnectionString());
@@ -1508,7 +1856,9 @@ public static class ApplicationsModuleRegistration
         services.AddSingleton<IApplications>(sp => new ApplicationsModule(
             () => connectionString(sp), sp.GetRequiredService<IRecords>(),
             appConnectionString is null ? null : () => appConnectionString(sp) ?? connectionString(sp),
-            sp.GetService<IAccess>(), sp.GetService<IOutbox>(), pageComponents, plugins));
+            sp.GetService<IAccess>(), sp.GetService<IOutbox>(), pageComponents, plugins,
+            sp.GetService<IManagedTableDdl>(), sp.GetService<IReportingViews>(),
+            sp.GetService<IDataOperationValidator>()));
         services.AddSingleton<IDefinitions>(sp => new DefinitionsModule(() => connectionString(sp)));
         return services;
     }

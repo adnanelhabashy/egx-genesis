@@ -137,7 +137,17 @@ builder.Services.AddSingleton(sp =>
         string.IsNullOrWhiteSpace(workerUrl) ? null : new Uri(workerUrl),
         sp.GetRequiredService<PlatformInternalTokens>().GetAsync);
 });
+// #225: the Applications module plans and applies an imported Managed Table through this seam.
+builder.Services.AddSingleton<IManagedTableDdl>(sp => sp.GetRequiredService<DdlClient>());
 builder.Services.AddSingleton<PlatformInternalTokens>();
+// #225: an import's Workflow Definition Versions are saved by the worker; the Api host holds
+// only the worker URL and the platform-internal Service Identity.
+builder.Services.AddHttpClient(WorkflowImportClient.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton<IWorkflowImportClient>(sp => new WorkflowImportClient(
+    sp.GetRequiredService<IHttpClientFactory>().CreateClient(WorkflowImportClient.HttpClientName),
+    sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<PlatformInternalTokens>().GetAsync));
+builder.Services.AddSingleton<ApplicationPackageImport>();
 // #117: Reporting Views run DDL through the worker, never from the API process.
 builder.Services.AddSingleton<IReportingViews>(sp =>
 {
@@ -360,6 +370,7 @@ app.MapBffEndpoints();
 app.MapPersonalTokenEndpoints();
 app.MapAdminEndpoints();
 app.MapExportEndpoints();
+app.MapPackageImportEndpoints();
 AdminDataModel.MapEndpoints(app);
 app.MapIncidentEndpoints();
 app.MapAdminPlugins();
