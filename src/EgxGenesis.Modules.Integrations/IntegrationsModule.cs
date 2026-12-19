@@ -77,6 +77,8 @@ public static class IntegrationsModuleRegistration
         Func<IServiceProvider, ISecretStore>? secretStore = null,
         Func<IServiceProvider, IDataSourceProbe>? probe = null)
     {
+        services.AddMemoryCache();
+        services.AddSingleton<ILookups>(sp => new LookupsModule(sp));
         services.AddSingleton<IIntegrations>(sp => new IntegrationsModule(sp));
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IIncidents>(sp => new Incidents(

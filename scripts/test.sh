@@ -13,6 +13,7 @@ if [[ "$mode" == "--all" ]]; then
   npm exec --prefix web --no -- playwright install --only-shell chromium
   npm run build --prefix web
   node --test web/tests/offline-browser-check.mjs web/tests/csp.mjs web/tests/formio-bundles.mjs web/tests/language-switch.mjs web/tests/a11y.mjs web/tests/runtime-shell.mjs web/tests/production-build.mjs web/tests/report-authoring.mjs
+  node --test web/tests/lookup-secrets.mjs
   # #75: the Disclosure browser proof runs against the built dev stack, only in the slow suite.
   if [[ -z "${EGX_DISCLOSURE_STACK:-}" ]]; then
     disclosure_log=$(mktemp)
