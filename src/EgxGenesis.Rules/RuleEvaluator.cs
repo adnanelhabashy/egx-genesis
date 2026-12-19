@@ -14,6 +14,7 @@ public abstract record RuleValue
     public sealed record DateValue(DateOnly V) : RuleValue;
     public sealed record DateTimeValue(DateTimeOffset V) : RuleValue;
     public sealed record ListValue(IReadOnlyList<RuleValue> V) : RuleValue;
+    public sealed record RowValue(IReadOnlyDictionary<string, RuleValue> V) : RuleValue;
 }
 
 /// <summary>One evaluation result: a value, or a stable error code
@@ -89,6 +90,7 @@ public static class RuleEvaluator
     // Intermediate path segments are plain JSON objects of tagged values; a
     // missing key, an untagged or tagged null, or traversal through null
     // yields null, while traversing through a scalar (tagged) value is an error.
+    // A path over a Detail List row list projects the remaining segment over every row.
     private static RuleValue ResolveField(JsonNode data, string path)
     {
         // A Localised Text field is tagged as the flat keys `<key>.ar` and `<key>.en`
@@ -97,20 +99,37 @@ public static class RuleEvaluator
             return flat is null || RuleValues.IsNullValue(flat)
                 ? new RuleValue.NullValue()
                 : RuleValues.Parse(flat);
-        JsonNode? current = data;
-        foreach (var segment in path.Split('.'))
-        {
-            if (current is null || RuleValues.IsNullValue(current))
-                return new RuleValue.NullValue();
-            if (current is not JsonObject obj || RuleValues.IsTagged(current))
-                throw Fail(RuleErrorCodes.MissingField, $"cannot traverse field path \"{path}\" through a non-object");
-            if (!obj.TryGetPropertyValue(segment, out var next))
-                return new RuleValue.NullValue();
-            current = next;
-        }
-        if (current is null)
+        return ResolvePath(data, path.Split('.'), 0, path);
+    }
+
+    private static RuleValue ResolvePath(JsonNode? current, string[] segments, int index, string path)
+    {
+        if (current is null || RuleValues.IsNullValue(current))
             return new RuleValue.NullValue();
-        return RuleValues.Parse(current);
+        if (index >= segments.Length)
+            return RuleValues.Parse(current);
+        if (RuleValues.TagOf(current) is { } tag && current is JsonObject tagged)
+        {
+            if (tag == "list")
+            {
+                if (tagged["v"] is not JsonArray items)
+                    throw Fail(RuleErrorCodes.InvalidDefinition, "list value must be an array");
+                return new RuleValue.ListValue(
+                    items.Select(item => ResolvePath(item, segments, index, path)).ToList());
+            }
+            if (tag == "row")
+            {
+                if (tagged["v"] is not JsonObject row)
+                    throw Fail(RuleErrorCodes.InvalidDefinition, "row value must be an object");
+                return ResolvePath(row, segments, index, path);
+            }
+            throw Fail(RuleErrorCodes.MissingField, $"cannot traverse field path \"{path}\" through a non-object");
+        }
+        if (current is not JsonObject obj)
+            throw Fail(RuleErrorCodes.MissingField, $"cannot traverse field path \"{path}\" through a non-object");
+        if (!obj.TryGetPropertyValue(segments[index], out var next))
+            return new RuleValue.NullValue();
+        return ResolvePath(next, segments, index + 1, path);
     }
 
     private static RuleValue EvalOp(string op, JsonArray args, JsonNode data, Budget budget, int depth)

@@ -31,6 +31,16 @@ public static class RecordRuleValues
                 ((JsonObject)stored!).Where(language => language.Value is JsonValue)
                     .Select(language => (RuleValue)new RuleValue.StringValue(language.Value!.GetValue<string>()))
                     .ToList()),
+            // A Detail List is rows inside the header record (ADR-0057); each row keeps its
+            // typed sub-fields so a Rule can project `lines.amount` over them.
+            ("list", JsonValueKind.Array) => new RuleValue.ListValue(
+                ((JsonArray)stored!).Select(row => row is JsonObject obj
+                        ? (RuleValue)new RuleValue.RowValue(
+                            (field.Fields ?? []).Select(sub => (sub.Name, Value: ToRuleValue(sub, obj[sub.Name])))
+                                .Where(pair => pair.Value is not null)
+                                .ToDictionary(pair => pair.Name, pair => pair.Value!, StringComparer.Ordinal))
+                        : new RuleValue.NullValue())
+                    .ToList()),
             _ => null,
         };
 

@@ -130,6 +130,26 @@ against both engines.
   visibility Rule can hide a field the Data Model marks required: a constant false never
   warns, anything else does. A warning, never a blocker.
 
+## Issue #380: Detail Row aggregates
+
+`RecordRuleValues` tags a Detail List field as a `list` of `row` values
+(`{ "t": "row", "v": { "<sub-field>": <tagged value> } }`). A path over a row list projects
+the remaining segment over every row: `lines.amount` is the list of each row's `amount`
+(or `null` when a row omits it). Six functions run in both evaluators with these semantics:
+
+- `sum(list)`: exact decimal sum, nulls skipped, empty list = `0`; non-decimal is `type`,
+  overflow is `decimal_overflow`.
+- `count(list)`: decimal count of non-null values, empty list = `0`.
+- `min(list)` / `max(list)`: same-type ordered extreme (decimal, string ordinal, date,
+  datetime), nulls skipped, empty/all-null = `null`, mixed types = `type`.
+- `any(rows, field)` / `all(rows, field)`: the second argument is the row field name
+  (string); null/missing predicate fields are skipped, a non-bool predicate is `type`,
+  empty list gives `any = false` and `all = true`.
+
+The conformance corpus pins each function and its edge cases; `FormRules` tags a
+`datagrid` submission the same way so a computed header total is re-computed server-side on
+save.
+
 ## Issue #269: an out-of-range decimal literal
 
 `decimal.js` accepts a decimal literal beyond `System.Decimal` (for example `1e30` written
