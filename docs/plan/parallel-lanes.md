@@ -153,16 +153,16 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #183 References between Entities (needs ~~#98~~, ~~#101~~) | L | ~~#101 Grids~~ | L |
 | ~~#99 Migration planner~~ (needs #98) | L | ~~#204 Page editor (Puck) (needs #203)~~ | L |
 | ~~#363 Elsa Studio login for every new Application~~ | S | ~~#360 Design system~~ | L |
-| ~~#117 Reporting Views~~ (needs #98) | L | ~~#205 Published Pages in the Runtime~~ | L |
+| ~~#117 Reporting Views (needs #98)~~ | L | ~~#205 Published Pages in the Runtime~~ | L |
 | #106 Custom domains | M | #102 Grid grouping and export (needs ~~#101~~) | M |
 | ~~#100 Storage Mode switch~~ (needs ~~#98~~, ~~#99~~) | L | ~~#105 Themes and Layout Templates~~ | M |
-| ~~#118 Telerik reports~~ (needs #117, #204) | L | #104 Dashboards (needs ~~#101~~, ~~#203~~, ~~#205~~) | M |
+| ~~#118 Telerik reports (needs #117, #204)~~ | L | #104 Dashboards (needs ~~#101~~, ~~#203~~, ~~#205~~) | M |
 | ~~#377 Detail List field type (ADR-0057)~~ | L | #378 Data Grid Form component (needs ~~#377~~) | L |
 | #379 Detail Lists on record page, history, Endpoints, OpenAPI (needs ~~#377~~) | M | ~~#382 Outcome Comment on Return/Reject~~ | M |
 | ~~#380 Rule aggregates over Detail Rows~~ (needs ~~#377~~) | M |  |  |
 | #381 Managed Table storage for Detail Lists (needs ~~#98~~, ~~#377~~) | M |  |  |
 | ~~#402 Application API docs page: session access, Personal API Token, Genesis look~~ | M | ~~#400 Step Field Access: Read, Write or Hidden per field at a step~~ | M |
-| ~~#401 Report authoring inside Genesis~~ (needs #118, #117) | M |  |  |
+| ~~#401 Report authoring inside Genesis (needs #118, #117)~~ | M |  |  |
 |  |  | #107 Builders demo (needs ~~#363~~, ~~#98~~, ~~#101~~, #102, #104, ~~#105~~, ~~#118~~, ~~#204~~, ~~#205~~) | M |
 
 ## Phase 6: Production readiness (A 17 · B 16)
