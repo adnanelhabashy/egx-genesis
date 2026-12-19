@@ -338,6 +338,33 @@ public sealed class OutageNoticeTests(SharedTablesFixture db, BffLoginFixture fi
         Assert.DoesNotContain(procurement.Id.ToString(), body, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task Extended_deadline_is_returned()
+    {
+        await SeedApplicationsAsync();
+        var hr = (await fixture.Factory.Services.GetRequiredService<IApplications>().FindBySlugAsync("hr"))!;
+        var memberId = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+        await fixture.Factory.Services.GetRequiredService<EgxGenesis.Modules.Access.IAccess>()
+            .GrantMembershipAsync(hr.Id, memberId, creator: false, reviewer: false);
+
+        var dueAt = new DateTime(2026, 1, 10, 10, 0, 0, DateTimeKind.Utc);
+        await SeedTaskAsync(hr.Id, TaskId, dueAt, assigneeId: memberId);
+        var notice = await notices.CreateAsync(hr.Id, StartsAt.UtcDateTime, EndsAt.UtcDateTime,
+            "database failover", UserU);
+        await notices.CloseAsync(notice.Id, UserU);
+
+        using var browser = fixture.CreateBrowser();
+        var attempt = await KeycloakBrowser.TryLoginAsync(browser,
+            new Uri(BffLoginFixture.HrOrigin, "/bff/login"), KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        Assert.True(attempt.LoggedIn);
+        using var response = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, "/api/tasks"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var task = json.RootElement.EnumerateArray().Single(item => item.GetProperty("id").GetGuid() == TaskId);
+        Assert.Equal(new DateTimeOffset(2026, 1, 10, 12, 0, 0, TimeSpan.Zero),
+            task.GetProperty("dueAt").GetDateTimeOffset());
+    }
+
     private async Task<long> CountAsync(string sql, Guid id) =>
         (await db.AdminQueryAsync(sql, reader => reader.GetInt64(0), id)).Single();
 
@@ -410,7 +437,8 @@ public sealed class OutageNoticeTests(SharedTablesFixture db, BffLoginFixture fi
         Assert.True(attempt.LoggedIn, $"Login as {username} did not complete.");
     }
 
-    private async Task SeedTaskAsync(Guid applicationId, Guid taskId, DateTime dueAt, string state = "Pending")
+    private async Task SeedTaskAsync(Guid applicationId, Guid taskId, DateTime dueAt,
+        string state = "Pending", Guid? assigneeId = null)
     {
         await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), applicationId,
             null, PartnerScope.Internal, async conn =>
@@ -422,7 +450,7 @@ public sealed class OutageNoticeTests(SharedTablesFixture db, BffLoginFixture fi
                     """, conn);
                 cmd.Parameters.AddWithValue(taskId);
                 cmd.Parameters.AddWithValue(applicationId);
-                cmd.Parameters.AddWithValue(UserU);
+                cmd.Parameters.AddWithValue(assigneeId ?? UserU);
                 cmd.Parameters.AddWithValue(dueAt);
                 cmd.Parameters.AddWithValue(state);
                 cmd.Parameters.AddWithValue(taskId.ToString());
