@@ -138,6 +138,20 @@ builder.Services.AddSingleton(sp =>
         sp.GetRequiredService<PlatformInternalTokens>().GetAsync);
 });
 builder.Services.AddSingleton<PlatformInternalTokens>();
+builder.Services.AddSingleton<IStorageSwitches>(sp =>
+{
+    var configuration = sp.GetRequiredService<IConfiguration>();
+    var ddl = sp.GetRequiredService<DdlClient>();
+    return new StorageSwitch(
+        () => configuration["Records:ConnectionString"]
+            ?? throw new InvalidOperationException("Records:ConnectionString is required (Storage Mode switch, #100)."),
+        async (request, ct) =>
+        {
+            var result = await ddl.ApplyAsync(request.ApplicationId, request.Entity, request.DataModelVersion,
+                request.Definition, ct);
+            return new StorageSwitchDdlResult(result.Success, result.Message ?? result.Error);
+        });
+});
 // #117: Reporting Views run DDL through the worker, never from the API process.
 builder.Services.AddSingleton<IReportingViews>(sp =>
 {
@@ -369,6 +383,7 @@ app.MapDataOperationEndpoints();
 app.MapPartnerEndpoints();
 app.MapReleaseEndpoints();
 app.MapRecordsEndpoints();
+app.MapStorageSwitchEndpoints();
 app.MapReportingEndpoints();
 app.MapReportEndpoints();
 app.MapReportAuthoringEndpoints();
