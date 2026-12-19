@@ -1,0 +1,83 @@
+using System.Globalization;
+using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Integrations;
+using EgxGenesis.Modules.Records;
+
+namespace EgxGenesis.Api;
+
+/// <summary>
+/// Issue #235: re-checks a submitted Lookup key against a fresh caller of the Release-pinned
+/// Data Operation through IIntegrations.RunAsync (ADR-0006, ADR-0024). The display cache is
+/// never read and any non-Ok outcome fails closed.
+/// </summary>
+internal sealed class LookupValidator(IServiceProvider services) : ILookupValidator
+{
+    private const int MaxTimeoutSeconds = 30;
+
+    public async Task<LookupCheck> ValidateAsync(Guid applicationId, int? releaseNo, string lookupKey,
+        string value, Guid actorId, IReadOnlyCollection<string> groups,
+        CancellationToken cancellationToken = default)
+    {
+        var applications = services.GetRequiredService<IApplications>();
+        if (releaseNo is null)
+            releaseNo = (await applications.GetActiveReleaseAsync(applicationId, cancellationToken))?.ReleaseNo;
+        if (releaseNo is not { } release)
+            return LookupCheck.Unavailable;
+
+        var lookupDefinition = await applications.GetReleaseDefinitionAsync(applicationId, release,
+            DefinitionKind.Lookup, lookupKey, cancellationToken);
+        if (lookupDefinition is null)
+            return LookupCheck.Unavailable;
+        LookupDefinition lookup;
+        try
+        {
+            lookup = LookupDefinition.Parse(lookupDefinition.Content);
+        }
+        catch (InvalidOperationException)
+        {
+            return LookupCheck.Unavailable;
+        }
+
+        var operationDefinition = await applications.GetReleaseDefinitionAsync(applicationId, release,
+            DefinitionKind.DataOperation, lookup.OperationKey, cancellationToken);
+        if (operationDefinition is null
+            || !DataOperationDefinition.TryParse(operationDefinition.Content, out var parsed, out _)
+            || parsed is null)
+            return LookupCheck.Unavailable;
+        var timeoutSeconds = Math.Clamp(parsed.TimeoutSeconds, 1, MaxTimeoutSeconds);
+
+        var lang = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar" ? "ar" : "en";
+        var integrations = services.GetRequiredService<IIntegrations>();
+        OperationResult result;
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+            try
+            {
+                result = await integrations.RunAsync(applicationId, lookup.OperationKey,
+                    new Dictionary<string, object?> { ["lang"] = lang, ["q"] = value },
+                    actorId, groups, timeout.Token, releaseNo: release);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return LookupCheck.Unavailable;
+            }
+        }
+        if (result.Outcome != OperationOutcome.Ok)
+            return LookupCheck.Unavailable;
+
+        foreach (var row in result.Rows)
+            if (row.TryGetValue(lookup.ValueColumn, out var raw)
+                && string.Equals(Format(raw), value, StringComparison.Ordinal))
+                return LookupCheck.Found;
+        return LookupCheck.Missing;
+    }
+
+    private static string Format(object? value) => value switch
+    {
+        null => "",
+        string text => text,
+        bool flag => flag ? "true" : "false",
+        _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "",
+    };
+}

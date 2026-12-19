@@ -45,10 +45,13 @@ public static class RecordsEndpoints
                     return Results.NotFound(new { error = "unknown_entity" });
 
                 // ADR-0007: the server re-evaluates the active Release's Rules, so hidden
-                // fields and calculations never rely on the browser.
+                // fields and calculations never rely on the browser. #235: Lookup values are
+                // checked against that same Release's pinned Lookup and Data Operation.
                 var form = await PinnedFormContentAsync(applications, application.Id, entity, context.RequestAborted);
+                var release = await applications.GetActiveReleaseAsync(application.Id, context.RequestAborted);
                 var result = await records.CreateAsync(application.Id, actorId, Groups(context), entity,
-                    model.Version, body.GetRawText(), form, cancellationToken: context.RequestAborted);
+                    model.Version, body.GetRawText(), form, cancellationToken: context.RequestAborted,
+                    releaseNo: release?.ReleaseNo);
                 return result.Outcome switch
                 {
                     RecordOutcome.Ok => Results.Created($"/api/records/{entity}/{result.Id}",
@@ -148,8 +151,10 @@ public static class RecordsEndpoints
                 if (model is null)
                     return Results.NotFound(new { error = "unknown_entity" });
                 var form = await PinnedFormContentAsync(applications, application.Id, entity, context.RequestAborted);
+                var release = await applications.GetActiveReleaseAsync(application.Id, context.RequestAborted);
                 var result = await records.UpdateAsync(application.Id, actorId, Groups(context), entity, id,
-                    revision, data.GetRawText(), model.Version, form, cancellationToken: context.RequestAborted);
+                    revision, data.GetRawText(), model.Version, form,
+                    cancellationToken: context.RequestAborted, releaseNo: release?.ReleaseNo);
                 return result.Outcome switch
                 {
                     RecordOutcome.Ok => Results.Ok(new { revision = result.Record!.Revision }),
