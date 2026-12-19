@@ -1,7 +1,18 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using EgxGenesis.Api.Tests.Bff;
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Persistence;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 
 namespace EgxGenesis.Api.Tests;
@@ -268,4 +279,269 @@ public sealed class StorageSwitchTests(SharedTablesFixture db) : IClassFixture<S
 
     private IStorageSwitches BuildSwitches() =>
         new StorageSwitch(() => SharedTablesFixture.ConnectionStringFor("records"), CreateTableAsync);
+}
+
+
+[Collection("Postgres")]
+public sealed class StorageSwitchRouteTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
+{
+    private static readonly Uri PlatformOrigin = new($"https://{BffLoginFixture.PlatformDomain}");
+    private const string AdminUsername = "sara.adel";
+    private const string AdminPassword = "sara-dev-only";
+    private const string RecordStoreModel =
+        """{"fields":[{"name":"amount","type":"number","required":true}]}""";
+    private const string ManagedModel =
+        """{"storage":"managed","fields":[{"name":"amount","type":"number","required":true}]}""";
+
+    [Fact]
+    public async Task Unapproved_switch_409()
+    {
+        await new SharedTablesFixture().ResetDataAsync();
+        var (worker, host, admin) = await StartHostAndWorkerAsync();
+        try
+        {
+            var (slug, appId) = await SeedAppAsync(admin, RecordStoreModel);
+            using (var requested = await SendAsync(admin, HttpMethod.Post,
+                       new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Disclosure/storage-switch")))
+            {
+                Assert.Equal(HttpStatusCode.Created, requested.StatusCode);
+                var body = JsonDocument.Parse(await requested.Content.ReadAsStringAsync()).RootElement;
+                Assert.Equal("Requested", body.GetProperty("state").GetString());
+                Assert.Equal("Disclosure", body.GetProperty("entity").GetString());
+            }
+            using var start = await SendAsync(admin, HttpMethod.Post,
+                new Uri(PlatformOrigin, $"/api/admin/storage-switches/{appId}/Disclosure/start"));
+            Assert.Equal(HttpStatusCode.Conflict, start.StatusCode);
+            Assert.Equal("switch_not_approved",
+                JsonDocument.Parse(await start.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await worker.StopAsync();
+            await worker.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Creator_cannot_approve()
+    {
+        await new SharedTablesFixture().ResetDataAsync();
+        var (worker, host, admin) = await StartHostAndWorkerAsync();
+        try
+        {
+            var (slug, appId) = await SeedAppAsync(admin, RecordStoreModel);
+            var memberId = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+            await fixture.Factory.Services.GetRequiredService<IAccess>()
+                .GrantMembershipAsync(appId, memberId, creator: true, reviewer: false);
+            using var member = fixture.CreateBrowser(host);
+            var login = await KeycloakBrowser.TryLoginAsync(member, new Uri(PlatformOrigin, "/bff/login"),
+                KeycloakRealm.Username, KeycloakRealm.UserPassword);
+            Assert.True(login.LoggedIn);
+
+            using (var deniedRequest = await SendAsync(member, HttpMethod.Post,
+                       new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Disclosure/storage-switch")))
+                Assert.Equal(HttpStatusCode.Forbidden, deniedRequest.StatusCode);
+
+            using (var requested = await SendAsync(admin, HttpMethod.Post,
+                       new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Disclosure/storage-switch")))
+                Assert.Equal(HttpStatusCode.Created, requested.StatusCode);
+
+            using (var deniedApprove = await SendAsync(member, HttpMethod.Post,
+                       new Uri(PlatformOrigin, $"/api/admin/storage-switches/{appId}/Disclosure/approve")))
+                Assert.Equal(HttpStatusCode.Forbidden, deniedApprove.StatusCode);
+
+            await fixture.Factory.Services.GetRequiredService<IAccess>()
+                .GrantMembershipAsync(appId, memberId, creator: true, reviewer: true);
+            using (var approved = await SendAsync(member, HttpMethod.Post,
+                       new Uri(PlatformOrigin, $"/api/admin/storage-switches/{appId}/Disclosure/approve")))
+            {
+                Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+                Assert.Equal("Approved",
+                    JsonDocument.Parse(await approved.Content.ReadAsStringAsync()).RootElement.GetProperty("state").GetString());
+            }
+            using (var deniedStart = await SendAsync(member, HttpMethod.Post,
+                       new Uri(PlatformOrigin, $"/api/admin/storage-switches/{appId}/Disclosure/start")))
+                Assert.Equal(HttpStatusCode.Forbidden, deniedStart.StatusCode);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await worker.StopAsync();
+            await worker.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Reverse_switch_refused()
+    {
+        await new SharedTablesFixture().ResetDataAsync();
+        var (worker, host, admin) = await StartHostAndWorkerAsync();
+        try
+        {
+            var (slug, appId) = await SeedAppAsync(admin, ManagedModel);
+            using var requested = await SendAsync(admin, HttpMethod.Post,
+                new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Disclosure/storage-switch"));
+            Assert.Equal(HttpStatusCode.BadRequest, requested.StatusCode);
+            Assert.Equal("reverse_switch_not_supported",
+                JsonDocument.Parse(await requested.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
+
+            var adminId = await fixture.Realm.GetUserIdAsync(AdminUsername);
+            await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+            await conn.OpenAsync();
+            await using (var seed = new NpgsqlCommand(
+                "INSERT INTO records.storage_switches (application_id, entity, state, requested_by) VALUES ($1, 'Disclosure', 'Requested', $2)",
+                conn))
+            {
+                seed.Parameters.AddWithValue(appId);
+                seed.Parameters.AddWithValue(adminId);
+                await seed.ExecuteNonQueryAsync();
+            }
+            using var approve = await SendAsync(admin, HttpMethod.Post,
+                new Uri(PlatformOrigin, $"/api/admin/storage-switches/{appId}/Disclosure/approve"));
+            Assert.Equal(HttpStatusCode.BadRequest, approve.StatusCode);
+            Assert.Equal("reverse_switch_not_supported",
+                JsonDocument.Parse(await approve.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await worker.StopAsync();
+            await worker.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Admin_runs_switch_through_worker_ddl()
+    {
+        await new SharedTablesFixture().ResetDataAsync();
+        var (worker, host, admin) = await StartHostAndWorkerAsync();
+        try
+        {
+            var (slug, appId) = await SeedAppAsync(admin, RecordStoreModel);
+            await ScalarExecuteAsync(
+                "INSERT INTO records.business_records (id, application_id, entity, data_model_version, data) VALUES (gen_random_uuid(), $1, 'Disclosure', 1, '{\"amount\":5}'::jsonb)",
+                appId);
+            using (var requested = await SendAsync(admin, HttpMethod.Post,
+                       new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Disclosure/storage-switch")))
+                Assert.Equal(HttpStatusCode.Created, requested.StatusCode);
+            using (var approved = await SendAsync(admin, HttpMethod.Post,
+                       new Uri(PlatformOrigin, $"/api/admin/storage-switches/{appId}/Disclosure/approve")))
+                Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+            using (var started = await SendAsync(admin, HttpMethod.Post,
+                       new Uri(PlatformOrigin, $"/api/admin/storage-switches/{appId}/Disclosure/start")))
+                Assert.True(started.StatusCode == HttpStatusCode.OK, await started.Content.ReadAsStringAsync());
+            using (var status = await SendAsync(admin, HttpMethod.Get,
+                       new Uri(PlatformOrigin, $"/api/admin/storage-switches/{appId}/Disclosure")))
+            {
+                var body = JsonDocument.Parse(await status.Content.ReadAsStringAsync()).RootElement;
+                Assert.Equal("DualWrite", body.GetProperty("state").GetString());
+                Assert.Empty(body.GetProperty("mismatchedIds").EnumerateArray());
+            }
+            using (var cutOver = await SendAsync(admin, HttpMethod.Post,
+                       new Uri(PlatformOrigin, $"/api/admin/storage-switches/{appId}/Disclosure/cut-over")))
+            {
+                Assert.Equal(HttpStatusCode.OK, cutOver.StatusCode);
+                Assert.Equal("Done",
+                    JsonDocument.Parse(await cutOver.Content.ReadAsStringAsync()).RootElement.GetProperty("state").GetString());
+            }
+            Assert.NotNull(await ScalarAsync<string?>(
+                "SELECT to_regclass($1)::text", $"app_{slug}.\"Disclosure\""));
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await worker.StopAsync();
+            await worker.DisposeAsync();
+        }
+    }
+
+    private async Task<(string Slug, Guid AppId)> SeedAppAsync(HttpClient admin, string model)
+    {
+        var slug = "s" + Guid.NewGuid().ToString("N")[..12];
+        using (var created = await SendAsync(admin, HttpMethod.Post,
+                   new Uri(PlatformOrigin, "/api/admin/applications"), new { slug, name = "Switch Target" }))
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using (var draft = await SendAsync(admin, HttpMethod.Put,
+                   new Uri(PlatformOrigin, $"/api/design/applications/{slug}/definitions/DataModel/Disclosure"),
+                   new { content = model, expectedRevision = 0 }))
+            Assert.Equal(HttpStatusCode.OK, draft.StatusCode);
+        using (var published = await SendAsync(admin, HttpMethod.Post,
+                   new Uri(PlatformOrigin, $"/api/design/applications/{slug}/publish")))
+            Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+        var appId = await ScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = $1", slug);
+        return (slug, appId);
+    }
+
+    private async Task<(Microsoft.AspNetCore.Builder.WebApplication Worker, WebApplicationFactory<Program> Host, HttpClient Admin)>
+        StartHostAndWorkerAsync()
+    {
+        var worker = EgxGenesis.Worker.WorkerHost.Build(
+        [
+            $"--Applications:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("applications")}",
+            $"--Access:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("access")}",
+            $"--Records:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("records")}",
+            $"--Endpoints:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("app")}",
+            $"--Audit:ConnectionString={ModuleSchemaFixture.ConnectionStringFor("audit")}",
+            $"--Auth:Authority={fixture.Realm.Authority}",
+            "--Auth:RequireHttpsMetadata=false",
+            "--Platform:RuntimeAudience=egx-api",
+            $"--Platform:DdlConnectionString={PostgresTestSettings.DdlConnectionString}",
+        ], services => services.RemoveAll<IHostedService>());
+        await worker.StartAsync();
+        var address = worker.Services.GetRequiredService<IServer>().Features
+            .Get<IServerAddressesFeature>()!.Addresses.Single();
+        var host = fixture.CreateHost(new Dictionary<string, string?>
+        {
+            ["Platform:WorkerUrl"] = new Uri(address).ToString(),
+            ["Platform:InternalClient:ClientId"] = KeycloakRealm.PlatformInternalClientId,
+            ["Platform:InternalClient:ClientSecret"] = KeycloakRealm.PlatformInternalClientSecret,
+        }).WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddHttpClient(nameof(EgxGenesis.Api.ReleaseRefreshClient))
+                .ConfigurePrimaryHttpMessageHandler(() => new OkHandler())));
+        var admin = fixture.CreateBrowser(host);
+        var login = await KeycloakBrowser.TryLoginAsync(admin, new Uri(PlatformOrigin, "/bff/login"),
+            AdminUsername, AdminPassword);
+        Assert.True(login.LoggedIn);
+        return (worker, host, admin);
+    }
+
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient browser, HttpMethod method, Uri url,
+        object? body = null)
+    {
+        using var csrf = await browser.GetAsync(new Uri(url, "/bff/csrf"));
+        csrf.EnsureSuccessStatusCode();
+        var token = JsonDocument.Parse(await csrf.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("token").GetString()!;
+        using var request = new HttpRequestMessage(method, url);
+        if (body is not null) request.Content = JsonContent.Create(body);
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
+        return await browser.SendAsync(request);
+    }
+
+    private static async Task<T> ScalarAsync<T>(string sql, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        var value = await cmd.ExecuteScalarAsync();
+        return value is null or DBNull ? default! : (T)value;
+    }
+
+    private static async Task ScalarExecuteAsync(string sql, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    private sealed class OkHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+    }
 }
