@@ -11,7 +11,7 @@ import { readRuleSet } from '../rules/definition'
 import { displayValues, submissionValues } from './formValues'
 import { registerAttachmentComponent } from './attachment'
 import { registerLocalisedTextComponent } from './localisedText'
-import { registerLookupComponent } from './lookup'
+import { registerLookupComponent, type LookupMap } from './lookup'
 import { enableNoEval, formioOptions } from './options'
 import { attachRuleAdapter, type RuleFormInstance } from './ruleAdapter'
 import { inputKeys, type FormSchema } from './schema'
@@ -101,6 +101,8 @@ export interface FormRendererProps {
   entity?: string
   /** The UI language the Attachment component labels itself in; defaults to the locale. */
   lang?: Locale
+  /** Lookup input mappings from the active Release's Lookup Definitions (#159). */
+  lookups?: LookupMap
 }
 
 export interface FormRendererHandle {
@@ -108,11 +110,13 @@ export interface FormRendererHandle {
 }
 
 export default function FormRenderer({ schema, theme = defaultTheme, initialData, onReady,
-  recordId, startId, entity, lang }: FormRendererProps) {
+  recordId, startId, entity, lang, lookups }: FormRendererProps) {
   const host = useRef<HTMLDivElement>(null)
   const { locale, dir } = useLocale()
   const localeRef = useRef(locale)
   useEffect(() => { localeRef.current = locale }, [locale])
+  const lookupsRef = useRef(lookups)
+  useEffect(() => { lookupsRef.current = lookups }, [lookups])
   // A step loads once; the rendered Form.io instance must not be rebuilt by a new callback.
   const initialDataRef = useRef(initialData)
   const onReadyRef = useRef(onReady)
@@ -140,6 +144,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
       startId,
       entity,
       lang: lang ?? localeRef.current,
+      lookups: lookupsRef.current ?? {},
       submission: { data: displayValues(schema, initialDataRef.current ?? {}) },
       hooks: {
         customValidation: (submission: unknown, done: (errors?: unknown) => void) => {

@@ -111,7 +111,8 @@ public enum LookupCheck { Found, Missing, Unavailable }
 public interface ILookupValidator
 {
     Task<LookupCheck> ValidateAsync(Guid applicationId, int? releaseNo, string lookupKey, string value,
-        Guid actorId, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
+        JsonObject filteredSubmission, Guid actorId, IReadOnlyCollection<string> groups,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed record RecordWriteResult(
@@ -238,6 +239,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         if (versionModel is null)
             return new RecordWriteResult(RecordOutcome.UnknownEntity);
         var (fields, storage) = versionModel.Value;
+        JsonObject? filteredSubmission = null;
 
         // ADR-0007: a Form submission is re-evaluated here. Hidden fields were cleared
         // in the browser, but a crafted request may still carry them; they are not part
@@ -259,6 +261,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             // stores the calendar date as YYYY-MM-DD.
             FormioValidation.CanonicalizeDayValues(formContent, rules.Data);
             FormioValidation.DropButtonValues(formContent, rules.Data);
+            filteredSubmission = rules.Data;
             using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
             payload = filtered.RootElement.Clone();
         }
@@ -290,7 +293,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         // #235: a submitted Lookup key is re-checked against the Release's pinned Data
         // Operation, never the display cache; the key is stored, the label is never trusted.
         var lookupErrors = await LookupErrorsAsync(applicationId, actorId, groups, entity, formContent,
-            payload, releaseNo, cancellationToken);
+            filteredSubmission, releaseNo, cancellationToken);
         if (lookupErrors.Count > 0)
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: lookupErrors);
 
@@ -638,6 +641,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         int dataModelVersion, string? formContent, string auditPath, int? releaseNo,
         CancellationToken cancellationToken)
     {
+        JsonObject? filteredSubmission = null;
         var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, forShare: true, cancellationToken);
         if (await VersionModelAsync(conn, transaction, applicationId, entity, dataModelVersion,
                 cancellationToken) is { } versionModel
@@ -701,6 +705,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
             FormioValidation.CanonicalizeDayValues(formContent, rules.Data);
             FormioValidation.DropButtonValues(formContent, rules.Data);
+            filteredSubmission = rules.Data;
             using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
             payload = filtered.RootElement.Clone();
         }
@@ -736,7 +741,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
 
         var lookupErrors = await LookupErrorsAsync(applicationId, actorId, groups, entity, formContent,
-            payload, releaseNo, cancellationToken);
+            filteredSubmission, releaseNo, cancellationToken);
         if (lookupErrors.Count > 0)
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: lookupErrors);
 
@@ -1131,6 +1136,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         JsonElement payload, int dataModelVersion, IReadOnlyList<DataModelField> versionFields,
         string? formContent, string auditPath, int? releaseNo, CancellationToken cancellationToken)
     {
+        JsonObject? filteredSubmission = null;
         var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
         if (target is null)
             return new RecordWriteResult(RecordOutcome.NotFound);
@@ -1167,6 +1173,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
             FormioValidation.CanonicalizeDayValues(formContent, rules.Data);
             FormioValidation.DropButtonValues(formContent, rules.Data);
+            filteredSubmission = rules.Data;
             using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
             payload = filtered.RootElement.Clone();
         }
@@ -1189,7 +1196,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
 
         var lookupErrors = await LookupErrorsAsync(applicationId, actorId, groups, entity, formContent,
-            payload, releaseNo, cancellationToken);
+            filteredSubmission, releaseNo, cancellationToken);
         if (lookupErrors.Count > 0)
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: lookupErrors);
 
@@ -1419,7 +1426,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     // #235: every Form field bound to a Lookup is re-checked against a fresh Data Operation
     // call; the submitted value is the key string and the label is never trusted.
     private async Task<List<RecordError>> LookupErrorsAsync(Guid applicationId, Guid actorId,
-        IReadOnlyCollection<string> groups, string entity, string? formContent, JsonElement payload,
+        IReadOnlyCollection<string> groups, string entity, string? formContent, JsonObject? filteredSubmission,
         int? releaseNo, CancellationToken cancellationToken)
     {
         var errors = new List<RecordError>();
@@ -1429,11 +1436,12 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         var lookups = FormioSchema.Lookups(formContent);
         if (lookups.Count == 0)
             return errors;
+        var submission = filteredSubmission ?? new JsonObject();
         foreach (var (fieldName, lookupKey) in lookups)
         {
-            if (!payload.TryGetProperty(fieldName, out var value) || value.ValueKind == JsonValueKind.Null)
+            if (!submission.TryGetPropertyValue(fieldName, out var value) || value is null)
                 continue;
-            if (value.ValueKind != JsonValueKind.String)
+            if (value is not JsonValue scalar || !scalar.TryGetValue<string>(out var submittedValue))
             {
                 errors.Add(new RecordError(fieldName, "Must be a string."));
                 continue;
@@ -1444,7 +1452,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 continue;
             }
             var outcome = await lookupValidator.ValidateAsync(applicationId, releaseNo, lookupKey,
-                value.GetString()!, actorId, groups ?? [], cancellationToken);
+                submittedValue, submission, actorId, groups ?? [], cancellationToken);
             if (outcome == LookupCheck.Missing)
                 errors.Add(new RecordError(fieldName, "lookup_value_not_found"));
             else if (outcome == LookupCheck.Unavailable)

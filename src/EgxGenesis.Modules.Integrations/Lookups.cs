@@ -1,3 +1,5 @@
+using System.Text.Json;
+using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using Microsoft.Extensions.Caching.Memory;
@@ -16,7 +18,8 @@ public interface ILookups
 {
     Task<LookupResult> GetAsync(
         Guid applicationId, int releaseNo, Guid actorId, string[] groups,
-        string key, string? query, string lang, CancellationToken cancellationToken = default);
+        string key, string? query, string lang, IReadOnlyDictionary<string, string?> inputs,
+        CancellationToken cancellationToken = default);
 }
 
 internal sealed class LookupsModule(IServiceProvider services) : ILookups
@@ -31,6 +34,7 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
 
     public async Task<LookupResult> GetAsync(Guid applicationId, int releaseNo, Guid actorId,
         string[] groups, string key, string? query, string lang,
+        IReadOnlyDictionary<string, string?> inputs,
         CancellationToken cancellationToken = default)
     {
         var applications = services.GetRequiredService<IApplications>();
@@ -39,9 +43,11 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
         if (lookupDefinition is null)
             return new LookupResult(LookupOutcome.NotFound, []);
         LookupDefinition lookup;
+        IReadOnlyList<LookupInput> lookupInputs;
         try
         {
             lookup = LookupDefinition.Parse(lookupDefinition.Content);
+            lookupInputs = DependentLookup.Parse(lookupDefinition.Content);
         }
         catch (InvalidOperationException)
         {
@@ -51,6 +57,26 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
         var access = services.GetRequiredService<IAccess>();
         if (!await access.CanAsync(applicationId, actorId, groups, "read", lookup.Entity, cancellationToken))
             return new LookupResult(LookupOutcome.Denied, []);
+
+        // #159: only the Lookup's declared inputs are read; a missing or hidden parent yields
+        // an empty list without calling the Data Operation.
+        var resolved = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var missingParent = false;
+        foreach (var input in lookupInputs)
+        {
+            if (input.From == "constant")
+            {
+                resolved[input.Name] = input.Source;
+                continue;
+            }
+            inputs.TryGetValue(input.Name, out var value);
+            if (string.IsNullOrEmpty(value))
+                missingParent = true;
+            resolved[input.Name] = value;
+        }
+        if (missingParent)
+            return new LookupResult(LookupOutcome.Ok, []);
+        var inputsSuffix = InputsSuffix(resolved);
 
         // The Release pins both definitions (ADR-0006); a Draft or a newer Version is never read.
         var operationDefinition = await applications.GetReleaseDefinitionAsync(applicationId, releaseNo,
@@ -65,7 +91,8 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
         var cache = services.GetRequiredService<IMemoryCache>();
         var timeProvider = services.GetRequiredService<TimeProvider>();
         var cacheSeconds = CacheSeconds(lookup);
-        var cacheKey = CacheKey(applicationId, releaseNo, key, lang);
+        var cacheKey = CacheKey(applicationId, releaseNo, key, lang, inputsSuffix);
+        var staleKey = StaleKey(applicationId, releaseNo, key, lang, inputsSuffix);
         if (cache.TryGetValue<LookupCacheEntry>(cacheKey, out var cached)
             && cached is not null
             && timeProvider.GetUtcNow() - cached.FetchedAt < TimeSpan.FromSeconds(cacheSeconds))
@@ -74,6 +101,9 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
         // RunAsync is the checked path (ADR-0024): it resolves the pinned Data Operation, checks
         // that the Data Source exists and validates the Operation against its current mode.
         var integrations = services.GetRequiredService<IIntegrations>();
+        var operationInput = new Dictionary<string, object?>(StringComparer.Ordinal) { ["lang"] = lang };
+        foreach (var (name, value) in resolved)
+            operationInput[name] = value;
         OperationResult result;
         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
@@ -81,8 +111,7 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
             try
             {
                 result = await integrations.RunAsync(applicationId, lookup.OperationKey,
-                    new Dictionary<string, object?> { ["lang"] = lang }, actorId, groups,
-                    timeout.Token, releaseNo: releaseNo);
+                    operationInput, actorId, groups, timeout.Token, releaseNo: releaseNo);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -91,7 +120,7 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
         }
 
         if (result.Outcome != OperationOutcome.Ok)
-            return Outage(cache, timeProvider, applicationId, releaseNo, key, lang, query, maxRows);
+            return Outage(cache, timeProvider, staleKey, query, maxRows);
 
         var labelColumn = lang == "ar" ? lookup.LabelAr : lookup.LabelEn;
         var items = new List<LookupItem>(result.Rows.Count);
@@ -99,7 +128,7 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
         {
             if (!row.TryGetValue(lookup.ValueColumn, out var value)
                 || !row.TryGetValue(labelColumn, out var label))
-                return Outage(cache, timeProvider, applicationId, releaseNo, key, lang, query, maxRows);
+                return Outage(cache, timeProvider, staleKey, query, maxRows);
             items.Add(new LookupItem(OperationTemplates.Format(value), OperationTemplates.Format(label)));
         }
         items.Sort((left, right) => StringComparer.Ordinal.Compare(left.Value, right.Value));
@@ -109,18 +138,17 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
         {
             AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(cacheSeconds),
         });
-        cache.Set(StaleKey(applicationId, releaseNo, key, lang),
-            new LookupCacheEntry(fetchedAt, items), new MemoryCacheEntryOptions
-            {
-                AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(StaleExpirySeconds),
-            });
+        cache.Set(staleKey, new LookupCacheEntry(fetchedAt, items), new MemoryCacheEntryOptions
+        {
+            AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(StaleExpirySeconds),
+        });
         return new LookupResult(LookupOutcome.Ok, Filter(items, query, maxRows));
     }
 
-    private static LookupResult Outage(IMemoryCache cache, TimeProvider timeProvider, Guid applicationId,
-        int releaseNo, string key, string lang, string? query, int maxRows)
+    private static LookupResult Outage(IMemoryCache cache, TimeProvider timeProvider, string staleKey,
+        string? query, int maxRows)
     {
-        if (cache.TryGetValue<LookupCacheEntry>(StaleKey(applicationId, releaseNo, key, lang), out var stale)
+        if (cache.TryGetValue<LookupCacheEntry>(staleKey, out var stale)
             && stale is not null
             && timeProvider.GetUtcNow() - stale.FetchedAt <= TimeSpan.FromSeconds(StaleWindowSeconds))
             return new LookupResult(LookupOutcome.Ok, Filter(stale.Items, query, maxRows));
@@ -148,9 +176,13 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
         return filtered.Take(maxRows).ToArray();
     }
 
-    private static string CacheKey(Guid applicationId, int releaseNo, string key, string lang) =>
-        $"lookups:{applicationId:N}:{releaseNo}:{key}:{lang}";
+    private static string InputsSuffix(IReadOnlyDictionary<string, string?> inputs) =>
+        JsonSerializer.Serialize(inputs.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .Select(pair => new { name = pair.Key, value = pair.Value }));
 
-    private static string StaleKey(Guid applicationId, int releaseNo, string key, string lang) =>
-        $"lookups:stale:{applicationId:N}:{releaseNo}:{key}:{lang}";
+    private static string CacheKey(Guid applicationId, int releaseNo, string key, string lang, string inputs) =>
+        $"lookups:{applicationId:N}:{releaseNo}:{key}:{lang}:{inputs}";
+
+    private static string StaleKey(Guid applicationId, int releaseNo, string key, string lang, string inputs) =>
+        $"lookups:stale:{applicationId:N}:{releaseNo}:{key}:{lang}:{inputs}";
 }

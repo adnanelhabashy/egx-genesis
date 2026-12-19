@@ -41,22 +41,62 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
         await GrantReadAsync(fixture, lookup.ApplicationId, lookup.Entity);
         var lookups = host.Services.GetRequiredService<ILookups>();
         var actorId = await SubOfAsync(KeycloakRealm.Username);
+        IReadOnlyDictionary<string, string?> none = new Dictionary<string, string?>();
 
         var first = await lookups.GetAsync(lookup.ApplicationId, lookup.ReleaseNo, actorId, [],
-            lookup.Key, null, "en");
+            lookup.Key, null, "en", none);
         Assert.Equal(LookupOutcome.Ok, first.Outcome);
         Assert.Single(fake.Calls);
 
         var repeated = await lookups.GetAsync(lookup.ApplicationId, lookup.ReleaseNo, actorId, [],
-            lookup.Key, null, "en");
+            lookup.Key, null, "en", none);
         Assert.Equal(LookupOutcome.Ok, repeated.Outcome);
         Assert.Single(fake.Calls);
 
         var arabic = await lookups.GetAsync(lookup.ApplicationId, lookup.ReleaseNo, actorId, [],
-            lookup.Key, null, "ar");
+            lookup.Key, null, "ar", none);
         Assert.Equal(LookupOutcome.Ok, arabic.Outcome);
         Assert.Equal(2, fake.Calls.Count);
         Assert.Equal("المالية", Assert.Single(arabic.Items).Label);
+
+        // #159: the cache key includes the input values and the route forwards only declared inputs.
+        var inputLookup = await PublishLookupAsync(fixture, "hr", "cache-input-" + Guid.NewGuid().ToString("N")[..8],
+            lookupInputsJson: """[{"name":"sector","from":"field","source":"sector","type":"string"}]""",
+            operationInputs: ["sector"]);
+        var inputFake = new FakeDataOperation();
+        inputFake.EnqueueOk(Row("bank-co", "بنك", "Bank"));
+        inputFake.EnqueueOk(Row("cement-co", "أسمنت", "Cement"));
+        using var inputHost = FakeHost(fixture, inputFake);
+        using var inputBrowser = fixture.CreateBrowser(inputHost);
+        await LoginAsync(inputBrowser, BffLoginFixture.HrOrigin,
+            KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        await GrantReadAsync(fixture, inputLookup.ApplicationId, inputLookup.Entity);
+
+        using (var bankingResponse = await inputBrowser.GetAsync(new Uri(BffLoginFixture.HrOrigin,
+                   $"/api/lookups/{inputLookup.Key}?sector=banking&unknown=ignored&lang=en")))
+            Assert.Equal("bank-co", Assert.Single(await ReadItemsAsync(bankingResponse)).Value);
+        var routed = Assert.Single(inputFake.Calls);
+        Assert.Equal("banking", routed.Input["sector"]);
+        Assert.DoesNotContain("unknown", routed.Input.Keys);
+
+        var inputLookups = inputHost.Services.GetRequiredService<ILookups>();
+        IReadOnlyDictionary<string, string?> banking = new Dictionary<string, string?> { ["sector"] = "banking" };
+        IReadOnlyDictionary<string, string?> cement = new Dictionary<string, string?> { ["sector"] = "cement" };
+        var cachedBank = await inputLookups.GetAsync(inputLookup.ApplicationId, inputLookup.ReleaseNo, actorId, [],
+            inputLookup.Key, null, "en", banking);
+        Assert.Equal("bank-co", Assert.Single(cachedBank.Items).Value);
+        Assert.Single(inputFake.Calls);
+
+        var cementResult = await inputLookups.GetAsync(inputLookup.ApplicationId, inputLookup.ReleaseNo, actorId, [],
+            inputLookup.Key, null, "en", cement);
+        Assert.Equal("cement-co", Assert.Single(cementResult.Items).Value);
+        Assert.Equal(2, inputFake.Calls.Count);
+        Assert.Equal("cement", inputFake.Calls[1].Input["sector"]);
+
+        var bankAgain = await inputLookups.GetAsync(inputLookup.ApplicationId, inputLookup.ReleaseNo, actorId, [],
+            inputLookup.Key, null, "en", banking);
+        Assert.Equal("bank-co", Assert.Single(bankAgain.Items).Value);
+        Assert.Equal(2, inputFake.Calls.Count);
     }
 
     [Fact]
@@ -303,7 +343,8 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
     }
 
     internal static async Task<PublishedLookup> PublishLookupAsync(BffLoginFixture fixture, string slug,
-        string key, int timeoutSeconds = 30, int maxRows = 100, int cacheSeconds = 60)
+        string key, int timeoutSeconds = 30, int maxRows = 100, int cacheSeconds = 60,
+        string lookupInputsJson = "[]", IReadOnlyList<string>? operationInputs = null)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var entity = "LookupEntity" + suffix;
@@ -326,9 +367,16 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
         else if (source.Mode != "read_only")
             await dataSources.UpdateAsync(application.Id, adminId, FakeDataOperation.DataSourceKey,
                 new UpdateDataSourceRequest(null, "read_only", null, null, null, null));
+        var extraInputs = operationInputs ?? [];
+        var operationInputList = new[] { """{"name":"lang","type":"string"}""" }
+            .Concat(extraInputs.Select(name => $$"""{"name":"{{name}}","type":"string"}"""));
+        var sql = extraInputs.Count == 0
+            ? FakeDataOperation.Sql
+            : FakeDataOperation.Sql + " and " + string.Join(" and ",
+                extraInputs.Select(name => $":{name} is not null"));
         var operation = $$"""
-            {"dataSource":"{{FakeDataOperation.DataSourceKey}}","kind":"sql","sql":"{{FakeDataOperation.Sql}}",
-             "inputs":[{"name":"lang","type":"string"}],
+            {"dataSource":"{{FakeDataOperation.DataSourceKey}}","kind":"sql","sql":"{{sql}}",
+             "inputs":[{{string.Join(",", operationInputList)}}],
              "outputs":[{"name":"value","type":"string","column":"value"},
                         {"name":"nameAr","type":"string","column":"name_ar"},
                         {"name":"nameEn","type":"string","column":"name_en"}],
@@ -343,7 +391,8 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
 
         var lookup = $$"""
             {"operationKey":"{{operationKey}}","entity":"{{entity}}","valueColumn":"value",
-             "labelAr":"nameAr","labelEn":"nameEn","external":false,"cacheSeconds":{{cacheSeconds}}}
+             "labelAr":"nameAr","labelEn":"nameEn","external":false,"cacheSeconds":{{cacheSeconds}},
+             "inputs":{{lookupInputsJson}}}
             """;
         var lookupRevision = (await applications.GetDraftAsync(application.Id,
             new DefinitionKey(DefinitionKind.Lookup, key)))?.Revision ?? 0;

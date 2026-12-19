@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRightIcon, CompassIcon, PlayCircleIcon } from 'lucide-react'
 import FormRenderer, { type FormRendererHandle } from '../forms/FormRenderer'
+import { readLookupMap, type LookupMap } from '../forms/lookup'
 import { formFields, isFormSchema, type FormSchema } from '../forms/schema'
 import type { ThemeTokens } from '../forms/themeTokens'
 import { useLocale } from '../i18n/LocaleProvider'
@@ -37,6 +38,7 @@ export function StartScreen({ entryPoints, theme, onStart }: StartScreenProps) {
   const { t } = useLocale()
   const [chosen, setChosen] = useState<EntryPoint | null>(null)
   const [form, setForm] = useState<FormSchema | null>(null)
+  const [lookups, setLookups] = useState<LookupMap>({})
   // #79: the start id is minted when the Entry Point is chosen, so an Attachment uploaded
   // from the Form and the started Workflow share it (a double-click is still one start).
   const [startId, setStartId] = useState<string | null>(null)
@@ -55,10 +57,12 @@ export function StartScreen({ entryPoints, theme, onStart }: StartScreenProps) {
       })
       if (!active) return
       if (!response.ok) { setMessage({ key: 'runtime.loadFailed', detail: `${response.status}` }); return }
-      const content = readContent(await response.json())
+      const body: unknown = await response.json()
+      const content = readContent(body)
       const parsed: unknown = content === undefined ? undefined : JSON.parse(content)
       if (!isFormSchema(parsed)) { setMessage({ key: 'runtime.invalidSchema' }); return }
       setMessage(null)
+      setLookups(readLookupMap(body))
       setForm(parsed)
     })().catch(() => { if (active) setMessage({ key: 'runtime.loadFailed' }) })
     return () => { active = false }
@@ -181,7 +185,7 @@ export function StartScreen({ entryPoints, theme, onStart }: StartScreenProps) {
             {form && (
               <>
                 <FormRenderer schema={form} theme={theme} startId={startId ?? undefined}
-                  entity={chosen.recordEntity}
+                  entity={chosen.recordEntity} lookups={lookups}
                   onReady={(handle) => { values.current = handle }} />
                 <div className="flex justify-end border-t border-border pt-4">
                   <Button type="button" loading={busy} disabled={busy} onClick={() => void submit()}>

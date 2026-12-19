@@ -100,6 +100,7 @@ type Notice = { key: StringKey; detail?: string; variant?: 'destructive' | 'succ
 const definitionKinds = [
   'Form', 'DataModel', 'Workflow', 'RolePermissions', 'Rule', 'EntryPoint', 'Endpoint',
   'Grid', 'ReportingView', 'Page', 'Dashboard', 'Theme', 'Layout', 'Menu', 'DataOperation', 'Report',
+  'Lookup',
 ]
 
 function normalizeKind(kind: string): string {

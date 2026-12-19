@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
+using EgxGenesis.Forms;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Integrations;
 using EgxGenesis.Modules.Records;
@@ -15,7 +17,7 @@ internal sealed class LookupValidator(IServiceProvider services) : ILookupValida
     private const int MaxTimeoutSeconds = 30;
 
     public async Task<LookupCheck> ValidateAsync(Guid applicationId, int? releaseNo, string lookupKey,
-        string value, Guid actorId, IReadOnlyCollection<string> groups,
+        string value, JsonObject filteredSubmission, Guid actorId, IReadOnlyCollection<string> groups,
         CancellationToken cancellationToken = default)
     {
         var applications = services.GetRequiredService<IApplications>();
@@ -29,14 +31,23 @@ internal sealed class LookupValidator(IServiceProvider services) : ILookupValida
         if (lookupDefinition is null)
             return LookupCheck.Unavailable;
         LookupDefinition lookup;
+        IReadOnlyList<LookupInput> lookupInputs;
+        IReadOnlyDictionary<string, string?> inputValues;
         try
         {
             lookup = LookupDefinition.Parse(lookupDefinition.Content);
+            lookupInputs = DependentLookup.Parse(lookupDefinition.Content);
+            inputValues = DependentLookup.InputValues(lookupDefinition.Content, filteredSubmission);
         }
         catch (InvalidOperationException)
         {
             return LookupCheck.Unavailable;
         }
+
+        // #159: a missing or Rule-hidden parent rejects every child value.
+        foreach (var input in lookupInputs)
+            if (input.From == "field" && string.IsNullOrEmpty(inputValues[input.Name]))
+                return LookupCheck.Missing;
 
         var operationDefinition = await applications.GetReleaseDefinitionAsync(applicationId, release,
             DefinitionKind.DataOperation, lookup.OperationKey, cancellationToken);
@@ -47,6 +58,13 @@ internal sealed class LookupValidator(IServiceProvider services) : ILookupValida
         var timeoutSeconds = Math.Clamp(parsed.TimeoutSeconds, 1, MaxTimeoutSeconds);
 
         var lang = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar" ? "ar" : "en";
+        var operationInput = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["lang"] = lang,
+            ["q"] = value,
+        };
+        foreach (var input in lookupInputs)
+            operationInput[input.Name] = inputValues[input.Name];
         var integrations = services.GetRequiredService<IIntegrations>();
         OperationResult result;
         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
@@ -55,8 +73,7 @@ internal sealed class LookupValidator(IServiceProvider services) : ILookupValida
             try
             {
                 result = await integrations.RunAsync(applicationId, lookup.OperationKey,
-                    new Dictionary<string, object?> { ["lang"] = lang, ["q"] = value },
-                    actorId, groups, timeout.Token, releaseNo: release);
+                    operationInput, actorId, groups, timeout.Token, releaseNo: release);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
