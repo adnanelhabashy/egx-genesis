@@ -11,6 +11,7 @@ import { readRuleSet } from '../rules/definition'
 import { displayValues, submissionValues } from './formValues'
 import { registerAttachmentComponent } from './attachment'
 import { registerLocalisedTextComponent } from './localisedText'
+import { registerLookupComponent } from './lookup'
 import { enableNoEval, formioOptions } from './options'
 import { attachRuleAdapter, type RuleFormInstance } from './ruleAdapter'
 import { inputKeys, type FormSchema } from './schema'
@@ -121,6 +122,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
     enableNoEval()
     registerAttachmentComponent()
     registerLocalisedTextComponent()
+    registerLookupComponent()
     const entity = typeof schema.entity === 'string' ? schema.entity.trim() : ''
     const dataKeys = inputKeys(schema.components)
     const rules = readRuleSet(schema) ?? []

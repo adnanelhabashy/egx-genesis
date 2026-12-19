@@ -10,21 +10,27 @@ public sealed class FakeDataOperation : IDataSourceConnector
     public const string Sql =
         $"select '{Sentinel}' as value, '{Sentinel}' as name_ar, '{Sentinel}' as name_en where :lang is not null";
 
-    private readonly Queue<OperationResult> results = new();
+    private readonly Queue<Func<CancellationToken, Task<OperationResult>>> results = new();
 
     public List<(DataOperation Operation, IReadOnlyDictionary<string, object?> Input)> Calls { get; } = [];
 
-    public void Enqueue(OperationResult result) => results.Enqueue(result);
+    public void Enqueue(OperationResult result) => results.Enqueue(_ => Task.FromResult(result));
 
     public void EnqueueOk(params IReadOnlyDictionary<string, object?>[] rows) =>
-        results.Enqueue(OperationResult.Ok(rows));
+        Enqueue(OperationResult.Ok(rows));
+
+    public void EnqueueWait() => results.Enqueue(async ct =>
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        return OperationResult.Timeout();
+    });
 
     public Task<OperationResult> ExecuteAsync(Guid applicationId, DataOperation operation,
         IReadOnlyDictionary<string, object?> input, CancellationToken ct)
     {
         Calls.Add((operation, input));
-        return Task.FromResult(results.TryDequeue(out var result)
-            ? result
-            : throw new InvalidOperationException("No queued FakeDataOperation result."));
+        return results.TryDequeue(out var result)
+            ? result(ct)
+            : throw new InvalidOperationException("No queued FakeDataOperation result.");
     }
 }

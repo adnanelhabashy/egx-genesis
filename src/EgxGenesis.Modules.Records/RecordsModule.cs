@@ -27,10 +27,12 @@ public interface IRecords
     /// <param name="formContent">The active Release's Form when the write came through a
     /// Form (ADR-0007): Records re-runs its Rules to drop hidden fields, recompute
     /// calculations and enforce conditional required. Null for non-Form paths.</param>
+    /// <param name="releaseNo">The Release that pinned the Form (#235): Lookup values are
+    /// re-checked against its pinned Lookup and Data Operation. Null uses the active Release.</param>
     Task<RecordWriteResult> CreateAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
         string entity, int dataModelVersion, string data, string? formContent = null,
         ApplicationTransaction? tx = null, CancellationToken cancellationToken = default,
-        PartnerScope? partnerOverride = null);
+        PartnerScope? partnerOverride = null, int? releaseNo = null);
 
     /// <summary>The Entity's Business Records with unreadable fields stripped (ADR-0047),
     /// under the Data Model Version the caller resolved from the active Release (#211).</summary>
@@ -53,10 +55,12 @@ public interface IRecords
     /// validating against the asking Release's Data Model Version (ADR-0009 amendment).</summary>
     /// <param name="auditPath">The path that wrote the record in the <c>record.updated</c>
     /// audit row: "api", "form", "endpoint" or "workflow" (#249).</param>
+    /// <param name="releaseNo">The Release that pinned the Form (#235): Lookup values are
+    /// re-checked against its pinned Lookup and Data Operation. Null uses the active Release.</param>
     Task<RecordWriteResult> UpdateAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
         string entity, Guid id, int revision, string data, int dataModelVersion,
         string? formContent = null, ApplicationTransaction? tx = null,
-        CancellationToken cancellationToken = default, string auditPath = "api");
+        CancellationToken cancellationToken = default, string auditPath = "api", int? releaseNo = null);
 
     /// <summary>The field definitions of the Entity's latest published Data Model Version,
     /// or null when the Entity has none (the Form Publish binding check, issue #69, #70).</summary>
@@ -100,6 +104,16 @@ public enum RecordOutcome
 
 public sealed record RecordError(string Field, string Message);
 
+public enum LookupCheck { Found, Missing, Unavailable }
+
+/// <summary>Re-checks one submitted Lookup value against a fresh Data Operation call (#235).
+/// Implemented by the Api host so Records never reads Applications or a Data Source itself.</summary>
+public interface ILookupValidator
+{
+    Task<LookupCheck> ValidateAsync(Guid applicationId, int? releaseNo, string lookupKey, string value,
+        Guid actorId, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
+}
+
 public sealed record RecordWriteResult(
     RecordOutcome Outcome,
     Guid? Id = null,
@@ -116,7 +130,8 @@ public sealed record RecordReadResult(RecordOutcome Outcome, BusinessRecord? Rec
 // Runs as egx_records under the target Application's scope (001_shared_tables.sql). Access
 // evaluates permissions (ADR-0047); the connection string is read lazily so composing the
 // host never requires database configuration.
-internal sealed class RecordsModule(Func<string> connectionString, IAccess access, IPartnerScope partnerScope) : IRecords
+internal sealed class RecordsModule(Func<string> connectionString, IAccess access, IPartnerScope partnerScope,
+    ILookupValidator? lookupValidator = null) : IRecords
 {
     private string? resolved;
 
@@ -176,7 +191,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     public async Task<RecordWriteResult> CreateAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, int dataModelVersion, string data,
         string? formContent = null, ApplicationTransaction? tx = null,
-        CancellationToken cancellationToken = default, PartnerScope? partnerOverride = null)
+        CancellationToken cancellationToken = default, PartnerScope? partnerOverride = null,
+        int? releaseNo = null)
     {
         JsonElement payload;
         try
@@ -205,17 +221,17 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             // and the record commit together).
             tx.SetRole("egx_records");
             return await CreateInTransactionAsync(tx.Connection, tx.Transaction, applicationId, actorId,
-                groups, entity, dataModelVersion, formContent, payload, partner, cancellationToken);
+                groups, entity, dataModelVersion, formContent, payload, partner, releaseNo, cancellationToken);
         }
         return await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
             conn => CreateInTransactionAsync(conn, null, applicationId, actorId, groups, entity,
-                dataModelVersion, formContent, payload, partner, cancellationToken), groups);
+                dataModelVersion, formContent, payload, partner, releaseNo, cancellationToken), groups);
     }
 
     private async Task<RecordWriteResult> CreateInTransactionAsync(NpgsqlConnection conn,
         NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, int dataModelVersion, string? formContent,
-        JsonElement payload, PartnerScope partner, CancellationToken cancellationToken)
+        JsonElement payload, PartnerScope partner, int? releaseNo, CancellationToken cancellationToken)
     {
         var versionModel = await VersionModelAsync(conn, transaction, applicationId, entity, dataModelVersion,
             cancellationToken);
@@ -270,6 +286,13 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         var errors = Validate(fields, payload);
         if (errors.Count > 0)
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
+
+        // #235: a submitted Lookup key is re-checked against the Release's pinned Data
+        // Operation, never the display cache; the key is stored, the label is never trusted.
+        var lookupErrors = await LookupErrorsAsync(applicationId, actorId, groups, entity, formContent,
+            payload, releaseNo, cancellationToken);
+        if (lookupErrors.Count > 0)
+            return new RecordWriteResult(RecordOutcome.Invalid, Errors: lookupErrors);
 
         // #79: an Attachment id in an attachment-typed field binds only a Clean, unbound
         // Attachment of the same Application, Partner and field, uploaded by the caller or
@@ -578,7 +601,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     public async Task<RecordWriteResult> UpdateAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, Guid id, int revision, string data,
         int dataModelVersion, string? formContent = null, ApplicationTransaction? tx = null,
-        CancellationToken cancellationToken = default, string auditPath = "api")
+        CancellationToken cancellationToken = default, string auditPath = "api", int? releaseNo = null)
     {
         JsonElement payload;
         try
@@ -601,18 +624,19 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             tx.SetRole("egx_records");
             return await UpdateInTransactionAsync(tx.Connection, tx.Transaction, applicationId, actorId,
                 groups, entity, id, revision, payload, dataModelVersion, formContent, auditPath,
-                cancellationToken);
+                releaseNo, cancellationToken);
         }
         return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
             (conn, _) => UpdateInTransactionAsync(conn, null, applicationId, actorId,
                 groups, entity, id, revision, payload, dataModelVersion, formContent, auditPath,
-                cancellationToken));
+                releaseNo, cancellationToken));
     }
 
     private async Task<RecordWriteResult> UpdateInTransactionAsync(
         NpgsqlConnection conn, NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, Guid id, int revision, JsonElement payload,
-        int dataModelVersion, string? formContent, string auditPath, CancellationToken cancellationToken)
+        int dataModelVersion, string? formContent, string auditPath, int? releaseNo,
+        CancellationToken cancellationToken)
     {
         var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, forShare: true, cancellationToken);
         if (await VersionModelAsync(conn, transaction, applicationId, entity, dataModelVersion,
@@ -621,7 +645,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 || (switchState is null && versionModel.Storage == ManagedTables.ManagedStorage)))
             return await UpdateManagedAsync(conn, transaction, applicationId, actorId, groups, entity, id,
                 revision, payload, dataModelVersion, versionModel.Fields, formContent, auditPath,
-                cancellationToken);
+                releaseNo, cancellationToken);
 
         await using var select = new NpgsqlCommand(
             """
@@ -710,6 +734,11 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         var errors = Validate(model.Fields, payload, merged, stored);
         if (errors.Count > 0)
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
+
+        var lookupErrors = await LookupErrorsAsync(applicationId, actorId, groups, entity, formContent,
+            payload, releaseNo, cancellationToken);
+        if (lookupErrors.Count > 0)
+            return new RecordWriteResult(RecordOutcome.Invalid, Errors: lookupErrors);
 
         // #79: the Attachment must already belong to this record (or to none yet).
         var bindings = AttachmentBinding.Values(model.Fields, payload);
@@ -1100,7 +1129,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     private async Task<RecordWriteResult> UpdateManagedAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
         Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups, string entity, Guid id, int revision,
         JsonElement payload, int dataModelVersion, IReadOnlyList<DataModelField> versionFields,
-        string? formContent, string auditPath, CancellationToken cancellationToken)
+        string? formContent, string auditPath, int? releaseNo, CancellationToken cancellationToken)
     {
         var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
         if (target is null)
@@ -1158,6 +1187,11 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         var errors = Validate(versionFields, payload, merged);
         if (errors.Count > 0)
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
+
+        var lookupErrors = await LookupErrorsAsync(applicationId, actorId, groups, entity, formContent,
+            payload, releaseNo, cancellationToken);
+        if (lookupErrors.Count > 0)
+            return new RecordWriteResult(RecordOutcome.Invalid, Errors: lookupErrors);
 
         var bindings = AttachmentBinding.Values(versionFields, payload);
         var recordScope = new PartnerScope(recordPartner is null ? "internal" : "partner", recordPartner);
@@ -1380,6 +1414,43 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             return null;
         var definition = reader.GetString(1);
         return (reader.GetInt32(0), DataModelDefinition.Parse(definition), DataModelDefinition.StorageMode(definition));
+    }
+
+    // #235: every Form field bound to a Lookup is re-checked against a fresh Data Operation
+    // call; the submitted value is the key string and the label is never trusted.
+    private async Task<List<RecordError>> LookupErrorsAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, string? formContent, JsonElement payload,
+        int? releaseNo, CancellationToken cancellationToken)
+    {
+        var errors = new List<RecordError>();
+        if (formContent is null
+            || !string.Equals(FormioSchema.Binding(formContent).Entity, entity, StringComparison.Ordinal))
+            return errors;
+        var lookups = FormioSchema.Lookups(formContent);
+        if (lookups.Count == 0)
+            return errors;
+        foreach (var (fieldName, lookupKey) in lookups)
+        {
+            if (!payload.TryGetProperty(fieldName, out var value) || value.ValueKind == JsonValueKind.Null)
+                continue;
+            if (value.ValueKind != JsonValueKind.String)
+            {
+                errors.Add(new RecordError(fieldName, "Must be a string."));
+                continue;
+            }
+            if (lookupValidator is null)
+            {
+                errors.Add(new RecordError(fieldName, "lookup_unavailable"));
+                continue;
+            }
+            var outcome = await lookupValidator.ValidateAsync(applicationId, releaseNo, lookupKey,
+                value.GetString()!, actorId, groups ?? [], cancellationToken);
+            if (outcome == LookupCheck.Missing)
+                errors.Add(new RecordError(fieldName, "lookup_value_not_found"));
+            else if (outcome == LookupCheck.Unavailable)
+                errors.Add(new RecordError(fieldName, "lookup_unavailable"));
+        }
+        return errors;
     }
 
     private static List<RecordError> Validate(
@@ -1758,7 +1829,7 @@ public static class RecordsModuleRegistration
     {
         services.AddSingleton<IRecords>(sp =>
             new RecordsModule(() => connectionString(sp), sp.GetRequiredService<IAccess>(),
-                sp.GetRequiredService<IPartnerScope>()));
+                sp.GetRequiredService<IPartnerScope>(), sp.GetService<ILookupValidator>()));
         // #80: Submission Receipts share the Records schema and its RLS.
         services.AddSingleton<ISubmissions>(sp => new SubmissionsModule(
             () => connectionString(sp), sp.GetRequiredService<IPartnerScope>(),

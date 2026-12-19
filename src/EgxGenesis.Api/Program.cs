@@ -87,6 +87,8 @@ builder.Services
         ?? throw new InvalidOperationException("OutageNotices:ConnectionString is required (egx_app Outage Notice close, ADR-0033)."));
 builder.Services.AddExportModule(sp => sp.GetRequiredService<IConfiguration>()["Applications:ConnectionString"]
     ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application packages, #224)."));
+// #235: Records re-checks Form Lookup values through this caller of IIntegrations.RunAsync.
+builder.Services.AddSingleton<ILookupValidator, LookupValidator>();
 // #218: a dedicated least-privileged Keycloak client manages the BFF client's redirect URIs.
 builder.Services.AddKeycloakRedirects(builder.Configuration);
 

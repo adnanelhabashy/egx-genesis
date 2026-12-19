@@ -21,11 +21,11 @@ namespace EgxGenesis.Api.Tests.Bff;
 [Collection("Postgres")]
 public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
 {
-    private static readonly Uri PlatformOrigin = new($"https://{BffLoginFixture.PlatformDomain}");
-    private const string AdminUsername = "sara.adel";
-    private const string AdminPassword = "sara-dev-only";
+    internal static readonly Uri PlatformOrigin = new($"https://{BffLoginFixture.PlatformDomain}");
+    internal const string AdminUsername = "sara.adel";
+    internal const string AdminPassword = "sara-dev-only";
 
-    private sealed record PublishedLookup(Guid ApplicationId, int ReleaseNo, string Entity, string Key);
+    internal sealed record PublishedLookup(Guid ApplicationId, int ReleaseNo, string Entity, string Key);
 
     [Fact]
     public async Task Cache_key_includes_inputs()
@@ -302,7 +302,7 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
         Assert.DoesNotContain(FakeDataOperation.Sentinel, failedBody);
     }
 
-    private static async Task<PublishedLookup> PublishLookupAsync(BffLoginFixture fixture, string slug,
+    internal static async Task<PublishedLookup> PublishLookupAsync(BffLoginFixture fixture, string slug,
         string key, int timeoutSeconds = 30, int maxRows = 100, int cacheSeconds = 60)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
@@ -360,7 +360,7 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
         return new PublishedLookup(application.Id, releaseNo, entity, key);
     }
 
-    private static WebApplicationFactory<Program> FakeHost(
+    internal static WebApplicationFactory<Program> FakeHost(
         BffLoginFixture fixture, FakeDataOperation fake, FakeTimeProvider? clock = null) =>
         fixture.CreateHost().WithWebHostBuilder(builder =>
         {
@@ -381,7 +381,7 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
         await access.GrantRoleToUserAsync(applicationId, role, userId);
     }
 
-    private static Dictionary<string, object?> Row(string value, string labelAr, string labelEn) => new()
+    internal static Dictionary<string, object?> Row(string value, string labelAr, string labelEn) => new()
     {
         ["value"] = value,
         ["nameAr"] = labelAr,
@@ -400,14 +400,14 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
         }).ToList();
     }
 
-    private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)
+    internal static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)
     {
         var attempt = await KeycloakBrowser.TryLoginAsync(
             browser, new Uri(origin, "/bff/login"), username, password);
         Assert.True(attempt.LoggedIn, $"Login as {username} did not complete.");
     }
 
-    private static async Task<HttpResponseMessage> SendAsync(
+    internal static async Task<HttpResponseMessage> SendAsync(
         HttpClient browser, HttpMethod method, Uri url, object? body = null)
     {
         using var csrf = await browser.GetAsync(new Uri(url, "/bff/csrf"));
@@ -422,7 +422,7 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
         return await browser.SendAsync(request);
     }
 
-    private static async Task<Guid> SubOfAsync(string username) =>
+    internal static async Task<Guid> SubOfAsync(string username) =>
         Guid.Parse(await AdminScalarAsync<string>(
             """
             SELECT actor FROM audit.audit_records
@@ -431,7 +431,7 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
             """,
             username));
 
-    private static async Task<T> AdminScalarAsync<T>(string sql, params object[] args)
+    internal static async Task<T> AdminScalarAsync<T>(string sql, params object[] args)
     {
         await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
         await conn.OpenAsync();
