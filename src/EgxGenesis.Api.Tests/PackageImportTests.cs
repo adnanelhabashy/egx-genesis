@@ -68,6 +68,12 @@ public sealed class PackageImportTests(BffLoginFixture fixture) : IClassFixture<
             PackageZip(1, [("Form", "main", 1, ValidForm)], extraEntry: "../evil.json"));
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("invalid_package", await ErrorAsync(response));
+
+        // A payload that is not a zip at all is refused the same way, never a 500.
+        using var notZip = await SendPackageAsync(admin, applicationId, Encoding.UTF8.GetBytes("not a package"));
+        Assert.Equal(HttpStatusCode.BadRequest, notZip.StatusCode);
+        Assert.Equal("invalid_package", await ErrorAsync(notZip));
+
         Assert.Equal(0L, await AdminScalarAsync<long>(
             "SELECT count(*) FROM applications.releases WHERE application_id = $1", applicationId));
     }

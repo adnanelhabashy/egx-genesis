@@ -58,6 +58,7 @@ internal static class WorkflowRefresh
             foreach (var workflow in body.Workflows)
             {
                 if (string.IsNullOrWhiteSpace(workflow.Key) || workflow.Version < 1
+                    || string.IsNullOrWhiteSpace(workflow.Content)
                     || RootActivity(workflow.Content) is not { } stringData)
                     return Results.BadRequest(new
                     {

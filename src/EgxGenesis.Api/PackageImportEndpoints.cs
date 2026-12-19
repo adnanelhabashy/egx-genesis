@@ -107,6 +107,13 @@ public static class PackageImportEndpoints
                 {
                     return Results.BadRequest(new { errors = exception.Errors });
                 }
+                catch (ImportedViewDdlFailedException exception)
+                {
+                    // #117: the Release and its role permissions have committed; a view the DDL
+                    // worker did not create answers as a Publish does.
+                    return Results.Json(new { error = "ddl_failed", message = exception.Message },
+                        statusCode: StatusCodes.Status502BadGateway);
+                }
                 catch (HttpRequestException)
                 {
                     return Results.Json(new { error = "workflow_import_failed" },

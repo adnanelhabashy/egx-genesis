@@ -123,7 +123,7 @@ public sealed class ApplicationPackageImport(IApplications applications, IWorkfl
     private static (int ReleaseNo, IReadOnlyList<(DefinitionPin Pin, string Content)> Definitions) ReadPackage(
         byte[] bytes)
     {
-        using var archive = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
+        using var archive = OpenArchive(bytes);
         var names = new HashSet<string>(StringComparer.Ordinal);
         long declared = 0;
         foreach (var entry in archive.Entries)
@@ -202,6 +202,19 @@ public sealed class ApplicationPackageImport(IApplications applications, IWorkfl
             if (pinned.Count != contents.Count - 1)
                 throw new InvalidPackageException();
             return (releaseNo, definitions);
+        }
+    }
+
+    // An upload that is not a zip at all is refused like a hostile name, never a 500.
+    private static ZipArchive OpenArchive(byte[] bytes)
+    {
+        try
+        {
+            return new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException)
+        {
+            throw new InvalidPackageException();
         }
     }
 

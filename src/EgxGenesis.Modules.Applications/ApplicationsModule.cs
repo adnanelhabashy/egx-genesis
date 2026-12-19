@@ -63,6 +63,14 @@ public sealed class ReleaseConflictException(int releaseNo, Exception? innerExce
 }
 
 /// <summary>An imported Release failed the Publish validation path; nothing was activated (#225).</summary>
+/// <summary>The DDL worker did not create an imported Reporting View. The Release is already
+/// active, so this answers as a Publish does: 502 ddl_failed (#225, #117).</summary>
+public sealed class ImportedViewDdlFailedException(string viewKey)
+    : Exception($"The DDL worker did not create Reporting View \"{viewKey}\".")
+{
+    public string ViewKey { get; } = viewKey;
+}
+
 public sealed class ImportedReleaseInvalidException(IReadOnlyList<string> errors)
     : Exception(errors.FirstOrDefault() ?? "The imported Release is invalid.")
 {
@@ -1787,8 +1795,7 @@ internal sealed class ApplicationsModule(
             {
                 if ((await reportingViews.CreateAsync(applicationId, actorId, releaseNo, view.Key, view.Content,
                         cancellationToken)).Outcome == ReportingViewOutcome.DdlFailed)
-                    throw new ImportedReleaseInvalidException(
-                        [$"The DDL worker did not create Reporting View \"{view.Key}\"."]);
+                    throw new ImportedViewDdlFailedException(view.Key);
             }
         }
         return releaseNo;
