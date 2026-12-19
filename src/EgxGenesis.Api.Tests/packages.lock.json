@@ -1632,6 +1632,8 @@
         "dependencies": {
           "ClosedXML": "[0.105.1, )",
           "EgxGenesis.Forms": "[1.0.0, )",
+          "EgxGenesis.Modules.Applications": "[1.0.0, )",
+          "EgxGenesis.Modules.Integrations": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"
         }
