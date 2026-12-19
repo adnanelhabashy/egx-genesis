@@ -284,7 +284,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         // decimal as the plain decimal it was sent as.
         var canonical = Canonicalize(fields, payload);
         var id = Guid.NewGuid();
-        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, cancellationToken);
+        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, forShare: true, cancellationToken);
         if (switchState == StorageSwitchState.Done || (switchState is null && storage == ManagedTables.ManagedStorage))
         {
             var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
@@ -377,7 +377,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         }
 
         if (storage == ManagedTables.ManagedStorage
-            || await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, cancellationToken)
+            || await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, forShare: false, cancellationToken)
                 == StorageSwitchState.Done)
             return await QueryManagedAsync(conn, transaction, applicationId, entity, fields, visible,
                 query, cancellationToken);
@@ -446,7 +446,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 visible.Add(field.Name);
 
         string targetSql;
-        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, cancellationToken);
+        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, forShare: false, cancellationToken);
         if (storage == ManagedTables.ManagedStorage || switchState == StorageSwitchState.Done)
         {
             var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
@@ -518,7 +518,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, Guid id, CancellationToken cancellationToken)
     {
-        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, cancellationToken);
+        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, forShare: false, cancellationToken);
         if (await LatestVersionAsync(conn, applicationId, entity, cancellationToken, transaction) is { } latest
             && (switchState == StorageSwitchState.Done
                 || (switchState is null && latest.Storage == ManagedTables.ManagedStorage)))
@@ -614,7 +614,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         IReadOnlyCollection<string> groups, string entity, Guid id, int revision, JsonElement payload,
         int dataModelVersion, string? formContent, string auditPath, CancellationToken cancellationToken)
     {
-        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, cancellationToken);
+        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, forShare: true, cancellationToken);
         if (await VersionModelAsync(conn, transaction, applicationId, entity, dataModelVersion,
                 cancellationToken) is { } versionModel
             && (switchState == StorageSwitchState.Done

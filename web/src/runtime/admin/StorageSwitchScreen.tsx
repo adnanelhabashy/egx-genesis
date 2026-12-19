@@ -177,12 +177,6 @@ export function AdminStorageSwitch({ applicationId, entity }: { applicationId: s
           <Card>
             <CardContent className="space-y-3 pt-5">
               <p className="text-sm text-muted-foreground">{t('storageSwitch.notRequested')}</p>
-              {canApprove && (
-                <Button type="button" onClick={() => void act('/request')}>
-                  <CheckIcon className="size-4" aria-hidden="true" />
-                  <span>{t('storageSwitch.request')}</span>
-                </Button>
-              )}
             </CardContent>
           </Card>
         ) : (

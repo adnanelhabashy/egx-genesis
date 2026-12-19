@@ -441,59 +441,28 @@ public sealed class StorageSwitch(
         var target = await RecordsModule.ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
         if (target is null)
             return [];
-        var latest = await RecordsModule.LatestVersionAsync(conn, applicationId, entity, cancellationToken, transaction);
-        if (latest is null)
-            return [];
-
-        var source = new Dictionary<Guid, (int Revision, string Data)>();
+        var mismatched = new List<Guid>();
         await using (var cmd = new NpgsqlCommand(
-            "SELECT id, revision, data::text FROM records.business_records WHERE application_id = $1 AND entity = $2",
-            conn, transaction))
+            $"""
+            SELECT id FROM (
+                SELECT r.id FROM records.business_records r
+                LEFT JOIN {RecordsModule.QualifiedTarget(target.Value)} m
+                    ON m.id = r.id AND m.application_id = r.application_id
+                WHERE r.application_id = $1 AND r.entity = $2 AND (m.id IS NULL OR r.revision <> m.revision)
+                UNION
+                SELECT m.id FROM {RecordsModule.QualifiedTarget(target.Value)} m
+                LEFT JOIN records.business_records r ON r.id = m.id AND r.application_id = m.application_id
+                WHERE m.application_id = $1 AND r.id IS NULL
+            ) diff ORDER BY id
+            """, conn, transaction))
         {
             cmd.Parameters.AddWithValue(applicationId);
             cmd.Parameters.AddWithValue(entity);
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
-                source[reader.GetGuid(0)] = (reader.GetInt32(1), reader.GetString(2));
+                mismatched.Add(reader.GetGuid(0));
         }
-
-        var mismatched = new SortedSet<Guid>();
-        var seen = new HashSet<Guid>();
-        var columns = RecordsModule.ManagedColumns(latest.Value.Fields);
-        var columnList = columns.Count == 0
-            ? ""
-            : ", " + string.Join(", ", columns.Select(c => ManagedTables.QuoteIdentifier(c.Name)));
-        await using (var cmd = new NpgsqlCommand(
-            $"SELECT id, revision{columnList} FROM {RecordsModule.QualifiedTarget(target.Value)} WHERE application_id = $1",
-            conn, transaction))
-        {
-            cmd.Parameters.AddWithValue(applicationId);
-            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                var id = reader.GetGuid(0);
-                seen.Add(id);
-                if (!source.TryGetValue(id, out var record))
-                {
-                    mismatched.Add(id);
-                    continue;
-                }
-                var managedData = RecordsModule.ReadManagedData(latest.Value.Fields, reader, 2);
-                using var expectedDoc = JsonDocument.Parse(record.Data);
-                var expected = new JsonObject();
-                foreach (var column in columns)
-                    if (expectedDoc.RootElement.TryGetProperty(column.Field.Name, out var value) && value.ValueKind != JsonValueKind.Null)
-                        expected[column.Field.Name] = value.ValueKind == JsonValueKind.String
-                            ? JsonValue.Create(value.GetString())
-                            : JsonValue.Create(value.GetRawText());
-                if (record.Revision != reader.GetInt32(1) || !SameValues(expected, managedData))
-                    mismatched.Add(id);
-            }
-        }
-        foreach (var id in source.Keys)
-            if (!seen.Contains(id))
-                mismatched.Add(id);
-        return mismatched.ToArray();
+        return mismatched;
     }
 
     internal static bool SameValues(JsonObject expected, JsonObject actual)
@@ -519,14 +488,12 @@ public sealed class StorageSwitch(
             && decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out number));
 
     internal static async Task<StorageSwitchState?> LockStateAsync(NpgsqlConnection conn,
-        NpgsqlTransaction? transaction, Guid applicationId, string entity, CancellationToken cancellationToken)
+        NpgsqlTransaction? transaction, Guid applicationId, string entity, bool forShare,
+        CancellationToken cancellationToken)
     {
         await using var cmd = new NpgsqlCommand(
-            """
-            SELECT state FROM records.storage_switches
-            WHERE application_id = $1 AND entity = $2
-            FOR SHARE
-            """, conn, transaction);
+            "SELECT state FROM records.storage_switches WHERE application_id = $1 AND entity = $2 " +
+            (forShare ? "FOR SHARE" : ""), conn, transaction);
         cmd.Parameters.AddWithValue(applicationId);
         cmd.Parameters.AddWithValue(entity);
         var state = await cmd.ExecuteScalarAsync(cancellationToken);
