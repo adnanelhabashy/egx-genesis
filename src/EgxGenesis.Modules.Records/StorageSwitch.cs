@@ -52,6 +52,8 @@ public sealed class StorageSwitch(
     private string? resolved;
     private string ConnectionString() => resolved ??= connectionString();
 
+    internal Func<int, CancellationToken, Task>? AfterBatchAsync { get; init; }
+
     public async Task<StorageSwitchStatus> RequestAsync(Guid applicationId, Guid actorId, string entity,
         CancellationToken cancellationToken = default)
     {
@@ -428,6 +430,8 @@ public sealed class StorageSwitch(
                 batchNo, values.Count, quarantined,
                 JsonSerializer.Serialize(new { lastId }), cancellationToken);
             await scope.Transaction.CommitAsync(cancellationToken);
+            if (AfterBatchAsync is not null)
+                await AfterBatchAsync(batchNo, cancellationToken);
         }
     }
 

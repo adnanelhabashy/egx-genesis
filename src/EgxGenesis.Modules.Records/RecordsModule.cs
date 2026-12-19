@@ -792,6 +792,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             ? ""
             : ", " + string.Join(", ", columns.Select(column => ManagedTables.QuoteIdentifier(column.Name)));
 
+        int? managedRevision = null;
+        JsonObject? managedData = null;
         await using (var select = new NpgsqlCommand(
             $"SELECT revision{columnList} FROM {QualifiedTarget(target.Value)} WHERE id = $1 AND application_id = $2",
             conn, transaction))
@@ -799,11 +801,15 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             select.Parameters.AddWithValue(id);
             select.Parameters.AddWithValue(applicationId);
             await using var reader = await select.ExecuteReaderAsync(cancellationToken);
-            if (await reader.ReadAsync(cancellationToken)
-                && (reader.GetInt32(0) != storedRevision
-                    || !StorageSwitch.SameValues(stored, ReadManagedData(allFields, reader, 1))))
-                await StorageSwitch.AppendMismatchAsync(conn, transaction, applicationId, entity, [id], cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                managedRevision = reader.GetInt32(0);
+                managedData = ReadManagedData(allFields, reader, 1);
+            }
         }
+        if (managedRevision is { } currentRevision
+            && (currentRevision != storedRevision || !StorageSwitch.SameValues(stored, managedData!)))
+            await StorageSwitch.AppendMismatchAsync(conn, transaction, applicationId, entity, [id], cancellationToken);
 
         // Upsert: a row the backfill has not reached yet is written now with its new revision,
         // so the later backfill INSERT ... ON CONFLICT (id) DO NOTHING keeps this newer copy.
