@@ -284,13 +284,17 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         // decimal as the plain decimal it was sent as.
         var canonical = Canonicalize(fields, payload);
         var id = Guid.NewGuid();
-        if (storage == ManagedTables.ManagedStorage)
+        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, cancellationToken);
+        if (switchState == StorageSwitchState.Done || (switchState is null && storage == ManagedTables.ManagedStorage))
         {
             var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
             if (target is null)
                 return new RecordWriteResult(RecordOutcome.UnknownEntity);
-            await InsertManagedAsync(conn, transaction, target.Value, fields, id, applicationId,
-                dataModelVersion, canonical, partner, cancellationToken);
+            var latest = switchState == StorageSwitchState.Done
+                ? await LatestVersionAsync(conn, applicationId, entity, cancellationToken, transaction)
+                : null;
+            await InsertManagedAsync(conn, transaction, target.Value, latest?.Fields ?? fields, id, applicationId,
+                dataModelVersion, canonical, partner.PartnerId, cancellationToken);
         }
         else
         {
@@ -307,6 +311,15 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             cmd.Parameters.AddWithValue(canonical.ToJsonString());
             cmd.Parameters.AddWithValue(partner.PartnerId is { } owner ? owner : DBNull.Value);
             await cmd.ExecuteNonQueryAsync(cancellationToken);
+            if (switchState is StorageSwitchState.Backfilling or StorageSwitchState.DualWrite or StorageSwitchState.CutOver)
+            {
+                var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
+                if (target is null)
+                    return new RecordWriteResult(RecordOutcome.UnknownEntity);
+                var latest = await LatestVersionAsync(conn, applicationId, entity, cancellationToken, transaction);
+                await InsertManagedAsync(conn, transaction, target.Value, latest?.Fields ?? fields, id, applicationId,
+                    dataModelVersion, canonical, partner.PartnerId, cancellationToken);
+            }
         }
         await AttachmentBinding.BindAsync(conn, transaction, applicationId, id, bindings, cancellationToken);
         return new RecordWriteResult(RecordOutcome.Ok, id, dataModelVersion);
@@ -363,7 +376,9 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             }
         }
 
-        if (storage == ManagedTables.ManagedStorage)
+        if (storage == ManagedTables.ManagedStorage
+            || await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, cancellationToken)
+                == StorageSwitchState.Done)
             return await QueryManagedAsync(conn, transaction, applicationId, entity, fields, visible,
                 query, cancellationToken);
 
@@ -431,12 +446,14 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 visible.Add(field.Name);
 
         string targetSql;
-        if (storage == ManagedTables.ManagedStorage)
+        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, cancellationToken);
+        if (storage == ManagedTables.ManagedStorage || switchState == StorageSwitchState.Done)
         {
             var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
             if (target is null)
                 return new RecordAggregateResult(RecordOutcome.UnknownEntity);
             targetSql = QualifiedTarget(target.Value);
+            storage = ManagedTables.ManagedStorage;
         }
         else
         {
@@ -501,8 +518,10 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, Guid id, CancellationToken cancellationToken)
     {
-        if (await LatestVersionAsync(conn, applicationId, entity, cancellationToken, transaction) is
-            { Storage: ManagedTables.ManagedStorage } latest)
+        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, cancellationToken);
+        if (await LatestVersionAsync(conn, applicationId, entity, cancellationToken, transaction) is { } latest
+            && (switchState == StorageSwitchState.Done
+                || (switchState is null && latest.Storage == ManagedTables.ManagedStorage)))
             return await GetManagedAsync(conn, transaction, applicationId, actorId, groups, entity, id,
                 latest.Fields, cancellationToken);
 
@@ -595,10 +614,13 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         IReadOnlyCollection<string> groups, string entity, Guid id, int revision, JsonElement payload,
         int dataModelVersion, string? formContent, string auditPath, CancellationToken cancellationToken)
     {
+        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, cancellationToken);
         if (await VersionModelAsync(conn, transaction, applicationId, entity, dataModelVersion,
-                cancellationToken) is { Storage: ManagedTables.ManagedStorage } managedModel)
+                cancellationToken) is { } versionModel
+            && (switchState == StorageSwitchState.Done
+                || (switchState is null && versionModel.Storage == ManagedTables.ManagedStorage)))
             return await UpdateManagedAsync(conn, transaction, applicationId, actorId, groups, entity, id,
-                revision, payload, dataModelVersion, managedModel.Fields, formContent, auditPath,
+                revision, payload, dataModelVersion, versionModel.Fields, formContent, auditPath,
                 cancellationToken);
 
         await using var select = new NpgsqlCommand(
@@ -724,6 +746,9 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         }
         var (newRevision, storedVersion) = row;
         await AttachmentBinding.BindAsync(conn, transaction, applicationId, id, bindings, cancellationToken);
+        if (switchState is StorageSwitchState.Backfilling or StorageSwitchState.DualWrite or StorageSwitchState.CutOver)
+            await DualWriteUpdateAsync(conn, transaction, applicationId, entity, id, storedRevision, stored,
+                newRevision, storedVersion, merged, recordPartner, model.Fields, cancellationToken);
 
         // ADR-0023 / ADR-0053: the audit row commits in the same transaction, naming only
         // the fields whose values changed — never their values.
@@ -753,6 +778,70 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         return new RecordWriteResult(RecordOutcome.Ok, id, storedVersion, Record: record);
     }
 
+    private static async Task DualWriteUpdateAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
+        Guid applicationId, string entity, Guid id, int storedRevision, JsonObject stored,
+        int newRevision, int storedVersion, JsonObject merged, Guid? recordPartner,
+        IReadOnlyList<DataModelField> versionFields, CancellationToken cancellationToken)
+    {
+        var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
+        if (target is null) return;
+        var latest = await LatestVersionAsync(conn, applicationId, entity, cancellationToken, transaction);
+        var allFields = latest?.Fields ?? versionFields;
+        var columns = ManagedColumns(allFields);
+        var columnList = columns.Count == 0
+            ? ""
+            : ", " + string.Join(", ", columns.Select(column => ManagedTables.QuoteIdentifier(column.Name)));
+
+        await using (var select = new NpgsqlCommand(
+            $"SELECT revision{columnList} FROM {QualifiedTarget(target.Value)} WHERE id = $1 AND application_id = $2",
+            conn, transaction))
+        {
+            select.Parameters.AddWithValue(id);
+            select.Parameters.AddWithValue(applicationId);
+            await using var reader = await select.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken)
+                && (reader.GetInt32(0) != storedRevision
+                    || !StorageSwitch.SameValues(stored, ReadManagedData(allFields, reader, 1))))
+                await StorageSwitch.AppendMismatchAsync(conn, transaction, applicationId, entity, [id], cancellationToken);
+        }
+
+        // Upsert: a row the backfill has not reached yet is written now with its new revision,
+        // so the later backfill INSERT ... ON CONFLICT (id) DO NOTHING keeps this newer copy.
+        using var document = JsonDocument.Parse(merged.ToJsonString());
+        var root = document.RootElement;
+        var names = new List<string> { "id", "application_id", "partner_owner_id", "revision", "data_model_version" };
+        names.AddRange(columns.Select(column => ManagedTables.QuoteIdentifier(column.Name)));
+        await using var upsert = new NpgsqlCommand { Connection = conn, Transaction = transaction };
+        upsert.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Uuid, Value = id });
+        upsert.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Uuid, Value = applicationId });
+        upsert.Parameters.Add(new NpgsqlParameter
+        {
+            NpgsqlDbType = NpgsqlDbType.Uuid,
+            Value = recordPartner is { } owner ? owner : DBNull.Value,
+        });
+        upsert.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = newRevision });
+        upsert.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = storedVersion });
+        foreach (var column in columns)
+            upsert.Parameters.Add(new NpgsqlParameter
+            {
+                NpgsqlDbType = ManagedDbType(column.Field),
+                Value = ManagedParameterValue(column, root),
+            });
+        var sets = new List<string>
+        {
+            "partner_owner_id = EXCLUDED.partner_owner_id",
+            "revision = EXCLUDED.revision",
+            "data_model_version = EXCLUDED.data_model_version",
+        };
+        sets.AddRange(columns.Select(column =>
+            $"{ManagedTables.QuoteIdentifier(column.Name)} = EXCLUDED.{ManagedTables.QuoteIdentifier(column.Name)}"));
+        var placeholders = string.Join(", ", Enumerable.Range(1, upsert.Parameters.Count).Select(index => $"${index}"));
+        upsert.CommandText =
+            $"INSERT INTO {QualifiedTarget(target.Value)} ({string.Join(", ", names)}) VALUES ({placeholders}) " +
+            $"ON CONFLICT (id) DO UPDATE SET {string.Join(", ", sets)}";
+        await upsert.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     private static RecordWriteResult Invalid(params RecordError[] errors) =>
         new(RecordOutcome.Invalid, Errors: errors);
 
@@ -776,7 +865,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         return columns;
     }
 
-    private static string QualifiedTarget((string Schema, string Table) target) =>
+    internal static string QualifiedTarget((string Schema, string Table) target) =>
         $"{ManagedTables.QuoteSchemaName(target.Schema)}.{ManagedTables.QuoteIdentifier(target.Table)}";
 
     private static async Task<string?> ManagedTableNameAsync(NpgsqlConnection conn, Guid applicationId,
@@ -786,7 +875,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         return target is { } value ? $"{value.Schema}.{value.Table}" : null;
     }
 
-    private static async Task<(string Schema, string Table)?> ManagedTargetAsync(NpgsqlConnection conn,
+    internal static async Task<(string Schema, string Table)?> ManagedTargetAsync(NpgsqlConnection conn,
         NpgsqlTransaction? transaction, Guid applicationId, string entity, CancellationToken cancellationToken)
     {
         await using var cmd = new NpgsqlCommand(
@@ -798,7 +887,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         return await reader.ReadAsync(cancellationToken) ? (reader.GetString(0), reader.GetString(1)) : null;
     }
 
-    private static NpgsqlDbType ManagedDbType(DataModelField field) => field.Type switch
+    internal static NpgsqlDbType ManagedDbType(DataModelField field) => field.Type switch
     {
         "string" or "localisedText" => NpgsqlDbType.Text,
         "number" or "decimal" => NpgsqlDbType.Numeric,
@@ -810,7 +899,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         _ => throw new ArgumentException($"Unsupported field type \"{field.Type}\"."),
     };
 
-    private static object ManagedParameterValue(ManagedColumn column, JsonElement data)
+    internal static object ManagedParameterValue(ManagedColumn column, JsonElement data)
     {
         var field = column.Field;
         if (!data.TryGetProperty(field.Name, out var value) || value.ValueKind == JsonValueKind.Null)
@@ -837,7 +926,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         };
     }
 
-    private static JsonObject ReadManagedData(IReadOnlyList<DataModelField> fields, NpgsqlDataReader reader,
+    internal static JsonObject ReadManagedData(IReadOnlyList<DataModelField> fields, NpgsqlDataReader reader,
         int startOrdinal)
     {
         var data = new JsonObject();
@@ -889,13 +978,13 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         return data;
     }
 
-    private static async Task InsertManagedAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
+    internal static async Task InsertManagedAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
         (string Schema, string Table) target, IReadOnlyList<DataModelField> fields, Guid id,
-        Guid applicationId, int dataModelVersion, JsonObject canonical, PartnerScope partner,
-        CancellationToken cancellationToken)
+        Guid applicationId, int dataModelVersion, JsonObject canonical, Guid? partnerOwnerId,
+        CancellationToken cancellationToken, int revision = 1, bool onConflictDoNothing = false)
     {
         var columns = ManagedColumns(fields);
-        var names = new List<string> { "id", "application_id", "partner_owner_id", "data_model_version" };
+        var names = new List<string> { "id", "application_id", "partner_owner_id", "revision", "data_model_version" };
         names.AddRange(columns.Select(column => ManagedTables.QuoteIdentifier(column.Name)));
         using var document = JsonDocument.Parse(canonical.ToJsonString());
         var root = document.RootElement;
@@ -905,8 +994,9 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         cmd.Parameters.Add(new NpgsqlParameter
         {
             NpgsqlDbType = NpgsqlDbType.Uuid,
-            Value = partner.PartnerId is { } owner ? owner : DBNull.Value,
+            Value = partnerOwnerId is { } owner ? owner : DBNull.Value,
         });
+        cmd.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = revision });
         cmd.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = dataModelVersion });
         foreach (var column in columns)
             cmd.Parameters.Add(new NpgsqlParameter
@@ -916,7 +1006,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             });
         var placeholders = string.Join(", ", Enumerable.Range(1, cmd.Parameters.Count).Select(index => $"${index}"));
         cmd.CommandText =
-            $"INSERT INTO {QualifiedTarget(target)} ({string.Join(", ", names)}) VALUES ({placeholders})";
+            $"INSERT INTO {QualifiedTarget(target)} ({string.Join(", ", names)}) VALUES ({placeholders})" +
+            (onConflictDoNothing ? " ON CONFLICT (id) DO NOTHING" : "");
         await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -1265,7 +1356,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     }
 
     // The newest stored Data Model Version, used by the Form binding check and Gets.
-    private static async Task<(int Version, IReadOnlyList<DataModelField> Fields, string Storage)?> LatestVersionAsync(
+    internal static async Task<(int Version, IReadOnlyList<DataModelField> Fields, string Storage)?> LatestVersionAsync(
         NpgsqlConnection conn, Guid applicationId, string entity, CancellationToken cancellationToken,
         NpgsqlTransaction? transaction = null)
     {

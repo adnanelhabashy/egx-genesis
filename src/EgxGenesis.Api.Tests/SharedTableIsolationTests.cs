@@ -53,6 +53,13 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             "INSERT INTO records.migration_journal (application_id, entity, version, step, state) VALUES ($1, 'Disclosure', 1, 0, 'done')"],
         ["records.migration_quarantine", "records",
             "INSERT INTO records.migration_quarantine (application_id, entity, field, record_id, raw_value, reason) VALUES ($1, 'Disclosure', 'amount', gen_random_uuid(), '1'::jsonb, 'test')"],
+        ["records.storage_switches", "records",
+            "INSERT INTO records.storage_switches (application_id, entity, state, requested_by) VALUES ($1, 'Disclosure', 'Requested', gen_random_uuid())"],
+        ["records.storage_switch_journal", "records",
+            """
+            WITH sw AS (INSERT INTO records.storage_switches (application_id, entity, state, requested_by) VALUES ($1, 'Disclosure', 'Requested', gen_random_uuid()))
+            INSERT INTO records.storage_switch_journal (application_id, entity, step, state) SELECT $1, 'Disclosure', 'request', 'Requested' FROM sw
+            """],
         ["workflows.human_tasks", "workflows",
             "INSERT INTO workflows.human_tasks (id, application_id, assignee_id) VALUES (gen_random_uuid(), $1, NULL)"],
         ["workflows.human_task_events", "workflows",
@@ -161,7 +168,7 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         Tables.Where(t => (string)t[0] is not
             ("applications.releases" or "applications.definition_versions"
                 or "records.data_model_versions" or "records.form_submissions" or "records.reporting_views"
-                or "records.migration_journal" or "records.migration_quarantine"
+                or "records.migration_journal" or "records.migration_quarantine" or "records.storage_switch_journal"
                 or "records.submission_counters" or "workflows.human_task_events"
                 or "access.delegations" or "workflows.workflow_starts"
                 or "workflows.workflow_instances" or "workflows.instance_cancel_requests"
