@@ -51,6 +51,7 @@ function shell(page, store, user) {
   page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
   // #215: the shell reads the session's groups to decide whether to show the Admin nav.
   page.route("**/bff/user", (route) => route.fulfill(json({ groups: user.groups ?? [] })));
+  page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
   page.route("**/api/runtime/context", (route) => route.fulfill(json({
     applicationId, slug: "hr", name: "HR", partnerMode: "internal",
   })));
@@ -215,6 +216,7 @@ test("Step_field_access_rtl", { timeout: 90_000 }, async () => {
       page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
       page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
       page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
       page.route("**/api/runtime/context", (route) => route.fulfill(json({
         applicationId, slug: "hr", name: "الموارد البشرية", partnerMode: "internal", canDesign: false,
       })));
@@ -308,6 +310,7 @@ test("Runtime_start_sends_the_Form_io_day_value", { timeout: 90_000 }, async () 
       page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
       page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
       page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
       page.route("**/api/runtime/context", (route) => route.fulfill(json({
         applicationId, slug: "hr", name: "HR", partnerMode: "internal",
       })));
@@ -357,6 +360,7 @@ test("Viewer_offline_rtl_export", { timeout: 90_000 }, async () => {
       page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
       page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
       page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
       page.route("**/api/runtime/context", (route) => route.fulfill(json({
         applicationId, slug: "hr", name: "الموارد البشرية", partnerMode: "internal",
       })));
@@ -421,6 +425,7 @@ test("Privacy_page_renders", { timeout: 90_000 }, async () => {
       page.route("**/bff/preferences", (route) => route.fulfill(json({ language: "en" })));
       page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
       page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
       page.route("**/api/runtime/context", (route) => route.fulfill(json({
         applicationId, slug: "hr", name: "HR", partnerMode: "external",
       })));
