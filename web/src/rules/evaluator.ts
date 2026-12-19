@@ -16,6 +16,7 @@ export type RuleValue =
   | { t: 'date'; v: string }
   | { t: 'datetime'; v: string }
   | { t: 'list'; v: RuleValue[] }
+  | { t: 'row'; v: Record<string, RuleValue> }
 
 export type RuleResult = { ok: true; value: RuleValue } | { ok: false; code: RuleErrorCode; message: string }
 
@@ -133,6 +134,14 @@ function parseValue(json: unknown): RuleValue {
     case 'list':
       if (!Array.isArray(v.v)) fail('invalid_definition', 'list value must be an array')
       return { t: 'list', v: v.v.map(parseValue) }
+    case 'row': {
+      if (typeof v.v !== 'object' || v.v === null || Array.isArray(v.v)) fail('invalid_definition', 'row value must be an object')
+      // The shape was checked above; entry values are validated by parseValue.
+      const raw = v.v as JsonObject
+      const fields: Record<string, RuleValue> = {}
+      for (const [key, item] of Object.entries(raw)) fields[key] = parseValue(item)
+      return { t: 'row', v: fields }
+    }
     default:
       fail('invalid_definition', `unknown value type: ${String(v.t)}`)
   }
@@ -153,6 +162,7 @@ function isValidDate(s: string): boolean {
 // Intermediate path segments are plain JSON objects of tagged values; a
 // missing key, an untagged or tagged null, or traversal through null yields
 // null, while traversing through a scalar (tagged) value is an error.
+// A path over a Detail List row list projects the remaining segment over every row.
 function resolveField(data: JsonObject, path: string): RuleValue {
   // A Localised Text field is tagged as the flat keys `<key>.ar` and `<key>.en`
   // (ADR-0038), so a dotted path can name a key instead of a nested object.
@@ -160,17 +170,36 @@ function resolveField(data: JsonObject, path: string): RuleValue {
     const value = data[path]
     return value === null || isNullValue(value) ? { t: 'null' } : parseValue(value)
   }
-  let current: unknown = data
-  for (const segment of path.split('.')) {
-    if (current === null || isNullValue(current)) return { t: 'null' }
-    if (typeof current !== 'object' || Array.isArray(current) || isTagged(current)) {
-      fail('missing_field', `cannot traverse field path "${path}" through a non-object`)
+  return resolvePath(data, path.split('.'), 0, path)
+}
+
+function resolvePath(node: unknown, segments: string[], index: number, path: string): RuleValue {
+  if (node === null || node === undefined || isNullValue(node)) return { t: 'null' }
+  if (index >= segments.length) return parseValue(node)
+  if (isTagged(node)) {
+    // isTagged checked the `t` tag; read the tagged payload once.
+    const tagged = node as JsonObject
+    if (tagged.t === 'list') {
+      const items = tagged.v
+      if (!Array.isArray(items)) fail('invalid_definition', 'list value must be an array')
+      return { t: 'list', v: items.map((item) => resolvePath(item, segments, index, path)) }
     }
-    if (!(segment in current)) return { t: 'null' }
-    current = (current as JsonObject)[segment]
+    if (tagged.t === 'row') {
+      const row = tagged.v
+      if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+        fail('invalid_definition', 'row value must be an object')
+      }
+      return resolvePath(row, segments, index, path)
+    }
+    fail('missing_field', `cannot traverse field path "${path}" through a non-object`)
   }
-  if (current === null) return { t: 'null' }
-  return parseValue(current)
+  if (typeof node !== 'object' || Array.isArray(node)) {
+    fail('missing_field', `cannot traverse field path "${path}" through a non-object`)
+  }
+  const object = node as JsonObject
+  const segment = segments[index]
+  if (!(segment in object)) return { t: 'null' }
+  return resolvePath(object[segment], segments, index + 1, path)
 }
 
 function isValidDateTime(s: string): boolean {
@@ -187,7 +216,7 @@ function canonicalDateTime(value: string): string {
   return `${whole}${trimmed ? `.${trimmed}` : ''}Z`
 }
 
-const VALUE_TYPES = new Set(['null', 'bool', 'decimal', 'string', 'date', 'datetime', 'list'])
+const VALUE_TYPES = new Set(['null', 'bool', 'decimal', 'string', 'date', 'datetime', 'list', 'row'])
 
 function isTagged(json: unknown): boolean {
   return (
@@ -264,6 +293,22 @@ registerRuleFunction('date_diff', 2, (v) => ({
   t: 'decimal',
   v: new Decimal(dayNumber(asDate(v[1])) - dayNumber(asDate(v[0]))).mul(86400),
 }))
+registerRuleFunction('sum', 1, (v) => {
+  let total = new Decimal(0)
+  for (const item of asList(v[0]).v) {
+    if (item.t === 'null') continue
+    total = applyBounds(total.add(asDecimal(item)))
+  }
+  return { t: 'decimal', v: total }
+})
+registerRuleFunction('count', 1, (v) => ({
+  t: 'decimal',
+  v: new Decimal(asList(v[0]).v.filter((item) => item.t !== 'null').length),
+}))
+registerRuleFunction('min', 1, (v) => extreme(asList(v[0]), 'lt'))
+registerRuleFunction('max', 1, (v) => extreme(asList(v[0]), 'gt'))
+registerRuleFunction('any', 2, (v) => predicate(v, false))
+registerRuleFunction('all', 2, (v) => predicate(v, true))
 
 // System.Decimal rounds away results below its smallest scale and throws on overflow;
 // the browser must fail or round identically or it shows a value the server rejects.
@@ -324,7 +369,7 @@ function shiftDate(date: string, days: number): string {
 // eq/ne are null-aware and never error on type mismatch: null equals only
 // null, and values of different types are simply not equal.
 function compareEq(a: RuleValue, b: RuleValue): boolean {
-  if (a.t === 'list' || b.t === 'list') fail('type', 'eq/ne are not defined on lists')
+  if (a.t === 'list' || b.t === 'list' || a.t === 'row' || b.t === 'row') fail('type', 'eq/ne are not defined on lists or rows')
   if (a.t === 'null' || b.t === 'null') return a.t === 'null' && b.t === 'null'
   if (a.t !== b.t) return false
   if (a.t === 'bool' && b.t === 'bool') return a.v === b.v
@@ -350,7 +395,7 @@ function compareDateTime(a: string, b: string): number {
 function compareOrder(op: string, a: RuleValue, b: RuleValue): boolean {
   if (a.t === 'null' || b.t === 'null') fail('type', 'ordered comparison with null')
   if (a.t !== b.t) fail('type', 'ordered comparison across different types')
-  if (a.t === 'bool' || a.t === 'list') fail('type', `ordered comparison is not defined on ${a.t}`)
+  if (a.t === 'bool' || a.t === 'list' || a.t === 'row') fail('type', `ordered comparison is not defined on ${a.t}`)
   const cmp = a.t === 'decimal' && b.t === 'decimal'
     ? a.v.cmp(b.v)
     : a.t === 'datetime' && b.t === 'datetime'
@@ -376,6 +421,35 @@ function asBool(v: RuleValue): boolean {
 function asDecimal(v: RuleValue): Decimal {
   if (v.t !== 'decimal') fail('type', `expected decimal, got ${v.t}`)
   return v.v
+}
+
+function asList(v: RuleValue): { t: 'list'; v: RuleValue[] } {
+  if (v.t !== 'list') fail('type', `expected list, got ${v.t}`)
+  return v
+}
+
+function extreme(list: { v: RuleValue[] }, op: string): RuleValue {
+  let best: RuleValue | null = null
+  for (const item of list.v) {
+    if (item.t === 'null') continue
+    if (best === null || compareOrder(op, item, best)) best = item
+  }
+  return best ?? { t: 'null' }
+}
+
+function predicate(args: RuleValue[], all: boolean): RuleValue {
+  const list = asList(args[0])
+  const field = asString(args[1])
+  let result = all
+  for (const item of list.v) {
+    if (item.t === 'null') continue
+    if (item.t !== 'row') fail('type', `expected row, got ${item.t}`)
+    const cell = item.v[field]
+    if (cell === undefined || cell.t === 'null') continue
+    const value = asBool(cell)
+    result = all ? result && value : result || value
+  }
+  return { t: 'bool', v: result }
 }
 
 function asString(v: RuleValue): string {

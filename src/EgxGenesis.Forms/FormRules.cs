@@ -76,22 +76,22 @@ public static class FormRules
     /// <summary>The Rules' decision for one submission, without deciding what to store.</summary>
     public static FormRuleEffects Effects(string content, JsonObject submitted)
     {
-        var (rules, errors) = Parse(content, out var componentTypes, out var dayFirst);
+        var (rules, errors) = Parse(content, out var componentTypes, out var fields);
         if (errors.Count > 0) return FailedEffects(new FormRuleError("$", string.Join("; ", errors)));
-        return Compute(rules, componentTypes, dayFirst, submitted).Effects;
+        return Compute(rules, componentTypes, fields, submitted).Effects;
     }
 
     /// <summary>Recomputes a submission server-side. Returns the filtered/calculated data
     /// and any Rule errors; an error means nothing is stored (fail closed).</summary>
     public static FormRuleResult Apply(string content, JsonObject submitted)
     {
-        var (rules, errors) = Parse(content, out var componentTypes, out var dayFirst);
+        var (rules, errors) = Parse(content, out var componentTypes, out var fields);
         if (errors.Count > 0)
             return new FormRuleResult(new JsonObject(), [new FormRuleError("$", string.Join("; ", errors))]);
         // No Rules: nothing to recompute, and no reason to re-tag or reject field values.
         if (rules.Count == 0) return new FormRuleResult((JsonObject)submitted.DeepClone(), []);
 
-        var (effects, working) = Compute(rules, componentTypes, dayFirst, submitted);
+        var (effects, working) = Compute(rules, componentTypes, fields, submitted);
         if (effects.Errors.Count > 0)
             return new FormRuleResult(new JsonObject(),
                 [.. effects.Errors.Select(error => new FormRuleError(error.Rule, $"rule \"{error.Rule}\": {error.Message}"))]);
@@ -126,13 +126,13 @@ public static class FormRules
     private static (FormRuleEffects Effects, JsonObject? Working) Compute(
         IReadOnlyList<RuleDefinition> rules,
         IReadOnlyDictionary<string, string> componentTypes,
-        IReadOnlyDictionary<string, bool> dayFirst,
+        IReadOnlyDictionary<string, FieldSpec> fields,
         JsonObject submitted)
     {
         if (rules.Count == 0)
             return (new FormRuleEffects(Set(), Set(), new Dictionary<string, JsonNode?>(), []), null);
 
-        var tagged = TagData(submitted, componentTypes, dayFirst);
+        var tagged = TagData(submitted, fields);
         if (tagged.Errors.Count > 0) return (FailedEffects([.. tagged.Errors]), null);
 
         var errors = new List<RuleEffectError>();
@@ -227,10 +227,10 @@ public static class FormRules
 
     private static (IReadOnlyList<RuleDefinition> Rules, IReadOnlyList<string> Errors) Parse(
         string content, out IReadOnlyDictionary<string, string> componentTypes,
-        out IReadOnlyDictionary<string, bool> dayFirst)
+        out IReadOnlyDictionary<string, FieldSpec> fields)
     {
         componentTypes = FormioSchema.ComponentTypes(content);
-        dayFirst = FormioSchema.DayFirstComponents(content);
+        fields = new Dictionary<string, FieldSpec>(StringComparer.Ordinal);
         JsonNode? root;
         try
         {
@@ -242,32 +242,82 @@ public static class FormRules
         }
         if (root is not JsonObject form)
             return ([], ["rules: a Form schema must be a JSON object"]);
+        fields = FieldSpecs(form);
         if (!form.TryGetPropertyValue("rules", out var rules) || rules is null)
             return ([], []);
         var (parsed, errors) = RuleDefinitions.Parse(rules, componentTypes.Keys.ToArray(), componentTypes);
         return (parsed, errors);
     }
 
-    private static TaggedData TagData(JsonObject submitted, IReadOnlyDictionary<string, string> componentTypes,
-        IReadOnlyDictionary<string, bool> dayFirst)
+    private static IReadOnlyDictionary<string, FieldSpec> FieldSpecs(JsonObject form)
+    {
+        var specs = new Dictionary<string, FieldSpec>(StringComparer.Ordinal);
+        CollectFieldSpecs(form["components"], specs);
+        return specs;
+    }
+
+    private static void CollectFieldSpecs(JsonNode? node, Dictionary<string, FieldSpec> specs)
+    {
+        switch (node)
+        {
+            case JsonObject component:
+                var type = component["type"] is JsonValue typeValue && typeValue.TryGetValue<string>(out var name)
+                    ? name : null;
+                var key = component["key"] is JsonValue keyValue && keyValue.TryGetValue<string>(out var text)
+                    && text.Trim().Length > 0 ? text : null;
+                if (type == "datagrid" && key is not null)
+                {
+                    specs[key] = new FieldSpec(type, false, GridChildren(component["components"]));
+                    return;
+                }
+                if (type is not null && key is not null && !FormioSchema.IsLayout(type))
+                    specs[key] = new FieldSpec(type,
+                        type == "day" && FormioSetting.Flag(component["dayFirst"]), null);
+                foreach (var (_, value) in component)
+                    CollectFieldSpecs(value, specs);
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                    CollectFieldSpecs(item, specs);
+                break;
+        }
+    }
+
+    private static IReadOnlyList<GridChild> GridChildren(JsonNode? node)
+    {
+        var children = new List<GridChild>();
+        if (node is not JsonArray array) return children;
+        foreach (var item in array)
+        {
+            if (item is not JsonObject child) continue;
+            var type = child["type"] is JsonValue typeValue && typeValue.TryGetValue<string>(out var name)
+                ? name : null;
+            var key = child["key"] is JsonValue keyValue && keyValue.TryGetValue<string>(out var text)
+                && text.Trim().Length > 0 ? text : null;
+            if (type is null || key is null || FormioSchema.IsLayout(type)) continue;
+            children.Add(new GridChild(key, type, type == "day" && FormioSetting.Flag(child["dayFirst"])));
+        }
+        return children;
+    }
+
+    private static TaggedData TagData(JsonObject submitted, IReadOnlyDictionary<string, FieldSpec> fields)
     {
         var data = new JsonObject();
         var errors = new List<FormRuleError>();
-        foreach (var (key, type) in componentTypes)
+        foreach (var (key, spec) in fields)
         {
             try
             {
                 // A Localised Text field is one record value but two tagged strings for Rules
                 // (ADR-0038): key.ar and key.en. tagFormData makes the same pair.
-                if (type == "localisedText")
+                if (spec.Type == "localisedText")
                 {
                     var pair = submitted[key] as JsonObject;
                     data[$"{key}.ar"] = RuleValues.ToJson(Tag(pair?["ar"], "textfield", false));
                     data[$"{key}.en"] = RuleValues.ToJson(Tag(pair?["en"], "textfield", false));
                     continue;
                 }
-                data[key] = RuleValues.ToJson(Tag(submitted[key], type,
-                    dayFirst.TryGetValue(key, out var dayFirstValue) && dayFirstValue));
+                data[key] = RuleValues.ToJson(TagField(submitted[key], spec));
             }
             catch (RuleFormatException exception)
             {
@@ -275,6 +325,27 @@ public static class FormRules
             }
         }
         return new TaggedData(data, errors);
+    }
+
+    private static RuleValue TagField(JsonNode? value, FieldSpec spec) =>
+        spec.Type == "datagrid" ? TagRows(value, spec.Children ?? []) : Tag(value, spec.Type, spec.DayFirst);
+
+    private static RuleValue TagRows(JsonNode? value, IReadOnlyList<GridChild> children)
+    {
+        if (value is null) return new RuleValue.NullValue();
+        if (value is not JsonArray rows)
+            throw new RuleFormatException("a datagrid field must hold an array of rows");
+        var tagged = new List<RuleValue>(rows.Count);
+        foreach (var row in rows)
+        {
+            if (row is not JsonObject obj)
+                throw new RuleFormatException("a datagrid row must be an object");
+            var cells = new Dictionary<string, RuleValue>(StringComparer.Ordinal);
+            foreach (var child in children)
+                cells[child.Key] = Tag(obj[child.Key], child.Type, child.DayFirst);
+            tagged.Add(new RuleValue.RowValue(cells));
+        }
+        return new RuleValue.ListValue(tagged);
     }
 
     private static RuleValue Tag(JsonNode? value, string componentType, bool dayFirst)
@@ -404,6 +475,10 @@ public static class FormRules
         RuleValue.BoolValue boolean => componentType == "checkbox" && !boolean.V,
         _ => false,
     };
+
+    private sealed record FieldSpec(string Type, bool DayFirst, IReadOnlyList<GridChild>? Children = null);
+
+    private sealed record GridChild(string Key, string Type, bool DayFirst);
 
     private sealed record TaggedData(JsonObject Data, IReadOnlyList<FormRuleError> Errors);
 }
