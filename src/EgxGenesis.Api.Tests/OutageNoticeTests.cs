@@ -158,6 +158,162 @@ public sealed class OutageNoticeTests(SharedTablesFixture db, BffLoginFixture fi
         Assert.Equal(0L, await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM applications.outage_notices"));
     }
 
+    [Fact]
+    public async Task Deadline_inside_notice_is_extended()
+    {
+        await SeedApplicationsAsync();
+        var dueAt = new DateTime(2026, 1, 10, 10, 0, 0, DateTimeKind.Utc);
+        var beforeStart = Guid.NewGuid();
+        var atEnd = Guid.NewGuid();
+        var completed = Guid.NewGuid();
+        await SeedTaskAsync(AppA, TaskId, dueAt);
+        await SeedTaskAsync(AppA, beforeStart, dueAt.AddHours(-2));
+        await SeedTaskAsync(AppA, atEnd, EndsAt.UtcDateTime);
+        await SeedTaskAsync(AppA, completed, dueAt.AddMinutes(30), state: "Completed");
+
+        var notice = await notices.CreateAsync(AppA, StartsAt.UtcDateTime, EndsAt.UtcDateTime,
+            "database failover", UserU);
+        await notices.CloseAsync(notice.Id, UserU);
+
+        Assert.Equal(dueAt.AddHours(2), await DueAtAsync(TaskId));
+        Assert.Equal(dueAt.AddHours(-2), await DueAtAsync(beforeStart));
+        Assert.Equal(EndsAt.UtcDateTime, await DueAtAsync(atEnd));
+        Assert.Equal(dueAt.AddMinutes(30), await DueAtAsync(completed));
+    }
+
+    [Fact]
+    public async Task Pending_timer_moves_with_due_at()
+    {
+        await SeedApplicationsAsync();
+        var dueAt = new DateTime(2026, 1, 10, 10, 0, 0, DateTimeKind.Utc);
+        await SeedTaskAsync(AppA, TaskId, dueAt);
+        var reminderAt = new DateTime(2026, 1, 10, 9, 30, 0, DateTimeKind.Utc);
+        var escalationAt = new DateTime(2026, 1, 10, 10, 0, 0, DateTimeKind.Utc);
+        var sentAt = new DateTime(2026, 1, 10, 8, 30, 0, DateTimeKind.Utc);
+        await SeedTimerAsync(TaskId, "reminder", reminderAt);
+        await SeedTimerAsync(TaskId, "escalation", escalationAt);
+        await SeedTimerAsync(TaskId, "reminder", sentAt, sent: true);
+
+        var notice = await notices.CreateAsync(AppA, StartsAt.UtcDateTime, EndsAt.UtcDateTime,
+            "database failover", UserU);
+        await notices.CloseAsync(notice.Id, UserU);
+
+        var timers = await db.AdminQueryAsync(
+            "SELECT kind, fire_at FROM workflows.human_task_timers WHERE human_task_id = $1 ORDER BY fire_at",
+            reader => (Kind: reader.GetString(0), FireAt: reader.GetDateTime(1)), TaskId);
+        Assert.Equal(
+            [("reminder", sentAt), ("reminder", reminderAt.AddHours(2)), ("escalation", escalationAt.AddHours(2))],
+            timers);
+    }
+
+    [Fact]
+    public async Task Extension_recorded_per_task()
+    {
+        await SeedApplicationsAsync();
+        var appB = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        await SeedAppAsync(appB, "app-b");
+        var dueAt = new DateTime(2026, 1, 10, 10, 0, 0, DateTimeKind.Utc);
+        var taskB = Guid.NewGuid();
+        await SeedTaskAsync(AppA, TaskId, dueAt);
+        await SeedTaskAsync(appB, taskB, dueAt.AddMinutes(15));
+
+        var scoped = await notices.CreateAsync(AppA, StartsAt.UtcDateTime, EndsAt.UtcDateTime,
+            "database failover", UserU);
+        await notices.CloseAsync(scoped.Id, UserU);
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM workflows.deadline_extensions WHERE notice_id = $1", scoped.Id));
+
+        var global = await notices.CreateAsync(null, StartsAt.AddHours(1).UtcDateTime,
+            EndsAt.AddHours(1).UtcDateTime, "site maintenance", UserU);
+        var result = await notices.CloseAsync(global.Id, UserU);
+        Assert.Equal(NoticeCloseStatus.Extended, result.Status);
+        Assert.Equal(1, result.ExtendedTaskCount);
+
+        var extensions = await db.AdminQueryAsync(
+            """
+            SELECT application_id, human_task_id, old_due_at, new_due_at
+            FROM workflows.deadline_extensions WHERE notice_id = $1 ORDER BY application_id
+            """,
+            reader => (App: reader.GetGuid(0), Task: reader.GetGuid(1),
+                       Old: reader.GetDateTime(2), New: reader.GetDateTime(3)),
+            global.Id);
+        Assert.Equal([(appB, taskB, dueAt.AddMinutes(15), dueAt.AddMinutes(15).AddHours(2))], extensions);
+
+        var events = await db.AdminQueryAsync(
+            """
+            SELECT application_id, human_task_id, actor_id
+            FROM workflows.human_task_events
+            WHERE event = 'deadline.extended' ORDER BY seq
+            """,
+            reader => (App: reader.GetGuid(0), Task: reader.GetGuid(1), Actor: reader.GetGuid(2)));
+        Assert.Equal([(AppA, TaskId, UserU), (appB, taskB, UserU)], events);
+        Assert.Equal(dueAt.AddHours(2), await DueAtAsync(TaskId));
+        Assert.Equal(dueAt.AddMinutes(15).AddHours(2), await DueAtAsync(taskB));
+    }
+
+    [Fact]
+    public async Task Idempotent_extension()
+    {
+        await SeedApplicationsAsync();
+        var dueAt = new DateTime(2026, 1, 10, 10, 0, 0, DateTimeKind.Utc);
+        await SeedTaskAsync(AppA, TaskId, dueAt);
+        await SeedTimerAsync(TaskId, "reminder", dueAt.AddMinutes(-15));
+
+        var notice = await notices.CreateAsync(AppA, StartsAt.UtcDateTime, EndsAt.UtcDateTime,
+            "database failover", UserU);
+        var first = await notices.CloseAsync(notice.Id, UserU);
+        Assert.Equal(NoticeCloseStatus.Extended, first.Status);
+        Assert.Equal(1, first.ExtendedTaskCount);
+
+        var second = await notices.CloseAsync(notice.Id, UserU);
+        Assert.Equal(NoticeCloseStatus.AlreadyClosed, second.Status);
+        Assert.Equal(0, second.ExtendedTaskCount);
+
+        Assert.Equal(dueAt.AddHours(2), await DueAtAsync(TaskId));
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM workflows.deadline_extensions WHERE notice_id = $1", notice.Id));
+        Assert.Equal(1L, await db.AdminQuerySingleAsync<long>(
+            "SELECT count(*) FROM workflows.human_task_events WHERE event = 'deadline.extended'"));
+        Assert.Equal(1L, await CountAsync(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'outage_notice.closed' AND details->>'notice' = $1::text",
+            notice.Id));
+
+        var missing = await notices.CloseAsync(Guid.NewGuid(), UserU);
+        Assert.Equal(NoticeCloseStatus.NotFound, missing.Status);
+    }
+
+    private async Task<long> CountAsync(string sql, Guid id) =>
+        (await db.AdminQueryAsync(sql, reader => reader.GetInt64(0), id)).Single();
+
+    private async Task SeedAppAsync(Guid id, string slug) =>
+        await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("applications"), null,
+            null, PartnerScope.Internal, async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(
+                    "INSERT INTO applications.applications (id, slug, name) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING",
+                    conn);
+                cmd.Parameters.AddWithValue(id);
+                cmd.Parameters.AddWithValue(slug);
+                cmd.Parameters.AddWithValue(slug);
+                return await cmd.ExecuteNonQueryAsync();
+            });
+
+    private Task SeedTimerAsync(Guid taskId, string kind, DateTime fireAt, bool sent = false) =>
+        ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), AppA,
+            null, PartnerScope.Internal, async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(
+                    """
+                    INSERT INTO workflows.human_task_timers (id, application_id, human_task_id, kind, fire_at, sent_at)
+                    VALUES ($1, $2, $3, $4, $5, $6)
+                    """, conn);
+                cmd.Parameters.AddWithValue(Guid.NewGuid());
+                cmd.Parameters.AddWithValue(AppA);
+                cmd.Parameters.AddWithValue(taskId);
+                cmd.Parameters.AddWithValue(kind);
+                cmd.Parameters.AddWithValue(fireAt);
+                cmd.Parameters.AddWithValue(sent ? fireAt : DBNull.Value);
+                return await cmd.ExecuteNonQueryAsync();
+            });
+
     private async Task SeedApplicationsAsync()
     {
         await db.ResetDataAsync();
@@ -196,20 +352,22 @@ public sealed class OutageNoticeTests(SharedTablesFixture db, BffLoginFixture fi
         Assert.True(attempt.LoggedIn, $"Login as {username} did not complete.");
     }
 
-    private async Task SeedTaskAsync(Guid applicationId, Guid taskId, DateTimeOffset dueAt)
+    private async Task SeedTaskAsync(Guid applicationId, Guid taskId, DateTime dueAt, string state = "Pending")
     {
         await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("workflows"), applicationId,
             null, PartnerScope.Internal, async conn =>
             {
                 await using var cmd = new NpgsqlCommand(
                     """
-                    INSERT INTO workflows.human_tasks (id, application_id, assignee_id, due_at)
-                    VALUES ($1, $2, $3, $4)
+                    INSERT INTO workflows.human_tasks (id, application_id, assignee_id, due_at, state, workflow_instance_id)
+                    VALUES ($1, $2, $3, $4, $5, $6)
                     """, conn);
                 cmd.Parameters.AddWithValue(taskId);
                 cmd.Parameters.AddWithValue(applicationId);
                 cmd.Parameters.AddWithValue(UserU);
                 cmd.Parameters.AddWithValue(dueAt);
+                cmd.Parameters.AddWithValue(state);
+                cmd.Parameters.AddWithValue(taskId.ToString());
                 return await cmd.ExecuteNonQueryAsync();
             });
     }
