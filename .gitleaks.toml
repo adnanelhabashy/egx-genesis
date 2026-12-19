@@ -39,14 +39,16 @@ condition = "AND"
 targetRules = ["generic-api-key"]
 paths = [
   '''^compose\.yml$''',
+  '''^deploy/keycloak/test\.env$''',
   '''^docker/(?:keycloak|postgres)/''',
   '''^src/(?:EgxGenesis\.Api\.Tests/|EgxGenesis\.(?:Api|StudioHost)/appsettings\.Development\.json$)''',
   '''^scripts/two-host-smoke\.sh$''',
   '''^docs/(?:dev-setup\.md|research/dynamic-api-dispatcher\.md)$''',
 ]
 regexes = [
-  "^bff-dev-only-secret$",
+  "^bff-(?:external-)?dev-only-secret$",
   "^internal-dev-only-token$",
-  "^(?:admin|amira|sara|elsa-studio|egx)-dev-only$",
-  "^egx-(?:access|applications|audit|audit-reader|p7|p8|records|workflows)-dev-only$",
+  "^(?:admin|amira|sara|elsa-studio|egx|ldap-bind|smtp)-dev-only$",
+  "^egx-(?:access|applications|audit|audit-reader|directory|keycloak-admin|manage-users|p7|p8|records|user-status|workflows)-dev-only$",
+  "^platform-internal-dev-only$",
 ]

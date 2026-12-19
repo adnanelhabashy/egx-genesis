@@ -77,8 +77,12 @@ public static partial class KeycloakBrowser
                     continue;
                 }
 
-                // The credential login lands as an auto-submitting form carrying the code.
-                var codeForm = ParseForm(await submitted.Content.ReadAsStringAsync());
+                // The credential login lands as an auto-submitting form carrying the code;
+                // a conditional deny authenticator returns an error page with no form (#222).
+                var submittedHtml = await submitted.Content.ReadAsStringAsync();
+                if (!submittedHtml.Contains("<form", StringComparison.OrdinalIgnoreCase))
+                    return new(false, UsedCredentials: true, null);
+                var codeForm = ParseForm(submittedHtml);
                 var posted = await PostFormAsync(client, Resolve(url, codeForm.Action), codeForm.Fields);
                 return new(true, UsedCredentials: true, posted);
             }

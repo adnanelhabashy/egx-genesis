@@ -18,3 +18,6 @@ coverage/
 telerik-license.txt
 *.telerik-license
 **/Telerik.Reporting.License.xml
+
+# Rendered Keycloak realms must come from secrets, never git (#222)
+deploy/keycloak/*.rendered.json
