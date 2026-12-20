@@ -20,6 +20,10 @@ public sealed record PartnerUserInfo(Guid Id, string Email, IReadOnlyList<string
 public sealed class EmailExistsException(string email)
     : Exception($"The email {email} already belongs to a user.");
 
+/// <summary>A Partner Administrator may grant only Partner Roles (ADR-0041, #445).</summary>
+public sealed class NotPartnerRoleException(string role)
+    : Exception($"The role {role} is not a Partner Role.");
+
 /// <summary>
 /// Partner administration (ADR-0041, #242): the Admin creates a Partner with its first Partner
 /// Administrator; a Partner Administrator invites, grants, revokes and removes users of their
@@ -180,6 +184,34 @@ internal sealed class PartnerAdministration(
             return false;
         }
 
+        // A Partner's Roles live in the Applications its users are admitted to, so the grant is
+        // written where the person has a Membership and the Role is a Partner Role; no other
+        // Application. Anything else is refused (ADR-0041, #445).
+        var applications = await ApplicationIdsAsync(tx, userId, cancellationToken);
+        var requested = grants.Concat(revocations).Distinct(StringComparer.Ordinal).ToArray();
+        if (requested.Length > 0)
+        {
+            var partnerRoles = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var applicationId in applications)
+            {
+                await SetAsync(tx, "app.application_id", applicationId.ToString(), cancellationToken);
+                await using var roles = new NpgsqlCommand(
+                    """
+                    SELECT role_name FROM access.application_roles
+                    WHERE application_id = $1 AND partner_role
+                    """, tx.Connection, tx.Transaction);
+                roles.Parameters.AddWithValue(applicationId);
+                await using var reader = await roles.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                    partnerRoles.Add(reader.GetString(0));
+            }
+            if (requested.FirstOrDefault(role => !partnerRoles.Contains(role)) is { } refused)
+            {
+                await tx.Transaction.RollbackAsync(cancellationToken);
+                throw new NotPartnerRoleException(refused);
+            }
+        }
+
         foreach (var role in grants)
             await RecordAsync(tx, "role.granted", actorId.ToString(), Details(partnerId, userId, role),
                 cancellationToken);
@@ -187,9 +219,6 @@ internal sealed class PartnerAdministration(
             await RecordAsync(tx, "role.revoked", actorId.ToString(), Details(partnerId, userId, role),
                 cancellationToken);
 
-        // A Partner's Roles live in the Applications its users are admitted to, so the grant is
-        // written where the person has a Membership and the Role is defined; no other Application.
-        var applications = await ApplicationIdsAsync(tx, userId, cancellationToken);
         foreach (var applicationId in applications)
         {
             await SetAsync(tx, "app.application_id", applicationId.ToString(), cancellationToken);
@@ -200,7 +229,7 @@ internal sealed class PartnerAdministration(
                     INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
                     SELECT $1, $2, 'user', $3
                     WHERE EXISTS (SELECT 1 FROM access.application_roles
-                                  WHERE application_id = $1 AND role_name = $2)
+                                  WHERE application_id = $1 AND role_name = $2 AND partner_role)
                     ON CONFLICT DO NOTHING
                     """,
                     tx.Connection, tx.Transaction);

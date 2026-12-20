@@ -82,6 +82,35 @@ public sealed class RolePermissionsPublishTests(BffLoginFixture fixture) : IClas
             applicationId));
     }
 
+    [Fact]
+    public async Task Partner_role_flag_is_materialised()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = NewSlug();
+        using var created = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, "/api/admin/applications"), new { slug, name = "Partner Role Target" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var applicationId = await AdminScalarAsync<Guid>(
+            "SELECT id FROM applications.applications WHERE slug = $1", slug);
+        var adminSub = await SubOfAsync(AdminUsername);
+        var apps = fixture.Factory.Services.GetRequiredService<IApplications>();
+        await apps.SaveDraftAsync(applicationId, adminSub, DefinitionKind.RolePermissions, "Preparer",
+            """{"partnerRole":true,"permissions":[]}""", 0);
+        await apps.SaveDraftAsync(applicationId, adminSub, DefinitionKind.RolePermissions, "Examiner",
+            """{"permissions":[]}""", 0);
+
+        using var published = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/design/applications/{slug}/publish"));
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+        Assert.True(await AdminScalarAsync<bool>(
+            "SELECT partner_role FROM access.application_roles WHERE application_id = $1 AND role_name = 'Preparer'",
+            applicationId));
+        Assert.False(await AdminScalarAsync<bool>(
+            "SELECT partner_role FROM access.application_roles WHERE application_id = $1 AND role_name = 'Examiner'",
+            applicationId));
+    }
+
     private static string NewSlug() => "t" + Guid.NewGuid().ToString("N")[..12];
 
     private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)

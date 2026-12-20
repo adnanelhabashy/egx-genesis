@@ -619,15 +619,19 @@ internal sealed class ApplicationsModule(
 
     // RolePermissions Definitions are keyed by role name (issue #174); `field` is "" for an
     // entity-level permission. Publish validated their references before this transaction.
-    private static IReadOnlyList<(string Role, IReadOnlyList<RolePermission> Permissions)> ParseRoleDefinitions(
-        IReadOnlyList<ActiveDefinition> definitions)
+    private static IReadOnlyList<(string Role, bool PartnerRole, IReadOnlyList<RolePermission> Permissions)>
+        ParseRoleDefinitions(
+            IReadOnlyList<ActiveDefinition> definitions)
     {
-        var parsed = new List<(string, IReadOnlyList<RolePermission>)>();
+        var parsed = new List<(string, bool, IReadOnlyList<RolePermission>)>();
         foreach (var definition in definitions)
         {
             var permissions = new List<RolePermission>();
+            var partnerRole = false;
             using (var document = JsonDocument.Parse(definition.Content))
             {
+                if (document.RootElement.TryGetProperty("partnerRole", out var flag))
+                    partnerRole = flag.ValueKind == JsonValueKind.True;
                 if (document.RootElement.TryGetProperty("permissions", out var array)
                     && array.ValueKind == JsonValueKind.Array)
                 {
@@ -645,7 +649,7 @@ internal sealed class ApplicationsModule(
                     }
                 }
             }
-            parsed.Add((definition.Key, permissions));
+            parsed.Add((definition.Key, partnerRole, permissions));
         }
         return parsed;
     }
@@ -655,23 +659,33 @@ internal sealed class ApplicationsModule(
     // Returns the roles this Release defined, for the audit.
     internal static async Task<IReadOnlyList<string>> MaterialiseRolePermissionsAsync(
         ApplicationTransaction tx, Guid applicationId,
-        IReadOnlyList<(string Role, IReadOnlyList<RolePermission> Permissions)> definitions,
+        IReadOnlyList<(string Role, bool PartnerRole, IReadOnlyList<RolePermission> Permissions)> definitions,
         CancellationToken cancellationToken)
     {
         tx.SetRole("egx_access");
         var defined = new List<string>();
-        foreach (var (role, _) in definitions)
+        foreach (var (role, partnerRole, _) in definitions)
         {
             await using var insertRole = new NpgsqlCommand(
                 """
-                INSERT INTO access.application_roles (application_id, role_name)
-                VALUES ($1, $2) ON CONFLICT DO NOTHING
+                INSERT INTO access.application_roles (application_id, role_name, partner_role)
+                VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
                 RETURNING role_name
                 """, tx.Connection, tx.Transaction);
             insertRole.Parameters.AddWithValue(applicationId);
             insertRole.Parameters.AddWithValue(role);
+            insertRole.Parameters.AddWithValue(partnerRole);
             if (await insertRole.ExecuteScalarAsync(cancellationToken) is string created)
                 defined.Add(created);
+            await using var updateRole = new NpgsqlCommand(
+                """
+                UPDATE access.application_roles SET partner_role = $3
+                WHERE application_id = $1 AND role_name = $2 AND partner_role IS DISTINCT FROM $3
+                """, tx.Connection, tx.Transaction);
+            updateRole.Parameters.AddWithValue(applicationId);
+            updateRole.Parameters.AddWithValue(role);
+            updateRole.Parameters.AddWithValue(partnerRole);
+            await updateRole.ExecuteNonQueryAsync(cancellationToken);
         }
 
         await using (var clear = new NpgsqlCommand(
@@ -681,7 +695,7 @@ internal sealed class ApplicationsModule(
             await clear.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        foreach (var (role, permissions) in definitions)
+        foreach (var (role, _, permissions) in definitions)
         {
             foreach (var permission in permissions)
             {
