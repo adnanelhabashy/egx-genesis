@@ -34,6 +34,7 @@ public static class AdminEndpoints
         string? IdempotencyKey);
     public sealed record CreatePartnerRequest(string Name, string AdministratorEmail);
     public sealed record PartnerReasonRequest(string Reason);
+    public sealed record SetRoleCrossPartnerRequest(bool CrossPartner);
 
     /// <summary>One picker result (#215): a directory user or group. A group's identity is its
     /// name because grants and the session's <c>groups</c> claim name groups.</summary>
@@ -235,8 +236,37 @@ public static class AdminEndpoints
                         entity = permission.Entity,
                         field = permission.Field,
                     }),
+                    crossPartner = role.CrossPartner,
                 }),
             });
+        });
+
+        // #446: a cross-Partner Application Role can read every Partner's records, so the Admin
+        // marks it explicitly and the change is audited in the same transaction (ADR-0023).
+        admin.MapPut("/applications/{slug}/roles/{roleName}/cross-partner", async (
+            string slug, string roleName, SetRoleCrossPartnerRequest body, HttpContext context,
+            IApplications applications, IAccess access, IAudit audit) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+            if (application is null)
+                return Results.NotFound(new { error = "unknown_application" });
+
+            await using var scope = await access.BeginAsync(application.Id, context.RequestAborted);
+            if (!await access.SetRoleCrossPartnerAsync(scope, application.Id, roleName, body.CrossPartner,
+                    context.RequestAborted))
+            {
+                await scope.Transaction.RollbackAsync(context.RequestAborted);
+                return Results.NotFound(new { error = "unknown_role" });
+            }
+            var details = Details(context, application);
+            details["role"] = roleName;
+            details["crossPartner"] = body.CrossPartner.ToString();
+            await AppendAuditAsync(audit, scope, "role.cross_partner_changed", actorId, details,
+                context.RequestAborted);
+            await scope.Transaction.CommitAsync(context.RequestAborted);
+            return Results.NoContent();
         });
 
         admin.MapPut("/applications/{slug}/roles/{roleName}/grants/{granteeType}/{grantee}", async (

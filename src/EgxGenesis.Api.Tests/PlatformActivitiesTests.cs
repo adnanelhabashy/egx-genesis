@@ -195,6 +195,9 @@ public class PlatformActivitiesTests
         public Task<bool> RevokeRoleFromGroupAsync(EgxGenesis.Persistence.ApplicationTransaction tx,
             Guid applicationId, string roleName, string group, CancellationToken cancellationToken = default) =>
             throw new NotImplementedException();
+        public Task<bool> SetRoleCrossPartnerAsync(EgxGenesis.Persistence.ApplicationTransaction tx,
+            Guid applicationId, string roleName, bool crossPartner, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
         public Task<IReadOnlyList<RoleSummary>> ListRolesAsync(Guid applicationId,
             CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<MembershipList> ListMembershipsAsync(Guid applicationId,
