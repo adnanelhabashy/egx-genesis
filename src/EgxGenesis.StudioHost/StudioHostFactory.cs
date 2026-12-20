@@ -117,7 +117,8 @@ public static class StudioHostFactory
         });
         // Same as the Api and worker hosts: Elsa's timers can log after shutdown, which
         // crashed the test process on Windows when the Event Log provider was disposed.
-        builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);
+        if (OperatingSystem.IsWindows())
+            builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);
         builder.Services.AddPlatformTelemetry(builder.Configuration, "egx-studio");
         builder.WebHost.UseUrls(options.ListenUrl ?? "https://127.0.0.1:0");
         if (options.TlsCertificate is { } certificate)

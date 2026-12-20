@@ -25,7 +25,8 @@ using Microsoft.AspNetCore.HttpOverrides;
 var builder = WebApplication.CreateBuilder(args);
 // The default builder adds the Windows Event Log provider; it throws once disposed, and Elsa's
 // timers can log after shutdown, which crashed the test process on Windows. Nothing reads it.
-builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);
+if (OperatingSystem.IsWindows())
+    builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);
 builder.Services.AddPlatformTelemetry(builder.Configuration, "egx-api");
 
 // Behind the load balancer (ADR-0044) the browser's scheme and client address arrive in
