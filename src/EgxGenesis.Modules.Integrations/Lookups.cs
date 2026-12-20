@@ -98,7 +98,9 @@ internal sealed class LookupsModule(IServiceProvider services) : ILookups
         var operationInput = new Dictionary<string, object?>(StringComparer.Ordinal) { ["lang"] = lang };
         foreach (var (name, value) in resolved)
             operationInput[name] = value;
-        if (search is not null && normalizedQuery is not null)
+        // #160: SqlConnector refuses a missing SQL parameter, so an empty query sends null;
+        // the Lookup's SQL returns its first page for a null search input.
+        if (search is not null)
             operationInput[search.Input] = normalizedQuery;
         OperationResult result;
         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))

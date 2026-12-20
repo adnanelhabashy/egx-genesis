@@ -12,8 +12,10 @@ namespace EgxGenesis.Modules.Applications;
 /// both call it with the exact key (ordinal, never normalised) as <see cref="Input"/> plus the
 /// parent inputs and accept only a row whose valueColumn equals that key exactly. The
 /// Operation's SQL must therefore match <see cref="Input"/> against the key as well as the
-/// label (for example <c>where value = @name or normalized_label like ...</c>). Publish
-/// cannot verify SQL semantics.
+/// label (for example <c>where value = @name or normalized_label like ...</c>). On an empty
+/// query the search input is null, so the SQL must return the first page for a null value
+/// (for example <c>where :name is null or value = :name or normalized_label like ...</c>).
+/// Publish cannot verify SQL semantics.
 /// </para>
 /// </summary>
 public sealed record LookupSearchSettings(string Input, int MinLength, int PageSize)

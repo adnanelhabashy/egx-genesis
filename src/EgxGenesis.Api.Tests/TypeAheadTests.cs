@@ -150,6 +150,22 @@ public sealed class TypeAheadTests(BffLoginFixture fixture) : IClassFixture<BffL
     }
 
     [Fact]
+    public async Task Empty_query_sends_null_search_input()
+    {
+        var seed = await SeedSearchLookupAsync(handler: (_, _) =>
+            OperationResult.Ok([LookupRouteTests.Row("cement-co", "أسمنت", "Cement")]));
+        using var _host = seed.Host;
+        using var _browser = seed.Browser;
+
+        using var response = await _browser.GetAsync(new Uri(BffLoginFixture.HrOrigin,
+            $"/api/lookups/{seed.LookupKey}?q=&lang=en"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var call = Assert.Single(seed.Fake.Calls);
+        Assert.True(call.Input.ContainsKey("name"));
+        Assert.Null(call.Input["name"]);
+    }
+
+    [Fact]
     public async Task Resolve_returns_label()
     {
         const string key = "option-mohammed";
@@ -268,7 +284,8 @@ public sealed class TypeAheadTests(BffLoginFixture fixture) : IClassFixture<BffL
             Assert.Equal(HttpStatusCode.OK, empty.StatusCode);
         }
         var emptyCall = Assert.Single(seed.Fake.Calls);
-        Assert.DoesNotContain("name", emptyCall.Input.Keys);
+        Assert.Contains("name", emptyCall.Input.Keys);
+        Assert.Null(emptyCall.Input["name"]);
         Assert.DoesNotContain("q", emptyCall.Input.Keys);
 
         for (var index = 0; index < 20; index++)
