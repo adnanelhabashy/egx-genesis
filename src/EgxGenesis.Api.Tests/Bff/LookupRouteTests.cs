@@ -344,7 +344,8 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
 
     internal static async Task<PublishedLookup> PublishLookupAsync(BffLoginFixture fixture, string slug,
         string key, int timeoutSeconds = 30, int maxRows = 100, int cacheSeconds = 60,
-        string lookupInputsJson = "[]", IReadOnlyList<string>? operationInputs = null)
+        string lookupInputsJson = "[]", IReadOnlyList<string>? operationInputs = null,
+        string? searchJson = null)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var entity = "LookupEntity" + suffix;
@@ -389,10 +390,11 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
                    new { content = operation, expectedRevision = operationRevision }))
             Assert.True(saved.StatusCode == HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
 
+        var search = searchJson is null ? "" : $""","search":{searchJson}""";
         var lookup = $$"""
             {"operationKey":"{{operationKey}}","entity":"{{entity}}","valueColumn":"value",
              "labelAr":"nameAr","labelEn":"nameEn","external":false,"cacheSeconds":{{cacheSeconds}},
-             "inputs":{{lookupInputsJson}}}
+             "inputs":{{lookupInputsJson}}{{search}}}
             """;
         var lookupRevision = (await applications.GetDraftAsync(application.Id,
             new DefinitionKey(DefinitionKind.Lookup, key)))?.Revision ?? 0;
@@ -419,7 +421,7 @@ public sealed class LookupRouteTests(BffLoginFixture fixture) : IClassFixture<Bf
                 services.AddKeyedSingleton<IDataSourceConnector>(DataOperationKind.Sql, fake));
         });
 
-    private static async Task GrantReadAsync(BffLoginFixture fixture, Guid applicationId, string entity)
+    internal static async Task GrantReadAsync(BffLoginFixture fixture, Guid applicationId, string entity)
     {
         var access = fixture.Factory.Services.GetRequiredService<IAccess>();
         var role = "lookup-role-" + Guid.NewGuid().ToString("N")[..8];

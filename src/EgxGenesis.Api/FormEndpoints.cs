@@ -40,20 +40,26 @@ public static class FormEndpoints
                 context.RequestAborted);
             if (form is null)
                 return Results.NotFound(new { error = "form_not_found" });
-            // #159: the renderer receives each Lookup's input mapping from the active Release.
+            // #159/#160: the renderer receives each Lookup's input mapping and search settings
+            // from the active Release.
             var lookups = new Dictionary<string, object>(StringComparer.Ordinal);
             foreach (var lookup in await applications.GetActiveDefinitionsAsync(application.Id,
                          DefinitionKind.Lookup, context.RequestAborted))
             {
                 try
                 {
-                    lookups[lookup.Key] = DependentLookup.Parse(lookup.Content)
+                    var inputs = DependentLookup.Parse(lookup.Content)
                         .Select(input => new { name = input.Name, from = input.From, source = input.Source, type = input.Type })
                         .ToArray();
+                    var search = LookupDefinition.Parse(lookup.Content).Search;
+                    object? searchInfo = search is null
+                        ? null
+                        : new { input = search.Input, minLength = search.MinLength, pageSize = search.PageSize };
+                    lookups[lookup.Key] = new { inputs, search = searchInfo };
                 }
                 catch (InvalidOperationException)
                 {
-                    lookups[lookup.Key] = Array.Empty<object>();
+                    lookups[lookup.Key] = new { inputs = Array.Empty<object>(), search = (object?)null };
                 }
             }
             return Results.Ok(new
