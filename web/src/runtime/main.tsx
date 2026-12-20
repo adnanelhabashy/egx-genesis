@@ -2,9 +2,11 @@ import { createRoot } from 'react-dom/client'
 import { LocaleProvider } from '../i18n/LocaleProvider'
 import '../ui/globals.css'
 import { initTheme } from '../ui/theme'
+import { guardSession } from '../sessionGuard'
 import RuntimeApp from './RuntimeApp'
 
 initTheme()
+guardSession()
 
 createRoot(document.getElementById('root')!).render(
   <LocaleProvider>
