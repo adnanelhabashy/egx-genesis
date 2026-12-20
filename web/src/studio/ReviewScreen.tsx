@@ -138,10 +138,13 @@ function permissionChanges(active: unknown, draft: unknown): string[] {
   }
   const before = permissions(active)
   const after = permissions(draft)
-  return [...new Set([...before, ...after])]
+  const changes = [...new Set([...before, ...after])]
     .filter((permission) => !before.has(permission) || !after.has(permission))
     .sort()
     .map((permission) => `permissions.${permission}`)
+  if ((isObject(active) && active.partnerRole === true)
+    !== (isObject(draft) && draft.partnerRole === true)) changes.push('partnerRole')
+  return changes
 }
 
 function changedPaths(definition: ReviewDefinition): string[] {

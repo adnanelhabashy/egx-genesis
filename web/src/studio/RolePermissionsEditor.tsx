@@ -65,8 +65,12 @@ function deduplicateGrants(grants: readonly PermissionGrant[]): PermissionGrant[
   return result
 }
 
-const serializeRolePermissions = (grants: readonly PermissionGrant[]) =>
-  JSON.stringify({ permissions: deduplicateGrants(grants) }, null, 2)
+const serializeRolePermissions = (grants: readonly PermissionGrant[], partnerRole = false) =>
+  JSON.stringify(
+    { permissions: deduplicateGrants(grants), ...(partnerRole ? { partnerRole: true } : {}) },
+    null,
+    2,
+  )
 
 function parseRolePermissionsJson(parsed: unknown): PermissionGrant[] | null {
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
@@ -123,6 +127,7 @@ export function RolePermissionsEditor({
 }: RolePermissionsEditorProps) {
   const { t, locale } = useLocale()
   const [permissions, setPermissions] = useState<PermissionGrant[]>([])
+  const [partnerRole, setPartnerRole] = useState(false)
   const [dataModels, setDataModels] = useState<DataModelMeta[]>([])
   const [workflows, setWorkflows] = useState<string[]>([])
   const [endpoints, setEndpoints] = useState<string[]>([])
@@ -135,16 +140,19 @@ export function RolePermissionsEditor({
   const deleteTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   const onApplyContent = useCallback((rawContent: string | null): string | null => {
-    if (rawContent === null) { setPermissions([]); return serializeRolePermissions([]) }
+    if (rawContent === null) { setPermissions([]); setPartnerRole(false); return serializeRolePermissions([]) }
     let parsed: unknown
     try { parsed = JSON.parse(rawContent) } catch { return null }
     const next = parseRolePermissionsJson(parsed)
     if (!next) return null
+    const partner = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      && (parsed as Record<string, unknown>).partnerRole === true
     setPermissions(next)
-    return serializeRolePermissions(next)
+    setPartnerRole(partner)
+    return serializeRolePermissions(next, partner)
   }, [])
 
-  const serialized = useMemo(() => serializeRolePermissions(permissions), [permissions])
+  const serialized = useMemo(() => serializeRolePermissions(permissions, partnerRole), [partnerRole, permissions])
   const draft = useDefinitionDraft({
     application, kind: 'RolePermissions', definitionKey, currentSerialized: serialized,
     onApplyContent, onSaved, onDeleted, onDirtyChange,
@@ -343,6 +351,13 @@ export function RolePermissionsEditor({
                 {t(`rolePerms.preset.${preset}` as const)}
               </Button>
             ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <ToggleChip
+              label={t('rolePerms.partnerRole')} pressed={partnerRole} disabled={disabled}
+              onToggle={() => { draft.clearFeedback(); setPartnerRole((current) => !current) }}
+            />
+            <span className="text-xs text-muted-foreground">{t('rolePerms.partnerRoleHint')}</span>
           </div>
           {permissions.length === 0 && <p className="text-xs text-muted-foreground">{t('rolePerms.emptyHint')}</p>}
         </CardContent>

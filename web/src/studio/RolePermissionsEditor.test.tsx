@@ -186,6 +186,22 @@ test('RolePermissions_preserves_unknown_entities_and_fields_and_copy_from_role',
   expect(puts).toHaveLength(1)
 })
 
+test('RolePermissions_partner_role_flag_round_trips', async () => {
+  const puts = stubFetch(JSON.stringify({ permissions: [], partnerRole: true }))
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <RolePermissionsEditor application="claims" definitionKey="reviewer" />
+    </LocaleProvider>,
+  )
+
+  const toggle = await screen.findByRole('button', { name: 'Partner Role' })
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(puts).toHaveLength(1))
+  expect(JSON.parse(String(puts[0].content))).toEqual({ permissions: [], partnerRole: true })
+})
+
 test('RolePermissions_hidden_chip_removes_field_read_and_write', async () => {
   const puts = stubFetch(JSON.stringify({
     permissions: [

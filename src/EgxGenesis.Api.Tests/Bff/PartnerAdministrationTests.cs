@@ -69,6 +69,60 @@ public sealed class PartnerAdministrationTests(BffLoginFixture fixture) : IClass
     }
 
     [Fact]
+    public async Task Partner_admin_cannot_grant_internal_role()
+    {
+        using var browser = fixture.CreateBrowser();
+        var actor = await fixture.Realm.GetUserIdAsync(PartnerUsername);
+        var partnerId = await SeedPartnerAsync();
+        await SeedPartnerAdministratorAsync(partnerId, actor);
+        var target = await fixture.Realm.InviteUserAsync(NewEmail());
+        await SeedPartnerUserAsync(partnerId, target);
+        var applicationId = await ScalarAsync<Guid>(
+            "SELECT id FROM applications.applications WHERE slug = 'hr'");
+        await ExecuteAsync(
+            """
+            INSERT INTO access.application_roles (application_id, role_name, partner_role)
+            VALUES ($1, 'Examiner', false), ($1, 'Preparer', true)
+            ON CONFLICT (application_id, role_name) DO UPDATE SET partner_role = EXCLUDED.partner_role
+            """, applicationId);
+        await ExecuteAsync(
+            """
+            INSERT INTO access.application_memberships (application_id, user_id, creator, reviewer)
+            VALUES ($1, $2, false, false) ON CONFLICT DO NOTHING
+            """, applicationId, target);
+        await LoginAsync(browser, PlatformOrigin, PartnerUsername, PartnerPassword);
+        var roles = new Uri(PlatformOrigin, $"/api/partners/{partnerId}/users/{target}/roles");
+
+        using (var granted = await SendAsync(browser, HttpMethod.Put, roles,
+                   new { grant = new[] { "Examiner" }, revoke = Array.Empty<string>() }))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, granted.StatusCode);
+            Assert.Contains("not_partner_role", await granted.Content.ReadAsStringAsync());
+        }
+        using (var revoked = await SendAsync(browser, HttpMethod.Put, roles,
+                   new { grant = Array.Empty<string>(), revoke = new[] { "Examiner" } }))
+            Assert.Equal(HttpStatusCode.BadRequest, revoked.StatusCode);
+        using (var unknown = await SendAsync(browser, HttpMethod.Put, roles,
+                   new { grant = new[] { "NotARole" }, revoke = Array.Empty<string>() }))
+            Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        Assert.Equal(0L, await ScalarAsync<long>(
+            """
+            SELECT count(*) FROM access.role_grants
+            WHERE application_id = $1 AND grantee_type = 'user' AND grantee = $2
+            """, applicationId, target.ToString()));
+
+        using var partnerRole = await SendAsync(browser, HttpMethod.Put, roles,
+            new { grant = new[] { "Preparer" }, revoke = Array.Empty<string>() });
+        Assert.Equal(HttpStatusCode.NoContent, partnerRole.StatusCode);
+        Assert.Equal(1L, await ScalarAsync<long>(
+            """
+            SELECT count(*) FROM access.role_grants
+            WHERE application_id = $1 AND role_name = 'Preparer'
+              AND grantee_type = 'user' AND grantee = $2
+            """, applicationId, target.ToString()));
+    }
+
+    [Fact]
     public async Task Remove_platform_admin_is_refused()
     {
         using var browser = fixture.CreateBrowser();
@@ -386,8 +440,9 @@ public sealed class PartnerAdministrationTests(BffLoginFixture fixture) : IClass
             "SELECT id FROM applications.applications WHERE slug = 'hr'");
         await ExecuteAsync(
             """
-            INSERT INTO access.application_roles (application_id, role_name)
-            VALUES ($1, 'PartnerClerk') ON CONFLICT DO NOTHING
+            INSERT INTO access.application_roles (application_id, role_name, partner_role)
+            VALUES ($1, 'PartnerClerk', true)
+            ON CONFLICT (application_id, role_name) DO UPDATE SET partner_role = true
             """, applicationId);
         await ExecuteAsync(
             """

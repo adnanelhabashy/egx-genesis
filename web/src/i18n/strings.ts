@@ -860,6 +860,8 @@ export const strings = {
   'rolePerms.summaryTitle': { ar: 'ماذا يمكن لهذا الدور فعله؟', en: 'What can this role do?' },
   'rolePerms.summaryEmpty': { ar: 'لا يملك هذا الدور أي صلاحيات حاليًا.', en: 'This role currently has no permissions.' },
   'rolePerms.emptyHint': { ar: 'اختر قالبًا أعلاه أو فعّل الصلاحيات في المصفوفة.', en: 'Pick a preset template or toggle permissions in the matrix below.' },
+  'rolePerms.partnerRole': { ar: 'دور شريك', en: 'Partner Role' },
+  'rolePerms.partnerRoleHint': { ar: 'يمكن لمسؤولي الشركاء منح هذا الدور وسحبه ولا يمكنهم منح أدوار EGX.', en: 'Partner Administrators may grant and revoke this role; they can never grant EGX roles.' },
   'menu.title': { ar: 'عناصر قائمة التطبيق', en: 'Menu items' },
   'menu.addItem': { ar: 'إضافة عنصر', en: 'Add item' },
   'menu.emptyTitle': { ar: 'القائمة فارغة', en: 'No menu items yet' },

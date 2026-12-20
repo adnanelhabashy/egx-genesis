@@ -105,6 +105,10 @@ public static class PartnerEndpoints
                     ? Results.NoContent()
                     : Results.NotFound(new { error = "user_not_found" });
             }
+            catch (NotPartnerRoleException)
+            {
+                return Results.BadRequest(new { error = "not_partner_role" });
+            }
             catch (KeycloakAdminException)
             {
                 return KeycloakUnavailable();

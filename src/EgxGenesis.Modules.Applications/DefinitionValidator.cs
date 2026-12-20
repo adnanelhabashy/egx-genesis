@@ -480,6 +480,9 @@ public static class DefinitionValidator
             return ["""RolePermissions is an object with a "permissions" array."""];
 
         var errors = new List<string>();
+        if (root.TryGetProperty("partnerRole", out var partnerRole)
+            && partnerRole.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            errors.Add("\"partnerRole\" must be true or false.");
         foreach (var permission in permissions.EnumerateArray())
         {
             if (permission.ValueKind != JsonValueKind.Object
