@@ -61,8 +61,12 @@ internal sealed class LookupValidator(IServiceProvider services) : ILookupValida
         var operationInput = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["lang"] = lang,
-            ["q"] = value,
         };
+        // #160: a search Lookup resolves the exact key through its declared search input.
+        if (lookup.Search is { } search)
+            operationInput[search.Input] = value;
+        else
+            operationInput["q"] = value;
         foreach (var input in lookupInputs)
             operationInput[input.Name] = inputValues[input.Name];
         var integrations = services.GetRequiredService<IIntegrations>();

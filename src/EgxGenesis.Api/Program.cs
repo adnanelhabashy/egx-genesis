@@ -241,6 +241,14 @@ builder.Services.AddRateLimiter(options =>
             await context.HttpContext.Response.WriteAsJsonAsync(new { error = "rate_limited" }, cancellationToken);
             return;
         }
+        if (context.HttpContext.Request.Path.StartsWithSegments("/api/lookups"))
+        {
+            context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            context.HttpContext.Response.Headers["Retry-After"] =
+                LookupEndpoints.SearchWindowSeconds.ToString(CultureInfo.InvariantCulture);
+            await context.HttpContext.Response.WriteAsJsonAsync(new { error = "rate_limited" }, cancellationToken);
+            return;
+        }
         await context.HttpContext.Response.WriteAsJsonAsync(new { code = "rate_limited" }, cancellationToken);
     };
     options.AddPolicy(AttachmentEndpoints.UploadPolicy, httpContext =>
@@ -259,6 +267,25 @@ builder.Services.AddRateLimiter(options =>
                 PermitLimit = 10,
                 Window = TimeSpan.FromMinutes(1),
             }));
+    // #160: 20 type-ahead searches per minute per user per Application; plain option loads,
+    // cascades on form open and /resolve calls are never limited.
+    options.AddPolicy(LookupEndpoints.SearchPolicy, httpContext =>
+    {
+        var isResolve = httpContext.Request.Path.Value?.EndsWith("/resolve", StringComparison.Ordinal) == true;
+        var query = httpContext.Request.Query["q"].ToString();
+        if (isResolve || string.IsNullOrWhiteSpace(query))
+            return RateLimitPartition.GetNoLimiter("lookup");
+        if (ApplicationHost.ApplicationOf(httpContext) is not { } application
+            || ActorAuthorization.ActorId(httpContext) is not { } actorId)
+            return RateLimitPartition.GetNoLimiter("lookup");
+        return RateLimitPartition.GetFixedWindowLimiter(
+            $"lookup:{application.Id}:{actorId}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 20,
+                Window = TimeSpan.FromSeconds(LookupEndpoints.SearchWindowSeconds),
+            });
+    });
 });
 // Deny by default (#190): an endpoint that forgets its policy answers 401, not 200.
 builder.Services.AddPlatformAuthorization();

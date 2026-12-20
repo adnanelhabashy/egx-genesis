@@ -7,7 +7,7 @@ namespace EgxGenesis.Modules.Applications;
 /// the options route (#158-b).</summary>
 public sealed record LookupDefinition(
     string OperationKey, string Entity, string ValueColumn, string LabelAr, string LabelEn,
-    bool External, int CacheSeconds)
+    bool External, int CacheSeconds, LookupSearchSettings? Search = null)
 {
     public const int DefaultCacheSeconds = 60;
     public const int MaxCacheSeconds = 600;
@@ -46,6 +46,9 @@ public sealed record LookupDefinition(
                 || !cacheSeconds.TryGetInt32(out var seconds)
                 || seconds is < 0 or > MaxCacheSeconds))
             errors.Add($"cacheSeconds must be an integer from 0 to {MaxCacheSeconds}.");
+        LookupSearchSettings.Parse(root, out var searchError);
+        if (searchError is not null)
+            errors.Add(searchError);
         return errors;
     }
 
@@ -66,6 +69,7 @@ public sealed record LookupDefinition(
             root.TryGetProperty("external", out var external) && external.GetBoolean(),
             root.TryGetProperty("cacheSeconds", out var cacheSeconds)
                 ? cacheSeconds.GetInt32()
-                : DefaultCacheSeconds);
+                : DefaultCacheSeconds,
+            LookupSearchSettings.Parse(root, out _));
     }
 }

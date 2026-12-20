@@ -211,6 +211,8 @@ export const strings = {
   'lookup.loading': { ar: 'جارٍ تحميل الخيارات…', en: 'Loading options…' },
   'lookup.empty': { ar: 'لا توجد خيارات.', en: 'No options.' },
   'lookup.error': { ar: 'تعذّر تحميل الخيارات.', en: 'Could not load the options.' },
+  'lookup.search': { ar: 'ابحث في الخيارات', en: 'Search options' },
+  'lookup.tooShort': { ar: 'اكتب {min} أحرف على الأقل للبحث.', en: 'Type at least {min} characters to search.' },
   'lookupEditor.title': { ar: 'ربط المدخلات', en: 'Input mapping' },
   'lookupEditor.noInputs': { ar: 'لا توجد مدخلات بعد.', en: 'No inputs yet. Add one to filter this Lookup from another Form field.' },
   'lookupEditor.name': { ar: 'اسم المدخل', en: 'Input name' },

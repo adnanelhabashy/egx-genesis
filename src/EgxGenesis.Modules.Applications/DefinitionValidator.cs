@@ -425,6 +425,15 @@ public static class DefinitionValidator
             if (!inputNames.Contains(input.Name))
                 yield return new DefinitionError(DefinitionKind.Lookup, lookupKey,
                     $"lookup \"{lookupKey}\": input \"{input.Name}\" is not an input of Data Operation \"{definition.OperationKey}\"");
+        if (definition.Search is { } search)
+        {
+            if (inputs.Any(input => string.Equals(input.Name, search.Input, StringComparison.OrdinalIgnoreCase)))
+                yield return new DefinitionError(DefinitionKind.Lookup, lookupKey,
+                    $"lookup \"{lookupKey}\": search input \"{search.Input}\" collides with an input");
+            if (!inputNames.Contains(search.Input))
+                yield return new DefinitionError(DefinitionKind.Lookup, lookupKey,
+                    $"lookup \"{lookupKey}\": search input \"{search.Input}\" is not an input of Data Operation \"{definition.OperationKey}\"");
+        }
     }
 
     // Reads only the Data Operation fields a Lookup checks; Integrations validates the rest (#93).
