@@ -11,12 +11,12 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 
 ## Start now (2026-12-15)
 
-Phases 0 and 1 are done. **Phase 2 is the current phase**; #75 is merged (2026-12-19), so **checkpoint 4 is reached** and is not yet walked. **Checkpoint 5 is reached** (#79, #82, #243 merged): start no new issue until it passes (rule 8). By the owner's choice (2026-12-19, round 9) #85, #91, #100, #225, #222, #111 and #380 ran before checkpoints 4 and 5 were walked (all merged; checkpoint 6 is now reached too, none of 4 to 6 is walked or marked passed). By the owner's choice (2026-12-14), #204, #358, #360, #205 and #105 ran before that walk (all merged), and on 2026-12-15 Lane A's #363, #87, #244 and #89 (all merged). All coding issues are `ready-for-agent`. Free now:
+Phases 0 and 1 are done. **Phase 2 is the current phase**; #75 is merged (2026-12-19), so **checkpoint 4 is reached** and is not yet walked. **Checkpoint 5 is reached** (#79, #82, #243 merged) and was walked on 2026-12-19 but not passed (open: A4 #445, A5 #448, B4 #446; E5 #447 fixed): start no new issue until it passes (rule 8). By the owner's choice (2026-12-19, round 9) #85, #91, #100, #225, #222, #111 and #380 ran before checkpoints 4 and 5 were walked (all merged; checkpoint 6 is now reached too, none of 4 to 6 is walked or marked passed). By the owner's choice (2026-12-14), #204, #358, #360, #205 and #105 ran before that walk (all merged), and on 2026-12-15 Lane A's #363, #87, #244 and #89 (all merged). All coding issues are `ready-for-agent`. Free now:
 
 | Lane | First | Also free |
 |---|---|---|
 | A (Adnan) | Checkpoints 4 and 5 are due (#75 merged 2026-12-19; walk both in a browser before more issues) | Phase 4 free: #97 API and integration demo (all blockers merged; it ends checkpoint 7). Phase 5 free: #165 Content plugins (#163 and #225 merged), #378, #379, #381 (#377 merged). #183 References between Entities is blocked by #160 (Lane B). Phase 6 free: #226 Import screen (#225 merged), #191 Retention and cleanup jobs (#91 merged). Follow-ups to triage: #337, #350. Next migration is 049 (045 #91, 046 #100, 047 #111, 048 #225; 043 #245, 044 #99; 038 is an unused gap) |
-| B (Hossam) | Checkpoint 5 is due (#79, #80, #82, #243 merged); section D's #241 is merged too | Phase 4 free: #234 Options route, cache and outage behaviour (#96, #233 merged); then #235, #159, #160 in order. Plugin kinds free: #236, #237, #238 (#163 merged). #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #102 Grid grouping and export, #104 Dashboards (#101 merged). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 049 (039 #400, 040 #95, 041 #101, 043 #245, 044 #99; #233 and #96 took none; 038 is an unused gap; shared numbering) |
+| B (Hossam) | Checkpoint 5 was walked 2026-12-19, not passed ([results](../testing/checkpoint-05.md)); fix #445, #446 and #448, then run it again | Phase 4 free: #160 Type-ahead Lookups (#234, #235 and #159 merged 2026-12-19); it unblocks #183. Plugin kinds free: #236, #237, #238 (#163 merged). #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #102 Grid grouping and export, #104 Dashboards (#101 merged). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 049 (039 #400, 040 #95, 041 #101, 043 #245, 044 #99; #233 and #96 took none; 038 is an unused gap; shared numbering) |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -42,7 +42,7 @@ The owner tests the running system every few issues, so nothing waits until the 
 | 2 | #177, #178 | Start a Form, the Human Task in the Task Inbox, complete it, the Business Record changes | [draft](../testing/checkpoint-02.md) |
 | 3 | #214, #215, #216, #217 | Studio shell and Drafts, Admin area, Review screen, Releases and Rollback | [run and checked](../testing/checkpoint-03.md) |
 | 4 | #75 | Phase 2 end: the Internal Disclosure flow end to end in the browser | [draft](../testing/checkpoint-04.md) |
-| 5 | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | [draft, due now](../testing/checkpoint-05.md) |
+| 5 | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | [run 2026-12-19, not passed](../testing/checkpoint-05.md) |
 | 6 | #85 | Phase 3 end: the Partner Disclosure flow | [draft](../testing/checkpoint-06.md) |
 | 7 | #97 | Phase 4 end: Endpoints, tokens, Data Operations, Incidents (API and integration demo) | [draft](../testing/checkpoint-07.md) |
 | 8 | #107 | Phase 5 end: Managed Tables, Grids, Pages, Dashboards, Themes, reports (builders demo) | [draft](../testing/checkpoint-08.md) |
@@ -139,10 +139,10 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#91 Asynchronous Endpoints~~ (needs ~~#86~~, ~~#87~~, ~~#244~~) | M | ~~#95 Retries and Incidents~~ | L |
 | ~~#90 Step Endpoints~~ | L | ~~#96 Partner Endpoint gateway~~ | M |
 |  |  | ~~#233 Lookup Definition and Publish rules~~ | M |
-|  |  | #234 Options route, cache and outage behaviour (needs ~~#96~~, ~~#233~~) | M |
-|  |  | #235 Lookup renderer and server-side value check (needs ~~#233~~, #234) | M |
-|  |  | #159 Dependent Lookups (needs ~~#233~~, #234, #235) | M |
-|  |  | #160 Type-ahead Lookups (needs #159, ~~#233~~, #234, #235) | M |
+|  |  | ~~#234 Options route, cache and outage behaviour (needs ~~#96~~, ~~#233~~)~~ | M |
+|  |  | ~~#235 Lookup renderer and server-side value check (needs ~~#233~~, ~~#234~~)~~ | M |
+|  |  | ~~#159 Dependent Lookups (needs ~~#233~~, ~~#234~~, ~~#235~~)~~ | M |
+|  |  | #160 Type-ahead Lookups (needs ~~#159~~, ~~#233~~, ~~#234~~, ~~#235~~) | M |
 |  |  | #97 API and integration demo (needs ~~#87~~, ~~#90~~, ~~#93~~, ~~#94~~, ~~#95~~, ~~#244~~, ~~#245~~, ~~#402~~) | S |
 
 ## Phase 5: Builders and data (A 33 · B 27)
