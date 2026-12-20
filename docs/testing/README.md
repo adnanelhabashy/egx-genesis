@@ -13,7 +13,7 @@ You test the running system every few issues, so nothing waits until the end.
 | [2](checkpoint-02.md) | #177, #178 | Start a Form, the Human Task in the Task Inbox, complete it, the Business Record changes | Run and checked |
 | [3](checkpoint-03.md) | #214, #215, #216, #217 | Studio shell and Drafts, Admin area, Review screen, Releases and Rollback | Run and checked |
 | [4](checkpoint-04.md) | #75 | Phase 2 end: the Internal Disclosure flow end to end in the browser | Draft, not yet run |
-| [5](checkpoint-05.md) | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | Run 2026-12-19, not passed; A4, A5, B4 and E5 are fixed since (#445, #448, #446, #447), run again |
+| [5](checkpoint-05.md) | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | Run 2026-12-19, not passed; fixes for A4, A5, B4, E5 merged, re-walk due |
 | [6](checkpoint-06.md) | #85 | Phase 3 end: the Partner Disclosure flow | Draft, not yet run |
 | [7](checkpoint-07.md) | #97 | Phase 4 end: Endpoints, tokens, Data Operations, Incidents (API and integration demo) | Draft, not yet run |
 | [8](checkpoint-08.md) | #107 | Phase 5 end: Managed Tables, Grids, Pages, Dashboards, Themes, reports (builders demo) | Draft, not yet run |
