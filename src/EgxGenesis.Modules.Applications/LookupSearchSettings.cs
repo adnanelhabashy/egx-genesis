@@ -13,8 +13,9 @@ namespace EgxGenesis.Modules.Applications;
 /// parent inputs and accept only a row whose valueColumn equals that key exactly. The
 /// Operation's SQL must therefore match <see cref="Input"/> against the key as well as the
 /// label (for example <c>where value = @name or normalized_label like ...</c>). On an empty
-/// query the search input is null, so the SQL must return the first page for a null value
-/// (for example <c>where :name is null or value = :name or normalized_label like ...</c>).
+/// query the search input is null, so the SQL must return the first page for a null value.
+/// A null string reaches PostgreSQL untyped, so cast it in the null test (for example
+/// <c>where cast(:name as text) is null or value = :name or normalized_label like ...</c>).
 /// Publish cannot verify SQL semantics.
 /// </para>
 /// </summary>
