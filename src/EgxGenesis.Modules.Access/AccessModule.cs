@@ -103,6 +103,11 @@ public interface IAccess
     Task<bool> RevokeRoleFromGroupAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
         string group, CancellationToken cancellationToken = default);
 
+    /// <summary>Marks a defined Application Role cross-Partner (#446); false when the role
+    /// has no <c>access.application_roles</c> row.</summary>
+    Task<bool> SetRoleCrossPartnerAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
+        bool crossPartner, CancellationToken cancellationToken = default);
+
     /// <summary>Every role of one Application with the permissions it holds (issue #174).</summary>
     Task<IReadOnlyList<RoleSummary>> ListRolesAsync(Guid applicationId,
         CancellationToken cancellationToken = default);
@@ -118,7 +123,8 @@ public sealed record Membership(bool Creator, bool Reviewer);
 /// it when <paramref name="Field"/> is non-empty (ADR-0047).</summary>
 public sealed record RolePermission(string Action, string Entity, string Field);
 
-public sealed record RoleSummary(string Name, IReadOnlyList<RolePermission> Permissions);
+public sealed record RoleSummary(string Name, IReadOnlyList<RolePermission> Permissions,
+    bool CrossPartner = false);
 
 public sealed record MembershipSummary(Guid UserId, bool Creator, bool Reviewer);
 
@@ -456,6 +462,24 @@ internal sealed class AccessModule(Func<string> connectionString, IUserStatusCac
         return true;
     }
 
+    public async Task<bool> SetRoleCrossPartnerAsync(ApplicationTransaction tx, Guid applicationId,
+        string roleName, bool crossPartner, CancellationToken cancellationToken = default)
+    {
+        tx.SetRole("egx_access");
+        if (!await RoleExistsAsync(tx, applicationId, roleName, cancellationToken))
+            return false;
+        await using var cmd = new NpgsqlCommand(
+            """
+            UPDATE access.application_roles SET cross_partner = $3
+            WHERE application_id = $1 AND role_name = $2
+            """, tx.Connection, tx.Transaction);
+        cmd.Parameters.AddWithValue(applicationId);
+        cmd.Parameters.AddWithValue(roleName);
+        cmd.Parameters.AddWithValue(crossPartner);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+        return true;
+    }
+
     // A grant on an undefined role is refused, not created: the routes answer 404 unknown_role.
     private async Task<bool> GrantRoleAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
         string granteeType, string grantee, CancellationToken cancellationToken)
@@ -525,7 +549,7 @@ internal sealed class AccessModule(Func<string> connectionString, IUserStatusCac
             {
                 await using var cmd = new NpgsqlCommand(
                     """
-                    SELECT r.role_name, p.action, p.entity, p.field
+                    SELECT r.role_name, r.cross_partner, p.action, p.entity, p.field
                     FROM access.application_roles r
                     LEFT JOIN access.role_permissions p
                       ON p.application_id = r.application_id AND p.role_name = r.role_name
@@ -538,11 +562,12 @@ internal sealed class AccessModule(Func<string> connectionString, IUserStatusCac
                 while (await reader.ReadAsync(cancellationToken))
                 {
                     var name = reader.GetString(0);
-                    var permission = reader.IsDBNull(1)
+                    var crossPartner = reader.GetBoolean(1);
+                    var permission = reader.IsDBNull(2)
                         ? null
-                        : new RolePermission(reader.GetString(1), reader.GetString(2), reader.GetString(3));
+                        : new RolePermission(reader.GetString(2), reader.GetString(3), reader.GetString(4));
                     if (roles.Count == 0 || roles[^1].Name != name)
-                        roles.Add(new RoleSummary(name, new List<RolePermission>()));
+                        roles.Add(new RoleSummary(name, new List<RolePermission>(), crossPartner));
                     if (permission is not null)
                         ((List<RolePermission>)roles[^1].Permissions).Add(permission);
                 }

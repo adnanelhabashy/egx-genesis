@@ -137,6 +137,70 @@ public sealed class AccessRolesAdminTests(BffLoginFixture fixture) : IClassFixtu
     }
 
     [Fact]
+    public async Task Admin_marks_role_cross_partner_audited()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var (slug, applicationId) = await CreateWithRoleAsync(admin);
+        var adminSub = await SubOfAsync(AdminUsername);
+        var marker = await AuditSeqMarkerAsync();
+        var endpoint = new Uri(PlatformOrigin,
+            $"/api/admin/applications/{slug}/roles/examiner/cross-partner");
+
+        using (var marked = await SendAsync(admin, HttpMethod.Put, endpoint, new { crossPartner = true }))
+            Assert.Equal(HttpStatusCode.NoContent, marked.StatusCode);
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            """
+            SELECT count(*) FROM access.application_roles
+            WHERE application_id = $1 AND role_name = 'examiner' AND cross_partner
+            """, applicationId));
+        using (var roles = await admin.GetAsync(
+                   new Uri(PlatformOrigin, $"/api/admin/applications/{slug}/roles")))
+        {
+            Assert.Equal(HttpStatusCode.OK, roles.StatusCode);
+            var role = Assert.Single(JsonDocument.Parse(await roles.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("roles").EnumerateArray());
+            Assert.True(role.GetProperty("crossPartner").GetBoolean());
+        }
+
+        using (var unmarked = await SendAsync(admin, HttpMethod.Put, endpoint, new { crossPartner = false }))
+            Assert.Equal(HttpStatusCode.NoContent, unmarked.StatusCode);
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            """
+            SELECT count(*) FROM access.application_roles
+            WHERE application_id = $1 AND role_name = 'examiner' AND cross_partner
+            """, applicationId));
+
+        var events = await AuditEventsAfterAsync(marker, "role.cross_partner_changed");
+        Assert.Equal(2, events.Count);
+        Assert.All(events, row =>
+        {
+            Assert.Equal(adminSub.ToString(), row.Actor);
+            Assert.Equal(applicationId.ToString(), row.Application);
+            Assert.Equal(slug, row.ApplicationSlug);
+            Assert.Equal("examiner", row.Role);
+        });
+        Assert.Equal(new[] { "True", "False" }, await AdminScalarListAsync(
+            """
+            SELECT details->>'crossPartner' FROM audit.audit_records
+            WHERE seq > $1 AND event_type = 'role.cross_partner_changed' ORDER BY seq
+            """, marker));
+
+        using var unknownRole = await SendAsync(admin, HttpMethod.Put,
+            new Uri(PlatformOrigin, $"/api/admin/applications/{slug}/roles/missing/cross-partner"),
+            new { crossPartner = true });
+        Assert.Equal(HttpStatusCode.NotFound, unknownRole.StatusCode);
+        Assert.Equal("unknown_role", JsonDocument.Parse(await unknownRole.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error").GetString());
+        using var unknownApplication = await SendAsync(admin, HttpMethod.Put,
+            new Uri(PlatformOrigin, "/api/admin/applications/no-such-app/roles/examiner/cross-partner"),
+            new { crossPartner = true });
+        Assert.Equal(HttpStatusCode.NotFound, unknownApplication.StatusCode);
+        Assert.Equal("unknown_application", JsonDocument.Parse(await unknownApplication.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
     public async Task Non_admin_403()
     {
         using var browser = fixture.CreateBrowser();
@@ -147,6 +211,8 @@ public sealed class AccessRolesAdminTests(BffLoginFixture fixture) : IClassFixtu
         {
             (HttpMethod.Put, $"/api/admin/applications/hr/roles/examiner/grants/user/{target}", null),
             (HttpMethod.Delete, $"/api/admin/applications/hr/roles/examiner/grants/user/{target}", null),
+            (HttpMethod.Put, "/api/admin/applications/hr/roles/examiner/cross-partner",
+                new { crossPartner = true }),
             (HttpMethod.Put, "/api/admin/applications/hr/memberships/groups/egx-examiners",
                 new { creator = true, reviewer = false }),
             (HttpMethod.Delete, "/api/admin/applications/hr/memberships/groups/egx-examiners", null),
@@ -306,5 +372,18 @@ public sealed class AccessRolesAdminTests(BffLoginFixture fixture) : IClassFixtu
         await using var cmd = new NpgsqlCommand(sql, conn);
         foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
         return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private static async Task<List<string>> AdminScalarListAsync(string sql, params object[] args)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        var values = new List<string>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            values.Add(reader.GetString(0));
+        return values;
     }
 }
