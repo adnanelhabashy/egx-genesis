@@ -113,6 +113,66 @@ public sealed class PartnerAdministrationTests(BffLoginFixture fixture) : IClass
     }
 
     [Fact]
+    public async Task New_partner_confirms_first_access_review_at_once()
+    {
+        using var adminBrowser = fixture.CreateBrowser();
+        await LoginAsync(adminBrowser, PlatformOrigin, AdminUsername, AdminPassword);
+        using var created = await SendAsync(adminBrowser, HttpMethod.Post,
+            new Uri(PlatformOrigin, "/api/admin/partners"),
+            new { name = $"Clearing Co {Guid.NewGuid():N}"[..24], administratorEmail = NewEmail() });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var body = JsonDocument.Parse(await created.Content.ReadAsStringAsync()).RootElement;
+        var partnerId = body.GetProperty("id").GetGuid();
+        var administrator = body.GetProperty("administrator").GetProperty("id").GetGuid();
+        await SeedPartnerAdministratorAsync(partnerId, await fixture.Realm.GetUserIdAsync(PartnerUsername));
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        using var browser = fixture.CreateBrowser();
+        await LoginAsync(browser, PlatformOrigin, PartnerUsername, PartnerPassword);
+
+        using var opened = await SendAsync(browser, HttpMethod.Get,
+            new Uri(PlatformOrigin, $"/api/partners/{partnerId}/access-reviews/{today:yyyy-MM-dd}"), null);
+        Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
+        using var review = JsonDocument.Parse(await opened.Content.ReadAsStringAsync());
+        Assert.Equal(JsonValueKind.Null, review.RootElement.GetProperty("confirmedAt").ValueKind);
+        Assert.Equal(today.AddDays(90).ToString("yyyy-MM-dd"),
+            DateOnly.FromDateTime(review.RootElement.GetProperty("dueAt").GetDateTime()).ToString("yyyy-MM-dd"));
+
+        using var confirmed = await SendAsync(browser, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/partners/{partnerId}/access-reviews/{today:yyyy-MM-dd}/confirm"), new { });
+        Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
+
+        using var users = await SendAsync(browser, HttpMethod.Get,
+            new Uri(PlatformOrigin, $"/api/partners/{partnerId}/users"), null);
+        Assert.Equal(HttpStatusCode.OK, users.StatusCode);
+        var items = JsonDocument.Parse(await users.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("items");
+        Assert.Contains(items.EnumerateArray(), item => item.GetProperty("id").GetGuid() == administrator
+            && item.GetProperty("lastConfirmedAt").ValueKind == JsonValueKind.String);
+
+        // Running the hourly job and confirming again never opens or confirms a second review.
+        var job = new AccessReviewJob(
+            fixture.Factory.Services.GetRequiredService<IPartnerAdministration>(),
+            new FakeTimeProvider(DateTimeOffset.UtcNow), NullLogger<AccessReviewJob>.Instance);
+        await job.RunAsync(default);
+        using var again = await SendAsync(browser, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/partners/{partnerId}/access-reviews/{today:yyyy-MM-dd}/confirm"), new { });
+        Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
+        Assert.Equal(1L, await ScalarAsync<long>(
+            "SELECT count(*) FROM access.access_reviews WHERE partner_id = $1 AND confirmed_at IS NOT NULL",
+            partnerId));
+
+        // A period that was never opened is still refused.
+        var unopened = today.AddDays(1);
+        using var missing = await SendAsync(browser, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/partners/{partnerId}/access-reviews/{unopened:yyyy-MM-dd}/confirm"), new { });
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal(0L, await ScalarAsync<long>(
+            "SELECT count(*) FROM access.access_reviews WHERE partner_id = $1 AND period_start = $2",
+            partnerId, unopened));
+    }
+
+    [Fact]
     public async Task Invitee_sets_password_and_factor()
     {
         using var browser = fixture.CreateBrowser();

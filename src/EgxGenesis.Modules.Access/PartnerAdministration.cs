@@ -116,6 +116,8 @@ internal sealed class PartnerAdministration(
             administrator.Parameters.AddWithValue(identity.Id);
             await administrator.ExecuteNonQueryAsync(cancellationToken);
         }
+        await InsertReviewAsync(tx.Connection, tx.Transaction, partnerId,
+            DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken);
         await RecordAsync(tx, "partner.created", actorId.ToString(), new Dictionary<string, string?>
         {
             ["partner"] = partnerId.ToString(),
