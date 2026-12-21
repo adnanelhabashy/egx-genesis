@@ -19,6 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from '../ui/components/table'
+import GridExportButton from './GridExportButton'
 
 export type GridColumn = { field: string; header: string }
 export type GridRow = { id: string; dataModelVersion: number; data: Record<string, unknown> }
@@ -36,6 +37,19 @@ export type GridProps = {
 }
 
 type Status = 'loading' | 'ready' | 'empty' | 'error'
+type AggregateGroup = { group: string | null; value: number }
+
+function isAggregateGroup(value: unknown): value is AggregateGroup {
+  if (typeof value !== 'object' || value === null) return false
+  const entry = value as Partial<AggregateGroup>
+  return (entry.group === null || typeof entry.group === 'string')
+    && typeof entry.value === 'number'
+}
+
+function parseAggregateGroups(body: unknown): AggregateGroup[] {
+  if (typeof body !== 'object' || body === null || !('groups' in body)) return []
+  return Array.isArray(body.groups) ? body.groups.filter(isAggregateGroup) : []
+}
 
 const features = tableFeatures({})
 const columnHelper = createColumnHelper<typeof features, GridRow>()
@@ -132,6 +146,8 @@ export function Grid({
   const [sortState, setSortState] = useState<GridSortSpec[]>(sort)
   const [status, setStatus] = useState<Status>('loading')
   const [actionError, setActionError] = useState(false)
+  const [groupBy, setGroupBy] = useState('')
+  const [groups, setGroups] = useState<AggregateGroup[]>([])
 
   const filterKey = JSON.stringify(filters)
   useEffect(() => {
@@ -175,6 +191,43 @@ export function Grid({
   useEffect(() => {
     setSkip(0)
   }, [entity])
+
+  useEffect(() => {
+    if (!groupBy) {
+      setGroups([])
+      return
+    }
+    let active = true
+    const controller = new AbortController()
+    const parsedFilters = JSON.parse(filterKey) as GridFilterSpec[]
+    const params = new URLSearchParams()
+    params.set('groupBy', groupBy)
+    params.set('function', 'count')
+    for (const filter of parsedFilters)
+      params.append('filter', `${filter.field}:${filter.op}:${filter.value}`)
+    void (async () => {
+      try {
+        const response = await fetch(
+          `/api/records/${encodeURIComponent(entity)}/aggregate?${params.toString()}`,
+          { credentials: 'same-origin', signal: controller.signal },
+        )
+        if (!active) return
+        if (!response.ok) {
+          setGroups([])
+          return
+        }
+        const body: unknown = await response.json()
+        if (!active) return
+        setGroups(parseAggregateGroups(body))
+      } catch {
+        if (active && !controller.signal.aborted) setGroups([])
+      }
+    })()
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [entity, groupBy, filterKey])
 
   const activeSort = (field: string) => sortState.find((spec) => spec.field === field)
   const toggleSort = (field: string) => {
@@ -240,6 +293,42 @@ export function Grid({
 
   return (
     <section aria-label={entity} dir={direction(locale)} className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-sm">
+          <span>{t('grid.groupBy')}</span>
+          <select
+            aria-label={t('grid.groupBy')}
+            className="min-h-8 rounded-sm border border-input bg-background px-2 text-sm"
+            value={groupBy}
+            onChange={(event) => setGroupBy(event.target.value)}
+          >
+            <option value="">{t('grid.noGroup')}</option>
+            {columns.map((column) => (
+              <option key={column.field} value={column.field}>{column.header}</option>
+            ))}
+          </select>
+        </label>
+        <GridExportButton
+          entity={entity}
+          query={{
+            filters,
+            sort: sortState.map((spec) => ({ field: spec.field, descending: spec.descending ?? false })),
+            take: pageSize,
+          }}
+        />
+      </div>
+      {groupBy && groups.length > 0 && (
+        <div
+          aria-label={t('grid.aggregate')}
+          className="flex flex-wrap items-center gap-3 rounded-md border px-3 py-2 text-sm"
+        >
+          {groups.map((entry) => (
+            <span key={entry.group ?? ''}>
+              {entry.group ?? '—'}: {formatNumber(locale, entry.value)}
+            </span>
+          ))}
+        </div>
+      )}
       {status === 'loading' && (
         <div role="status" aria-live="polite" className="space-y-3">
           <p className="text-sm text-muted-foreground">{t('grid.loading')}</p>

@@ -627,6 +627,21 @@ export const strings = {
   'grid.range': { ar: '{from}–{to} من {total}', en: '{from}–{to} of {total}' },
   'grid.yes': { ar: 'نعم', en: 'Yes' },
   'grid.no': { ar: 'لا', en: 'No' },
+  // Grid grouping, aggregates and export (#102).
+  'grid.groupBy': { ar: 'التجميع حسب', en: 'Group by' },
+  'grid.noGroup': { ar: 'بلا تجميع', en: 'No grouping' },
+  'grid.aggregate': { ar: 'الإجمالي', en: 'Totals' },
+  'grid.exportCsv': { ar: 'CSV', en: 'CSV' },
+  'grid.exportXlsx': { ar: 'XLSX', en: 'XLSX' },
+  'grid.exportTooLarge': {
+    ar: 'التصدير محدود بـ 10000 صف. ضيّق عوامل التصفية.',
+    en: 'Export is limited to 10 000 rows. Narrow the filters.',
+  },
+  'grid.exportUnreadable': {
+    ar: 'أحد الأعمدة المحددة غير قابل للقراءة.',
+    en: 'A selected column is not readable.',
+  },
+  'grid.exportFailed': { ar: 'تعذّر تصدير الجدول.', en: 'Could not export the grid.' },
   // Releases screen and host status (#217).
   'releases.title': { ar: 'الإصدارات', en: 'Releases' },
   'releases.empty': { ar: 'لا توجد إصدارات بعد', en: 'No Releases yet' },
