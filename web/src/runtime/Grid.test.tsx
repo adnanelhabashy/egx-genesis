@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { formatDate } from '../i18n/format'
 import { LocaleProvider } from '../i18n/LocaleProvider'
@@ -123,6 +123,53 @@ test('Grid_empty_and_error_states', async () => {
   )
   expect(await screen.findByRole('alert')).toBeTruthy()
   expect(screen.getByRole('alert').textContent).toContain('تعذّر تحميل الجدول.')
+})
+
+test('Grid_aggregate_function_and_numeric_value_field', async () => {
+  const calls: string[] = []
+  const numericRow: GridRow = {
+    id: '22222222-2222-2222-2222-222222222222',
+    dataModelVersion: 1,
+    data: { amount: 100, tax: 5, reason: 'fees' },
+  }
+  const numericColumns: GridColumn[] = [
+    { field: 'amount', header: 'Amount' },
+    { field: 'tax', header: 'Tax' },
+    { field: 'reason', header: 'Reason' },
+  ]
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    const target = String(url)
+    calls.push(target)
+    if (target.includes('/aggregate?'))
+      return Promise.resolve(new Response(JSON.stringify({
+        groups: [{ group: 'fees', value: 105 }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    return Promise.resolve(jsonResponse([numericRow], 1))
+  }))
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <Grid entity="Disclosure" columns={numericColumns} onOpenRecord={vi.fn()} onStartWorkflow={vi.fn()} />
+    </LocaleProvider>,
+  )
+  expect(await screen.findByRole('table')).toBeTruthy()
+  expect(screen.queryByLabelText('Value column')).toBeNull()
+
+  fireEvent.change(screen.getByLabelText('Group by'), { target: { value: 'reason' } })
+  fireEvent.change(screen.getByLabelText('Function'), { target: { value: 'sum' } })
+
+  const valueSelect = screen.getByLabelText('Value column')
+  expect(within(valueSelect).getByRole('option', { name: 'Amount' })).toBeTruthy()
+  expect(within(valueSelect).getByRole('option', { name: 'Tax' })).toBeTruthy()
+  expect(within(valueSelect).queryByRole('option', { name: 'Reason' })).toBeNull()
+
+  fireEvent.change(valueSelect, { target: { value: 'tax' } })
+  await waitFor(() => {
+    const aggregate = calls.filter((call) => call.includes('/aggregate?')).at(-1)
+    expect(aggregate).toContain('groupBy=reason')
+    expect(aggregate).toContain('function=sum')
+    expect(aggregate).toContain('valueField=tax')
+  })
 })
 
 test('Grid_start_workflow_failure_is_shown', async () => {

@@ -630,6 +630,13 @@ export const strings = {
   // Grid grouping, aggregates and export (#102).
   'grid.groupBy': { ar: 'التجميع حسب', en: 'Group by' },
   'grid.noGroup': { ar: 'بلا تجميع', en: 'No grouping' },
+  'grid.function': { ar: 'الدالة', en: 'Function' },
+  'grid.valueField': { ar: 'حقل القيمة', en: 'Value column' },
+  'grid.fn.count': { ar: 'العدد', en: 'Count' },
+  'grid.fn.sum': { ar: 'المجموع', en: 'Sum' },
+  'grid.fn.avg': { ar: 'المتوسط', en: 'Average' },
+  'grid.fn.min': { ar: 'الأدنى', en: 'Minimum' },
+  'grid.fn.max': { ar: 'الأعلى', en: 'Maximum' },
   'grid.aggregate': { ar: 'الإجمالي', en: 'Totals' },
   'grid.exportCsv': { ar: 'CSV', en: 'CSV' },
   'grid.exportXlsx': { ar: 'XLSX', en: 'XLSX' },

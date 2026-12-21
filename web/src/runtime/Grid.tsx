@@ -21,10 +21,41 @@ import {
 } from '../ui/components/table'
 import GridExportButton from './GridExportButton'
 
-export type GridColumn = { field: string; header: string }
+export type GridColumn = { field: string; header: string; type?: string }
 export type GridRow = { id: string; dataModelVersion: number; data: Record<string, unknown> }
 export type GridSortSpec = { field: string; descending?: boolean }
 export type GridFilterSpec = { field: string; op: string; value: string }
+
+const aggregateFunctions = ['count', 'sum', 'avg', 'min', 'max'] as const
+type AggregateFunction = (typeof aggregateFunctions)[number]
+
+const functionLabelKeys: Record<AggregateFunction, StringKey> = {
+  count: 'grid.fn.count',
+  sum: 'grid.fn.sum',
+  avg: 'grid.fn.avg',
+  min: 'grid.fn.min',
+  max: 'grid.fn.max',
+}
+
+function isAggregateFunction(value: string): value is AggregateFunction {
+  return aggregateFunctions.some((candidate) => candidate === value)
+}
+
+// The Grid Definition carries no Data Model type today; a column whose type is known
+// counts when it is number/integer, otherwise the loaded rows decide (number fields are
+// JSON numbers, strings/dates/booleans/localised text are not).
+function isNumericColumn(column: GridColumn, rows: GridRow[]): boolean {
+  if (column.type === 'number' || column.type === 'integer') return true
+  if (column.type !== undefined) return false
+  let sawNumber = false
+  for (const row of rows) {
+    const value = row.data[column.field]
+    if (value === null || value === undefined) continue
+    if (typeof value !== 'number') return false
+    sawNumber = true
+  }
+  return sawNumber
+}
 
 export type GridProps = {
   entity: string
@@ -147,7 +178,16 @@ export function Grid({
   const [status, setStatus] = useState<Status>('loading')
   const [actionError, setActionError] = useState(false)
   const [groupBy, setGroupBy] = useState('')
+  const [aggregateFunction, setAggregateFunction] = useState<AggregateFunction>('count')
+  const [valueField, setValueField] = useState('')
   const [groups, setGroups] = useState<AggregateGroup[]>([])
+
+  const numericColumns = columns.filter((column) => isNumericColumn(column, rows))
+  const effectiveValueField = aggregateFunction === 'count'
+    ? ''
+    : numericColumns.some((column) => column.field === valueField)
+      ? valueField
+      : numericColumns[0]?.field ?? ''
 
   const filterKey = JSON.stringify(filters)
   useEffect(() => {
@@ -202,7 +242,9 @@ export function Grid({
     const parsedFilters = JSON.parse(filterKey) as GridFilterSpec[]
     const params = new URLSearchParams()
     params.set('groupBy', groupBy)
-    params.set('function', 'count')
+    params.set('function', aggregateFunction)
+    if (aggregateFunction !== 'count' && effectiveValueField)
+      params.set('valueField', effectiveValueField)
     for (const filter of parsedFilters)
       params.append('filter', `${filter.field}:${filter.op}:${filter.value}`)
     void (async () => {
@@ -227,7 +269,7 @@ export function Grid({
       active = false
       controller.abort()
     }
-  }, [entity, groupBy, filterKey])
+  }, [entity, groupBy, aggregateFunction, effectiveValueField, filterKey])
 
   const activeSort = (field: string) => sortState.find((spec) => spec.field === field)
   const toggleSort = (field: string) => {
@@ -308,6 +350,36 @@ export function Grid({
             ))}
           </select>
         </label>
+        <label className="flex items-center gap-2 text-sm">
+          <span>{t('grid.function')}</span>
+          <select
+            aria-label={t('grid.function')}
+            className="min-h-8 rounded-sm border border-input bg-background px-2 text-sm"
+            value={aggregateFunction}
+            onChange={(event) => {
+              if (isAggregateFunction(event.target.value)) setAggregateFunction(event.target.value)
+            }}
+          >
+            {aggregateFunctions.map((name) => (
+              <option key={name} value={name}>{t(functionLabelKeys[name])}</option>
+            ))}
+          </select>
+        </label>
+        {aggregateFunction !== 'count' && numericColumns.length > 0 && (
+          <label className="flex items-center gap-2 text-sm">
+            <span>{t('grid.valueField')}</span>
+            <select
+              aria-label={t('grid.valueField')}
+              className="min-h-8 rounded-sm border border-input bg-background px-2 text-sm"
+              value={effectiveValueField}
+              onChange={(event) => setValueField(event.target.value)}
+            >
+              {numericColumns.map((column) => (
+                <option key={column.field} value={column.field}>{column.header}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <GridExportButton
           entity={entity}
           query={{
