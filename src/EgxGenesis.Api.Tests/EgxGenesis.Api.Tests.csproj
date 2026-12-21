@@ -55,9 +55,12 @@
     <ProjectReference Include="..\EgxGenesis.Themes\EgxGenesis.Themes.csproj" />
     <!-- #163: the sample Code Plugin is discovered from plugins/ in the test hosts. -->
     <ProjectReference Include="..\..\samples\EgxGenesis.SamplePlugin\EgxGenesis.SamplePlugin.csproj" />
+    <!-- #236: the sample Connector Code Plugin is discovered from plugins/sample-http/. -->
+    <ProjectReference Include="..\..\samples\EgxGenesis.SampleConnector\EgxGenesis.SampleConnector.csproj" />
   </ItemGroup>
 
   <Import Project="..\..\samples\EgxGenesis.SamplePlugin\PluginOutput.targets" />
+  <Import Project="..\..\samples\EgxGenesis.SampleConnector\PluginOutput.targets" />
 
   <ItemGroup>
     <!-- Shared Rule conformance corpus (ADR-0007, gate P5); the same file runs against the TypeScript evaluator. -->

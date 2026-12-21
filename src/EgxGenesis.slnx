@@ -22,4 +22,5 @@
   <Project Path="EgxGenesis.Themes/EgxGenesis.Themes.csproj" />
   <Project Path="EgxGenesis.Worker/EgxGenesis.Worker.csproj" />
   <Project Path="..\samples\EgxGenesis.SamplePlugin\EgxGenesis.SamplePlugin.csproj" />
+  <Project Path="..\samples\EgxGenesis.SampleConnector\EgxGenesis.SampleConnector.csproj" />
 </Solution>

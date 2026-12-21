@@ -1,0 +1,21 @@
+<Project>
+  <!-- Copies the sample Connector Code Plugin into every referencing host's output (#236):
+       plugins/sample-http/EgxGenesis.SampleConnector.dll and plugin.json. -->
+  <Target Name="CopySampleConnectorToOutput" AfterTargets="Build">
+    <MakeDir Directories="$(OutDir)plugins/sample-http" />
+    <Copy SourceFiles="$(OutDir)EgxGenesis.SampleConnector.dll"
+          DestinationFolder="$(OutDir)plugins/sample-http" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)plugin.json"
+          DestinationFolder="$(OutDir)plugins/sample-http" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopySampleConnectorToPublish" AfterTargets="Publish">
+    <PropertyGroup>
+      <SampleConnectorPublishDir>$(PublishDir)plugins/sample-http</SampleConnectorPublishDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(SampleConnectorPublishDir)" />
+    <Copy SourceFiles="$(TargetDir)EgxGenesis.SampleConnector.dll"
+          DestinationFolder="$(SampleConnectorPublishDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)plugin.json"
+          DestinationFolder="$(SampleConnectorPublishDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

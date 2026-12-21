@@ -61,6 +61,10 @@ public static class PluginRegistration
     {
         foreach (var loaded in registry.Plugins)
         {
+            // #236: the registry discovers every plugin kind; only Activity plugins register
+            // Elsa Activities here (Connector, Rule function and Form component plugins do not).
+            if (!loaded.Manifest.Contributes(PluginKind.Activity))
+                continue;
             var pluginType = loaded.Assembly.GetTypes()
                 .FirstOrDefault(type => !type.IsAbstract && typeof(IPlugin).IsAssignableFrom(type))
                 ?? throw new InvalidOperationException(
