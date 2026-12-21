@@ -50,6 +50,29 @@ public static class RecordQueryBuilder
         return (new RecordSql(sql, builder.Parameters), null);
     }
 
+    /// <summary>The export query (#102): the same filters, sort and Application/Partner WHERE
+    /// clause as <see cref="Build"/>, with no paging window and limit + 1 rows so Records can
+    /// detect one row over the export cap.</summary>
+    public static (RecordSql? Sql, RecordQueryResult? Error) BuildExport(
+        IReadOnlyList<DataModelField> fields, IReadOnlyCollection<string> readable,
+        RecordQuery query, int limit, string storage, string targetSql, Guid applicationId, string entity)
+    {
+        if (limit < 1)
+            return (null, new RecordQueryResult(RecordOutcome.Invalid, Error: "export_too_large"));
+        var builder = new Builder(fields, readable, storage);
+        if (builder.TryWhere(applicationId, entity, query.Filters, query.Sort, query.Search,
+                out var where, out var error) is false)
+            return (null, error);
+        var order = builder.OrderBy(query.Sort);
+        var take = builder.Add(NpgsqlDbType.Integer, limit + 1);
+        var select = storage == ManagedTables.ManagedStorage
+            ? builder.ManagedSelectList()
+            : "id, data_model_version, data, revision";
+        var sql = $"SELECT {select} FROM {builder.FromSql(targetSql)} " +
+                  $"WHERE {where} ORDER BY {order} LIMIT {take}";
+        return (new RecordSql(sql, builder.Parameters), null);
+    }
+
     /// <summary>The matching-row count for a page past the end of the result set (#101).
     /// <c>count(*) OVER()</c> is empty when OFFSET skips every row, so this fills Total.</summary>
     public static (RecordSql? Sql, RecordQueryResult? Error) BuildCount(
