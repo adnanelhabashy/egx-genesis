@@ -67,7 +67,7 @@ public sealed class ComponentRegistry
         new("kpi", 1, "page.kpi", Schema(
             """{"type":"object","required":["entity","aggregate"],"properties":{"entity":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"valueField":{"type":"string"},"filters":{"type":"array"},"label":{"type":"string"}}}""")),
         new("chart", 1, "page.chart", Schema(
-            """{"type":"object","required":["entity","groupBy","valueField","aggregate"],"properties":{"entity":{"type":"string"},"groupBy":{"type":"string"},"valueField":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"chartType":{"type":"string","enum":["bar","line","pie"]},"filters":{"type":"array"},"label":{"type":"string"}}}""")),
+            """{"type":"object","required":["entity","groupBy","valueField","aggregate","chartType"],"properties":{"entity":{"type":"string"},"groupBy":{"type":"string"},"valueField":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"chartType":{"type":"string","enum":["bar","line","pie"]},"filters":{"type":"array"},"label":{"type":"string"}}}""")),
         new("taskInbox", 1, "page.taskInbox", Schema("""{"type":"object","properties":{}}""")),
         new("reportViewer", 1, "page.reportViewer", Schema(
             """{"type":"object","required":["report"],"properties":{"report":{"type":"string"}}}""")),

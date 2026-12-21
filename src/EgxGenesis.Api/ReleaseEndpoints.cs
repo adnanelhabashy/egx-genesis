@@ -434,7 +434,7 @@ public static class ReleaseEndpoints
             catch (InvalidPageSchemaException exception)
             {
                 // #203: an unknown Component, a forbidden prop or an undefined role released nothing.
-                return Results.BadRequest(new { error = "invalid_page_schema", errors = exception.Errors });
+                return Results.BadRequest(new { error = "invalid_page", errors = exception.Errors });
             }
             catch (InvalidPermissionException exception)
             {

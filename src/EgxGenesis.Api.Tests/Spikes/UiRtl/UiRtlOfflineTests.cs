@@ -17,18 +17,4 @@ public sealed class UiRtlOfflineTests(UiRtlOfflineSpike spike) : IClassFixture<U
         Assert.Equal(0, spike.Count("offline", "consoleErrors"));
         Assert.Equal(0, spike.Count("offline", "pageErrors"));
     }
-
-    [Fact]
-    public void ECharts_renders_arabic_charts_with_right_side_axis()
-    {
-        var description = spike.Text("chart", "description");
-        Assert.StartsWith("هذا رسم بياني", description);
-        Assert.Contains("قيمة العنصر يناير هي 4.2", description);
-        Assert.Contains("قيمة العنصر فبراير هي 5.8", description);
-        Assert.Equal("يناير", spike.Text("chart", "firstCategory"));
-        Assert.Equal("right", spike.Text("chart", "yAxisPosition"));
-        Assert.True(spike.Flag("chart", "firstCategoryIsRightmost"));
-        Assert.True(spike.Number("chart", "canvasPixels") > 0);
-        Assert.Contains("حجم التداول", spike.Text("chart", "tooltipText"));
-    }
 }

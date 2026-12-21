@@ -107,6 +107,42 @@ public sealed class PagePublishTests(SharedTablesFixture db) : IClassFixture<Sha
         Assert.Equal(new[] { "clerk" }, await PageRolesAsync(application.Id));
     }
 
+
+    [Fact]
+    public async Task Publish_components()
+    {
+        await using var provider = Provider();
+        var applications = provider.GetRequiredService<IApplications>();
+        var application = (await applications.CreateAsync("p" + Guid.NewGuid().ToString("N")[..12], "Pages"))!;
+        var actor = Guid.NewGuid();
+        await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.RolePermissions, "clerk",
+            ClerkRole, 0);
+        const string components = """
+            {
+              "root": { "component": "page", "props": { "title": "Operations" } },
+              "components": {
+                "open-cases": { "component": "kpi", "version": 1, "props": { "label": "Open cases", "entity": "Disclosure", "aggregate": "count", "filters": [] }, "children": [] },
+                "by-reason": { "component": "chart", "version": 1, "props": { "label": "Amount by reason", "entity": "Disclosure", "groupBy": "reason", "valueField": "amount", "aggregate": "sum", "chartType": "bar", "filters": [] }, "children": [] }
+              },
+              "roles": ["clerk"]
+            }
+            """;
+        await applications.SaveDraftAsync(application.Id, actor, DefinitionKind.Page, "operations", components, 0);
+        Assert.Equal(1, await PublishAsync(applications, application.Id, actor));
+
+        // A chart requires chartType; a non-count KPI requires valueField.
+        var missingChartType = components.Replace(",\n        \"chartType\": \"bar\"", "")
+            .Replace(", \"chartType\": \"bar\"", "");
+        Assert.DoesNotContain("chartType", missingChartType);
+        Assert.Contains(PageSchema.ValidatePublish(missingChartType, ["clerk"]),
+            error => error.Contains("\"chartType\"") && error.Contains("is required"));
+
+        var kpiWithoutValue = components.Replace(
+            "\"aggregate\": \"count\"", "\"aggregate\": \"sum\"");
+        Assert.Contains(PageSchema.ValidatePublish(kpiWithoutValue, ["clerk"]),
+            error => error.Contains("\"valueField\"") && error.Contains("\"open-cases\""));
+    }
+
     private static async Task<int?> PublishAsync(IApplications applications, Guid applicationId, Guid actor)
     {
         var drafts = await applications.GetChangedDraftsAsync(applicationId);
