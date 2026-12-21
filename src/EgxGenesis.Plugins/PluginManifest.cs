@@ -89,6 +89,9 @@ public static class PluginManifestReader
             Require(contribution.Kind, "contributions.kind");
             Require(contribution.Type, "contributions.type");
         }
+        // #236: a Connector manifest's kind key names the connector kind offered per Application.
+        if (manifest.Kind == PluginKind.Connector)
+            Require(manifest.Key, "key");
         return manifest;
     }
 

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="plugin.json" LogicalName="plugin.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\EgxGenesis.Modules.Integrations\EgxGenesis.Modules.Integrations.csproj" />
+    <ProjectReference Include="..\..\src\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
+  </ItemGroup>
+
+  <Target Name="CopyPluginFiles" AfterTargets="Build">
+    <MakeDir Directories="$(OutDir)plugins/sample-http" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(OutDir)plugins/sample-http" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="plugin.json" DestinationFolder="$(OutDir)plugins/sample-http" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

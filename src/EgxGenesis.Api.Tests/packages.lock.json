@@ -1697,6 +1697,7 @@
           "EgxGenesis.Modules.Applications": "[1.0.0, )",
           "EgxGenesis.Observability": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
+          "EgxGenesis.Plugins": "[1.0.0, )",
           "Elsa": "[3.7.1, )",
           "MailKit": "[5.1.1, )",
           "Microsoft.Bcl.Cryptography": "[10.0.16, )",
@@ -1784,6 +1785,13 @@
       },
       "egxgenesis.rules": {
         "type": "Project"
+      },
+      "egxgenesis.sampleconnector": {
+        "type": "Project",
+        "dependencies": {
+          "EgxGenesis.Modules.Integrations": "[1.0.0, )",
+          "EgxGenesis.Persistence": "[1.0.0, )"
+        }
       },
       "egxgenesis.sampleplugin": {
         "type": "Project",
