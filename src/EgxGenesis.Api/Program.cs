@@ -446,6 +446,7 @@ app.MapAttachmentEndpoints();
 app.MapHistoryEndpoints();
 app.MapFormEndpoints();
 app.MapPageEndpoints();
+app.MapDashboardEndpoints();
 app.MapNavigationEndpoints();
 app.MapTaskInboxEndpoints();
 app.MapEntryPointEndpoints();

@@ -1,14 +1,5 @@
-/** Facts the Playwright harness reads about the ECharts instance. */
-export type ChartFacts = {
-  firstCategory: string
-  yAxisPosition: string
-  firstCategoryIsRightmost: boolean
-}
-
 /** Window bridge for the offline harness (same pattern as the P4 spike). */
-export type UiRtlSpikeHandle = {
-  readChart: (() => ChartFacts) | null
-}
+export type UiRtlSpikeHandle = Record<string, never>
 
 declare global {
   interface Window {
@@ -17,7 +8,7 @@ declare global {
 }
 
 /** The handle the page assigns facts to and the harness reads. */
-export const spikeHandle: UiRtlSpikeHandle = { readChart: null }
+export const spikeHandle: UiRtlSpikeHandle = {}
 
 if (typeof window !== 'undefined') {
   window.__uiRtlSpike = spikeHandle

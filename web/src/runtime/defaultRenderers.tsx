@@ -1,11 +1,13 @@
 import { createElement, lazy, Suspense } from 'react'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
+import { ChartCard } from './ChartCard'
 import Grid, {
   type GridColumn,
   type GridFilterSpec,
   type GridSortSpec,
 } from './Grid'
+import { KpiCard } from './KpiCard'
 import type { PageComponentRenderer } from './PageRenderer'
 
 const ReportViewer = lazy(() => import('./ReportViewer'))
@@ -127,13 +129,27 @@ const grid: PageComponentRenderer = (props) => {
 
 const placeholder = (name: string): PageComponentRenderer => () => <div role="note">{name}</div>
 
+const kpi: PageComponentRenderer = (props, { id, pageKey }) => (
+  <KpiCard
+    pageKey={pageKey}
+    component={{ id, ...props } as unknown as Parameters<typeof KpiCard>[0]['component']}
+  />
+)
+
+const chart: PageComponentRenderer = (props, { id, pageKey }) => (
+  <ChartCard
+    pageKey={pageKey}
+    component={{ id, ...props } as unknown as Parameters<typeof ChartCard>[0]['component']}
+  />
+)
+
 const defaultRenderers: Record<string, PageComponentRenderer> = {
   text,
   action,
   grid,
   form: placeholder('form'),
-  kpi: placeholder('kpi'),
-  chart: placeholder('chart'),
+  kpi,
+  chart,
   taskInbox: placeholder('taskInbox'),
   reportViewer,
 }
