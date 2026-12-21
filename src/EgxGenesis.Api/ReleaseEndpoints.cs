@@ -9,6 +9,7 @@ using EgxGenesis.Modules.Audit;
 using EgxGenesis.Modules.Endpoints;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Pages;
+using EgxGenesis.Plugins;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 
@@ -332,7 +333,8 @@ public static class ReleaseEndpoints
             IApplications applications, IRecords records, IAccess access, ActiveReleaseCache cache,
             ActiveRouteCache routes, ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases,
             IConfiguration configuration, ComponentRegistry pageComponents, DdlClient ddl,
-            IDataOperationValidator dataOperations, IReportingViews reportingViews) =>
+            IDataOperationValidator dataOperations, IReportingViews reportingViews,
+            RuleFunctionAdapter ruleFunctions) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -351,7 +353,7 @@ public static class ReleaseEndpoints
                 var drafts = await applications.GetChangedDraftsAsync(application.Id, context.RequestAborted);
                 var errors = await DefinitionValidator.ValidateAsync(
                     application.Id, drafts, records, applications, pageComponents, context.RequestAborted,
-                    dataOperations);
+                    dataOperations, ruleFunctions);
                 DefinitionValidator.ThrowIfInvalid(errors);
 
                 // #98: a Managed Table is provisioned by the worker's DDL login before any

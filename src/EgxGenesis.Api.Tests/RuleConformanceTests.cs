@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using EgxGenesis.Modules.Rules;
+using EgxGenesis.Plugins;
 using EgxGenesis.Rules;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -11,6 +12,8 @@ namespace EgxGenesis.Api.Tests;
 // in web/src/rules/evaluator.conformance.test.ts; any disagreement blocks a Release.
 public class RuleConformanceTests
 {
+    static RuleConformanceTests() => RuleFunctionAdapter.RegisterFunctions();
+
     private static readonly JsonObject Corpus = JsonNode.Parse(
         File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "conformance-cases.json")))!.AsObject();
 
@@ -144,9 +147,11 @@ public class RulesModuleTests
     [Fact]
     public void The_function_registry_matches_the_TypeScript_side()
     {
+        RuleFunctionAdapter.RegisterFunctions();
         Assert.Equal(
-            ["add", "all", "and", "any", "count", "date_add", "date_diff", "div", "duration", "empty", "eq",
-             "gt", "gte", "in", "is_null", "lt", "lte", "max", "min", "mul", "ne", "not", "or", "sub", "sum"],
+            ["add", "all", "and", "any", "count", "date_add", "date_diff", "div", "duration", "egx_money_round",
+             "empty", "eq", "gt", "gte", "in", "is_null", "lt", "lte", "max", "min", "mul", "ne", "not", "or",
+             "sub", "sum"],
             Module().Functions);
     }
 }

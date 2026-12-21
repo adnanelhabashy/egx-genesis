@@ -284,7 +284,8 @@ internal sealed class ApplicationsModule(
     Func<string> connectionString, IRecords records, Func<string>? appConnectionString = null,
     IAccess? access = null, IOutbox? outbox = null, ComponentRegistry? pageComponents = null,
     PluginRegistry? plugins = null, IManagedTableDdl? ddl = null,
-    IReportingViews? reportingViews = null, IDataOperationValidator? dataOperations = null) : IApplications
+    IReportingViews? reportingViews = null, IDataOperationValidator? dataOperations = null,
+    RuleFunctionAdapter? ruleFunctions = null) : IApplications
 {
     private readonly DefinitionsModule definitions = new(connectionString);
     private readonly ComponentRegistry pages = pageComponents ?? ComponentRegistry.BuiltIn;
@@ -852,10 +853,10 @@ internal sealed class ApplicationsModule(
     public async Task SetPluginEnabledAsync(Guid applicationId, Guid actorId, string pluginId, bool enabled,
         CancellationToken cancellationToken = default)
     {
-        var plugin = (plugins?.Plugins ?? []).FirstOrDefault(candidate =>
-                string.Equals(candidate.Manifest.Id, pluginId, StringComparison.Ordinal))
+        var manifest = plugins?.Manifests.FirstOrDefault(candidate =>
+                string.Equals(candidate.Id, pluginId, StringComparison.Ordinal))
             ?? throw new UnknownPluginException(pluginId);
-        var version = plugin.Manifest.Version;
+        var version = manifest.Version;
         await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal,
             async conn =>
             {
@@ -1704,7 +1705,7 @@ internal sealed class ApplicationsModule(
         try
         {
             DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(applicationId, drafts,
-                records, this, pages, cancellationToken, dataOperations));
+                records, this, pages, cancellationToken, dataOperations, ruleFunctions));
 
             // #210: every imported Data Model pin becomes a Data Model Version before the DDL call.
             if (models.Length > 0)
@@ -1871,15 +1872,18 @@ public static class ApplicationsModuleRegistration
         Func<IServiceProvider, string?>? appConnectionString = null, ComponentRegistry? pageComponents = null)
     {
         var plugins = PluginRegistry.Discover(Path.Combine(AppContext.BaseDirectory, "plugins"));
+        // #237: the money-round Rule function plugin is built in (no assembly); the registry is
+        // the instance Applications, ApplicationPluginRegistry and RuleFunctionAdapter share.
+        plugins.RegisterBuiltIn(RuleFunctionAdapter.MoneyRoundPlugin);
         services.AddSingleton(plugins);
-        services.AddSingleton<IPluginRegistry>(sp =>
-            new ApplicationPluginRegistry(plugins, sp.GetRequiredService<IApplications>()));
+        services.AddSingleton<IPluginRegistry>(sp => new ApplicationPluginRegistry(plugins, sp));
+        services.AddSingleton(sp => new RuleFunctionAdapter(sp.GetRequiredService<IPluginRegistry>()));
         services.AddSingleton<IApplications>(sp => new ApplicationsModule(
             () => connectionString(sp), sp.GetRequiredService<IRecords>(),
             appConnectionString is null ? null : () => appConnectionString(sp) ?? connectionString(sp),
             sp.GetService<IAccess>(), sp.GetService<IOutbox>(), pageComponents, plugins,
             sp.GetService<IManagedTableDdl>(), sp.GetService<IReportingViews>(),
-            sp.GetService<IDataOperationValidator>()));
+            sp.GetService<IDataOperationValidator>(), sp.GetRequiredService<RuleFunctionAdapter>()));
         services.AddSingleton<IDefinitions>(sp => new DefinitionsModule(() => connectionString(sp)));
         return services;
     }
@@ -1887,19 +1891,20 @@ public static class ApplicationsModuleRegistration
 
 // The single enablement contract (#163): known plugins by kind, and the Application's enabled
 // plugins filtered to that kind from applications.enabled_plugins.
-internal sealed class ApplicationPluginRegistry(PluginRegistry plugins, IApplications applications) : IPluginRegistry
+internal sealed class ApplicationPluginRegistry(PluginRegistry plugins, IServiceProvider services) : IPluginRegistry
 {
     public IReadOnlySet<string> Known(PluginKind kind) =>
-        plugins.Plugins
-            .Where(plugin => plugin.Manifest.Contributes(kind))
-            .Select(plugin => plugin.Manifest.Id)
+        plugins.Manifests
+            .Where(manifest => manifest.Contributes(kind))
+            .Select(manifest => manifest.Id)
             .ToHashSet(StringComparer.Ordinal);
 
     public async Task<IReadOnlySet<string>> EnabledAsync(Guid applicationId, PluginKind kind,
         CancellationToken cancellationToken = default)
     {
         var known = Known(kind);
-        var enabled = await applications.GetEnabledPluginsAsync(applicationId, cancellationToken);
+        var enabled = await services.GetRequiredService<IApplications>()
+            .GetEnabledPluginsAsync(applicationId, cancellationToken);
         return enabled
             .Select(plugin => plugin.PluginId)
             .Where(known.Contains)

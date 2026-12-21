@@ -444,6 +444,10 @@
     {"name":"all-skips-missing-predicate","rule":{"op":"all","args":[{"field":"lines"},{"lit":{"t":"string","v":"flagged"}}]},"data":{"lines":{"t":"list","v":[{"t":"row","v":{}},{"t":"row","v":{"flagged":{"t":"null"}}},{"t":"row","v":{"flagged":{"t":"bool","v":true}}}]}},"expect":{"value":{"t":"bool","v":true}}},
     {"name":"any-requires-list","rule":{"op":"any","args":[{"field":"missing"},{"lit":{"t":"string","v":"flagged"}}]},"data":{},"expect":{"error":{"code":"type"}}},
     {"name":"any-predicate-must-be-string","rule":{"op":"any","args":[{"field":"lines"},{"lit":{"t":"decimal","v":"1"}}]},"data":{"lines":{"t":"list","v":[{"t":"row","v":{"flagged":{"t":"bool","v":true}}}]}},"expect":{"error":{"code":"type"}}},
-    { "name": "unknown-op-errors", "rule": { "op": "nope", "args": [] }, "data": {}, "expect": { "error": { "code": "missing_function" } } }
+    { "name": "unknown-op-errors", "rule": { "op": "nope", "args": [] }, "data": {}, "expect": { "error": { "code": "missing_function" } } },
+    { "name": "plugin-money-round-half-even-down", "rule": { "op": "egx_money_round", "args": [ { "lit": { "t": "decimal", "v": "2.345" } } ] }, "data": {}, "expect": { "value": { "t": "decimal", "v": "2.34" } } },
+    { "name": "plugin-money-round-half-even-up", "rule": { "op": "egx_money_round", "args": [ { "lit": { "t": "decimal", "v": "2.355" } } ] }, "data": {}, "expect": { "value": { "t": "decimal", "v": "2.36" } } },
+    { "name": "plugin-money-round-negative", "rule": { "op": "egx_money_round", "args": [ { "lit": { "t": "decimal", "v": "-2.345" } } ] }, "data": {}, "expect": { "value": { "t": "decimal", "v": "-2.34" } } },
+    { "name": "plugin-money-round-string-errors", "rule": { "op": "egx_money_round", "args": [ { "lit": { "t": "string", "v": "2.34" } } ] }, "data": {}, "expect": { "error": { "code": "type" } } }
   ]
 }

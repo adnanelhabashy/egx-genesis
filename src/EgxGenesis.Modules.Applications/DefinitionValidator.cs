@@ -2,6 +2,8 @@ using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Pages;
+using EgxGenesis.Plugins;
+using EgxGenesis.Rules;
 using EgxGenesis.Themes;
 
 namespace EgxGenesis.Modules.Applications;
@@ -35,7 +37,7 @@ public static class DefinitionValidator
     public static async Task<IReadOnlyList<DefinitionError>> ValidateAsync(Guid applicationId,
         IReadOnlyList<DraftDefinition> drafts, IRecords records, IApplications applications,
         ComponentRegistry? pageComponents = null, CancellationToken cancellationToken = default,
-        IDataOperationValidator? dataOperations = null)
+        IDataOperationValidator? dataOperations = null, RuleFunctionAdapter? ruleFunctions = null)
     {
         // A Page is checked before the Elsa call and before any row: an unknown Component, a
         // forbidden prop or a role the Release does not define activates nothing (#203).
@@ -128,13 +130,21 @@ public static class DefinitionValidator
             foreach (var step in ExtractStepEndpoints(workflow.Key, workflow.Content))
                 endpointKeys.Add(step.EndpointKey);
 
+        // #237: a Rule may call only the built-in functions and the Application's enabled plugins.
+        HashSet<string>? allowedFunctions = null;
+        if (ruleFunctions is not null && drafts.Any(draft => draft.Kind == DefinitionKind.Form))
+        {
+            allowedFunctions = RuleFunctions.BuiltInNames.ToHashSet(StringComparer.Ordinal);
+            allowedFunctions.UnionWith(await ruleFunctions.EnabledFunctionsAsync(applicationId, cancellationToken));
+        }
+
         foreach (var draft in drafts.OrderBy(draft => draft.Kind).ThenBy(draft => draft.Key, StringComparer.Ordinal))
         {
             switch (draft.Kind)
             {
                 case DefinitionKind.Form:
                     foreach (var error in await ValidateFormAsync(applicationId, draft.Content, changedModels,
-                                 records, cancellationToken))
+                                 records, allowedFunctions, cancellationToken))
                         errors.Add(new DefinitionError(DefinitionKind.Form, draft.Key, error));
                     foreach (var lookupKey in FormioSchema.Lookups(draft.Content).Values
                                  .Distinct(StringComparer.Ordinal))
@@ -340,7 +350,7 @@ public static class DefinitionValidator
 
     private static async Task<IReadOnlyList<string>> ValidateFormAsync(Guid applicationId,
         string content, IReadOnlyDictionary<string, IReadOnlyList<DataModelField>> changedModels,
-        IRecords records, CancellationToken cancellationToken)
+        IRecords records, IReadOnlyCollection<string>? allowedFunctions, CancellationToken cancellationToken)
     {
         var errors = FormioSchema.UnsupportedFeatures(content);
         if (errors.Count > 0)
@@ -371,7 +381,7 @@ public static class DefinitionValidator
                 return looser;
         }
 
-        return FormRules.Validate(content).Select(error => $"rules: {error}").ToArray();
+        return FormRules.Validate(content, allowedFunctions).Select(error => $"rules: {error}").ToArray();
     }
 
     // #233: every Lookup in the Release binds a read-only Data Operation whose typed output
