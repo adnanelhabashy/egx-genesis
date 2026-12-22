@@ -1,6 +1,6 @@
 # Checkpoint 5: after #79, #82 and #243
 
-> **Run on 2026-12-19, not passed.** Walked in a browser on `main` (plus the fixes in this branch) with `scripts/try-it.sh`. Steps marked ✗ in [the results](#results-of-the-2026-12-19-run) failed or needed a workaround. Their fixes are merged (A4 #445, A5 #448, B4 #446, E5 #447), so the next run re-walks A4, A5, B4 and E5; the checkpoint is not passed until it does.
+> **Passed on 2026-12-21.** First walked on 2026-12-19 in a browser on `main` with `scripts/try-it.sh`; steps marked ✗ in [those results](#results-of-the-2026-12-19-run) failed or needed a workaround. After their fixes merged (A4 #445, A5 #448, B4 #446, E5 #447), A4, A5, B4 and E5 were re-walked on 2026-12-21 and pass ([re-walk results](#re-walk-of-a4-a5-b4-and-e5-2026-12-21)).
 
 About 60 minutes, plus the setup. First do "Start the system" in the [README](README.md), including **Email** (this checkpoint reads invitation and notification emails). This checkpoint also covers #77, #80, #81, #83, #84, #185, #192, #241 and #242. External access from the internet (#76) is in checkpoint 6.
 
@@ -113,6 +113,17 @@ Walked with Playwright against `try-it.sh` on `main` at 923494b, one browser con
 | F2, F3 | ✓ |
 
 Also found and fixed here: `try-it.sh` pointed the Reporting, Outage Notice and Integrations modules at the automated-test database (every Runtime page got a 500 from `/api/runtime/outage-notices`), and it kept a stale `web/node_modules` (the build failed on a missing Telerik package).
+
+## Re-walk of A4, A5, B4 and E5, 2026-12-21
+
+Walked with Playwright against `try-it.sh` plus Mailpit on `main` at fcf7cba, with a fresh External Application built to this guide's setup and two new Partners, one browser context per user.
+
+| Step | Result |
+|---|---|
+| A4 | ✓ `Creator` → 400 `design_time_role`; `Examiner` → 400 `not_partner_role`, not granted. The screen shows the same text for both ("EGX and Studio roles cannot be granted or revoked here."), so `not_partner_role` is visible only in the response. |
+| A5 | ✓ a new Partner's **Confirm review** → 204 and every row shows "Last confirmed" at once (no wait for the Worker). |
+| B4 | ✓ the other Partner's Preparer gets "Record not found or not available."; the Admin marks `Supervisor` cross-Partner (204), grants it, and the record opens. Audit has `role.cross_partner_changed` and `partner.cross_access`. |
+| E5 | ✓ the reminder reaches both Examiners and the escalation reaches Laila; Laila's **My tasks** shows **Escalated** and **Overdue**, the task opens, **Reassign** to Tarek → "Reassigned.", and it is in Tarek's **My tasks**. |
 
 ## If a step fails
 
