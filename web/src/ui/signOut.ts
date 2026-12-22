@@ -1,4 +1,5 @@
 import { csrfToken } from '../csrf'
+import { redirectToLogin } from '../sessionGuard'
 
 export async function signOut(): Promise<void> {
   // A top-level form navigation, not fetch: the browser must follow the BFF's redirect to
@@ -17,7 +18,7 @@ export async function signOut(): Promise<void> {
     document.body.appendChild(form)
     form.submit()
   } catch {
-    // The session is already gone or the token read failed: stay put rather than navigating
-    // into a silent re-login; the user can retry Sign out.
+    // No token means the session is already gone: that is signed out, so go to the login screen.
+    redirectToLogin()
   }
 }
