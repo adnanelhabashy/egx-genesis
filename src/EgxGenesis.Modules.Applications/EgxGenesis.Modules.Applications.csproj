@@ -33,6 +33,8 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
     <!-- IPluginRegistry and the installed Plugin Registry backing applications.enabled_plugins (#163). -->
     <ProjectReference Include="..\EgxGenesis.Plugins\EgxGenesis.Plugins.csproj" />
+    <!-- Publish validation gates Rule plugin functions on the Application's enabled set (#237). -->
+    <ProjectReference Include="..\EgxGenesis.Rules\EgxGenesis.Rules.csproj" />
     <!-- Publish validates Theme Definitions against the token and contrast rules (#105). -->
     <ProjectReference Include="..\EgxGenesis.Themes\EgxGenesis.Themes.csproj" />
   </ItemGroup>

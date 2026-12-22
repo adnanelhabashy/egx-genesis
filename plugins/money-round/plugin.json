@@ -1,0 +1,10 @@
+{
+  "id": "money-round",
+  "version": "1.0.0",
+  "licence": "MIT",
+  "minimumPlatformVersion": "1.0.0",
+  "kind": "RuleFunction",
+  "function": "egx_money_round",
+  "arity": 1,
+  "contributions": []
+}

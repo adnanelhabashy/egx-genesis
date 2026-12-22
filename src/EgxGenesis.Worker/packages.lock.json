@@ -972,6 +972,7 @@
           "EgxGenesis.Pages": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "EgxGenesis.Plugins": "[1.0.0, )",
+          "EgxGenesis.Rules": "[1.0.0, )",
           "EgxGenesis.Themes": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"
         }
@@ -1078,6 +1079,7 @@
       "egxgenesis.plugins": {
         "type": "Project",
         "dependencies": {
+          "EgxGenesis.Rules": "[1.0.0, )",
           "Elsa": "[3.7.1, )"
         }
       },

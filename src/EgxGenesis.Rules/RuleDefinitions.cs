@@ -35,7 +35,9 @@ public static partial class RuleDefinitions
 
     /// <summary>Parses and structurally validates a Form's <c>rules</c> array.</summary>
     public static (IReadOnlyList<RuleDefinition> Rules, IReadOnlyList<string> Errors) Parse(
-        JsonNode? rules, IReadOnlyCollection<string> fields, IReadOnlyDictionary<string, string>? componentTypes = null)
+        JsonNode? rules, IReadOnlyCollection<string> fields,
+        IReadOnlyDictionary<string, string>? componentTypes = null,
+        IReadOnlyCollection<string>? allowedFunctions = null)
     {
         var errors = new List<string>();
         var parsed = new List<RuleDefinition>();
@@ -96,7 +98,7 @@ public static partial class RuleDefinitions
                 errors.Add($"{path}.expression is required");
                 continue;
             }
-            errors.AddRange(RuleAst.Validate(expression, fields)
+            errors.AddRange(RuleAst.Validate(expression, fields, allowedFunctions)
                 .Select(error => $"{path}.{error}"));
 
             if (kind == RuleKind.Calculation && FieldKeys(expression).Contains(target))

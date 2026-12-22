@@ -40,9 +40,11 @@ public static class FormRules
 
     /// <summary>Publish validation: Rule structure, fields, AST caps and the .NET
     /// evaluator's agreement with the browser-recorded test expectations.</summary>
-    public static IReadOnlyList<string> Validate(string content)
+    public static IReadOnlyList<string> Validate(
+        string content,
+        IReadOnlyCollection<string>? allowedFunctions = null)
     {
-        var (rules, errors) = Parse(content, out _, out _);
+        var (rules, errors) = Parse(content, out _, out _, allowedFunctions);
         if (errors.Count > 0) return errors;
         return RuleDefinitions.RunTests(rules);
     }
@@ -227,7 +229,8 @@ public static class FormRules
 
     private static (IReadOnlyList<RuleDefinition> Rules, IReadOnlyList<string> Errors) Parse(
         string content, out IReadOnlyDictionary<string, string> componentTypes,
-        out IReadOnlyDictionary<string, FieldSpec> fields)
+        out IReadOnlyDictionary<string, FieldSpec> fields,
+        IReadOnlyCollection<string>? allowedFunctions = null)
     {
         componentTypes = FormioSchema.ComponentTypes(content);
         fields = new Dictionary<string, FieldSpec>(StringComparer.Ordinal);
@@ -245,7 +248,8 @@ public static class FormRules
         fields = FieldSpecs(form);
         if (!form.TryGetPropertyValue("rules", out var rules) || rules is null)
             return ([], []);
-        var (parsed, errors) = RuleDefinitions.Parse(rules, componentTypes.Keys.ToArray(), componentTypes);
+        var (parsed, errors) = RuleDefinitions.Parse(rules, componentTypes.Keys.ToArray(), componentTypes,
+            allowedFunctions);
         return (parsed, errors);
     }
 

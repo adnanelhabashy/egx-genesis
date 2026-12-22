@@ -11,4 +11,9 @@
     <PackageReference Include="Elsa" Version="3.7.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Rule function plugins register trusted functions in the shared Rule registry (#237). -->
+    <ProjectReference Include="..\EgxGenesis.Rules\EgxGenesis.Rules.csproj" />
+  </ItemGroup>
+
 </Project>
