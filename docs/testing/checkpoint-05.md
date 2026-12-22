@@ -1,6 +1,6 @@
 # Checkpoint 5: after #79, #82 and #243
 
-> **Run on 2026-12-19, not passed.** Walked in a browser on `main` (plus the fixes in this branch) with `scripts/try-it.sh`. Steps marked ✗ in [the results](#results-of-the-2026-12-19-run) fail or need a workaround; each has an open issue. The owner runs this document next.
+> **Run on 2026-12-19, not passed.** Walked in a browser on `main` (plus the fixes in this branch) with `scripts/try-it.sh`. Steps marked ✗ in [the results](#results-of-the-2026-12-19-run) failed or needed a workaround. Their fixes are merged (A4 #445, A5 #448, B4 #446, E5 #447), so the next run re-walks A4, A5, B4 and E5; the checkpoint is not passed until it does.
 
 About 60 minutes, plus the setup. First do "Start the system" in the [README](README.md), including **Email** (this checkpoint reads invitation and notification emails). This checkpoint also covers #77, #80, #81, #83, #84, #185, #192, #241 and #242. External access from the internet (#76) is in checkpoint 6.
 
