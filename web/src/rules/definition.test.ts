@@ -86,6 +86,34 @@ describe('Rule Definitions', () => {
       .toContain('calculation target "kind" must be a number field')
   })
 
+  test('a stars field may be read and shown but never be a calculation target', () => {
+    const starFields: RuleField[] = [
+      { key: 'rating', type: 'stars' },
+      { key: 'kind', type: 'select' },
+    ]
+    const visibility: RuleDefinition = {
+      key: 'show-rating',
+      kind: 'visibility',
+      target: 'rating',
+      expression: { op: 'eq', args: [{ field: 'kind' }, { lit: { t: 'string', v: 'senior' } }] },
+      tests: [
+        { name: 'senior', data: { kind: { t: 'string', v: 'senior' } }, expect: { value: { t: 'bool', v: true } } },
+        { name: 'clerk', data: { kind: { t: 'string', v: 'clerk' } }, expect: { value: { t: 'bool', v: false } } },
+      ],
+    }
+    expect(validateRules([visibility], starFields).get('show-rating')).toEqual([])
+
+    const calculation: RuleDefinition = {
+      key: 'double-rating',
+      kind: 'calculation',
+      target: 'rating',
+      expression: { op: 'add', args: [{ field: 'rating' }, { lit: { t: 'decimal', v: '1' } }] },
+      tests: [],
+    }
+    expect(validateRules([calculation], starFields).get('double-rating')!)
+      .toContain('calculation target "rating" must be a number field')
+  })
+
   test('duplicate keys are rejected', () => {
     expect(validateRules([visibilityRule(), visibilityRule()], fields).get('amount-visible'))
       .toContain('key "amount-visible" is used by more than one Rule')

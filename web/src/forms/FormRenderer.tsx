@@ -13,6 +13,7 @@ import { normalizeGridSchema, registerAccessibleGridComponent } from './accessib
 import { registerAttachmentComponent } from './attachment'
 import { registerLocalisedTextComponent } from './localisedText'
 import { registerLookupComponent, type LookupMap } from './lookup'
+import { registerPluginComponents } from './pluginComponents'
 import { enableNoEval, formioOptions } from './options'
 import { attachRuleAdapter, type RuleFormInstance } from './ruleAdapter'
 import { inputKeys, type FormSchema } from './schema'
@@ -129,6 +130,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
     registerLocalisedTextComponent()
     registerAccessibleGridComponent()
     registerLookupComponent()
+    registerPluginComponents()
     const entity = typeof schema.entity === 'string' ? schema.entity.trim() : ''
     const dataKeys = inputKeys(schema.components)
     const rules = readRuleSet(schema) ?? []

@@ -1003,6 +1003,9 @@ export const strings = {
   'grid.addOrRemove': { ar: 'إضافة أو حذف', en: 'Add or remove' },
   'grid.cell': { ar: '{label}، الصف {row}', en: '{label}, row {row}' },
   'grid.rowMoved': { ar: 'تم نقل الصف {row}', en: 'Row {row} moved' },
+  // Stars Form component plugin (#238): native radio option names.
+  'stars.option': { ar: '{n} من 5', en: '{n} of 5' },
+  'stars.none': { ar: 'بدون تقييم', en: 'No rating' },
   // Dashboards (#104): KPI cards and charts.
   'dashboard.refresh': { ar: 'تحديث', en: 'Refresh' },
   'dashboard.retry': { ar: 'إعادة المحاولة', en: 'Retry' },
