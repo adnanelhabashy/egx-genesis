@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react'
 import { Formio } from '@formio/js'
 import { useLocale } from '../i18n/LocaleProvider'
 import { dir as localeDir } from '../i18n/strings'
+import { registerAccessibleGridComponent } from './accessibleGrid'
 import { registerAttachmentComponent } from './attachment'
 import { builderEditFormLockdown, builderPaletteFor } from './builder'
 import { registerLocalisedTextComponent } from './localisedText'
@@ -45,6 +46,7 @@ export default function FormBuilder({ schema, onChange, theme = defaultTheme }: 
     enableNoEval()
     registerAttachmentComponent()
     registerLocalisedTextComponent()
+    registerAccessibleGridComponent()
     let builder: BuilderInstance | undefined
     let cancelled = false
     // The settings dialog is moved to document.body, so it carries the Theme itself.

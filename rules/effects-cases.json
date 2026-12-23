@@ -157,6 +157,97 @@
       ],
       "data": { "amount": "not a number" },
       "expect": { "hidden": [], "required": [], "calculated": {}, "errors": [ { "rule": "amount", "code": "invalid_definition" } ] }
+    },
+    {
+      "name": "datagrid-child-visible-per-row",
+      "fields": [
+        { "key": "lines", "type": "datagrid", "components": [
+          { "key": "sku", "type": "textfield" },
+          { "key": "amount", "type": "number" }
+        ] }
+      ],
+      "rules": [
+        {
+          "key": "show-paid-amount",
+          "kind": "visibility",
+          "target": "lines.amount",
+          "expression": { "op": "eq", "args": [ { "field": "lines.sku" }, { "lit": { "t": "string", "v": "paid" } } ] },
+          "tests": [ { "name": "paid", "data": { "lines.sku": { "t": "string", "v": "paid" } }, "expect": { "value": { "t": "bool", "v": true } } } ]
+        }
+      ],
+      "data": { "lines": [ { "sku": "paid", "amount": 10 }, { "sku": "free", "amount": 20 } ] },
+      "expect": { "hidden": [ "lines[1].amount" ], "required": [], "calculated": {}, "errors": [] }
+    },
+    {
+      "name": "datagrid-child-required-per-row-and-hidden-never-required",
+      "fields": [
+        { "key": "urgent", "type": "checkbox" },
+        { "key": "lines", "type": "datagrid", "components": [
+          { "key": "sku", "type": "textfield" },
+          { "key": "amount", "type": "number" }
+        ] }
+      ],
+      "rules": [
+        {
+          "key": "show-paid-amount",
+          "kind": "visibility",
+          "target": "lines.amount",
+          "expression": { "op": "eq", "args": [ { "field": "lines.sku" }, { "lit": { "t": "string", "v": "paid" } } ] },
+          "tests": [ { "name": "paid", "data": { "lines.sku": { "t": "string", "v": "paid" } }, "expect": { "value": { "t": "bool", "v": true } } } ]
+        },
+        {
+          "key": "require-paid-amount",
+          "kind": "required",
+          "target": "lines.amount",
+          "expression": { "op": "and", "args": [
+            { "field": "urgent" },
+            { "op": "eq", "args": [ { "field": "lines.sku" }, { "lit": { "t": "string", "v": "paid" } } ] }
+          ] },
+          "tests": [ { "name": "urgent paid", "data": { "urgent": { "t": "bool", "v": true }, "lines.sku": { "t": "string", "v": "paid" } }, "expect": { "value": { "t": "bool", "v": true } } } ]
+        }
+      ],
+      "data": { "urgent": true, "lines": [ { "sku": "paid", "amount": 10 }, { "sku": "free", "amount": 20 } ] },
+      "expect": { "hidden": [ "lines[1].amount" ], "required": [ "lines[0].amount" ], "calculated": {}, "errors": [] }
+    },
+    {
+      "name": "datagrid-child-localised-text-cell",
+      "fields": [
+        { "key": "lines", "type": "datagrid", "components": [
+          { "key": "label", "type": "localisedText" }
+        ] }
+      ],
+      "rules": [
+        {
+          "key": "show-arabic",
+          "kind": "visibility",
+          "target": "lines.label",
+          "expression": { "op": "eq", "args": [ { "field": "lines.label.ar" }, { "lit": { "t": "string", "v": "عربي" } } ] },
+          "tests": [ { "name": "arabic", "data": { "lines.label.ar": { "t": "string", "v": "عربي" } }, "expect": { "value": { "t": "bool", "v": true } } } ]
+        }
+      ],
+      "data": { "lines": [ { "label": { "ar": "عربي", "en": "Arabic" } }, { "label": { "ar": "آخر", "en": "Other" } } ] },
+      "expect": { "hidden": [ "lines[1].label" ], "required": [], "calculated": {}, "errors": [] }
+    },
+    {
+      "name": "datagrid-header-sum-over-rows",
+      "fields": [
+        { "key": "lines", "type": "datagrid", "components": [
+          { "key": "amount", "type": "number" }
+        ] },
+        { "key": "total", "type": "number" }
+      ],
+      "rules": [
+        {
+          "key": "total",
+          "kind": "calculation",
+          "target": "total",
+          "expression": { "op": "sum", "args": [ { "field": "lines.amount" } ] },
+          "tests": [ { "name": "rows", "data": { "lines.amount": { "t": "list", "v": [] } }, "expect": { "value": { "t": "decimal", "v": "0" } } } ]
+        }
+      ],
+      "data": { "lines": [ { "amount": "10.25" }, { "amount": "20.25" }, { "amount": "5.00" } ] },
+      "expect": { "hidden": [], "required": [], "calculated": { "total": { "t": "decimal", "v": "35.5" } }, "errors": [] }
     }
+
   ]
 }

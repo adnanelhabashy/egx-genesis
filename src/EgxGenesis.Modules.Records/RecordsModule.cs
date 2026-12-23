@@ -799,6 +799,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             var rules = FormRules.Apply(formContent, JsonNode.Parse(payload.GetRawText())!.AsObject());
             if (rules.Errors.Count > 0)
                 return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
+            CompleteListRows(model.Fields, stored, rules.Data);
 
             var formCheckData = stored.DeepClone().AsObject();
             foreach (var item in rules.Data)
@@ -812,6 +813,13 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             filteredSubmission = rules.Data;
             using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
             payload = filtered.RootElement.Clone();
+        }
+        else
+        {
+            var submitted = JsonNode.Parse(payload.GetRawText())!.AsObject();
+            CompleteListRows(model.Fields, stored, submitted);
+            using var completed = JsonDocument.Parse(submitted.ToJsonString());
+            payload = completed.RootElement.Clone();
         }
 
         var unwritable = new List<string>();
@@ -1275,11 +1283,19 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             var rules = FormRules.Apply(formContent, JsonNode.Parse(payload.GetRawText())!.AsObject());
             if (rules.Errors.Count > 0)
                 return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
+            CompleteListRows(versionFields, stored, rules.Data);
             FormioValidation.CanonicalizeDayValues(formContent, rules.Data);
             FormioValidation.DropButtonValues(formContent, rules.Data);
             filteredSubmission = rules.Data;
             using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
             payload = filtered.RootElement.Clone();
+        }
+        else
+        {
+            var submitted = JsonNode.Parse(payload.GetRawText())!.AsObject();
+            CompleteListRows(versionFields, stored, submitted);
+            using var completed = JsonDocument.Parse(submitted.ToJsonString());
+            payload = completed.RootElement.Clone();
         }
 
         var unwritable = new List<string>();
@@ -1295,7 +1311,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         foreach (var property in payload.EnumerateObject())
             merged[property.Name] = CanonicalValue(
                 versionFields.FirstOrDefault(field => field.Name == property.Name), property.Value);
-        var errors = Validate(versionFields, payload, merged);
+        var errors = Validate(versionFields, payload, merged, stored);
         if (errors.Count > 0)
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
 
@@ -1747,6 +1763,38 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                     continue;
                 }
                 ValidateValue(errors, sub, subValue, subPath);
+            }
+        }
+    }
+
+    // #378: a submitted row whose _rowId matches a stored row keeps every sub-field the
+    // request omitted, exactly as an absent top-level field keeps its stored value. An
+    // explicit null is present, so it is a write and is validated/checked like any other.
+    private static void CompleteListRows(IReadOnlyList<DataModelField> fields, JsonObject stored, JsonObject submitted)
+    {
+        foreach (var field in fields)
+        {
+            if (field.Type != "list" || field.Fields is not { Count: > 0 } subs)
+                continue;
+            if (submitted[field.Name] is not JsonArray rows || stored[field.Name] is not JsonArray storedRows)
+                continue;
+            var byId = storedRows.OfType<JsonObject>()
+                .Where(row => row["_rowId"] is JsonValue id && id.TryGetValue<string>(out var text)
+                    && Guid.TryParse(text, out _))
+                .GroupBy(row => Guid.Parse(row["_rowId"]!.GetValue<string>()).ToString(), StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            foreach (var item in rows)
+            {
+                if (item is not JsonObject row
+                    || row["_rowId"] is not JsonValue idValue
+                    || !idValue.TryGetValue<string>(out var rowId)
+                    || !Guid.TryParse(rowId, out var parsedRowId)
+                    || !byId.TryGetValue(parsedRowId.ToString(), out var storedRow))
+                    continue;
+                foreach (var sub in subs)
+                    if (!row.ContainsKey(sub.Name)
+                        && storedRow.TryGetPropertyValue(sub.Name, out var storedValue))
+                        row[sub.Name] = storedValue?.DeepClone();
             }
         }
     }

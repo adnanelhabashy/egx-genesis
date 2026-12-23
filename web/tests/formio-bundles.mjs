@@ -24,14 +24,16 @@ const contentTypes = {
 
 // The palette is the ADR-0017 subset; the Publish allowlist carries the same list.
 const supportedTypes = [
-  "attachment", "button", "checkbox", "columns", "datetime", "day", "email", "fieldset", "localisedText",
+  "attachment", "button", "checkbox", "columns", "datagrid", "datetime", "day", "email", "fieldset", "localisedText",
   "number", "panel", "radio", "select", "selectboxes", "textarea", "textfield",
 ];
 
 async function withBundles(offline, run) {
   const server = createServer(async (request, response) => {
     const pathname = new URL(request.url, "http://local").pathname;
-    const file = join(dist, normalize(pathname).replace(/^[/\\]+/, ""));
+    const target = extname(pathname) ? pathname
+      : pathname.startsWith("/studio/") ? "/studio.html" : "/runtime.html";
+    const file = join(dist, normalize(target).replace(/^[/\\]+/, ""));
     try {
       const body = await readFile(file);
       response.writeHead(200, { "Content-Type": contentTypes[extname(file)] ?? "application/octet-stream" });
@@ -433,6 +435,231 @@ test("the Runtime shows RFC 9457 field errors from Records", async () => {
   assert.deepEqual(offline.pageErrors, []);
 });
 
+const gridSchema = {
+  display: "form",
+  entity: "Invoice",
+  components: [
+    {
+      type: "datagrid", key: "lines", label: "Lines", initEmpty: true, reorder: true,
+      validate: { minLength: 0, maxLength: 5 },
+      components: [
+        { type: "textfield", key: "sku", label: "SKU", validate: { required: true } },
+        { type: "number", key: "amount", label: "Amount" },
+        { type: "day", key: "due", label: "Due" },
+      ],
+    },
+    { type: "button", key: "submit", label: "Submit", action: "submit" },
+  ],
+};
+
+const gridRowOne = "a1f4a4a4-1111-4444-8444-000000000001";
+const gridRowTwo = "a1f4a4a4-1111-4444-8444-000000000002";
+
+async function routeTaskPage(page, { language, writableFields, record, onPost }) {
+  const applicationId = "5eed0000-0000-4000-8000-000000000001";
+  const taskId = "5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f";
+  const recordId = "6f1c2a44-3b7e-4b0e-9a2f-1f7f2f0c9d11";
+  await page.route("**/bff/preferences", (route) => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({ language }),
+  }));
+  await page.route("**/bff/user", (route) => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({ groups: [] }),
+  }));
+  await page.route("**/api/notifications**", (route) => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }),
+  }));
+  await page.route("**/api/runtime/outage-notices", (route) => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({ notices: [] }),
+  }));
+  await page.route("**/api/runtime/context", (route) => route.fulfill({
+    status: 200, contentType: "application/json",
+    body: JSON.stringify({ applicationId, slug: "hr", name: "HR", partnerMode: "internal" }),
+  }));
+  await page.route("**/api/runtime/navigation", (route) => route.fulfill({
+    status: 200, contentType: "application/json",
+    body: JSON.stringify({ theme: null, menu: [], landingPage: null }),
+  }));
+  await page.route("**/bff/csrf", (route) => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({ token: "test-token" }),
+  }));
+  await page.route(`**/api/tasks/${taskId}**`, (route) => {
+    if (route.request().method() === "POST") {
+      onPost(JSON.parse(route.request().postData() ?? "{}"));
+      return route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({ id: taskId, revision: 2, outcome: "Accept", state: "Completed", processing: false }),
+      });
+    }
+    return route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        task: {
+          id: taskId, applicationId, name: "Review invoice", revision: 1, state: "Claimed",
+          formKey: "invoice.review", formVersion: 1, recordId, allowedOutcomes: ["Accept"],
+        },
+        formSchema: gridSchema,
+        record: { id: recordId, entity: "Invoice", revision: 1, dataModelVersion: 1, data: record },
+        allowedOutcomes: ["Accept"],
+        writableFields,
+        processing: false,
+      }),
+    });
+  });
+  return { taskId, applicationId };
+}
+
+test("the Runtime renders a Data Grid with keyboard movement and round-trips _rowId", async () => {
+  const offline = offlineReport();
+  let sent;
+  await withBundles(offline, async (page, origin) => {
+    const record = {
+      lines: [
+        { _rowId: gridRowOne, sku: "A", amount: 10, due: "2026-12-14" },
+        { _rowId: gridRowTwo, sku: "B", amount: 20, due: "2026-12-15" },
+      ],
+    };
+    const { taskId } = await routeTaskPage(page, {
+      language: "en",
+      writableFields: ["lines", "lines.sku", "lines.amount", "lines.due"],
+      record,
+      onPost: (body) => { sent = body; },
+    });
+    await page.goto(`${origin}/tasks/${taskId}`);
+    await page.locator(".egx-renderer table.datagrid-table").waitFor();
+
+    const headers = await page.locator(".egx-renderer thead th").evaluateAll((cells) =>
+      cells.map((cell) => ({ scope: cell.getAttribute("scope"), text: cell.textContent.trim() })));
+    assert.ok(headers.length >= 4);
+    assert.ok(headers.every((header) => header.scope === "col"), JSON.stringify(headers));
+    assert.match(headers[1].text, /SKU/);
+
+    assert.equal(await page.getByLabel("SKU, row 1").inputValue(), "A");
+    assert.equal(await page.getByLabel("Amount, row 2").inputValue(), "20");
+    assert.equal(await page.getByLabel("Due Month, row 1").inputValue(), "12");
+    assert.equal(await page.getByRole("button", { name: "Add row 3" }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: "Remove row 2" }).count(), 1);
+
+    await page.getByRole("button", { name: "Move row 2 up" }).click();
+    await page.waitForFunction(() =>
+      document.querySelector('.egx-renderer input[aria-label="SKU, row 1"]')?.value === "B");
+    assert.equal(await page.getByLabel("SKU, row 2").inputValue(), "A");
+    assert.equal(await page.getByLabel("SKU, row 1").evaluate((input) => input === document.activeElement), true);
+
+    await page.getByRole("button", { name: "Add row 3" }).click();
+    await page.getByLabel("SKU, row 3").waitFor();
+    await page.getByRole("button", { name: "Remove row 3" }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".egx-renderer tbody tr").length === 2);
+    await page.getByRole("button", { name: "Add row 3" }).click();
+    await page.getByLabel("SKU, row 3").waitFor();
+
+    await page.getByRole("button", { name: "Accept" }).click();
+    await page.waitForTimeout(100);
+    assert.ok(sent, "the completion posted the grid data");
+    assert.deepEqual(sent.data.lines.map((row) => row._rowId ?? null), [gridRowTwo, gridRowOne, null]);
+    assert.deepEqual(sent.data.lines.map((row) => row.sku), ["B", "A", ""]);
+    assert.equal(sent.data.lines[0].due, "12/15/2026");
+  });
+  assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+});
+
+test("the Runtime maps a per-row RFC 9457 error to the right cell in ar and en", async () => {
+  const offline = offlineReport();
+  let language = "en";
+  let posted;
+  await withBundles(offline, async (page, origin) => {
+    const schema = {
+      display: "form",
+      entity: "Invoice",
+      components: [
+        {
+          type: "datagrid", key: "lines", label: "Lines", initEmpty: true, reorder: true,
+          validate: { minLength: 0, maxLength: 5 },
+          components: [
+            { type: "textfield", key: "sku", label: "SKU", validate: { required: true } },
+            { type: "number", key: "amount", label: "Amount", validate: { required: true } },
+          ],
+        },
+        { type: "button", key: "submit", label: "Submit", action: "submit" },
+      ],
+    };
+    const json = (body, status = 200) => ({
+      status, contentType: status === 200 ? "application/json" : "application/problem+json",
+      body: JSON.stringify(body),
+    });
+    await page.route("**/bff/preferences", (route) => route.fulfill(json({ language })));
+    await page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
+    await page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+    await page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
+    await page.route("**/api/runtime/context", (route) => route.fulfill(json({
+      applicationId: "5eed0000-0000-4000-8000-000000000001",
+      slug: "hr", name: "HR", partnerMode: "internal",
+    })));
+    await page.route("**/api/runtime/entry-points", (route) => route.fulfill(json({ items: [] })));
+    await page.route("**/api/runtime/forms/main", (route) => route.fulfill(json({
+      kind: "Form", key: "main", version: 1, content: JSON.stringify(schema),
+    })));
+    await page.route("**/api/runtime/pages", (route) => route.fulfill(json({ items: [] })));
+    await page.route("**/api/runtime/navigation", (route) => route.fulfill(json({
+      theme: null, menu: [], landingPage: null,
+    })));
+    await page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
+    await page.route("**/api/records/Invoice", (route) => {
+      posted = JSON.parse(route.request().postData() ?? "{}");
+      return route.fulfill(json({
+        type: "https://tools.ietf.org/html/rfc9457",
+        title: "One or more validation errors occurred.",
+        status: 400,
+        errors: { "lines[1].amount": ["Must be at most 10."] },
+      }, 400));
+    });
+
+    for (const locale of ["ar", "en"]) {
+      language = locale;
+      await page.goto(`${origin}/runtime.html`);
+      await page.locator(".egx-renderer button.formio-button-add-row").waitFor();
+      await page.locator(".egx-renderer button.formio-button-add-row").click();
+      await page.waitForFunction(() => document.querySelectorAll(".egx-renderer tbody tr").length === 1);
+      await page.locator(".egx-renderer button.formio-button-add-row").click();
+      await page.waitForFunction(() => document.querySelectorAll(".egx-renderer tbody tr").length === 2);
+      for (const row of [0, 1]) {
+        await page.locator(`.egx-renderer input[name="data[lines][${row}][sku]"]`).fill(`S${row + 1}`);
+        await page.locator(`.egx-renderer input[name="data[lines][${row}][amount]"]`).fill(String(row === 0 ? 5 : 20));
+      }
+      await page.locator(".egx-renderer button[type='submit']").click();
+      await page.locator(".egx-renderer .alert-danger").waitFor();
+      const alert = await page.locator(".egx-renderer .alert-danger").innerText();
+      assert.match(alert, /Must be at most 10\./);
+      const rows = page.locator(".egx-renderer tbody tr");
+      const firstAmount = await rows.nth(0).locator(".formio-component-amount").innerText();
+      const secondAmount = await rows.nth(1).locator(".formio-component-amount").innerText();
+      assert.doesNotMatch(firstAmount, /Must be at most 10\./);
+      assert.match(secondAmount, /Must be at most 10\./);
+      assert.ok(posted?.lines?.length === 2);
+    }
+  });
+  assert.deepEqual(offline.pageErrors, []);
+});
+
+test("a read-only Data Grid exposes no row controls", async () => {
+  const offline = offlineReport();
+  await withBundles(offline, async (page, origin) => {
+    const { taskId } = await routeTaskPage(page, {
+      language: "en",
+      writableFields: [],
+      record: { lines: [{ _rowId: gridRowOne, sku: "A", amount: 10, due: "2026-12-14" }] },
+      onPost: () => {},
+    });
+    await page.goto(`${origin}/tasks/${taskId}`);
+    await page.locator(".egx-renderer table.datagrid-table").waitFor();
+    assert.equal(await page.locator(".egx-renderer button.formio-button-add-row").count(), 0);
+    assert.equal(await page.locator(".egx-renderer button.formio-button-remove-row").count(), 0);
+    assert.equal(await page.locator(".egx-renderer button[data-egx-move]").count(), 0);
+    assert.equal(await page.locator(".egx-renderer th[data-egx-row-actions]").count(), 0);
+    assert.equal(await page.getByLabel("SKU, row 1").isDisabled(), true);
+  });
+  assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+});
+
 test("the Studio bundle offers the supported palette, locked down, offline", async () => {
   const seed = {
     display: "form",
@@ -497,6 +724,10 @@ test("the Studio bundle offers the supported palette, locked down, offline", asy
     const offered = await page.locator(".egx-builder [ref='sidebar-component'][data-type]")
       .evaluateAll((elements) => elements.map((element) => element.dataset.type).sort());
     assert.deepEqual(offered, supportedTypes);
+    assert.match(
+      await page.locator(".egx-builder [ref='sidebar-component'][data-type='datagrid']").innerText(),
+      /Data Grid/,
+    );
 
     // The edit modal offers no JavaScript, logic, conditional or calculated-value controls.
     await page.locator(".component-settings-button-edit").first().dispatchEvent("click");

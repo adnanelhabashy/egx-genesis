@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { chromium } from "playwright/test";
-import { withDistServer, withOfflineBrowser, offlineReport } from "./offline-browser.mjs";
+import { withDistServer, withOfflineBrowser, offlinePassed, offlineReport } from "./offline-browser.mjs";
 import { pages } from "./pages.mjs";
 
 const require = createRequire(import.meta.url);
@@ -138,6 +138,92 @@ test("a11y_baseline", async (t) => {
       }
     }
   });
+});
+
+test("data grid passes axe and exposes row controls in ar and en", { timeout: 90_000 }, async () => {
+  const applicationId = "5eed0000-0000-4000-8000-000000000001";
+  const taskId = "5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f";
+  const recordId = "6f1c2a44-3b7e-4b0e-9a2f-1f7f2f0c9d11";
+  for (const locale of ["ar", "en"]) {
+    await withDistServer(async (origin) => {
+      const offline = offlineReport();
+      await withOfflineBrowser(origin, offline, async (page) => {
+        const schema = {
+          display: "form",
+          entity: "Invoice",
+          components: [
+            {
+              type: "datagrid", key: "lines", label: locale === "ar" ? "البنود" : "Lines",
+              initEmpty: true, reorder: true, validate: { minLength: 0, maxLength: 5 },
+              components: [
+                { type: "textfield", key: "sku", label: locale === "ar" ? "الصنف" : "SKU" },
+                { type: "number", key: "amount", label: locale === "ar" ? "المبلغ" : "Amount" },
+              ],
+            },
+            { type: "button", key: "submit", label: locale === "ar" ? "إرسال" : "Submit", action: "submit" },
+          ],
+        };
+        const json = (body) => ({
+          status: 200, contentType: "application/json", body: JSON.stringify(body),
+        });
+        await page.route("**/bff/preferences", (route) => route.fulfill(json({ language: locale })));
+        await page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
+        await page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+        await page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
+        await page.route("**/api/runtime/context", (route) => route.fulfill(json({
+          applicationId, slug: "hr", name: "HR", partnerMode: "internal",
+        })));
+        await page.route("**/api/runtime/navigation", (route) => route.fulfill(json({
+          theme: null, menu: [], landingPage: null,
+        })));
+        await page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
+        await page.route(`**/api/tasks/${taskId}**`, (route) => route.fulfill(json({
+          task: {
+            id: taskId, applicationId, name: locale === "ar" ? "مراجعة الفاتورة" : "Review invoice",
+            revision: 1, state: "Claimed", formKey: "invoice.review", formVersion: 1,
+            recordId, allowedOutcomes: ["Accept"],
+          },
+          formSchema: schema,
+          record: {
+            id: recordId, entity: "Invoice", revision: 1, dataModelVersion: 1,
+            data: {
+              lines: [
+                { _rowId: "a1f4a4a4-1111-4444-8444-000000000001", sku: "A", amount: 10 },
+                { _rowId: "a1f4a4a4-1111-4444-8444-000000000002", sku: "B", amount: 20 },
+              ],
+            },
+          },
+          allowedOutcomes: ["Accept"],
+          writableFields: ["lines", "lines.sku", "lines.amount"],
+          processing: false,
+        })));
+
+        await page.goto(`${origin}/tasks/${taskId}`);
+        await page.locator(".egx-renderer table.datagrid-table").waitFor();
+        const headers = await page.locator(".egx-renderer thead th").evaluateAll((cells) =>
+          cells.map((cell) => ({ scope: cell.getAttribute("scope"), text: cell.textContent.trim() })));
+        assert.ok(headers.every((header) => header.scope === "col"), JSON.stringify(headers));
+
+        const first = await page.locator(".egx-renderer thead th").nth(1).boundingBox();
+        const second = await page.locator(".egx-renderer thead th").nth(2).boundingBox();
+        if (locale === "ar") assert.ok(first.x > second.x, "RTL columns run right to left");
+        else assert.ok(first.x < second.x, "LTR columns run left to right");
+
+        const sku = locale === "ar" ? "الصنف" : "SKU";
+        assert.equal(await page.getByLabel(`${sku}${locale === "ar" ? "، الصف" : ", row"} 1`).inputValue(), "A");
+        const moveUp = locale === "ar" ? "نقل الصف 2 لأعلى" : "Move row 2 up";
+        assert.equal(await page.getByRole("button", { name: moveUp }).count(), 1);
+        const remove = locale === "ar" ? "حذف الصف 1" : "Remove row 1";
+        assert.equal(await page.getByRole("button", { name: remove }).count(), 1);
+        const add = locale === "ar" ? "إضافة صف 3" : "Add row 3";
+        assert.equal(await page.getByRole("button", { name: add }).count(), 1);
+
+        const violations = await axeViolations(page);
+        assert.deepEqual(violations, [], `${locale}: ${JSON.stringify(violations)}`);
+      });
+      assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+    });
+  }
 });
 
 test("a11y_detects_violation", async () => {

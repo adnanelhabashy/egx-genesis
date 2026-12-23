@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Persistence;
@@ -286,5 +287,127 @@ public sealed class DetailListRecordsTests : IClassFixture<SharedTablesFixture>
             dataModelVersion: 1);
         Assert.Equal(RecordOutcome.Denied, noList.Outcome);
         Assert.Equal(["lines"], noList.UnwritableFields);
+    }
+
+    [Fact]
+    public async Task Update_keeps_absent_sub_fields_and_checks_an_explicit_null()
+    {
+        await db.ResetDataAsync();
+        await SaveInvoiceModelAsync();
+        await SeedWriterAsync("sku", "amount", "note");
+        const string form = """
+            {"entity":"Invoice","components":[{"type":"datagrid","key":"lines","components":[
+              {"type":"textfield","key":"sku","validate":{"required":true}},
+              {"type":"number","key":"amount"},
+              {"type":"textfield","key":"note","validate":{"required":true}}
+            ]}]}
+            """;
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Invoice", 1,
+            """{"title":"INV-1","lines":[{"sku":"A","amount":"10.00","note":"keep"}]}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+        var recordId = created.Id!.Value;
+        var storedRowId = await db.AdminQuerySingleAsync<string>(
+            $"SELECT data->'lines'->0->>'_rowId' FROM records.business_records WHERE id = '{recordId}'");
+
+        // A second role may write the list and its sku/amount cells but cannot read or write
+        // lines.note, so its save omits note; the stored value survives and the Form's
+        // required note still validates on the completed row.
+        var limited = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        await access.GrantMembershipAsync(AppA, limited, creator: false, reviewer: false);
+        await access.DefineRoleAsync(AppA, "line-editor");
+        await access.GrantPermissionAsync(AppA, "line-editor", "read", "Invoice");
+        await access.GrantPermissionAsync(AppA, "line-editor", "read", "Invoice", "lines");
+        await access.GrantPermissionAsync(AppA, "line-editor", "write", "Invoice", "lines");
+        await access.GrantPermissionAsync(AppA, "line-editor", "write", "Invoice", "lines.sku");
+        await access.GrantPermissionAsync(AppA, "line-editor", "write", "Invoice", "lines.amount");
+        await access.GrantRoleToUserAsync(AppA, "line-editor", limited);
+
+        var updated = await records.UpdateAsync(AppA, limited, NoGroups, "Invoice", recordId, 1,
+            $$"""
+            {"lines":[{"_rowId":"{{storedRowId}}","sku":"B","amount":"20.00"}]}
+            """, 1, formContent: form);
+        Assert.True(updated.Outcome == RecordOutcome.Ok,
+            $"Expected Ok, got {updated.Outcome}: {string.Join(",", updated.UnwritableFields ?? [])} / {string.Join(",", (updated.Errors ?? []).Select(e => e.Field + ":" + e.Message))}");
+        var stored = await db.AdminQuerySingleAsync<string>(
+            $"SELECT data::text FROM records.business_records WHERE id = '{recordId}'");
+        Assert.Contains("\"note\": \"keep\"", stored);
+        Assert.Contains("\"sku\": \"B\"", stored);
+
+        // An explicit null is a write, not an absent cell: it is checked against lines.note.
+        var cleared = await records.UpdateAsync(AppA, limited, NoGroups, "Invoice", recordId, 2,
+            $$"""
+            {"lines":[{"_rowId":"{{storedRowId}}","sku":"B","amount":"20.00","note":null}]}
+            """, 1);
+        Assert.Equal(RecordOutcome.Denied, cleared.Outcome);
+        Assert.Equal(["lines.note"], cleared.UnwritableFields);
+    }
+
+    [Fact]
+    public async Task Day_cells_are_canonicalised_per_row_through_a_form()
+    {
+        await db.ResetDataAsync();
+        await using (var scope = await ApplicationScope.BeginAsync(
+            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", AppA, null, PartnerScope.Internal))
+        {
+            await records.SaveDataModelVersionAsync(AppA, UserU, "InvoiceDay", 1,
+                """{"fields":[{"name":"lines","type":"list","maxRows":5,"fields":[{"name":"due","type":"date"}]}]}""",
+                scope);
+            await scope.Transaction.CommitAsync();
+        }
+        await access.GrantMembershipAsync(AppA, UserU, creator: false, reviewer: false);
+        await access.DefineRoleAsync(AppA, "day-writer");
+        await access.GrantPermissionAsync(AppA, "day-writer", "create", "InvoiceDay");
+        await access.GrantPermissionAsync(AppA, "day-writer", "write", "InvoiceDay", "lines");
+        await access.GrantPermissionAsync(AppA, "day-writer", "write", "InvoiceDay", "lines.due");
+        await access.GrantPermissionAsync(AppA, "day-writer", "read", "InvoiceDay", "lines");
+        await access.GrantPermissionAsync(AppA, "day-writer", "read", "InvoiceDay", "lines.due");
+        await access.GrantRoleToUserAsync(AppA, "day-writer", UserU);
+        const string form = """
+            {"entity":"InvoiceDay","components":[{"type":"datagrid","key":"lines","components":[
+              {"type":"day","key":"due","dayFirst":true}
+            ]}]}
+            """;
+
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "InvoiceDay", 1,
+            """{"lines":[{"due":"14/12/2026"},{"due":"15/12/2026"}]}""", formContent: form);
+
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+        var stored = await db.AdminQuerySingleAsync<string>(
+            $"SELECT data->'lines'::text FROM records.business_records WHERE id = '{created.Id}'");
+        Assert.Contains("\"due\": \"2026-12-14\"", stored);
+        Assert.Contains("\"due\": \"2026-12-15\"", stored);
+    }
+
+    [Fact]
+    public async Task Form_rule_hidden_cell_is_dropped_per_row_on_create()
+    {
+        await db.ResetDataAsync();
+        await SaveInvoiceModelAsync();
+        await SeedWriterAsync("sku", "amount", "note");
+        const string form = """
+            {"entity":"Invoice","components":[
+              {"type":"datagrid","key":"lines","components":[
+                {"type":"textfield","key":"sku","validate":{"required":true}},
+                {"type":"number","key":"amount"},
+                {"type":"textfield","key":"note"}
+              ]}
+            ],"rules":[
+              {"key":"show-kept-note","kind":"visibility","target":"lines.note",
+               "expression":{"op":"eq","args":[{"field":"lines.sku"},{"lit":{"t":"string","v":"keep"}}]},
+               "tests":[{"name":"keep","data":{"lines.sku":{"t":"string","v":"keep"}},
+                         "expect":{"value":{"t":"bool","v":true}}}]}
+            ]}
+            """;
+        Assert.Empty(FormRules.Validate(form));
+
+        var created = await records.CreateAsync(AppA, UserU, NoGroups, "Invoice", 1,
+            """{"lines":[{"sku":"free","amount":"10.00","note":"secret"},{"sku":"keep","amount":"20.00","note":"kept"}]}""",
+            formContent: form);
+
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+        var rows = JsonNode.Parse(await db.AdminQuerySingleAsync<string>(
+            $"SELECT data->'lines'::text FROM records.business_records WHERE id = '{created.Id}'"))!.AsArray();
+        Assert.False(rows[0]!.AsObject().ContainsKey("note"));
+        Assert.Equal("kept", rows[1]!["note"]!.GetValue<string>());
     }
 }

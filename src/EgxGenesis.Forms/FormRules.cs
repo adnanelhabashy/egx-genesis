@@ -100,6 +100,23 @@ public static class FormRules
 
         foreach (var rule in rules.Where(rule => rule.Kind == RuleKind.Required))
         {
+            if (TryGridChildTarget(rule.Target, fields, out _, out _, out _))
+            {
+                foreach (var path in effects.Required.Where(path => IsSameChildTarget(path, rule.Target, fields))
+                             .OrderBy(path => path, StringComparer.Ordinal))
+                {
+                    if (!TryParseRowPath(path, out var gridKey, out var index, out var childKey))
+                        continue;
+                    var cellValue = ParseTagged(CellNode(working!, gridKey, index, childKey));
+                    var cellType = componentTypes.TryGetValue(rule.Target, out var childTypeName) ? childTypeName : "textfield";
+                    if (cellValue is null)
+                        return new FormRuleResult(new JsonObject(),
+                            [new FormRuleError(path, $"rule \"{rule.Key}\": field \"{path}\" cannot be read")]);
+                    if (IsMissing(cellValue, cellType))
+                        return new FormRuleResult(new JsonObject(), [new FormRuleError(path, "Required.")]);
+                }
+                continue;
+            }
             if (!effects.Required.Contains(rule.Target)) continue;
             var value = ParseTagged(working![rule.Target]);
             var type = componentTypes.TryGetValue(rule.Target, out var componentType) ? componentType : "textfield";
@@ -112,7 +129,7 @@ public static class FormRules
         }
 
         var data = (JsonObject)submitted.DeepClone();
-        foreach (var key in effects.Hidden) data.Remove(key);
+        RemoveHiddenFromData(data, effects.Hidden);
         foreach (var (target, node) in effects.Calculated)
         {
             // Never keep a client-sent value for a calculated field, even when the result is null.
@@ -149,7 +166,7 @@ public static class FormRules
         for (var iteration = 0; iteration < maxIterations && !settled; iteration++)
         {
             working = (JsonObject)tagged.Data.DeepClone();
-            foreach (var key in hidden) working[key] = NullTagged.DeepClone();
+            ApplyHiddenToWorking(working, hidden);
 
             if (!ApplyCalculations(calculations, working, hidden, errors))
                 return (WithErrors(errors), working);
@@ -157,19 +174,8 @@ public static class FormRules
             var nextHidden = Set();
             foreach (var rule in visibility)
             {
-                var result = RuleEvaluator.Evaluate(rule.Expression, working);
-                if (!result.Ok)
-                {
-                    errors.Add(new RuleEffectError(rule.Key, result.Code!, result.Message!));
+                if (!EvaluateVisibility(rule, working, fields, nextHidden, errors))
                     return (WithErrors(errors), working);
-                }
-                if (result.Value is not RuleValue.BoolValue visibilityValue)
-                {
-                    errors.Add(new RuleEffectError(rule.Key, RuleErrorCodes.Type,
-                        "visibility condition must produce a boolean"));
-                    return (WithErrors(errors), working);
-                }
-                if (!visibilityValue.V) nextHidden.Add(rule.Target);
             }
 
             settled = nextHidden.SetEquals(hidden);
@@ -182,25 +188,13 @@ public static class FormRules
             return (WithErrors(errors), working);
         }
 
-        foreach (var key in hidden) working![key] = NullTagged.DeepClone();
+        ApplyHiddenToWorking(working!, hidden);
 
         var conditionallyRequired = Set();
         foreach (var rule in required)
         {
-            if (hidden.Contains(rule.Target)) continue;
-            var result = RuleEvaluator.Evaluate(rule.Expression, working!);
-            if (!result.Ok)
-            {
-                errors.Add(new RuleEffectError(rule.Key, result.Code!, result.Message!));
+            if (!EvaluateRequired(rule, working!, fields, hidden, conditionallyRequired, errors))
                 return (WithErrors(hidden, conditionallyRequired, errors), working);
-            }
-            if (result.Value is not RuleValue.BoolValue requiredValue)
-            {
-                errors.Add(new RuleEffectError(rule.Key, RuleErrorCodes.Type,
-                    "required condition must produce a boolean"));
-                return (WithErrors(hidden, conditionallyRequired, errors), working);
-            }
-            if (requiredValue.V) conditionallyRequired.Add(rule.Target);
         }
 
         var calculated = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
@@ -346,11 +340,20 @@ public static class FormRules
                 throw new RuleFormatException("a datagrid row must be an object");
             var cells = new Dictionary<string, RuleValue>(StringComparer.Ordinal);
             foreach (var child in children)
-                cells[child.Key] = Tag(obj[child.Key], child.Type, child.DayFirst);
+                cells[child.Key] = child.Type == "localisedText"
+                    ? TagLocalisedCell(obj[child.Key] as JsonObject)
+                    : Tag(obj[child.Key], child.Type, child.DayFirst);
             tagged.Add(new RuleValue.RowValue(cells));
         }
         return new RuleValue.ListValue(tagged);
     }
+
+    private static RuleValue TagLocalisedCell(JsonObject? pair) =>
+        new RuleValue.RowValue(new Dictionary<string, RuleValue>(StringComparer.Ordinal)
+        {
+            ["ar"] = Tag(pair?["ar"], "textfield", false),
+            ["en"] = Tag(pair?["en"], "textfield", false),
+        });
 
     private static RuleValue Tag(JsonNode? value, string componentType, bool dayFirst)
     {
@@ -428,6 +431,230 @@ public static class FormRules
         throw new RuleFormatException($"cannot read a {componentType} field");
     }
 
+    private static bool EvaluateVisibility(RuleDefinition rule, JsonObject working,
+        IReadOnlyDictionary<string, FieldSpec> fields, HashSet<string> nextHidden, List<RuleEffectError> errors)
+    {
+        if (!TryGridChildTarget(rule.Target, fields, out var gridKey, out var childKey, out _))
+        {
+            var result = RuleEvaluator.Evaluate(rule.Expression, working);
+            if (!result.Ok)
+            {
+                errors.Add(new RuleEffectError(rule.Key, result.Code!, result.Message!));
+                return false;
+            }
+            if (result.Value is not RuleValue.BoolValue visibilityValue)
+            {
+                errors.Add(new RuleEffectError(rule.Key, RuleErrorCodes.Type,
+                    "visibility condition must produce a boolean"));
+                return false;
+            }
+            if (!visibilityValue.V) nextHidden.Add(rule.Target);
+            return true;
+        }
+        var children = fields[gridKey].Children ?? [];
+        for (var index = 0; index < RowCount(working, gridKey); index++)
+        {
+            var result = EvaluateRow(rule.Expression, working, gridKey, index, children);
+            if (!result.Ok)
+            {
+                errors.Add(new RuleEffectError(rule.Key, result.Code!, result.Message!));
+                return false;
+            }
+            if (result.Value is not RuleValue.BoolValue visibilityValue)
+            {
+                errors.Add(new RuleEffectError(rule.Key, RuleErrorCodes.Type,
+                    "visibility condition must produce a boolean"));
+                return false;
+            }
+            if (!visibilityValue.V) nextHidden.Add(RowPath(gridKey, index, childKey));
+        }
+        return true;
+    }
+
+    private static bool EvaluateRequired(RuleDefinition rule, JsonObject working,
+        IReadOnlyDictionary<string, FieldSpec> fields, IReadOnlySet<string> hidden,
+        HashSet<string> required, List<RuleEffectError> errors)
+    {
+        if (TryGridChildTarget(rule.Target, fields, out var gridKey, out var childKey, out _))
+        {
+            if (hidden.Contains(gridKey))
+                return true;
+            var children = fields[gridKey].Children ?? [];
+            for (var index = 0; index < RowCount(working, gridKey); index++)
+            {
+                var path = RowPath(gridKey, index, childKey);
+                if (hidden.Contains(path))
+                    continue;
+                var result = EvaluateRow(rule.Expression, working, gridKey, index, children);
+                if (!result.Ok)
+                {
+                    errors.Add(new RuleEffectError(rule.Key, result.Code!, result.Message!));
+                    return false;
+                }
+                if (result.Value is not RuleValue.BoolValue requiredValue)
+                {
+                    errors.Add(new RuleEffectError(rule.Key, RuleErrorCodes.Type,
+                        "required condition must produce a boolean"));
+                    return false;
+                }
+                if (requiredValue.V) required.Add(path);
+            }
+            return true;
+        }
+        if (hidden.Contains(rule.Target))
+            return true;
+        var headerResult = RuleEvaluator.Evaluate(rule.Expression, working);
+        if (!headerResult.Ok)
+        {
+            errors.Add(new RuleEffectError(rule.Key, headerResult.Code!, headerResult.Message!));
+            return false;
+        }
+        if (headerResult.Value is not RuleValue.BoolValue requiredValueHeader)
+        {
+            errors.Add(new RuleEffectError(rule.Key, RuleErrorCodes.Type,
+                "required condition must produce a boolean"));
+            return false;
+        }
+        if (requiredValueHeader.V) required.Add(rule.Target);
+        return true;
+    }
+
+    private static RuleResult EvaluateRow(JsonNode expression, JsonObject working, string gridKey,
+        int index, IReadOnlyList<GridChild> children)
+    {
+        var saved = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+        void Set(string key, JsonNode? value)
+        {
+            if (!saved.ContainsKey(key))
+                saved[key] = working[key]?.DeepClone();
+            working[key] = value;
+        }
+        foreach (var child in children)
+        {
+            var path = $"{gridKey}.{child.Key}";
+            var cell = CellNode(working, gridKey, index, child.Key);
+            Set(path, (cell ?? NullTagged).DeepClone());
+            if (child.Type == "localisedText")
+            {
+                Set($"{path}.ar", LocalisedCell(cell, "ar").DeepClone());
+                Set($"{path}.en", LocalisedCell(cell, "en").DeepClone());
+            }
+        }
+        try
+        {
+            return RuleEvaluator.Evaluate(expression, working);
+        }
+        finally
+        {
+            foreach (var (key, value) in saved)
+            {
+                if (value is null) working.Remove(key);
+                else working[key] = value;
+            }
+        }
+    }
+
+    private static JsonNode LocalisedCell(JsonNode? cell, string language) =>
+        cell is JsonObject row && row["t"]?.GetValue<string>() == "row"
+        && row["v"] is JsonObject pair && pair.TryGetPropertyValue(language, out var value) && value is not null
+            ? value
+            : NullTagged;
+
+    private static void ApplyHiddenToWorking(JsonObject working, IReadOnlySet<string> hidden)
+    {
+        foreach (var key in hidden)
+        {
+            if (TryParseRowPath(key, out var gridKey, out var index, out var childKey))
+            {
+                if (working[gridKey] is JsonObject list && list["v"] is JsonArray rows
+                    && index >= 0 && index < rows.Count && rows[index] is JsonObject row
+                    && row["t"]?.GetValue<string>() == "row" && row["v"] is JsonObject cells)
+                    cells[childKey] = NullTagged.DeepClone();
+            }
+            else
+            {
+                working[key] = NullTagged.DeepClone();
+            }
+        }
+    }
+
+    private static void RemoveHiddenFromData(JsonObject data, IReadOnlySet<string> hidden)
+    {
+        foreach (var key in hidden)
+        {
+            if (TryParseRowPath(key, out var gridKey, out var index, out var childKey))
+            {
+                if (data[gridKey] is JsonArray rows && index >= 0 && index < rows.Count
+                    && rows[index] is JsonObject row)
+                    row.Remove(childKey);
+            }
+            else
+            {
+                data.Remove(key);
+            }
+        }
+    }
+
+    private static JsonNode? CellNode(JsonObject working, string gridKey, int index, string childKey)
+    {
+        if (working[gridKey] is not JsonObject list || list["t"]?.GetValue<string>() != "list")
+            return null;
+        if (list["v"] is not JsonArray rows || index < 0 || index >= rows.Count)
+            return null;
+        if (rows[index] is not JsonObject row || row["t"]?.GetValue<string>() != "row")
+            return null;
+        return row["v"] is JsonObject cells && cells.TryGetPropertyValue(childKey, out var cell) ? cell : null;
+    }
+
+    private static int RowCount(JsonObject working, string gridKey) =>
+        working[gridKey] is JsonObject list && list["t"]?.GetValue<string>() == "list"
+        && list["v"] is JsonArray rows ? rows.Count : 0;
+
+    private static bool TryGridChildTarget(string target, IReadOnlyDictionary<string, FieldSpec> fields,
+        out string gridKey, out string childKey, out GridChild child)
+    {
+        gridKey = childKey = string.Empty;
+        child = null!;
+        foreach (var (key, spec) in fields)
+        {
+            if (spec.Type != "datagrid" || spec.Children is null) continue;
+            if (target.Length <= key.Length + 1 || !target.StartsWith(key + ".", StringComparison.Ordinal))
+                continue;
+            var candidate = target[(key.Length + 1)..];
+            foreach (var item in spec.Children)
+                if (item.Key == candidate)
+                {
+                    gridKey = key;
+                    childKey = candidate;
+                    child = item;
+                    return true;
+                }
+        }
+        return false;
+    }
+
+    private static bool IsSameChildTarget(string path, string target, IReadOnlyDictionary<string, FieldSpec> fields) =>
+        TryParseRowPath(path, out var gridKey, out _, out var childKey)
+        && target == $"{gridKey}.{childKey}";
+
+    private static string RowPath(string gridKey, int index, string childKey) =>
+        $"{gridKey}[{index.ToString(CultureInfo.InvariantCulture)}].{childKey}";
+
+    private static bool TryParseRowPath(string path, out string gridKey, out int index, out string childKey)
+    {
+        gridKey = childKey = string.Empty;
+        index = -1;
+        var open = path.IndexOf('[');
+        var close = open >= 0 ? path.IndexOf(']', open + 1) : -1;
+        if (open <= 0 || close < open + 2 || close + 1 >= path.Length || path[close + 1] != '.')
+            return false;
+        if (!int.TryParse(path[(open + 1)..close], NumberStyles.None, CultureInfo.InvariantCulture, out index))
+            return false;
+        gridKey = path[..open];
+        childKey = path[(close + 2)..];
+        return childKey.Length > 0;
+    }
+
     private static bool ApplyCalculations(IReadOnlyList<RuleDefinition> rules, JsonObject working,
         IReadOnlySet<string> hidden, List<RuleEffectError> errors)
     {
@@ -471,6 +698,13 @@ public static class FormRules
     private static bool IsMissing(RuleValue value, string componentType) => value switch
     {
         RuleValue.NullValue => true,
+        RuleValue.RowValue row when componentType == "localisedText" =>
+            row.V.Values.All(language => language switch
+            {
+                RuleValue.NullValue => true,
+                RuleValue.StringValue text => string.IsNullOrWhiteSpace(text.V),
+                _ => false,
+            }),
         // Form.io treats an untouched Day input as empty (validationHarness semantics).
         RuleValue.StringValue text => componentType == "day"
             ? text.V == "00/00/0000" || string.IsNullOrWhiteSpace(text.V)

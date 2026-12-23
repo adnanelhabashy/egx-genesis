@@ -87,7 +87,9 @@ public static partial class RuleDefinitions
                 errors.Add($"{path}.target must be a field on this Form");
                 continue;
             }
-            if (kind == RuleKind.Calculation && componentTypes is not null
+            if (kind == RuleKind.Calculation && componentTypes is not null && IsGridChildTarget(target, componentTypes))
+                errors.Add($"{path}.target \"{target}\" must be a header field, not a datagrid child");
+            else if (kind == RuleKind.Calculation && componentTypes is not null
                 && componentTypes.TryGetValue(target, out var componentType)
                 && componentType is not ("number" or "integer"))
                 errors.Add($"{path}.target \"{target}\" must be a number field for a calculation");
@@ -120,6 +122,12 @@ public static partial class RuleDefinitions
 
         errors.AddRange(CalculationCycles(parsed));
         return (parsed, errors);
+    }
+
+    private static bool IsGridChildTarget(string target, IReadOnlyDictionary<string, string> componentTypes)
+    {
+        var dot = target.IndexOf('.');
+        return dot > 0 && componentTypes.TryGetValue(target[..dot], out var prefix) && prefix == "datagrid";
     }
 
     private static List<RuleTestCase> ParseTests(JsonNode? tests, string path, List<string> errors)

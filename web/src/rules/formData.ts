@@ -8,6 +8,18 @@ export interface RuleField {
   type: string
   /** A day component's day-first order; Form.io's default is month-first. */
   dayFirst?: boolean
+  /** Form.io component children for a datagrid (the shared effects corpus's shape). */
+  components?: readonly RuleField[]
+  /** A Detail List child's parent grid key (schema.ts's flat formFields shape). */
+  parent?: string
+  /** A Detail List child's local key inside a row. */
+  localKey?: string
+}
+
+export interface RuleGridChild {
+  key: string
+  type: string
+  dayFirst?: boolean
 }
 
 export interface TaggedFormData {
@@ -32,10 +44,44 @@ export const DECIMAL_MIN = new Decimal('0.0000000000000000000000000001')
  * in the browser and on the server is computed over the same tagged document.
  * Numbers use decimal strings, never JavaScript floating point.
  */
+export function gridKeys(fields: readonly RuleField[]): Set<string> {
+  return new Set(fields.filter((field) => field.type === 'datagrid').map((field) => field.key))
+}
+
+function isFlatChild(field: RuleField, gridKeysSet: ReadonlySet<string>): boolean {
+  if (field.parent !== undefined) return true
+  for (const key of gridKeysSet)
+    if (key !== field.key && field.key.startsWith(`${key}.`)) return true
+  return false
+}
+
+/** The child columns of one datagrid field, from either Form.io's nested components or
+ * schema.ts's flat `lines.amount` entries. */
+export function gridChildren(field: RuleField, fields: readonly RuleField[],
+  gridKeysSet: ReadonlySet<string> = gridKeys(fields)): RuleGridChild[] {
+  if (Array.isArray(field.components)) {
+    return field.components
+      .filter((child) => child.type !== 'columns' && child.type !== 'panel' && child.type !== 'fieldset'
+        && child.type !== 'button')
+      .map((child) => ({ key: child.key, type: child.type, dayFirst: child.dayFirst }))
+  }
+  const prefix = `${field.key}.`
+  return fields
+    .filter((child) => (child.parent === field.key || (child.key.startsWith(prefix) && !gridKeysSet.has(child.key)))
+      && child.key !== field.key)
+    .map((child) => ({
+      key: child.localKey ?? child.key.slice(prefix.length),
+      type: child.type,
+      dayFirst: child.dayFirst,
+    }))
+}
+
 export function tagFormData(fields: readonly RuleField[], data: JsonObject): TaggedFormData {
   const tagged: Record<string, TaggedValue> = {}
   const errors: { field: string; message: string }[] = []
+  const grids = gridKeys(fields)
   for (const field of fields) {
+    if (isFlatChild(field, grids)) continue
     try {
       // A Localised Text field is one record value but two tagged strings for Rules
       // (ADR-0038): key.ar and key.en. FormRules.TagData makes the same pair.
@@ -45,12 +91,45 @@ export function tagFormData(fields: readonly RuleField[], data: JsonObject): Tag
         tagged[`${field.key}.en`] = tagFieldValue({ key: `${field.key}.en`, type: 'textfield' }, pair.en)
         continue
       }
+      if (field.type === 'datagrid') {
+        tagged[field.key] = tagRows(data[field.key], gridChildren(field, fields, grids))
+        continue
+      }
       tagged[field.key] = tagFieldValue(field, data[field.key])
     } catch (error) {
       errors.push({ field: field.key, message: error instanceof Error ? error.message : String(error) })
     }
   }
   return { data: tagged, errors }
+}
+
+function tagRows(value: unknown, children: readonly RuleGridChild[]): TaggedValue {
+  if (value === undefined || value === null) return { t: 'null' }
+  if (!Array.isArray(value)) throw new Error('a datagrid field must hold an array of rows')
+  return {
+    t: 'list',
+    v: value.map((row) => {
+      if (typeof row !== 'object' || row === null || Array.isArray(row))
+        throw new Error('a datagrid row must be an object')
+      const cells: Record<string, TaggedValue> = {}
+      for (const child of children) {
+        const cell = (row as Record<string, unknown>)[child.key]
+        if (child.type === 'localisedText') {
+          const pair = typeof cell === 'object' && cell !== null ? cell as { ar?: unknown; en?: unknown } : {}
+          cells[child.key] = {
+            t: 'row',
+            v: {
+              ar: tagFieldValue({ key: `${child.key}.ar`, type: 'textfield' }, pair.ar),
+              en: tagFieldValue({ key: `${child.key}.en`, type: 'textfield' }, pair.en),
+            },
+          }
+        } else {
+          cells[child.key] = tagFieldValue(child, cell)
+        }
+      }
+      return { t: 'row', v: cells }
+    }),
+  }
 }
 
 /** Tags one field value; missing and null are the same tagged null. */
