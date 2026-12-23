@@ -46,7 +46,8 @@ public static class WorkerHost
         builder.Services.AddPlatformTelemetry(builder.Configuration, "egx-worker");
         // Same as the Api host: the Windows Event Log provider throws once disposed and Elsa's
         // timers can log after shutdown. Nothing reads that log.
-        builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);
+        if (OperatingSystem.IsWindows())
+            builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);
         // This listener is private to the worker's Compose network. Local tests use an ephemeral port.
         builder.WebHost.UseUrls(builder.Configuration["Workflows:ListenUrl"] ?? "http://127.0.0.1:0");
         builder.Services
