@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using EgxGenesis.Export;
 using Npgsql;
 
@@ -162,6 +163,24 @@ public sealed class PackageExportTests(SharedTablesFixture db, AuditActionFixtur
         Assert.Equal("release_invalid", body.RootElement.GetProperty("error").GetString());
         Assert.NotEmpty(body.RootElement.GetProperty("errors").EnumerateArray().ToArray());
         Assert.Equal(0L, await ExportAuditCountAsync(api, appId));
+    }
+
+    [Fact]
+    public async Task Active_release_with_stars_exports()
+    {
+        var appId = Guid.NewGuid();
+        const string starsForm = """
+            {"display":"form","entity":"Review","components":[
+              {"type":"stars","key":"rating","label":"Rating"}
+            ]}
+            """;
+        await SeedReleaseAsync(api.AdminConnectionString, appId, "stars-export", "Stars Export", 1, 1,
+            starsForm);
+
+        var zip = await new ApplicationPackage(api.ConnectionStringFor("applications")).ExportAsync(appId, 1);
+        using var archive = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read);
+        var form = Encoding.UTF8.GetString(ReadBytes(archive.GetEntry("definitions/Form/Disclosure.json")!));
+        Assert.Equal("stars", JsonNode.Parse(form)!["components"]![0]!["type"]!.GetValue<string>());
     }
 
     private static Task<long> ExportAuditCountAsync(AuditActionFixture fixture, Guid appId) =>

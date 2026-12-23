@@ -361,6 +361,50 @@ public class FormRulesTests
     }
 
     [Fact]
+    public void Stars_is_read_shown_hidden_required_and_never_a_calculation_target()
+    {
+        const string valid = """
+            {"display":"form","components":[
+              {"type":"stars","key":"rating"},{"type":"textfield","key":"reason"},
+              {"type":"number","key":"total"}],
+             "rules":[
+              {"key":"show-reason","kind":"visibility","target":"reason",
+               "expression":{"op":"gt","args":[{"field":"rating"},{"lit":{"t":"decimal","v":"3"}}]},
+               "tests":[{"name":"four","data":{"rating":{"t":"decimal","v":"4"}},
+                 "expect":{"value":{"t":"bool","v":true}}}]},
+              {"key":"require-rating","kind":"required","target":"rating",
+               "expression":{"op":"eq","args":[{"field":"reason"},{"lit":{"t":"string","v":"audit"}}]},
+               "tests":[{"name":"audit","data":{"reason":{"t":"string","v":"audit"}},
+                 "expect":{"value":{"t":"bool","v":true}}}]},
+              {"key":"total","kind":"calculation","target":"total",
+               "expression":{"op":"add","args":[{"field":"rating"},{"lit":{"t":"decimal","v":"1"}}]},
+               "tests":[{"name":"four","data":{"rating":{"t":"decimal","v":"4"}},
+                 "expect":{"value":{"t":"decimal","v":"5"}}}]}
+             ]}
+            """;
+        Assert.Empty(FormRules.Validate(valid));
+
+        var result = FormRules.Apply(valid, JsonNode.Parse("""{"rating":"4","reason":"other"}""")!.AsObject());
+        Assert.Empty(result.Errors);
+        Assert.Equal(5m, result.Data["total"]!.GetValue<decimal>());
+        Assert.Equal("other", result.Data["reason"]!.GetValue<string>());
+
+        var hidden = FormRules.Apply(valid, JsonNode.Parse("""{"rating":2,"reason":"hidden"}""")!.AsObject());
+        Assert.Empty(hidden.Errors);
+        Assert.False(hidden.Data.ContainsKey("reason"));
+
+        const string invalid = """
+            {"display":"form","components":[{"type":"stars","key":"rating"}],
+             "rules":[{"key":"set-rating","kind":"calculation","target":"rating",
+               "expression":{"op":"add","args":[{"field":"rating"},{"lit":{"t":"decimal","v":"1"}}]},
+               "tests":[{"name":"one","data":{"rating":{"t":"decimal","v":"1"}},
+                 "expect":{"value":{"t":"decimal","v":"2"}}}]}]}
+            """;
+        Assert.Contains(FormRules.Validate(invalid),
+            error => error.Contains("must be a number field for a calculation"));
+    }
+
+    [Fact]
     public void Result_scale_cap_rejects_a_result_with_more_than_8_decimals()
     {
         const string wide = """
