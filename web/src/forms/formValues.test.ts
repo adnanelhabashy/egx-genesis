@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { submissionValues } from './formValues'
+import { taskSubmission } from '../runtime/taskForm'
+import { displayValues, submissionValues } from './formValues'
 
 const schema = {
   display: 'form',
@@ -46,4 +47,95 @@ test('An_empty_datetime_is_omitted_and_non_empty_values_pass_through', () => {
   expect('at' in submissionValues(schema, { at: '' })).toBe(false)
   // No offset: left for the server to refuse rather than guessed at from the browser clock.
   expect(submissionValues(schema, { at: '2026-12-11T14:30:00' }).at).toBe('2026-12-11T14:30:00')
+})
+
+const gridSchema = {
+  display: 'form',
+  entity: 'Invoice',
+  components: [
+    {
+      type: 'datagrid', key: 'lines', label: 'Lines', components: [
+        { type: 'textfield', key: 'sku', label: 'SKU' },
+        { type: 'day', key: 'due', label: 'Due' },
+        { type: 'day', key: 'filed', label: 'Filed', dayFirst: true },
+        { type: 'datetime', key: 'at', label: 'At' },
+      ],
+    },
+  ],
+}
+
+test('grid day cells display as Form.io dates per row and keep _rowId', () => {
+  const input = {
+    lines: [
+      { _rowId: 'a1', sku: 'A', due: '2026-12-14', filed: '2026-12-15', at: '2026-12-11T14:30:00Z' },
+      { _rowId: 'a2', sku: 'B', due: null },
+    ],
+  }
+  const display = displayValues(gridSchema, input)
+  expect(display).toEqual({
+    lines: [
+      { _rowId: 'a1', sku: 'A', due: '12/14/2026', filed: '15/12/2026', at: '2026-12-11T14:30:00Z' },
+      { _rowId: 'a2', sku: 'B', due: null },
+    ],
+  })
+  expect(input.lines[0].due).toBe('2026-12-14')
+})
+
+test('empty and partial day placeholders are removed per row on create and nulled on update', () => {
+  const input = {
+    lines: [
+      { _rowId: 'a1', sku: 'A', due: '00/00/0000', filed: '', at: '' },
+      { _rowId: 'a2', sku: 'B', due: '00/14/2026', filed: '12/00/2026', at: '2026-12-11T14:30:00+02:00' },
+    ],
+  }
+  expect(submissionValues(gridSchema, input)).toEqual({
+    lines: [
+      { _rowId: 'a1', sku: 'A' },
+      { _rowId: 'a2', sku: 'B', at: '2026-12-11T14:30:00+02:00' },
+    ],
+  })
+  expect(submissionValues(gridSchema, input, 'null')).toEqual({
+    lines: [
+      { _rowId: 'a1', sku: 'A', due: null, filed: null, at: null },
+      { _rowId: 'a2', sku: 'B', due: null, filed: null, at: '2026-12-11T14:30:00+02:00' },
+    ],
+  })
+  expect(input.lines[0].due).toBe('00/00/0000')
+})
+
+test('a cleared number cell on a stored row sends null while a new row stays absent', () => {
+  const schema = {
+    display: 'form',
+    entity: 'Invoice',
+    components: [
+      {
+        type: 'datagrid', key: 'lines', label: 'Lines', components: [
+          { type: 'textfield', key: 'sku', label: 'SKU' },
+          { type: 'number', key: 'amount', label: 'Amount' },
+          { type: 'textfield', key: 'note', label: 'Note' },
+        ],
+      },
+    ],
+  }
+  const input = {
+    lines: [
+      { _rowId: 'a1', sku: 'A', note: 'stored' },
+      { sku: 'B' },
+    ],
+  }
+  const submitted = submissionValues(schema, input, 'null')
+  expect(submitted).toEqual({
+    lines: [
+      { _rowId: 'a1', sku: 'A', note: 'stored', amount: null },
+      { sku: 'B' },
+    ],
+  })
+  // taskSubmission then drops the cell this step cannot write (note) but keeps the writable
+  // null clear and the _rowId.
+  expect(taskSubmission(submitted, ['lines', 'lines.sku', 'lines.amount'])).toEqual({
+    lines: [
+      { _rowId: 'a1', sku: 'A', amount: null },
+      { sku: 'B' },
+    ],
+  })
 })

@@ -174,4 +174,228 @@ public class FormioSchemaTests
     {
         Assert.NotEmpty(FormioSchema.UnsupportedFeatures(content));
     }
+
+    [Fact]
+    public void Datagrid_bound_to_a_list_is_valid()
+    {
+        var fields = new Dictionary<string, FormModelField>
+        {
+            ["amount"] = new("amount", "number", false, null, null, null, null, null),
+            ["lines"] = new("lines", "list", false, null, null, null, null, null, 1, 3,
+            [
+                new("amount", "decimal", false, null, null, null, null, null),
+                new("sku", "string", true, null, null, 1, 10, null),
+                new("note", "localisedText", false, null, null, null, null, null),
+                new("due", "date", false, null, null, null, null, "date"),
+            ]),
+        };
+        const string form = """
+            {"entity":"Invoice","components":[
+              {"type":"number","key":"amount"},
+              {"type":"datagrid","key":"lines","validate":{"minLength":1,"maxLength":2},"components":[
+                {"type":"number","key":"amount"},
+                {"type":"textfield","key":"sku","validate":{"required":true,"minLength":2,"maxLength":8}},
+                {"type":"localisedText","key":"note"},
+                {"type":"day","key":"due"}
+              ]}
+            ]}
+            """;
+
+        Assert.Empty(FormioSchema.UnsupportedFeatures(form));
+        Assert.Empty(FormioSchema.LooserThanModel(form, fields));
+        Assert.Equal(["amount", "lines"], FormioSchema.Binding(form).Keys);
+
+        // A grid child named amount never collides with the header field amount.
+        var types = FormioSchema.ComponentTypes(form);
+        Assert.Equal("number", types["amount"]);
+        Assert.Equal("datagrid", types["lines"]);
+        Assert.Equal("number", types["lines.amount"]);
+        Assert.Equal("textfield", types["lines.sku"]);
+        var paths = FormioSchema.FieldPaths(form);
+        Assert.Contains(paths, path => path.Path == "lines.amount" && path.Parent == "lines");
+        Assert.DoesNotContain(paths, path => path.Path == "amount" && path.Parent is not null);
+    }
+
+    [Fact]
+    public void Datagrid_must_bind_a_list_field()
+    {
+        var fields = new Dictionary<string, FormModelField>
+        {
+            ["lines"] = new("lines", "string", false, null, null, null, null, null),
+        };
+        const string form = """{"entity":"Invoice","components":[{"type":"datagrid","key":"lines","components":[]}]}""";
+
+        Assert.Contains(FormioSchema.LooserThanModel(form, fields),
+            error => error.Contains("must bind a list field"));
+    }
+
+    [Fact]
+    public void List_field_must_be_bound_by_a_datagrid()
+    {
+        var fields = new Dictionary<string, FormModelField>
+        {
+            ["lines"] = new("lines", "list", false, null, null, null, null, null, null, 5,
+                [new("sku", "string", false, null, null, null, null, null)]),
+        };
+        const string form = """{"entity":"Invoice","components":[{"type":"textfield","key":"lines"}]}""";
+
+        Assert.Contains(FormioSchema.LooserThanModel(form, fields),
+            error => error.Contains("must be bound by a datagrid"));
+    }
+
+    [Theory]
+    [InlineData("""{"type":"textfield","key":"missing"}""", "not a sub-field")]
+    [InlineData("""{"type":"textfield","key":"amount"}""", "field \"lines.amount\" is \"decimal\"")]
+    [InlineData("""{"type":"attachment","key":"sku"}""", "not supported inside a datagrid")]
+    [InlineData("""{"type":"selectboxes","key":"sku"}""", "not supported inside a datagrid")]
+    public void Datagrid_child_must_bind_a_compatible_sub_field(string child, string expected)
+    {
+        var fields = new Dictionary<string, FormModelField>
+        {
+            ["lines"] = new("lines", "list", false, null, null, null, null, null, null, 5,
+            [
+                new("sku", "string", false, null, null, null, null, null),
+                new("amount", "decimal", false, null, null, null, null, null),
+            ]),
+        };
+        var form = $$"""{"entity":"Invoice","components":[{"type":"datagrid","key":"lines","components":[{{child}}]}]}""";
+
+        Assert.Contains(FormioSchema.LooserThanModel(form, fields), error => error.Contains(expected));
+    }
+
+    [Theory]
+    [InlineData("""{"minLength":0,"maxLength":5}""", "minRows 1")]
+    [InlineData("""{"minLength":1,"maxLength":9}""", "maxRows 3")]
+    [InlineData("""{"minLength":1}""", "maxLength absent")]
+    [InlineData("""{"maxLength":3}""", "minLength absent")]
+    public void Grid_row_count_must_lie_inside_model_min_max_rows(string validate, string expected)
+    {
+        var fields = new Dictionary<string, FormModelField>
+        {
+            ["lines"] = new("lines", "list", false, null, null, null, null, null, 1, 3,
+                [new("sku", "string", false, null, null, null, null, null)]),
+        };
+        var form = $$"""
+            {"entity":"Invoice","components":[{"type":"datagrid","key":"lines","validate":{{validate}},
+              "components":[{"type":"textfield","key":"sku"}]}]}
+            """;
+
+        Assert.Contains(FormioSchema.LooserThanModel(form, fields), error => error.Contains(expected));
+    }
+
+    [Fact]
+    public void Grid_must_be_stricter_than_required_list()
+    {
+        var fields = new Dictionary<string, FormModelField>
+        {
+            ["lines"] = new("lines", "list", true, null, null, null, null, null, null, 3,
+                [new("sku", "string", false, null, null, null, null, null)]),
+        };
+        const string form = """
+            {"entity":"Invoice","components":[{"type":"datagrid","key":"lines","validate":{"minLength":0,"maxLength":3},
+              "components":[{"type":"textfield","key":"sku"}]}]}
+            """;
+
+        Assert.Contains(FormioSchema.LooserThanModel(form, fields),
+            error => error.Contains("required false is looser"));
+    }
+
+    [Theory]
+    [InlineData("""{"type":"datagrid","key":"inner"}""", "nested datagrid")]
+    [InlineData("""{"type":"editgrid","key":"inner"}""", "editgrid")]
+    [InlineData("""{"type":"columns","key":"cols","columns":[]}""", "not supported inside a datagrid")]
+    [InlineData("""{"type":"button","key":"b","action":"submit"}""", "not supported inside a datagrid")]
+    [InlineData("""{"type":"select","key":"kind","lookup":"Kinds"}""", "lookup binding is not supported inside a datagrid")]
+    public void Unsupported_grid_children_and_lookups_are_refused(string child, string expected)
+    {
+        var form = $$"""{"components":[{"type":"datagrid","key":"lines","components":[{{child}}]}]}""";
+
+        Assert.Contains(FormioSchema.UnsupportedFeatures(form), error => error.Contains(expected));
+    }
+
+    [Theory]
+    [InlineData("""{"conditionalAddButton":"show = true"}""", "conditionalAddButton")]
+    [InlineData("""{"enableRowGroups":true}""", "enableRowGroups")]
+    [InlineData("""{"rowGroups":[{"numberOfRows":2}]}""", "rowGroups")]
+    [InlineData("""{"groupToggle":true}""", "groupToggle")]
+    public void Grid_escape_hatches_are_refused(string settings, string expected)
+    {
+        var properties = settings.Trim('{', '}');
+        var form = $$"""
+            {"components":[{"type":"datagrid","key":"lines",{{properties}},"components":[
+              {"type":"textfield","key":"sku"}]}]}
+            """;
+
+        Assert.Contains(FormioSchema.UnsupportedFeatures(form), error => error.Contains(expected));
+    }
+
+    [Fact]
+    public void Empty_grid_escape_defaults_are_not_errors()
+    {
+        const string form = """
+            {"components":[{"type":"datagrid","key":"lines","conditionalAddButton":"","enableRowGroups":false,
+              "rowGroups":[],"groupToggle":false,"initEmpty":true,"reorder":true,
+              "components":[{"type":"textfield","key":"sku"}]}]}
+            """;
+
+        Assert.Empty(FormioSchema.UnsupportedFeatures(form));
+    }
+
+    [Fact]
+    public void WithoutFields_removes_a_grid_child_and_a_whole_grid()
+    {
+        const string form = """
+            {"entity":"Invoice","components":[
+              {"type":"datagrid","key":"lines","components":[
+                {"type":"textfield","key":"sku"},
+                {"type":"number","key":"amount"}
+              ]},
+              {"type":"textfield","key":"reference"}
+            ]}
+            """;
+
+        var withoutChild = FormioSchema.WithoutFields(form, new HashSet<string> { "lines.amount", "reference" });
+        var paths = FormioSchema.FieldPaths(withoutChild).Select(path => path.Path).ToArray();
+        Assert.Equal(["lines", "lines.sku"], paths);
+
+        var withoutGrid = FormioSchema.WithoutFields(form, new HashSet<string> { "lines" });
+        Assert.Equal(["reference"], FormioSchema.FieldPaths(withoutGrid).Select(path => path.Path).ToArray());
+    }
+
+    [Theory]
+    [InlineData("""{"components":[{"type":"textfield","key":"a"},{"type":"textfield","key":"a"}]}""", "a")]
+    [InlineData("""{"components":[{"type":"datagrid","key":"lines","components":[{"type":"textfield","key":"a"},{"type":"number","key":"a"}]}]}""", "lines.a")]
+    public void Duplicate_component_keys_are_refused_clearly(string form, string key)
+    {
+        var errors = FormioSchema.UnsupportedFeatures(form);
+
+        Assert.Contains(errors, error => error.Contains("defined twice") && error.Contains(key));
+    }
+
+    [Theory]
+    [InlineData("""{"components":[{"components":[{"type":"textfield","key":"a"}]}]}""", "form.components[0].type")]
+    [InlineData("""{"components":[{"type":"columns","key":"c","columns":[{"components":[{"components":[]}]}]}]}""", "form.components[0].columns[0].components[0].type")]
+    [InlineData("""{"components":[{"type":"datagrid","key":"lines","components":[{"components":[{"type":"textfield","key":"a"}]}]}]}""", "form.components[0].components[0].type")]
+    public void Components_without_a_string_type_are_refused_everywhere(string form, string path)
+    {
+        var errors = FormioSchema.UnsupportedFeatures(form);
+
+        Assert.Contains(errors, error => error.Contains(path));
+    }
+
+    [Fact]
+    public void An_empty_grid_default_array_is_not_prefilled()
+    {
+        const string emptyRows = """
+            {"components":[{"type":"datagrid","key":"lines","validate":{"required":true},
+              "defaultValue":[{}],"components":[{"type":"textfield","key":"sku"}]}]}
+            """;
+        const string aValue = """
+            {"components":[{"type":"datagrid","key":"lines","validate":{"required":true},
+              "defaultValue":[{"sku":"A"}],"components":[{"type":"textfield","key":"sku"}]}]}
+            """;
+
+        Assert.False(Assert.Single(FormioSchema.FieldPaths(emptyRows), field => field.Path == "lines").Prefilled);
+        Assert.True(Assert.Single(FormioSchema.FieldPaths(aValue), field => field.Path == "lines").Prefilled);
+    }
 }

@@ -5,19 +5,20 @@
 import { computeRuleEffects } from '../rules/effects'
 import type { RuleDefinition } from '../rules/definition'
 import type { TaggedValue } from '../rules/rule-format'
-import { formFields, type FormSchema } from './schema'
+import { formFields, type FormFieldInfo, type FormSchema } from './schema'
 
 interface RuleComponentSchema {
   hidden?: boolean
   validate?: { required?: boolean }
 }
 
-interface RuleComponent {
+export interface RuleComponent {
   component?: RuleComponentSchema
   visible?: boolean
   getValue?: () => unknown
   setValue?: (value: unknown, flags?: { modified?: boolean; resetValue?: boolean }) => void
   redraw?: () => void
+  rows?: Array<Record<string, RuleComponent> | undefined>
 }
 
 export interface RuleFormInstance {
@@ -32,11 +33,17 @@ export interface RuleFormInstance {
 export function attachRuleAdapter(form: RuleFormInstance, schema: FormSchema, rules: readonly RuleDefinition[]): () => void {
   if (rules.length === 0) return () => {}
   const fields = formFields(schema.components)
+  const grids: FormFieldInfo[] = fields.filter((field) => field.type === 'datagrid' && field.parent === undefined)
+  const childrenByGrid = new Map<string, FormFieldInfo[]>()
+  for (const grid of grids)
+    childrenByGrid.set(grid.key, fields.filter((field) => field.parent === grid.key))
   const components = new Map<string, { component: RuleComponent; required: boolean }>()
   for (const field of fields) {
+    if (field.parent !== undefined) continue
     const component = form.getComponent?.(field.key)
     if (component) components.set(field.key, { component, required: component.component?.validate?.required === true })
   }
+  const rowStates = new WeakMap<RuleComponent, { component: RuleComponent; required: boolean }>()
 
   let applying = false
   const apply = () => {
@@ -49,10 +56,33 @@ export function attachRuleAdapter(form: RuleFormInstance, schema: FormSchema, ru
         return
       }
       for (const field of fields) {
+        if (field.parent !== undefined) continue
         const mounted = components.get(field.key)
         if (!mounted) continue
         applyVisibility(mounted, !effects.hidden.has(field.key))
         applyRequired(mounted, effects.required.has(field.key))
+      }
+      for (const grid of grids) {
+        const mounted = components.get(grid.key)
+        const rows = mounted?.component.rows
+        if (!rows) continue
+        const children = childrenByGrid.get(grid.key) ?? []
+        rows.forEach((row, index) => {
+          if (!row) return
+          for (const child of children) {
+            const localKey = child.localKey ?? child.key.slice(grid.key.length + 1)
+            const component = row[localKey]
+            if (!component) continue
+            let state = rowStates.get(component)
+            if (!state) {
+              state = { component, required: component.component?.validate?.required === true }
+              rowStates.set(component, state)
+            }
+            const path = `${grid.key}[${index}].${localKey}`
+            applyVisibility(state, !effects.hidden.has(path))
+            applyRequired(state, effects.required.has(path))
+          }
+        })
       }
       for (const [key, value] of effects.calculated) {
         const mounted = components.get(key)

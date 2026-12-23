@@ -9,6 +9,7 @@ import { useLocale } from '../i18n/LocaleProvider'
 import { t, type Locale } from '../i18n/strings'
 import { readRuleSet } from '../rules/definition'
 import { displayValues, submissionValues } from './formValues'
+import { normalizeGridSchema, registerAccessibleGridComponent } from './accessibleGrid'
 import { registerAttachmentComponent } from './attachment'
 import { registerLocalisedTextComponent } from './localisedText'
 import { registerLookupComponent, type LookupMap } from './lookup'
@@ -126,6 +127,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
     enableNoEval()
     registerAttachmentComponent()
     registerLocalisedTextComponent()
+    registerAccessibleGridComponent()
     registerLookupComponent()
     const entity = typeof schema.entity === 'string' ? schema.entity.trim() : ''
     const dataKeys = inputKeys(schema.components)
@@ -173,7 +175,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
       },
     })
 
-    void Formio.createForm(host.current!, schema, options).then((created: unknown) => {
+    void Formio.createForm(host.current!, normalizeGridSchema(schema), options).then((created: unknown) => {
       if (cancelled) {
         const late = created as WebformInstance // library-typed `any`
         late.destroy?.()

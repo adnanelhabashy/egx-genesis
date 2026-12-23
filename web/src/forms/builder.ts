@@ -33,6 +33,10 @@ const LOCKDOWN_OVERRIDES = [
       { key: 'widget', ignore: true },
       { key: 'widget.type', ignore: true },
       { key: 'customClass', ignore: true },
+      { key: 'conditionalAddButton', ignore: true },
+      { key: 'enableRowGroups', ignore: true },
+      { key: 'rowGroups', ignore: true },
+      { key: 'groupToggle', ignore: true },
     ],
   },
   { key: 'logic', ignore: true },
@@ -85,7 +89,8 @@ function ignore(...keys: string[]) {
  * EgxGenesis.Forms/FormioSchema.cs. */
 export const SUPPORTED_TYPES = [
   'textfield', 'textarea', 'number', 'checkbox', 'select', 'selectboxes', 'radio',
-  'email', 'day', 'datetime', 'button', 'attachment', 'localisedText', 'columns', 'fieldset', 'panel',
+  'email', 'day', 'datetime', 'button', 'attachment', 'localisedText', 'datagrid',
+  'columns', 'fieldset', 'panel',
 ]
 
 /** `editForm` option: the same lockdown for every supported component type. */

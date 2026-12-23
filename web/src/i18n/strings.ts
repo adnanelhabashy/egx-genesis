@@ -993,6 +993,16 @@ export const strings = {
   'storageSwitch.mismatch': { ar: 'اختلاف بين المخزنين للسجل', en: 'Store mismatch for record' },
   'storageSwitch.loadFailed': { ar: 'تعذّر تحميل حالة التحويل.', en: 'Could not load the storage switch status.' },
   'storageSwitch.actionFailed': { ar: 'تعذّر تنفيذ خطوة التحويل.', en: 'The storage switch step failed.' },
+  // Data Grid (#378): accessible row and cell names for a Detail List grid.
+  'grid.addRow': { ar: 'إضافة صف {row}', en: 'Add row {row}' },
+  'grid.removeRow': { ar: 'حذف الصف {row}', en: 'Remove row {row}' },
+  'grid.moveUp': { ar: 'نقل الصف {row} لأعلى', en: 'Move row {row} up' },
+  'grid.moveDown': { ar: 'نقل الصف {row} لأسفل', en: 'Move row {row} down' },
+  'grid.dragRow': { ar: 'سحب الصف {row}', en: 'Drag row {row}' },
+  'grid.rowActions': { ar: 'إجراءات الصفوف', en: 'Row actions' },
+  'grid.addOrRemove': { ar: 'إضافة أو حذف', en: 'Add or remove' },
+  'grid.cell': { ar: '{label}، الصف {row}', en: '{label}, row {row}' },
+  'grid.rowMoved': { ar: 'تم نقل الصف {row}', en: 'Row {row} moved' },
   // Dashboards (#104): KPI cards and charts.
   'dashboard.refresh': { ar: 'تحديث', en: 'Refresh' },
   'dashboard.retry': { ar: 'إعادة المحاولة', en: 'Retry' },
