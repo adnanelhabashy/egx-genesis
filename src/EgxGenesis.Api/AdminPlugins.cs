@@ -26,14 +26,14 @@ public static class AdminPlugins
                 .ToHashSet(StringComparer.Ordinal);
             return Results.Ok(new
             {
-                plugins = registry.Plugins
-                    .OrderBy(plugin => plugin.Manifest.Id, StringComparer.Ordinal)
-                    .Select(plugin => new
+                plugins = registry.Manifests
+                    .OrderBy(manifest => manifest.Id, StringComparer.Ordinal)
+                    .Select(manifest => new
                     {
-                        id = plugin.Manifest.Id,
-                        version = plugin.Manifest.Version,
-                        licence = plugin.Manifest.Licence,
-                        enabled = enabled.Contains(plugin.Manifest.Id),
+                        id = manifest.Id,
+                        version = manifest.Version,
+                        licence = manifest.Licence,
+                        enabled = enabled.Contains(manifest.Id),
                     }),
             });
         });
