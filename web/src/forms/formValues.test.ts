@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { taskSubmission } from '../runtime/taskForm'
 import { displayValues, submissionValues } from './formValues'
 
 const schema = {
@@ -100,4 +101,41 @@ test('empty and partial day placeholders are removed per row on create and nulle
     ],
   })
   expect(input.lines[0].due).toBe('00/00/0000')
+})
+
+test('a cleared number cell on a stored row sends null while a new row stays absent', () => {
+  const schema = {
+    display: 'form',
+    entity: 'Invoice',
+    components: [
+      {
+        type: 'datagrid', key: 'lines', label: 'Lines', components: [
+          { type: 'textfield', key: 'sku', label: 'SKU' },
+          { type: 'number', key: 'amount', label: 'Amount' },
+          { type: 'textfield', key: 'note', label: 'Note' },
+        ],
+      },
+    ],
+  }
+  const input = {
+    lines: [
+      { _rowId: 'a1', sku: 'A', note: 'stored' },
+      { sku: 'B' },
+    ],
+  }
+  const submitted = submissionValues(schema, input, 'null')
+  expect(submitted).toEqual({
+    lines: [
+      { _rowId: 'a1', sku: 'A', note: 'stored', amount: null },
+      { sku: 'B' },
+    ],
+  })
+  // taskSubmission then drops the cell this step cannot write (note) but keeps the writable
+  // null clear and the _rowId.
+  expect(taskSubmission(submitted, ['lines', 'lines.sku', 'lines.amount'])).toEqual({
+    lines: [
+      { _rowId: 'a1', sku: 'A', amount: null },
+      { sku: 'B' },
+    ],
+  })
 })

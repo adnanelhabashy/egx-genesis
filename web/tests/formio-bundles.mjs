@@ -552,8 +552,10 @@ test("the Runtime renders a Data Grid with keyboard movement and round-trips _ro
     await page.getByRole("button", { name: "Add row 3" }).click();
     await page.getByLabel("SKU, row 3").waitFor();
 
+    const completed = page.waitForResponse((response) =>
+      response.url().includes(`/api/tasks/${taskId}`) && response.request().method() === "POST");
     await page.getByRole("button", { name: "Accept" }).click();
-    await page.waitForTimeout(100);
+    await completed;
     assert.ok(sent, "the completion posted the grid data");
     assert.deepEqual(sent.data.lines.map((row) => row._rowId ?? null), [gridRowTwo, gridRowOne, null]);
     assert.deepEqual(sent.data.lines.map((row) => row.sku), ["B", "A", ""]);

@@ -1291,18 +1291,43 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         var grids = fields.Where(field => field.Type == "datagrid" && field.Parent is null)
             .Select(field => field.Path)
             .ToHashSet(StringComparer.Ordinal);
-        var childrenByGrid = fields.Where(field => field.Parent is not null)
-            .GroupBy(field => field.Parent!, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.ToDictionary(field => field.Path, StringComparer.Ordinal),
-                StringComparer.Ordinal);
+        var childrenByGrid = new Dictionary<string, Dictionary<string, FormFieldPath>>(StringComparer.Ordinal);
+        foreach (var child in fields.Where(field => field.Parent is not null))
+        {
+            if (!childrenByGrid.TryGetValue(child.Parent!, out var children))
+                childrenByGrid[child.Parent!] = children = new Dictionary<string, FormFieldPath>(StringComparer.Ordinal);
+            children.TryAdd(child.Path, child);
+        }
         var dayFirst = FormioSchema.DayFirstComponents(formContent);
+        var writeCache = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var readCache = new Dictionary<string, bool>(StringComparer.Ordinal);
 
         async Task<bool> CanWriteAsync(string fieldPath)
         {
+            if (writeCache.TryGetValue(fieldPath, out var cached)) return cached;
             var resource = $"{binding.Entity}.{fieldPath}";
             var roleRead = await Access().CanAsync(applicationId, actorId, groups, "read", resource, cancellationToken);
             var roleWrite = await Access().CanAsync(applicationId, actorId, groups, "write", resource, cancellationToken);
-            return StepFieldAccess.Effective(roleRead, roleWrite, row.FieldAccess.GetValueOrDefault(fieldPath)).Write;
+            return writeCache[fieldPath] =
+                StepFieldAccess.Effective(roleRead, roleWrite, row.FieldAccess.GetValueOrDefault(fieldPath)).Write;
+        }
+
+        async Task<bool> CanReadAtStepAsync(string fieldPath)
+        {
+            if (readCache.TryGetValue(fieldPath, out var cached)) return cached;
+            var readable = row.FieldAccess.GetValueOrDefault(fieldPath) != StepFieldAccess.Hidden;
+            var dot = fieldPath.IndexOf('.');
+            if (readable && dot > 0)
+            {
+                var parent = fieldPath[..dot];
+                readable = row.FieldAccess.GetValueOrDefault(parent) != StepFieldAccess.Hidden
+                    && await Access().CanAsync(applicationId, actorId, groups, "read",
+                        $"{binding.Entity}.{parent}", cancellationToken);
+            }
+            if (readable)
+                readable = await Access().CanAsync(applicationId, actorId, groups, "read",
+                    $"{binding.Entity}.{fieldPath}", cancellationToken);
+            return readCache[fieldPath] = readable;
         }
 
         foreach (var property in data.EnumerateObject())
@@ -1349,11 +1374,15 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                         var childPath = $"{property.Name}.{cell.Name}";
                         if (!children.TryGetValue(childPath, out var child))
                             return childPath;
+                        // The unchanged-resend exemption only applies when this actor can
+                        // actually read the cell at this step (role read, step access not
+                        // hidden); otherwise a right guess would reveal the stored value.
                         if (storedRow is not null
-                            && SameCell(storedRow[cell.Name], cell.Value, childPath, child.Type, dayFirst))
+                            && SameCell(storedRow[cell.Name], cell.Value, childPath, child.Type, dayFirst)
+                            && await CanReadAtStepAsync(childPath))
                             continue;
-                        // A changed cell is named by its dotted path; it needs both the list
-                        // and the child write, and an unchanged resent cell is not a write.
+                        // A changed (or unreadable) cell is named by its dotted path; it
+                        // needs both the list and the child write.
                         if (!listWritable || !await CanWriteAsync(childPath))
                             return childPath;
                     }

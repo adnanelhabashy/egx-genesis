@@ -194,6 +194,8 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
             data = new { note = "Approved" },
         });
         Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+        var submissionNo = JsonDocument.Parse(await completed.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("receipt").GetProperty("submissionNo").GetInt32();
 
         using var taskView = await browser.GetAsync(new Uri(HrOrigin,
             $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
@@ -209,7 +211,7 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
             .GetProperty("entries").EnumerateArray());
 
         using var receipt = await browser.GetAsync(new Uri(HrOrigin,
-            $"/api/records/{seed.Entity}/{seed.RecordId}/submissions/1"));
+            $"/api/records/{seed.Entity}/{seed.RecordId}/submissions/{submissionNo}"));
         Assert.Equal(HttpStatusCode.OK, receipt.StatusCode);
         var receiptData = JsonDocument.Parse(await receipt.Content.ReadAsStringAsync()).RootElement
             .GetProperty("data");
@@ -585,7 +587,6 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
                            WHERE event_type = 'human_task.reassigned'
                              AND details->>'humanTaskId' = $1)
             """, seed.TaskId.ToString()));
-
         using var completed = await SendAsync(target, seed.TaskId, "complete", new
         {
             applicationId = seed.ApplicationId,
@@ -714,6 +715,57 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
             $"SELECT (data->'lines'->0->>'amount')::int FROM records.business_records WHERE id = '{seed.RecordId}'"));
         Assert.Equal("Pending:2", await ScalarAsync<string>(
             $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+    }
+
+    [Fact]
+    public async Task Grid_hidden_child_right_and_wrong_guesses_are_refused_alike()
+    {
+        using var browser = await LoginAsync();
+        const string entity = "StepGridGuess";
+        var seed = await SeedAsync(
+            modelOverride: GridModel,
+            formOverride: GridForm(entity),
+            recordData: $$"""{"lines":[{"_rowId":"{{GridRowId}}","sku":"A","amount":10,"note":"secret"}]}""",
+            entityOverride: entity,
+            fieldAccess: """{"lines":"write","lines.amount":"hidden"}""");
+        await GrantGridAsync(seed, "lines", "lines.sku", "lines.amount", "lines.note");
+
+        foreach (var guess in new[] { 10, 99 })
+        {
+            var body = new
+            {
+                lines = new[]
+                {
+                    new { _rowId = GridRowId, sku = "A", amount = guess, note = "secret" },
+                },
+            };
+            using var saved = await SendAsync(browser, seed.TaskId, "save", new
+            {
+                applicationId = seed.ApplicationId,
+                revision = 1,
+                data = body,
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, saved.StatusCode);
+            var saveBody = JsonDocument.Parse(await saved.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal("field_not_writable_on_step", saveBody.GetProperty("error").GetString());
+            Assert.Equal("lines.amount", saveBody.GetProperty("field").GetString());
+
+            using var completed = await CompleteAsync(browser, seed, new
+            {
+                applicationId = seed.ApplicationId,
+                revision = 1,
+                outcome = "Accept",
+                data = body,
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, completed.StatusCode);
+            var completeBody = JsonDocument.Parse(await completed.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal("field_not_writable_on_step", completeBody.GetProperty("error").GetString());
+            Assert.Equal("lines.amount", completeBody.GetProperty("field").GetString());
+        }
+        Assert.Equal("Pending:1", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+        Assert.Equal(10, await ScalarAsync<int>(
+            $"SELECT (data->'lines'->0->>'amount')::int FROM records.business_records WHERE id = '{seed.RecordId}'"));
     }
 
     private sealed record StepSeed(Guid ApplicationId, string Entity, string FormKey, Guid RecordId, Guid TaskId);

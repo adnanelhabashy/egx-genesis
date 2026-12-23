@@ -793,13 +793,14 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             model = (reader.GetInt32(0), DataModelDefinition.Parse(reader.GetString(1)));
         }
 
+        var completedCells = new HashSet<string>(StringComparer.Ordinal);
         if (formContent is not null
             && string.Equals(FormioSchema.Binding(formContent).Entity, entity, StringComparison.Ordinal))
         {
             var rules = FormRules.Apply(formContent, JsonNode.Parse(payload.GetRawText())!.AsObject());
             if (rules.Errors.Count > 0)
                 return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
-            CompleteListRows(model.Fields, stored, rules.Data);
+            completedCells = CompleteListRows(model.Fields, stored, rules.Data);
 
             var formCheckData = stored.DeepClone().AsObject();
             foreach (var item in rules.Data)
@@ -817,7 +818,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         else
         {
             var submitted = JsonNode.Parse(payload.GetRawText())!.AsObject();
-            CompleteListRows(model.Fields, stored, submitted);
+            completedCells = CompleteListRows(model.Fields, stored, submitted);
             using var completed = JsonDocument.Parse(submitted.ToJsonString());
             payload = completed.RootElement.Clone();
         }
@@ -838,7 +839,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             }
             if (field.Type == "list" && property.Value.ValueKind == JsonValueKind.Array)
                 await CheckUnwritableSubsAsync(applicationId, actorId, groups, entity, field,
-                    property.Value, stored[property.Name] as JsonArray, unwritable, cancellationToken);
+                    property.Value, stored[property.Name] as JsonArray, unwritable, cancellationToken,
+                    completedCells);
         }
         if (unwritable.Count > 0)
             return new RecordWriteResult(RecordOutcome.Denied, UnwritableFields: unwritable);
@@ -1283,7 +1285,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             var rules = FormRules.Apply(formContent, JsonNode.Parse(payload.GetRawText())!.AsObject());
             if (rules.Errors.Count > 0)
                 return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
-            CompleteListRows(versionFields, stored, rules.Data);
+            _ = CompleteListRows(versionFields, stored, rules.Data);
             FormioValidation.CanonicalizeDayValues(formContent, rules.Data);
             FormioValidation.DropButtonValues(formContent, rules.Data);
             filteredSubmission = rules.Data;
@@ -1293,7 +1295,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         else
         {
             var submitted = JsonNode.Parse(payload.GetRawText())!.AsObject();
-            CompleteListRows(versionFields, stored, submitted);
+            _ = CompleteListRows(versionFields, stored, submitted);
             using var completed = JsonDocument.Parse(submitted.ToJsonString());
             payload = completed.RootElement.Clone();
         }
@@ -1770,8 +1772,11 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
     // #378: a submitted row whose _rowId matches a stored row keeps every sub-field the
     // request omitted, exactly as an absent top-level field keeps its stored value. An
     // explicit null is present, so it is a write and is validated/checked like any other.
-    private static void CompleteListRows(IReadOnlyList<DataModelField> fields, JsonObject stored, JsonObject submitted)
+    // Returns the cells filled here so the permission check can tell an absent cell (not a
+    // caller write) from a caller-sent cell.
+    private static HashSet<string> CompleteListRows(IReadOnlyList<DataModelField> fields, JsonObject stored, JsonObject submitted)
     {
+        var completed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in fields)
         {
             if (field.Type != "list" || field.Fields is not { Count: > 0 } subs)
@@ -1794,15 +1799,23 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 foreach (var sub in subs)
                     if (!row.ContainsKey(sub.Name)
                         && storedRow.TryGetPropertyValue(sub.Name, out var storedValue))
+                    {
                         row[sub.Name] = storedValue?.DeepClone();
+                        completed.Add(CompletedCellKey(field.Name, parsedRowId, sub.Name));
+                    }
             }
         }
+        return completed;
     }
+
+    private static string CompletedCellKey(string list, Guid rowId, string subField) =>
+        $"{list}[{rowId}].{subField}";
 
     private async Task CheckUnwritableSubsAsync(
         Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups, string entity,
         DataModelField field, JsonElement rows, JsonArray? storedRows,
-        List<string> unwritable, CancellationToken cancellationToken)
+        List<string> unwritable, CancellationToken cancellationToken,
+        IReadOnlySet<string>? completedCells = null)
     {
         var subs = field.Fields ?? [];
         var storedById = storedRows?.OfType<JsonObject>()
@@ -1811,17 +1824,38 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal)
             ?? new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         var grants = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var reads = new Dictionary<string, bool>(StringComparer.Ordinal);
+        async Task<bool> CanReadAsync(string subName)
+        {
+            if (reads.TryGetValue(subName, out var cached)) return cached;
+            var listRead = await access.CanAsync(applicationId, actorId, groups, "read",
+                $"{entity}.{field.Name}", cancellationToken);
+            var subRead = listRead && await access.CanAsync(applicationId, actorId, groups, "read",
+                $"{entity}.{field.Name}.{subName}", cancellationToken);
+            return reads[subName] = subRead;
+        }
         foreach (var row in rows.EnumerateArray())
         {
             if (row.ValueKind != JsonValueKind.Object) continue;
-            var storedRow = row.TryGetProperty("_rowId", out var id) && Guid.TryParse(id.GetString(), out var rowId)
-                && storedById.TryGetValue(rowId.ToString(), out var existing) ? existing : null;
+            var rowId = row.TryGetProperty("_rowId", out var id)
+                && id.ValueKind == JsonValueKind.String ? id.GetString() : null;
+            var rowGuid = rowId is not null && Guid.TryParse(rowId, out var parsedRowId)
+                ? parsedRowId : (Guid?)null;
+            var storedRow = rowGuid is not null && storedById.TryGetValue(rowGuid.Value.ToString(), out var existing)
+                ? existing : null;
             foreach (var property in row.EnumerateObject())
             {
                 var sub = subs.FirstOrDefault(candidate => candidate.Name == property.Name);
                 if (sub is null) continue;
-                if (storedRow is not null
-                    && JsonNode.DeepEquals(storedRow[property.Name], CanonicalValue(sub, property.Value)))
+                // A cell CompleteListRows restored from storage is not a caller write.
+                if (rowGuid is not null && completedCells?.Contains(
+                        CompletedCellKey(field.Name, rowGuid.Value, property.Name)) == true)
+                    continue;
+                var unchanged = storedRow is not null
+                    && JsonNode.DeepEquals(storedRow[property.Name], CanonicalValue(sub, property.Value));
+                // An unchanged resend is not a write only when the caller can read the cell;
+                // otherwise a right guess must look the same as a wrong one.
+                if (unchanged && await CanReadAsync(sub.Name))
                     continue;
                 if (!grants.TryGetValue(sub.Name, out var allowed))
                 {

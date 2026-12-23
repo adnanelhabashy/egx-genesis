@@ -361,4 +361,41 @@ public class FormioSchemaTests
         var withoutGrid = FormioSchema.WithoutFields(form, new HashSet<string> { "lines" });
         Assert.Equal(["reference"], FormioSchema.FieldPaths(withoutGrid).Select(path => path.Path).ToArray());
     }
+
+    [Theory]
+    [InlineData("""{"components":[{"type":"textfield","key":"a"},{"type":"textfield","key":"a"}]}""", "a")]
+    [InlineData("""{"components":[{"type":"datagrid","key":"lines","components":[{"type":"textfield","key":"a"},{"type":"number","key":"a"}]}]}""", "lines.a")]
+    public void Duplicate_component_keys_are_refused_clearly(string form, string key)
+    {
+        var errors = FormioSchema.UnsupportedFeatures(form);
+
+        Assert.Contains(errors, error => error.Contains("defined twice") && error.Contains(key));
+    }
+
+    [Theory]
+    [InlineData("""{"components":[{"components":[{"type":"textfield","key":"a"}]}]}""", "form.components[0].type")]
+    [InlineData("""{"components":[{"type":"columns","key":"c","columns":[{"components":[{"components":[]}]}]}]}""", "form.components[0].columns[0].components[0].type")]
+    [InlineData("""{"components":[{"type":"datagrid","key":"lines","components":[{"components":[{"type":"textfield","key":"a"}]}]}]}""", "form.components[0].components[0].type")]
+    public void Components_without_a_string_type_are_refused_everywhere(string form, string path)
+    {
+        var errors = FormioSchema.UnsupportedFeatures(form);
+
+        Assert.Contains(errors, error => error.Contains(path));
+    }
+
+    [Fact]
+    public void An_empty_grid_default_array_is_not_prefilled()
+    {
+        const string emptyRows = """
+            {"components":[{"type":"datagrid","key":"lines","validate":{"required":true},
+              "defaultValue":[{}],"components":[{"type":"textfield","key":"sku"}]}]}
+            """;
+        const string aValue = """
+            {"components":[{"type":"datagrid","key":"lines","validate":{"required":true},
+              "defaultValue":[{"sku":"A"}],"components":[{"type":"textfield","key":"sku"}]}]}
+            """;
+
+        Assert.False(Assert.Single(FormioSchema.FieldPaths(emptyRows), field => field.Path == "lines").Prefilled);
+        Assert.True(Assert.Single(FormioSchema.FieldPaths(aValue), field => field.Path == "lines").Prefilled);
+    }
 }

@@ -616,6 +616,49 @@ public sealed class StepEndpointTests(BffLoginFixture fixture) : IClassFixture<B
             "SELECT (data->'lines'->0->>'amount')::int FROM records.business_records WHERE id = $1", seed.RecordId));
     }
 
+    [Fact]
+    public async Task Step_endpoint_refuses_hidden_grid_child_right_and_wrong_guesses_alike()
+    {
+        var seed = await SeedPublishedStepAppAsync(
+            formContent: GridFormJson,
+            modelContent: GridModelJson,
+            fieldAccess: """{"lines":"write","lines.amount":"hidden"}""",
+            extraPermissions: GridPermissions,
+            recordData: $$"""{"lines":[{"_rowId":"{{GridRowId}}","sku":"A","amount":10,"note":"stored"}]}""");
+        using var client = fixture.Factory.CreateClient();
+
+        foreach (var guess in new[] { 10, 99 })
+        {
+            using var response = await SendRuntimeAsync(
+                client,
+                seed.AppOrigin,
+                HttpMethod.Post,
+                $"/api/runtime/{seed.Slug}/v1/disclosures/{seed.RecordId}/review/accept",
+                seed.PersonalToken,
+                idempotencyKey: $"grid-step-guess-{guess}",
+                body: new
+                {
+                    revision = 1,
+                    outcome = "Accept",
+                    data = new
+                    {
+                        lines = new[]
+                        {
+                            new { _rowId = GridRowId, sku = "A", amount = guess, note = "stored" },
+                        },
+                    },
+                });
+
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+            var errors = await ReadErrorsAsync(response);
+            Assert.Equal(["field_not_writable_on_step"], errors["lines.amount"]);
+        }
+        Assert.Equal("Pending:1", await ScalarAsync<string>(
+            "SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = $1", seed.TaskId));
+        Assert.Equal(10, await ScalarAsync<int>(
+            "SELECT (data->'lines'->0->>'amount')::int FROM records.business_records WHERE id = $1", seed.RecordId));
+    }
+
     private sealed record SeededStepApp(
         string Slug,
         Guid ApplicationId,

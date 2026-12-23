@@ -23,7 +23,34 @@ function isRow(value: unknown): value is Row {
 export function submissionValues(schema: FormSchema, data: Record<string, unknown>,
   empty: EmptyValue = 'omit'): Record<string, unknown> {
   const values = { ...data }
-  for (const field of formFields(schema.components)) {
+  const fields = formFields(schema.components)
+  const gridChildren = new Map<string, string[]>()
+  for (const field of fields) {
+    if (field.parent === undefined || field.localKey === undefined) continue
+    const keys = gridChildren.get(field.parent) ?? []
+    keys.push(field.localKey)
+    gridChildren.set(field.parent, keys)
+  }
+  // Update sends every Detail List cell explicitly. Form.io drops a cleared number cell's
+  // key, which an omitted cell would otherwise restore from the stored row; a stored row's
+  // absent cell is therefore null, while new rows (no _rowId) keep absent cells absent.
+  if (empty === 'null')
+    for (const [grid, keys] of gridChildren) {
+      const rows = values[grid]
+      if (!Array.isArray(rows)) continue
+      let changed = false
+      const next = rows.map((row) => {
+        if (!isRow(row) || typeof row._rowId !== 'string' || row._rowId.length === 0) return row
+        const missing = keys.filter((key) => !(key in row))
+        if (missing.length === 0) return row
+        changed = true
+        const copy = { ...row }
+        for (const key of missing) copy[key] = null
+        return copy
+      })
+      if (changed) values[grid] = next
+    }
+  for (const field of fields) {
     if (field.type !== 'day' && field.type !== 'datetime') continue
     if (field.parent === undefined) {
       if (!(field.key in values)) continue

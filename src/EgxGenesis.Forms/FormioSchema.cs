@@ -69,9 +69,39 @@ public static class FormioSchema
                 && (entity is not JsonValue value || !value.TryGetValue<string>(out var name)
                     || string.IsNullOrWhiteSpace(name)))
                 errors.Add("entity must be a non-empty string");
+            DuplicateComponentKeys(root["components"], null, new HashSet<string>(StringComparer.Ordinal), errors);
             Walk(root, "form", errors);
         }
         return errors;
+    }
+
+    private static void DuplicateComponentKeys(JsonNode? node, string? gridKey,
+        HashSet<string> seen, List<string> errors)
+    {
+        switch (node)
+        {
+            case JsonObject component:
+                var type = String(component, "type");
+                var key = String(component, "key")?.Trim();
+                if (type is not null && IsLayout(type))
+                {
+                    CollectLayoutChildren(component, type, child => DuplicateComponentKeys(child, gridKey, seen, errors));
+                    return;
+                }
+                if (type is null || string.IsNullOrEmpty(key))
+                    return;
+                var path = gridKey is null ? key : $"{gridKey}.{key}";
+                if (!seen.Add(path))
+                    errors.Add($"""component key "{path}" is defined twice (duplicate key)""");
+                if (type == "datagrid" && gridKey is null && component["components"] is JsonArray children)
+                    foreach (var child in children)
+                        DuplicateComponentKeys(child, key, seen, errors);
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                    DuplicateComponentKeys(item, gridKey, seen, errors);
+                break;
+        }
     }
 
     /// <summary>The Form's Entity binding: the root-level <c>entity</c> name and every
@@ -162,16 +192,27 @@ public static class FormioSchema
     {
         var validate = component["validate"] as JsonObject;
         var label = String(component, "label");
-        // A null or empty default is not prefilled; any other value is.
+        // A null or empty default is not prefilled; any other value is, except that an
+        // empty Detail List default array (or rows with no non-empty value) has no rows.
         var prefilled = component["defaultValue"] switch
         {
             null => false,
             JsonValue stringValue when stringValue.TryGetValue<string>(out var text) => !string.IsNullOrEmpty(text),
+            JsonArray array => array.Any(HasNonEmptyValue),
             _ => true,
         };
         return new FormFieldPath(path, type, string.IsNullOrWhiteSpace(label) ? null : label, parent,
             FormioSetting.Flag(validate, "required"), prefilled);
     }
+
+    private static bool HasNonEmptyValue(JsonNode? value) => value switch
+    {
+        null => false,
+        JsonValue scalar when scalar.TryGetValue<string>(out var text) => !string.IsNullOrEmpty(text),
+        JsonArray array => array.Any(HasNonEmptyValue),
+        JsonObject obj => obj.Any(pair => HasNonEmptyValue(pair.Value)),
+        _ => true,
+    };
 
     /// <summary>Every Form field bound to a Lookup: top-level key (or <c>lines.child</c> for
     /// a grid child a crafted Draft still tried to bind) → Lookup key. Only select, radio and
@@ -755,6 +796,14 @@ public static class FormioSchema
                     // Rules are validated separately (EgxGenesis.Forms/FormRules.cs); their
                     // test data may legitimately contain keys like "logic" or "conditional".
                     if (path == "form" && key == "rules") continue;
+                    // Every item of a components array must name its component type; Form.io
+                    // treats a typeless item as a container and still renders its children.
+                    if (key == "components" && value is JsonArray items)
+                        for (var index = 0; index < items.Count; index++)
+                            if (items[index] is not JsonObject item
+                                || item["type"] is not JsonValue itemType
+                                || !itemType.TryGetValue<string>(out _))
+                                errors.Add($"{path}.components[{index}].type: every component needs a string type");
                     // The builder writes the plain text widget ({type: "input"}) onto every
                     // text field; only another widget (calendar, ...) is the feature.
                     if (key == "widget" && IsPlainInputWidget(value))

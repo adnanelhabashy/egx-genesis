@@ -92,6 +92,7 @@ public static class DefinitionValidator
         var models = changedModels.ToDictionary(model => model.Key,
             model => model.Value.Select(field => field.Name).ToHashSet(StringComparer.Ordinal),
             StringComparer.Ordinal);
+        var fieldDefinitions = new Dictionary<string, IReadOnlyList<DataModelField>>(changedModels, StringComparer.Ordinal);
         var endpointKeys = new HashSet<string>(StringComparer.Ordinal);
         if (drafts.Any(draft => draft.Kind == DefinitionKind.RolePermissions))
         {
@@ -174,7 +175,7 @@ public static class DefinitionValidator
                 {
                     var structural = ValidateRolePermissions(draft.Content).ToArray();
                     if (structural.Length == 0)
-                        await ValidateRoleReferencesAsync(draft.Content, models, changedModels, endpointKeys,
+                        await ValidateRoleReferencesAsync(draft.Content, models, fieldDefinitions, endpointKeys,
                             applicationId, records, cancellationToken);
                     foreach (var error in structural)
                         errors.Add(new DefinitionError(DefinitionKind.RolePermissions, draft.Key, error));
@@ -723,8 +724,9 @@ public static class DefinitionValidator
                 errors.Add($"Human Task \"{id}\": field_access_invalid_value — FieldAccess must be a JSON object of field key to read, write or hidden. / مهمة \"{id}\": يجب أن تكون صلاحية الحقول كائناً JSON يربط مفاتيح الحقول بقيم read أو write أو hidden.");
                 return;
             }
-            var requirements = FormioSchema.FieldPaths(formContent)
-                .ToDictionary(field => field.Path, field => (field.Required, field.Prefilled), StringComparer.Ordinal);
+            var requirements = new Dictionary<string, (bool Required, bool Prefilled)>(StringComparer.Ordinal);
+            foreach (var field in FormioSchema.FieldPaths(formContent))
+                requirements.TryAdd(field.Path, (field.Required, field.Prefilled));
             foreach (var entry in map.EnumerateObject())
             {
                 if (!requirements.TryGetValue(entry.Name, out var requirement))
@@ -996,7 +998,8 @@ public static class DefinitionValidator
         || entity.StartsWith("Workflow.", StringComparison.Ordinal);
 
     private static async Task ValidateRoleReferencesAsync(string content,
-        Dictionary<string, HashSet<string>> models, IReadOnlyDictionary<string, IReadOnlyList<DataModelField>> changedModels,
+        Dictionary<string, HashSet<string>> models,
+        Dictionary<string, IReadOnlyList<DataModelField>> fieldDefinitions,
         HashSet<string> endpointKeys, Guid applicationId, IRecords records, CancellationToken cancellationToken)
     {
         using var document = JsonDocument.Parse(content);
@@ -1021,11 +1024,15 @@ public static class DefinitionValidator
                     || endpointField.ValueKind == JsonValueKind.String && string.IsNullOrEmpty(endpointField.GetString())))
                 continue;
 
-            IReadOnlyList<DataModelField>? definitions = changedModels.TryGetValue(entityName, out var changed)
-                ? changed
-                : await records.GetFieldDefinitionsAsync(applicationId, entityName, cancellationToken);
-            if (definitions is null)
-                throw new InvalidPermissionException($"entity:{entityName}");
+            if (!fieldDefinitions.TryGetValue(entityName, out var definitions))
+            {
+                var published = await records.GetFieldDefinitionsAsync(applicationId, entityName,
+                    cancellationToken);
+                if (published is null)
+                    throw new InvalidPermissionException($"entity:{entityName}");
+                definitions = published;
+                fieldDefinitions[entityName] = definitions;
+            }
             models[entityName] = definitions.Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
 
             if (permission.TryGetProperty("field", out var field)
