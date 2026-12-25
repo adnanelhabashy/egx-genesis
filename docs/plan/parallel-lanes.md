@@ -11,11 +11,11 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 
 ## Start now (2026-12-15)
 
-Phases 0 and 1 are done. **Phase 2 is the current phase**; #75 is merged (2026-12-19), so **checkpoint 4 is reached** and is not yet walked. **Checkpoint 5 passed on 2026-12-21**: walked 2026-12-19 with four failures, all fixed (A4 #445, A5 #448, B4 #446, E5 #447), then A4, A5, B4 and E5 were re-walked in a browser on 2026-12-21 and pass ([results](../testing/checkpoint-05.md)). Lane B then ran #102, #104, #236 and #237 (all merged 2026-12-21; round 11). By the owner's choice (2026-12-19, round 9) #85, #91, #100, #225, #222, #111 and #380 ran before checkpoints 4 and 5 were walked (all merged; checkpoint 6 is now reached too, none of 4 to 6 is walked or marked passed). By the owner's choice (2026-12-14), #204, #358, #360, #205 and #105 ran before that walk (all merged), and on 2026-12-15 Lane A's #363, #87, #244 and #89 (all merged). All coding issues are `ready-for-agent`. Free now:
+Phases 0 and 1 are done. **Phase 2 is the current phase**; #75 is merged (2026-12-19), so **checkpoint 4 is reached** and is not yet walked. **Checkpoint 5 passed on 2026-12-21**: walked 2026-12-19 with four failures, all fixed (A4 #445, A5 #448, B4 #446, E5 #447), then A4, A5, B4 and E5 were re-walked in a browser on 2026-12-21 and pass ([results](../testing/checkpoint-05.md)). Lane B then ran #102, #104, #236 and #237 (all merged 2026-12-21; round 11), and #378 Data Grid Form component on 2026-12-23 (#473). By the owner's choice (2026-12-19, round 9) #85, #91, #100, #225, #222, #111 and #380 ran before checkpoints 4 and 5 were walked (all merged; checkpoint 6 is now reached too, none of 4 to 6 is walked or marked passed). By the owner's choice (2026-12-14), #204, #358, #360, #205 and #105 ran before that walk (all merged), and on 2026-12-15 Lane A's #363, #87, #244 and #89 (all merged). All coding issues are `ready-for-agent`. Free now:
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | Checkpoint 4 is due (#75 merged 2026-12-19; walk it in a browser before more issues). Checkpoint 5 passed 2026-12-21 | Phase 4 free: #97 API and integration demo (all blockers merged; it ends checkpoint 7). Phase 5 free: #378, #379, #381 (#377 merged). Phase 7 free: #165 Content plugins (#163 and #225 merged; with #238 it ends checkpoint 10). #183 References between Entities is free (#160 merged 2026-12-20). Phase 6 free: #226 Import screen (#225 merged), #191 Retention and cleanup jobs (#91 merged). Follow-ups to triage: #337, #350. Next migration is 051 (050 #236, 049 #446, 045 #91, 046 #100, 047 #111, 048 #225; 043 #245, 044 #99; 038 is an unused gap) |
+| A (Adnan) | Checkpoint 4 is due (#75 merged 2026-12-19; walk it in a browser before more issues). Checkpoint 5 passed 2026-12-21 | Phase 4 free: #97 API and integration demo (all blockers merged; it ends checkpoint 7). Phase 5 free: #379, #381 (#377 merged; #378 merged 2026-12-23). Phase 7 free: #165 Content plugins (#163 and #225 merged; with #238 it ends checkpoint 10). #183 References between Entities is free (#160 merged 2026-12-20). Phase 6 free: #226 Import screen (#225 merged), #191 Retention and cleanup jobs (#91 merged). Follow-ups to triage: #337, #350. Next migration is 051 (050 #236, 049 #446, 045 #91, 046 #100, 047 #111, 048 #225; 043 #245, 044 #99; 038 is an unused gap) |
 | B (Hossam) | Checkpoint 5 passed 2026-12-21. #107 Builders demo is free (#102 and #104 merged 2026-12-21, so every blocker is merged); it ends checkpoint 8 | Plugin kinds: #236 and #237 merged 2026-12-21; #238 Form component plugin kind is free (#70, #163 merged) and with Lane A's #165 ends checkpoint 10. #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Follow-ups to triage: #319, #320, #321, #338, #339, #340, #449, #464, #468 (#236's Publish gate: pick where a connector plugin key is chosen and checked; #164 waits on it). Next migration is 051 (050 #236, 049 #446, 039 #400, 040 #95, 041 #101, 043 #245, 044 #99; #102, #104, #237, #233 and #96 took none; 038 is an unused gap; shared numbering) |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
@@ -157,7 +157,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | #106 Custom domains | M | ~~#102 Grid grouping and export (needs ~~#101~~)~~ | M |
 | ~~#100 Storage Mode switch~~ (needs ~~#98~~, ~~#99~~) | L | ~~#105 Themes and Layout Templates~~ | M |
 | ~~#118 Telerik reports (needs #117, #204)~~ | L | ~~#104 Dashboards (needs ~~#101~~, ~~#203~~, ~~#205~~)~~ | M |
-| ~~#377 Detail List field type (ADR-0057)~~ | L | #378 Data Grid Form component (needs ~~#377~~) | L |
+| ~~#377 Detail List field type (ADR-0057)~~ | L | ~~#378 Data Grid Form component (needs ~~#377~~)~~ | L |
 | #379 Detail Lists on record page, history, Endpoints, OpenAPI (needs ~~#377~~) | M | ~~#382 Outcome Comment on Return/Reject~~ | M |
 | ~~#380 Rule aggregates over Detail Rows~~ (needs ~~#377~~) | M |  |  |
 | #381 Managed Table storage for Detail Lists (needs ~~#98~~, ~~#377~~) | M |  |  |
@@ -242,4 +242,4 @@ whose PR deletes the spike code. Spike code lives under `src/EgxGenesis.Api.Test
 - Lane A owner: sign-offs #32, #33, #34, #35, #37, #194.
 - Lane B owner: the names listed above.
 
-**Open weight (MVP, Phases 2–6, one lane only):** Lane A 75 · Lane B 81. Shared issues are extra.
+**Open weight (MVP, Phases 2–6, one lane only):** Lane A 19 · Lane B 19 (unstruck rows of Phases 2–6, as of 2026-12-23). Shared issues are extra.
