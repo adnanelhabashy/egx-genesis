@@ -150,7 +150,7 @@ public sealed class PackageExportTests(SharedTablesFixture db, AuditActionFixtur
     {
         var appId = Guid.NewGuid();
         await SeedReleaseAsync(api.AdminConnectionString, appId, "pilot-broken", "Pilot Broken", 1, 2,
-            """{"display":"form","components":[{"type":"datagrid"}]}""");
+            """{"display":"form","components":[{"type":"editgrid"}]}""");
         using var admin = await AuditActionFixture.CreateClientAsync(api.Factory, "admin");
         using var response = await admin.PostAsync(
             $"/api/admin/applications/{appId}/packages?releaseNo=1", content: null);

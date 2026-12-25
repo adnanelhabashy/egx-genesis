@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
 import { evaluateRule, type RuleValue } from './evaluator'
+import './pluginFunctions'
 import type { JsonObject } from './rule-format'
 
 interface ConformanceCase {

@@ -1333,8 +1333,8 @@
       },
       "YamlDotNet": {
         "type": "Transitive",
-        "resolved": "16.3.0",
-        "contentHash": "SgMOdxbz8X65z8hraIs6hOEdnkH6hESTAIUa7viEngHOYaH+6q5XJmwr1+yb9vJpNQ19hCQY69xbFsLtXpobQA=="
+        "resolved": "18.1.2",
+        "contentHash": "tICOyA2dfHxfaz1zYUQuos988sMUk/EMjmZ+BR97Y0I6vdjwSdAsIiZM5ev8abxYc+8Sbej1mYCYT2J3sjJ98w=="
       },
       "ZstdSharp.Port": {
         "type": "Transitive",
@@ -1366,8 +1366,10 @@
           "EgxGenesis.Pages": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "EgxGenesis.Plugins": "[1.0.0, )",
+          "EgxGenesis.Rules": "[1.0.0, )",
           "EgxGenesis.Themes": "[1.0.0, )",
-          "Npgsql": "[10.0.3, )"
+          "Npgsql": "[10.0.3, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "egxgenesis.modules.audit": {
@@ -1408,7 +1410,8 @@
           "Microsoft.Data.SqlClient": "[8.0.0, )",
           "MimeKit": "[5.1.1, )",
           "Npgsql": "[10.0.3, )",
-          "Oracle.ManagedDataAccess.Core": "[23.26.401, )"
+          "Oracle.ManagedDataAccess.Core": "[23.26.401, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "egxgenesis.modules.records": {
@@ -1449,7 +1452,8 @@
           "Elsa.Scheduling.Quartz.EFCore.PostgreSql": "[3.7.1, )",
           "Elsa.Workflows.Runtime.Distributed": "[3.7.1, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
-          "Npgsql": "[10.0.3, )"
+          "Npgsql": "[10.0.3, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "egxgenesis.observability": {
@@ -1477,7 +1481,9 @@
       "egxgenesis.plugins": {
         "type": "Project",
         "dependencies": {
-          "Elsa": "[3.7.1, )"
+          "EgxGenesis.Rules": "[1.0.0, )",
+          "Elsa": "[3.7.1, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "egxgenesis.rules": {
@@ -1487,7 +1493,8 @@
         "type": "Project",
         "dependencies": {
           "EgxGenesis.Modules.Audit": "[1.0.0, )",
-          "EgxGenesis.Plugins": "[1.0.0, )"
+          "EgxGenesis.Plugins": "[1.0.0, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "egxgenesis.themes": {

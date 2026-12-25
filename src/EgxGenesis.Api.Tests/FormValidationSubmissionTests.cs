@@ -415,4 +415,57 @@ public sealed class FormValidationSubmissionTests : IClassFixture<SharedTablesFi
         await Assert.ThrowsAsync<ArgumentException>(() => SaveModelAsync(
             "Disclosure", 1, $$"""{"fields":[{{fieldDefinition}}]}"""));
     }
+
+    [Fact]
+    public void Grid_rows_report_zero_based_row_paths_and_row_counts()
+    {
+        const string form = """
+            {"entity":"Invoice","components":[
+              {"type":"datagrid","key":"lines","validate":{"minLength":1,"maxLength":2},"components":[
+                {"type":"textfield","key":"sku","validate":{"required":true}},
+                {"type":"number","key":"amount","validate":{"max":100}}
+              ]}
+            ]}
+            """;
+        var data = new JsonObject
+        {
+            ["lines"] = JsonNode.Parse("""[{"sku":"A","amount":"10"},{"amount":"200"},{"sku":"C","amount":"50"}]"""),
+        };
+
+        var errors = FormioValidation.ValidateSubmission(form, data);
+
+        Assert.Contains(("lines[1].sku", "required"), errors.Select(error => (error.Key, error.Rule)));
+        Assert.Contains(("lines[1].amount", "max"), errors.Select(error => (error.Key, error.Rule)));
+        Assert.Contains(("lines", "maxLength"), errors.Select(error => (error.Key, error.Rule)));
+        Assert.DoesNotContain(errors, error => error.Key == "lines[2].amount");
+
+        var empty = FormioValidation.ValidateSubmission(form, new JsonObject { ["lines"] = new JsonArray() });
+        Assert.Contains(("lines", "minLength"), empty.Select(error => (error.Key, error.Rule)));
+    }
+
+    [Fact]
+    public void Grid_day_cells_are_canonicalised_per_row_and_as_a_header()
+    {
+        const string form = """
+            {"entity":"Invoice","components":[
+              {"type":"day","key":"filedOn","dayFirst":true},
+              {"type":"datagrid","key":"lines","components":[
+                {"type":"day","key":"due","dayFirst":true}
+              ]}
+            ]}
+            """;
+        var data = new JsonObject
+        {
+            ["filedOn"] = "15/12/2026",
+            ["lines"] = JsonNode.Parse("""[{"due":"14/12/2026"},{"due":"15/12/2026"}]"""),
+        };
+
+        FormioValidation.CanonicalizeDayValues(form, data);
+
+        Assert.Equal("2026-12-15", data["filedOn"]!.GetValue<string>());
+        var rows = data["lines"]!.AsArray();
+        Assert.Equal("2026-12-14", rows[0]!["due"]!.GetValue<string>());
+        Assert.Equal("2026-12-15", rows[1]!["due"]!.GetValue<string>());
+    }
+
 }

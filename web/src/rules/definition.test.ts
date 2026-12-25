@@ -14,6 +14,7 @@ import {
 } from './definition'
 import { evaluateRule, registerRuleFunction, ruleFunctionNames } from './evaluator'
 import type { RuleField } from './formData'
+import './pluginFunctions'
 
 const fields: RuleField[] = [
   { key: 'amount', type: 'number' },
@@ -45,8 +46,9 @@ describe('Rule Definitions', () => {
 
   test('the function registry matches the .NET side', () => {
     expect(ruleFunctionNames()).toEqual([
-      'add', 'all', 'and', 'any', 'count', 'date_add', 'date_diff', 'div', 'duration', 'empty', 'eq',
-      'gt', 'gte', 'in', 'is_null', 'lt', 'lte', 'max', 'min', 'mul', 'ne', 'not', 'or', 'sub', 'sum',
+      'add', 'all', 'and', 'any', 'count', 'date_add', 'date_diff', 'div', 'duration', 'egx_money_round',
+      'empty', 'eq', 'gt', 'gte', 'in', 'is_null', 'lt', 'lte', 'max', 'min', 'mul', 'ne', 'not', 'or',
+      'sub', 'sum',
     ])
   })
 

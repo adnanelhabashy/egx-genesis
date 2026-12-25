@@ -194,6 +194,8 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
             data = new { note = "Approved" },
         });
         Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+        var submissionNo = JsonDocument.Parse(await completed.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("receipt").GetProperty("submissionNo").GetInt32();
 
         using var taskView = await browser.GetAsync(new Uri(HrOrigin,
             $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
@@ -209,7 +211,7 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
             .GetProperty("entries").EnumerateArray());
 
         using var receipt = await browser.GetAsync(new Uri(HrOrigin,
-            $"/api/records/{seed.Entity}/{seed.RecordId}/submissions/1"));
+            $"/api/records/{seed.Entity}/{seed.RecordId}/submissions/{submissionNo}"));
         Assert.Equal(HttpStatusCode.OK, receipt.StatusCode);
         var receiptData = JsonDocument.Parse(await receipt.Content.ReadAsStringAsync()).RootElement
             .GetProperty("data");
@@ -585,7 +587,6 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
                            WHERE event_type = 'human_task.reassigned'
                              AND details->>'humanTaskId' = $1)
             """, seed.TaskId.ToString()));
-
         using var completed = await SendAsync(target, seed.TaskId, "complete", new
         {
             applicationId = seed.ApplicationId,
@@ -595,6 +596,176 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
         Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
         Assert.Equal("Completed:3", await ScalarAsync<string>(
             $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+    }
+
+    private const string GridRowId = "a1f4a4a4-1111-4444-8444-000000000001";
+    private const string GridModel =
+        """{"fields":[{"name":"lines","type":"list","maxRows":5,"fields":[{"name":"sku","type":"string"},{"name":"amount","type":"number"},{"name":"note","type":"string"}]}]}""";
+
+    private static string GridForm(string entity) =>
+        $$"""
+        {"title":"v1","entity":"{{entity}}","components":[
+          {"type":"datagrid","key":"lines","validate":{"minLength":0,"maxLength":5},"components":[
+            {"type":"textfield","key":"sku","label":"SKU"},
+            {"type":"number","key":"amount","label":"Amount"},
+            {"type":"textfield","key":"note","label":"Note"}
+          ]}
+        ]}
+        """;
+
+    private async Task GrantGridAsync(StepSeed seed, params string[] writable)
+    {
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        foreach (var field in new[] { "lines", "lines.sku", "lines.amount", "lines.note" })
+        {
+            await access.GrantPermissionAsync(seed.ApplicationId, "step-clerk", "read", seed.Entity, field);
+            if (writable.Contains(field))
+                await access.GrantPermissionAsync(seed.ApplicationId, "step-clerk", "write", seed.Entity, field);
+        }
+    }
+
+    [Fact]
+    public async Task Grid_step_returns_hidden_removed_read_and_writable_child_fields()
+    {
+        using var browser = await LoginAsync();
+        const string entity = "StepGridHidden";
+        var seed = await SeedAsync(
+            modelOverride: GridModel,
+            formOverride: GridForm(entity),
+            recordData: $$"""{"lines":[{"_rowId":"{{GridRowId}}","sku":"A","amount":10,"note":"secret"}]}""",
+            entityOverride: entity,
+            fieldAccess: """{"lines":"write","lines.amount":"read","lines.note":"hidden"}""");
+        await GrantGridAsync(seed, "lines", "lines.sku", "lines.amount", "lines.note");
+
+        using var response = await browser.GetAsync(new Uri(HrOrigin,
+            $"/api/tasks/{seed.TaskId}?applicationId={seed.ApplicationId}"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var data = body.GetProperty("record").GetProperty("data");
+        var row = data.GetProperty("lines")[0];
+        Assert.Equal("A", row.GetProperty("sku").GetString());
+        Assert.Equal(10, row.GetProperty("amount").GetInt32());
+        Assert.False(row.TryGetProperty("note", out _));
+        Assert.Equal(GridRowId, row.GetProperty("_rowId").GetString());
+        Assert.DoesNotContain("\"note\"", body.GetProperty("formSchema").GetRawText());
+        Assert.Equal(["lines", "lines.sku"], body.GetProperty("writableFields").EnumerateArray()
+            .Select(field => field.GetString()!).ToArray());
+    }
+
+    [Fact]
+    public async Task Grid_child_changed_without_step_write_is_refused_on_save_and_complete()
+    {
+        using var browser = await LoginAsync();
+        const string entity = "StepGridRefuse";
+        var seed = await SeedAsync(
+            modelOverride: GridModel,
+            formOverride: GridForm(entity),
+            recordData: $$"""{"lines":[{"_rowId":"{{GridRowId}}","sku":"A","amount":10,"note":"secret"}]}""",
+            entityOverride: entity,
+            fieldAccess: """{"lines":"write","lines.amount":"read"}""");
+        await GrantGridAsync(seed, "lines", "lines.sku", "lines.amount", "lines.note");
+
+        // An unchanged resent amount with a changed sku is not a write to the read-only cell.
+        using var saved = await SendAsync(browser, seed.TaskId, "save", new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 1,
+            data = new
+            {
+                lines = new[]
+                {
+                    new { _rowId = GridRowId, sku = "B", amount = 10, note = "secret" },
+                },
+            },
+        });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Contains("\"sku\": \"B\"", await ScalarAsync<string>(
+            $"SELECT data::text FROM records.business_records WHERE id = '{seed.RecordId}'"));
+
+        var changed = new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 2,
+            data = new
+            {
+                lines = new[]
+                {
+                    new { _rowId = GridRowId, sku = "B", amount = 99, note = "secret" },
+                },
+            },
+        };
+        using var saveRefused = await SendAsync(browser, seed.TaskId, "save", changed);
+        Assert.Equal(HttpStatusCode.BadRequest, saveRefused.StatusCode);
+        var saveBody = JsonDocument.Parse(await saveRefused.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("field_not_writable_on_step", saveBody.GetProperty("error").GetString());
+        Assert.Equal("lines.amount", saveBody.GetProperty("field").GetString());
+
+        using var completeRefused = await CompleteAsync(browser, seed, new
+        {
+            applicationId = seed.ApplicationId,
+            revision = 2,
+            outcome = "Accept",
+            data = changed.data,
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, completeRefused.StatusCode);
+        var completeBody = JsonDocument.Parse(await completeRefused.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("field_not_writable_on_step", completeBody.GetProperty("error").GetString());
+        Assert.Equal("lines.amount", completeBody.GetProperty("field").GetString());
+        Assert.Equal(10, await ScalarAsync<int>(
+            $"SELECT (data->'lines'->0->>'amount')::int FROM records.business_records WHERE id = '{seed.RecordId}'"));
+        Assert.Equal("Pending:2", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+    }
+
+    [Fact]
+    public async Task Grid_hidden_child_right_and_wrong_guesses_are_refused_alike()
+    {
+        using var browser = await LoginAsync();
+        const string entity = "StepGridGuess";
+        var seed = await SeedAsync(
+            modelOverride: GridModel,
+            formOverride: GridForm(entity),
+            recordData: $$"""{"lines":[{"_rowId":"{{GridRowId}}","sku":"A","amount":10,"note":"secret"}]}""",
+            entityOverride: entity,
+            fieldAccess: """{"lines":"write","lines.amount":"hidden"}""");
+        await GrantGridAsync(seed, "lines", "lines.sku", "lines.amount", "lines.note");
+
+        foreach (var guess in new[] { 10, 99 })
+        {
+            var body = new
+            {
+                lines = new[]
+                {
+                    new { _rowId = GridRowId, sku = "A", amount = guess, note = "secret" },
+                },
+            };
+            using var saved = await SendAsync(browser, seed.TaskId, "save", new
+            {
+                applicationId = seed.ApplicationId,
+                revision = 1,
+                data = body,
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, saved.StatusCode);
+            var saveBody = JsonDocument.Parse(await saved.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal("field_not_writable_on_step", saveBody.GetProperty("error").GetString());
+            Assert.Equal("lines.amount", saveBody.GetProperty("field").GetString());
+
+            using var completed = await CompleteAsync(browser, seed, new
+            {
+                applicationId = seed.ApplicationId,
+                revision = 1,
+                outcome = "Accept",
+                data = body,
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, completed.StatusCode);
+            var completeBody = JsonDocument.Parse(await completed.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal("field_not_writable_on_step", completeBody.GetProperty("error").GetString());
+            Assert.Equal("lines.amount", completeBody.GetProperty("field").GetString());
+        }
+        Assert.Equal("Pending:1", await ScalarAsync<string>(
+            $"SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = '{seed.TaskId}'"));
+        Assert.Equal(10, await ScalarAsync<int>(
+            $"SELECT (data->'lines'->0->>'amount')::int FROM records.business_records WHERE id = '{seed.RecordId}'"));
     }
 
     private sealed record StepSeed(Guid ApplicationId, string Entity, string FormKey, Guid RecordId, Guid TaskId);
@@ -611,17 +782,18 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
     // Seeds the hr Application with a Data Model, a Form Version and a second Release that
     // pins a newer Form, then a task pinned to the first Version and one Business Record.
     private async Task<StepSeed> SeedAsync(bool publishSecondForm = false, Guid? excludedActorId = null,
-        string? fieldAccess = null, bool submissionPoint = false)
+        string? fieldAccess = null, bool submissionPoint = false, string? modelOverride = null,
+        string? formOverride = null, string? recordData = null, string? entityOverride = null)
     {
         var actor = await ActorIdAsync();
         var access = fixture.Factory.Services.GetRequiredService<IAccess>();
         var hr = await ScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
         var adminSub = actor;
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        var entity = "Step" + suffix;
+        var entity = entityOverride ?? "Step" + suffix;
         var formKey = "step-form-" + suffix;
-        var model =
-            """{"fields":[{"name":"amount","type":"number"},{"name":"note","type":"string"},{"name":"secret","type":"string"},{"name":"salary","type":"number"}]}""";
+        var model = modelOverride
+            ?? """{"fields":[{"name":"amount","type":"number"},{"name":"note","type":"string"},{"name":"secret","type":"string"},{"name":"salary","type":"number"}]}""";
 
         // Direct Definition Versions and Release rows keep this suite independent of Publish
         // validation; the validator and the Publish path have their own tests.
@@ -632,7 +804,7 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
             hr, entity, modelVersion, model, adminSub);
 
         var formVersion = await InsertDefinitionAsync(hr, DefinitionKind.Form, formKey, 1,
-            Form(entity, "v1"), adminSub);
+            formOverride ?? Form(entity, "v1"), adminSub);
         await PinReleaseAsync(hr, adminSub, (DefinitionKind.Form, formKey, formVersion),
             (DefinitionKind.DataModel, entity, modelVersion));
         if (publishSecondForm)
@@ -657,8 +829,9 @@ public sealed class HumanTaskStepTests(BffLoginFixture fixture) : IClassFixture<
         await ExecuteAsync(
             """
             INSERT INTO records.business_records (id, application_id, entity, data, revision, data_model_version)
-            VALUES ($1, $2, $3, '{"amount":1200,"note":"Filed","secret":"hidden","salary":9500}'::jsonb, 1, $4)
-            """, recordId, hr, entity, modelVersion);
+            VALUES ($1, $2, $3, $5::jsonb, 1, $4)
+            """, recordId, hr, entity, modelVersion,
+            recordData ?? """{"amount":1200,"note":"Filed","secret":"hidden","salary":9500}""");
         var taskId = Guid.NewGuid();
         await ExecuteAsync(
             """

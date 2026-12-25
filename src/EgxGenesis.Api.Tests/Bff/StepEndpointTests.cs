@@ -559,6 +559,106 @@ public sealed class StepEndpointTests(BffLoginFixture fixture) : IClassFixture<B
         ]}
         """;
 
+    private const string GridRowId = "a1f4a4a4-1111-4444-8444-000000000001";
+    private const string GridModelJson =
+        """{"fields":[{"name":"amount","type":"number"},{"name":"note","type":"string"},{"name":"lines","type":"list","maxRows":5,"fields":[{"name":"sku","type":"string"},{"name":"amount","type":"number"},{"name":"note","type":"string"}]}]}""";
+    private const string GridFormJson =
+        """
+        {"title":"Disclosure Step","name":"DisclosureStep","entity":"disclosures","components":[
+          {"type":"datagrid","key":"lines","validate":{"minLength":0,"maxLength":5},"components":[
+            {"type":"textfield","key":"sku","label":"SKU"},
+            {"type":"number","key":"amount","label":"Amount"},
+            {"type":"textfield","key":"note","label":"Note"}
+          ]},
+          {"type":"button","key":"submit","action":"submit","label":"Submit"}
+        ]}
+        """;
+    private const string GridPermissions =
+        """,{"action":"read","entity":"disclosures","field":"lines"},{"action":"write","entity":"disclosures","field":"lines"},{"action":"read","entity":"disclosures","field":"lines.sku"},{"action":"write","entity":"disclosures","field":"lines.sku"},{"action":"read","entity":"disclosures","field":"lines.amount"},{"action":"write","entity":"disclosures","field":"lines.amount"},{"action":"read","entity":"disclosures","field":"lines.note"},{"action":"write","entity":"disclosures","field":"lines.note"}""";
+
+    [Fact]
+    public async Task Step_endpoint_refuses_changed_grid_child_without_child_write()
+    {
+        var seed = await SeedPublishedStepAppAsync(
+            formContent: GridFormJson,
+            modelContent: GridModelJson,
+            fieldAccess: """{"lines":"write","lines.amount":"read"}""",
+            extraPermissions: GridPermissions,
+            recordData: $$"""{"lines":[{"_rowId":"{{GridRowId}}","sku":"A","amount":10,"note":"stored"}]}""");
+        using var client = fixture.Factory.CreateClient();
+
+        using var response = await SendRuntimeAsync(
+            client,
+            seed.AppOrigin,
+            HttpMethod.Post,
+            $"/api/runtime/{seed.Slug}/v1/disclosures/{seed.RecordId}/review/accept",
+            seed.PersonalToken,
+            idempotencyKey: "grid-step-endpoint-1",
+            body: new
+            {
+                revision = 1,
+                outcome = "Accept",
+                data = new
+                {
+                    lines = new[]
+                    {
+                        new { _rowId = GridRowId, sku = "A", amount = 99, note = "stored" },
+                    },
+                },
+            });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var errors = await ReadErrorsAsync(response);
+        Assert.Equal(["field_not_writable_on_step"], errors["lines.amount"]);
+        Assert.Equal("Pending:1", await ScalarAsync<string>(
+            "SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = $1", seed.TaskId));
+        Assert.Equal(10, await ScalarAsync<int>(
+            "SELECT (data->'lines'->0->>'amount')::int FROM records.business_records WHERE id = $1", seed.RecordId));
+    }
+
+    [Fact]
+    public async Task Step_endpoint_refuses_hidden_grid_child_right_and_wrong_guesses_alike()
+    {
+        var seed = await SeedPublishedStepAppAsync(
+            formContent: GridFormJson,
+            modelContent: GridModelJson,
+            fieldAccess: """{"lines":"write","lines.amount":"hidden"}""",
+            extraPermissions: GridPermissions,
+            recordData: $$"""{"lines":[{"_rowId":"{{GridRowId}}","sku":"A","amount":10,"note":"stored"}]}""");
+        using var client = fixture.Factory.CreateClient();
+
+        foreach (var guess in new[] { 10, 99 })
+        {
+            using var response = await SendRuntimeAsync(
+                client,
+                seed.AppOrigin,
+                HttpMethod.Post,
+                $"/api/runtime/{seed.Slug}/v1/disclosures/{seed.RecordId}/review/accept",
+                seed.PersonalToken,
+                idempotencyKey: $"grid-step-guess-{guess}",
+                body: new
+                {
+                    revision = 1,
+                    outcome = "Accept",
+                    data = new
+                    {
+                        lines = new[]
+                        {
+                            new { _rowId = GridRowId, sku = "A", amount = guess, note = "stored" },
+                        },
+                    },
+                });
+
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+            var errors = await ReadErrorsAsync(response);
+            Assert.Equal(["field_not_writable_on_step"], errors["lines.amount"]);
+        }
+        Assert.Equal("Pending:1", await ScalarAsync<string>(
+            "SELECT state || ':' || revision FROM workflows.human_tasks WHERE id = $1", seed.TaskId));
+        Assert.Equal(10, await ScalarAsync<int>(
+            "SELECT (data->'lines'->0->>'amount')::int FROM records.business_records WHERE id = $1", seed.RecordId));
+    }
+
     private sealed record SeededStepApp(
         string Slug,
         Guid ApplicationId,
@@ -573,7 +673,9 @@ public sealed class StepEndpointTests(BffLoginFixture fixture) : IClassFixture<B
         string formContent,
         string modelContent,
         Guid? partnerId = null,
-        string fieldAccess = "{}")
+        string fieldAccess = "{}",
+        string extraPermissions = "",
+        string? recordData = null)
     {
         using var admin = await LoginAsync("sara.adel", "sara-dev-only", PlatformOrigin);
         var slug = "s" + Guid.NewGuid().ToString("N")[..12];
@@ -602,7 +704,7 @@ public sealed class StepEndpointTests(BffLoginFixture fixture) : IClassFixture<B
             """{"method":"POST","path":"disclosures/{id:guid}/review/second","mode":"step","target":{"workflowKey":"disclosure-review","activityId":"activity-2","action":"Accept","formKey":"disclosure-step","formVersion":"1"},"async":false,"idempotent":true}""",
             0);
         await apps.SaveDraftAsync(applicationId, adminId, DefinitionKind.RolePermissions, "clerk",
-            """
+            $$"""
             {"permissions":[
               {"action":"invoke","entity":"disclosure-review.start"},
               {"action":"invoke","entity":"disclosure-review.activity-1.accept"},
@@ -612,7 +714,7 @@ public sealed class StepEndpointTests(BffLoginFixture fixture) : IClassFixture<B
               {"action":"create","entity":"disclosures"},
               {"action":"update","entity":"disclosures"},
               {"action":"write","entity":"disclosures","field":"amount"},
-              {"action":"write","entity":"disclosures","field":"note"}
+              {"action":"write","entity":"disclosures","field":"note"}{{extraPermissions}}
             ]}
             """, 0);
 
@@ -627,8 +729,9 @@ public sealed class StepEndpointTests(BffLoginFixture fixture) : IClassFixture<B
         await ExecuteAsync(
             """
             INSERT INTO records.business_records (id, application_id, entity, data, revision, data_model_version, partner_owner_id)
-            VALUES ($1, $2, 'disclosures', '{"amount":500,"note":"initial"}'::jsonb, 1, 1, $3)
-            """, recordId, applicationId, (object?)partnerId ?? DBNull.Value);
+            VALUES ($1, $2, 'disclosures', $4::jsonb, 1, 1, $3)
+            """, recordId, applicationId, (object?)partnerId ?? DBNull.Value,
+            recordData ?? """{"amount":500,"note":"initial"}""");
 
         var taskId = Guid.NewGuid();
         await ExecuteAsync(

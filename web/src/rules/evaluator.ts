@@ -418,7 +418,7 @@ function asBool(v: RuleValue): boolean {
   return v.v
 }
 
-function asDecimal(v: RuleValue): Decimal {
+export function asDecimal(v: RuleValue): Decimal {
   if (v.t !== 'decimal') fail('type', `expected decimal, got ${v.t}`)
   return v.v
 }

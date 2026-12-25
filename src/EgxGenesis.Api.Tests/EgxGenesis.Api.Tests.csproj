@@ -65,6 +65,8 @@
   <ItemGroup>
     <!-- Shared Rule conformance corpus (ADR-0007, gate P5); the same file runs against the TypeScript evaluator. -->
     <Content Include="..\..\rules\conformance-cases.json" Link="conformance-cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- #237: the money-round Rule function plugin manifest; Plugin_manifest_matches_adapter reads it. -->
+    <Content Include="..\..\plugins\money-round\plugin.json" Link="plugin.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Shared Rule effects corpus (issue #199); the same file runs against the browser in web/src/rules. -->
     <Content Include="..\..\rules\effects-cases.json" Link="effects-cases.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Shared Form.io validation parity corpus (ADR-0017, gate P4); the same file runs against Form.io in Chromium. -->

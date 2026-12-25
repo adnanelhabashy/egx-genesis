@@ -103,6 +103,12 @@
           "Microsoft.Extensions.Logging.Abstractions": "10.0.0"
         }
       },
+      "YamlDotNet": {
+        "type": "Direct",
+        "requested": "[18.1.2, )",
+        "resolved": "18.1.2",
+        "contentHash": "tICOyA2dfHxfaz1zYUQuos988sMUk/EMjmZ+BR97Y0I6vdjwSdAsIiZM5ev8abxYc+8Sbej1mYCYT2J3sjJ98w=="
+      },
       "AppAny.Quartz.EntityFrameworkCore.Migrations": {
         "type": "Transitive",
         "resolved": "0.5.1",
@@ -1228,11 +1234,6 @@
         "resolved": "2.0.1",
         "contentHash": "6kdd65+HCrSbO80ELfyQJMs/My8tbpqoxS6VDfhQSdTq8y2kLjxpfxnVEeh3Av1Q+XDOxMv/rBXYsgQR3iQswA=="
       },
-      "YamlDotNet": {
-        "type": "Transitive",
-        "resolved": "16.3.0",
-        "contentHash": "SgMOdxbz8X65z8hraIs6hOEdnkH6hESTAIUa7viEngHOYaH+6q5XJmwr1+yb9vJpNQ19hCQY69xbFsLtXpobQA=="
-      },
       "ZstdSharp.Port": {
         "type": "Transitive",
         "resolved": "0.8.6",
@@ -1263,8 +1264,10 @@
           "EgxGenesis.Pages": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "EgxGenesis.Plugins": "[1.0.0, )",
+          "EgxGenesis.Rules": "[1.0.0, )",
           "EgxGenesis.Themes": "[1.0.0, )",
-          "Npgsql": "[10.0.3, )"
+          "Npgsql": "[10.0.3, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "egxgenesis.modules.audit": {
@@ -1289,7 +1292,8 @@
           "Microsoft.Data.SqlClient": "[8.0.0, )",
           "MimeKit": "[5.1.1, )",
           "Npgsql": "[10.0.3, )",
-          "Oracle.ManagedDataAccess.Core": "[23.26.401, )"
+          "Oracle.ManagedDataAccess.Core": "[23.26.401, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "egxgenesis.modules.records": {
@@ -1335,7 +1339,9 @@
       "egxgenesis.plugins": {
         "type": "Project",
         "dependencies": {
-          "Elsa": "[3.7.1, )"
+          "EgxGenesis.Rules": "[1.0.0, )",
+          "Elsa": "[3.7.1, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "egxgenesis.rules": {

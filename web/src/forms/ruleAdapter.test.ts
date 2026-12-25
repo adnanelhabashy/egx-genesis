@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { condition, conditionToExpression, group } from '../rules/condition'
 import type { RuleDefinition } from '../rules/definition'
-import { attachRuleAdapter, type RuleFormInstance } from './ruleAdapter'
+import { attachRuleAdapter, type RuleComponent, type RuleFormInstance } from './ruleAdapter'
 import { tagFieldValue } from '../rules/formData'
 import type { FormSchema } from './schema'
 
@@ -159,4 +159,68 @@ describe('Form.io Rule adapter', () => {
 
     expect(form.components.get('amount')!.value).toBe(500)
   })
+})
+
+test('applies per-row visibility and required Rules to grid child components', () => {
+  const makeChild = () => ({
+    component: { hidden: false, validate: { required: false } },
+    visible: true,
+    value: 10,
+    getValue() { return this.value },
+    setValue(value: unknown) { this.value = value as number },
+    redraw() {},
+  })
+  const rowOneAmount = makeChild()
+  const rowTwoAmount = makeChild()
+  const grid: RuleComponent = {
+    component: { hidden: false, validate: { required: false } },
+    visible: true,
+    rows: [
+      { sku: makeChild(), amount: rowOneAmount },
+      { sku: makeChild(), amount: rowTwoAmount },
+    ],
+  }
+  const data = { lines: [{ sku: 'paid', amount: 10 }, { sku: 'free', amount: 20 }] }
+  const form: RuleFormInstance & { trigger(): void } = {
+    data,
+    getComponent: (key) => key === 'lines' ? grid : undefined,
+    on: () => {},
+    off: () => {},
+    setAlert: () => {},
+    trigger: () => {},
+  }
+  const gridSchema: FormSchema = {
+    components: [
+      {
+        type: 'datagrid', key: 'lines', label: 'Lines', components: [
+          { type: 'textfield', key: 'sku', label: 'SKU' },
+          { type: 'number', key: 'amount', label: 'Amount' },
+        ],
+      },
+    ],
+  }
+  const perRowRules: RuleDefinition[] = [
+    {
+      key: 'show-paid-amount',
+      kind: 'visibility',
+      target: 'lines.amount',
+      expression: { op: 'eq', args: [{ field: 'lines.sku' }, { lit: { t: 'string', v: 'paid' } }] },
+      tests: [],
+    },
+    {
+      key: 'require-paid-amount',
+      kind: 'required',
+      target: 'lines.amount',
+      expression: { op: 'eq', args: [{ field: 'lines.sku' }, { lit: { t: 'string', v: 'paid' } }] },
+      tests: [],
+    },
+  ]
+
+  attachRuleAdapter(form, gridSchema, perRowRules)
+
+  expect(rowOneAmount.component.hidden).toBe(false)
+  expect(rowOneAmount.component.validate?.required).toBe(true)
+  expect(rowTwoAmount.component.hidden).toBe(true)
+  expect(rowTwoAmount.value).toBeNull()
+  expect(rowTwoAmount.component.validate?.required).toBe(false)
 })

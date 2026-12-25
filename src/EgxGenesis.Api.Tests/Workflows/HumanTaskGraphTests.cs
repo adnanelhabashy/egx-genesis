@@ -87,9 +87,50 @@ public sealed class HumanTaskGraphTests(SharedTablesFixture db) : IClassFixture<
             && item.Contains("note", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("""{"components":[{"type":"textfield","key":"a"},{"type":"textfield","key":"a"}]}""", "a")]
+    [InlineData("""{"components":[{"type":"datagrid","key":"lines","components":[{"type":"textfield","key":"a"},{"type":"number","key":"a"}]}]}""", "lines.a")]
+    public async Task Publish_refuses_duplicate_component_keys_with_a_clear_error(string formContent, string key)
+    {
+        await db.ResetDataAsync();
+        await SeedReleaseAsync();
+        var applications = Applications();
+        await applications.SaveDraftAsync(App, Actor, DefinitionKind.Form, "review", formContent, 0);
+
+        var drafts = await applications.GetChangedDraftsAsync(App);
+        var errors = await DefinitionValidator.ValidateAsync(App, drafts, Records(), applications);
+        var error = Assert.Throws<DefinitionValidationException>(() => DefinitionValidator.ThrowIfInvalid(errors));
+
+        Assert.Equal(DefinitionKind.Form, error.Kind);
+        Assert.Contains(error.Errors, item => item.Contains("defined twice", StringComparison.Ordinal)
+            && item.Contains(key, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Publish_refuses_a_hidden_required_grid_whose_default_rows_are_empty()
+    {
+        await db.ResetDataAsync();
+        await SeedReleaseAsync();
+        var applications = Applications();
+        const string gridForm = """
+            {"title":"v1","components":[{"type":"datagrid","key":"lines",
+              "validate":{"required":true,"minLength":1},"defaultValue":[{}],
+              "components":[{"type":"textfield","key":"sku"}]}]}
+            """;
+        await applications.SaveDraftAsync(App, Actor, DefinitionKind.Form, "review", gridForm, 0);
+        await applications.SaveDraftAsync(App, Actor, DefinitionKind.Workflow, "intake",
+            Workflow(formKey: "review", fieldAccess: """{"lines":"hidden"}"""), 0);
+
+        var drafts = await applications.GetChangedDraftsAsync(App);
+        var errors = await DefinitionValidator.ValidateAsync(App, drafts, Records(), applications);
+        var error = Assert.Throws<DefinitionValidationException>(() => DefinitionValidator.ThrowIfInvalid(errors));
+
+        Assert.Contains(error.Errors, item => item.Contains("field_access_hidden_required", StringComparison.Ordinal)
+            && item.Contains("lines", StringComparison.Ordinal));
+    }
+
     private IApplications Applications() => Provider().GetRequiredService<IApplications>();
     private IRecords Records() => Provider().GetRequiredService<IRecords>();
-
     private static ServiceProvider Provider()
     {
         var services = new ServiceCollection();

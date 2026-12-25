@@ -1,6 +1,6 @@
 # Checkpoint 5: after #79, #82 and #243
 
-> **Run on 2026-12-19, not passed.** Walked in a browser on `main` (plus the fixes in this branch) with `scripts/try-it.sh`. Steps marked ✗ in [the results](#results-of-the-2026-12-19-run) failed or needed a workaround. Their fixes are merged (A4 #445, A5 #448, B4 #446, E5 #447), so the next run re-walks A4, A5, B4 and E5; the checkpoint is not passed until it does.
+> **Passed on 2026-12-21.** First walked on 2026-12-19 in a browser on `main` with `scripts/try-it.sh`; steps marked ✗ in [those results](#results-of-the-2026-12-19-run) failed or needed a workaround. After their fixes merged (A4 #445, A5 #448, B4 #446, E5 #447), A4, A5, B4 and E5 were re-walked on 2026-12-21 and pass ([re-walk results](#re-walk-of-a4-a5-b4-and-e5-2026-12-21)).
 
 About 60 minutes, plus the setup. First do "Start the system" in the [README](README.md), including **Email** (this checkpoint reads invitation and notification emails). This checkpoint also covers #77, #80, #81, #83, #84, #185, #192, #241 and #242. External access from the internet (#76) is in checkpoint 6.
 
@@ -17,7 +17,7 @@ Nothing in `try-it.sh` builds the External Disclosure Application, so make it fi
 3. **Data Model `Disclosure`:** `title` (string, required), `summary` (localisedText, required languages `both`), `deed` (attachment), `status`, `returnNote`, `reference` (string) and `submittedAt` (datetime). My Disclosures sorts on `submittedAt` and shows `reference`; without them the Partner home page shows "Could not load your Disclosures (400)".
 4. **Forms:** `disclosure.submit` with `title`, `summary` (Localised text) and `deed` (Attachment, label "Board minutes"); `disclosure.reviewL1` with the same three plus a Text Area `returnNote`.
 5. **Workflow** (Elsa Studio, from **Workflow designer**): Human Task **Submit Disclosure** (Form `disclosure.submit`, rule `requester`, **Submission Point** on, outcome `Submit`) → Update Record `status = Submitted` → Human Task **Review Disclosure** (Form `disclosure.reviewL1`, role `Examiner`, outcomes `Accept`, `Return`; **Due after** `PT5M`, **Reminder offsets** `-1`, **Escalate after** `1`, **Escalation role** `Supervisor`) → `Accept` ends, `Return` sets `status = Returned` and goes back to **Submit Disclosure**. This is the #85 Workflow plus a Due Time; `web/tests/partner-disclosure.mjs` builds the same graph.
-6. **Roles:** `Preparer` (view Form; start the Workflow; read, create and write `Disclosure`; read every field; write `title`, `summary`, `deed`), `Examiner` and `Supervisor` (view Form; read and write `Disclosure` and every field), `Workflow` (read and write `Disclosure` and `status`, grantee `workflow:<id>`). Entry Point `submit`: Form `disclosure.submit`, the Workflow, Entity `Disclosure`.
+6. **Roles:** `Preparer` (view Form; start the Workflow; read, create and write `Disclosure`; read every field; write `title`, `summary`, `deed`), `Examiner` and `Supervisor` (view Form; read and write `Disclosure` and every field), `Workflow` (read and write `Disclosure` and `status`, grantee `workflow:<id>`). Only `Preparer` is a Partner Role: in its RolePermissions editor tick **Partner Role** before publishing, and leave it unticked on `Examiner`, `Supervisor` and `Workflow` (#445), or the Partner Administrator cannot grant `Preparer`. Entry Point `submit`: Form `disclosure.submit`, the Workflow, Entity `Disclosure`.
 7. Amira submits for review; Sara publishes (**Release 1 published.**). Sara grants `Examiner` to Mona and Tarek and `Supervisor` to Laila.
 
 For E4 you also need a step assigned **by name** (Delegation only moves new tasks assigned to a person, never role queues or reassignments, ADR-0048). Make a second Application `notes` the same way: Data Model `Note` (`text`), Forms `note.start` and `note.approve`, a Workflow with one Human Task **Approve note** whose **Assignee** is Mona (rule `user`, outcome `Done`), role `Examiner` (view Form, start the Workflow, read, create and write `Note`) granted to Mona and Tarek, Entry Point `start`.
@@ -29,8 +29,8 @@ For E4 you also need a step assigned **by name** (Delegation only moves new task
 | A1 | As Sara, open https://dev.localhost:5235/admin/partners, type Company A and its first Partner Administrator's email, press **Create Partner** | Company A and the email in the list. **Create Partner** stays greyed out until the name and a valid email are filled | ☐ |
 | A2 | In the mail viewer, open "Update Your Account" for that email and press the link. Set a password, scan the QR code into an OTP app and enter the code, then fill first and last name | "Your account has been updated." Then open https://dev.localhost:5235 and log in with password and OTP code: your profile page | ☐ |
 | A3 | As that Administrator, open https://dev.localhost:5235/admin/partners/{partner id} (the Partner's name in Sara's list links there; the Administrator has no menu link to it yet). Type the Preparer's email, press **Invite**; the Preparer completes the email as in A2. Sara grants the Preparer Membership of `disclosure`; the Administrator types `Preparer` in the Preparer's **Role** box and presses **Grant** | The Preparer in the table with Roles "Preparer". The Role box grants only roles of Applications the person is a Member of | ☐ |
-| A4 | As the Partner Administrator, grant `Creator`, then `Examiner` | `Creator`: "EGX and Studio roles cannot be granted or revoked here." `Examiner` (an internal EGX role) must be refused too | ☐ |
-| A5 | Press **Confirm review** (Review period start = today) | Every row shows "Last confirmed: <today, time>". A Partner made in the last hour shows "No access review starts on that date." until the Worker's hourly review job has run | ☐ |
+| A4 | As the Partner Administrator, grant `Creator`, then `Examiner` | `Creator`: "EGX and Studio roles cannot be granted or revoked here." `Examiner` (an internal EGX role) must be refused too (#445). The screen shows the same text for both; the response code tells them apart: `design_time_role` for `Creator`, `not_partner_role` for `Examiner` | ☐ |
+| A5 | Press **Confirm review** (Review period start = today) | Every row shows "Last confirmed: <today, time>". A Partner made just now works at once: its first review opens when the Partner is created (#448) | ☐ |
 | A6 | Invite a throwaway email, then press **Remove** on its row | The row goes; Sara's Audit shows `partner.user_removed`; the Keycloak account is disabled | ☐ |
 | A7 | Repeat A1 to A3 for Company B | Company B with its own Administrator and Preparer | ☐ |
 
@@ -41,7 +41,7 @@ For E4 you also need a step assigned **by name** (Delegation only moves new task
 | B1 | Preparer A, on https://disclosure.dev.localhost:5235, presses **submit**, fills the Form (C and D1 below) and presses **Start** | A new task **Submit Disclosure** in **My tasks**; the record belongs to Company A | ☐ |
 | B2 | Preparer B opens **My tasks** and the home page | "You have no tasks." and "No Disclosures yet." | ☐ |
 | B3 | Preparer B opens https://disclosure.dev.localhost:5235/records/Disclosure/{Company A's record id} | "Record not found or not available." (a 404, not "forbidden") | ☐ |
-| B4 | Mark the `Supervisor` role cross-Partner, grant it to Preparer B, and open Company A's record again. There is no screen for the mark yet: `UPDATE access.application_roles SET cross_partner = true WHERE role_name = 'Supervisor'` in `egx_genesis_try` | The record opens; Sara's Audit shows `partner.cross_access`. Revoke the role afterwards. (EGX staff with no Partner already see every Partner's records.) | ☐ |
+| B4 | Mark the `Supervisor` role cross-Partner, grant it to Preparer B, and open Company A's record again. There is no screen for the mark yet: as Sara, `PUT /api/admin/applications/disclosure/roles/Supervisor/cross-partner` with `{"crossPartner":true}` (#446; replace `disclosure` with the Application's slug); the change is audited as `role.cross_partner_changed` | The record opens; Sara's Audit shows `partner.cross_access`. Revoke the role afterwards. (EGX staff with no Partner already see every Partner's records.) | ☐ |
 
 ## C. Attachments (#79, #241)
 
@@ -113,6 +113,17 @@ Walked with Playwright against `try-it.sh` on `main` at 923494b, one browser con
 | F2, F3 | ✓ |
 
 Also found and fixed here: `try-it.sh` pointed the Reporting, Outage Notice and Integrations modules at the automated-test database (every Runtime page got a 500 from `/api/runtime/outage-notices`), and it kept a stale `web/node_modules` (the build failed on a missing Telerik package).
+
+## Re-walk of A4, A5, B4 and E5, 2026-12-21
+
+Walked with Playwright against `try-it.sh` plus Mailpit on `main` at fcf7cba, with a fresh External Application built to this guide's setup and two new Partners, one browser context per user.
+
+| Step | Result |
+|---|---|
+| A4 | ✓ `Creator` → 400 `design_time_role`; `Examiner` → 400 `not_partner_role`, not granted. The screen shows the same text for both ("EGX and Studio roles cannot be granted or revoked here."), so `not_partner_role` is visible only in the response. |
+| A5 | ✓ a new Partner's **Confirm review** → 204 and every row shows "Last confirmed" at once (no wait for the Worker). |
+| B4 | ✓ the other Partner's Preparer gets "Record not found or not available."; the Admin marks `Supervisor` cross-Partner (204), grants it, and the record opens. Audit has `role.cross_partner_changed` and `partner.cross_access`. |
+| E5 | ✓ the reminder reaches both Examiners and the escalation reaches Laila; Laila's **My tasks** shows **Escalated** and **Overdue**, the task opens, **Reassign** to Tarek → "Reassigned.", and it is in Tarek's **My tasks**. |
 
 ## If a step fails
 

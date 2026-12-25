@@ -21,6 +21,9 @@ public static class RuleFunctions
 
     private static readonly Dictionary<string, RuleFunction> Functions = new(StringComparer.Ordinal);
 
+    /// <summary>The built-in function names captured before any plugin registration (#237).</summary>
+    public static IReadOnlyList<string> BuiltInNames { get; }
+
     static RuleFunctions()
     {
         Register("eq", 2, v => new RuleValue.BoolValue(CompareEq(v[0], v[1])));
@@ -87,6 +90,7 @@ public static class RuleFunctions
         Register("max", 1, v => Extreme(AsList(v[0]), "gt"));
         Register("any", 2, v => Predicate(v, all: false));
         Register("all", 2, v => Predicate(v, all: true));
+        BuiltInNames = [.. Functions.Keys.Order(StringComparer.Ordinal)];
     }
 
     /// <summary>Registers a trusted function; built-ins cannot be replaced.</summary>

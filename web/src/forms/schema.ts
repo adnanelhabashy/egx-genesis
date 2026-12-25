@@ -10,10 +10,15 @@ export interface FormSchema {
 }
 
 export interface FormFieldInfo {
+  /** Top-level key, or `lines.<child>` for a Detail List cell (#378). */
   key: string
   label: string
   type: string
   dayFirst?: boolean
+  /** Present on a Detail List child: the grid's top-level key. */
+  parent?: string
+  /** Present on a Detail List child: the local key inside a row. */
+  localKey?: string
 }
 
 export function isFormSchema(value: unknown): value is FormSchema {
@@ -22,8 +27,27 @@ export function isFormSchema(value: unknown): value is FormSchema {
 
 const LAYOUT_TYPES: Record<string, true> = { columns: true, panel: true, fieldset: true, button: true }
 
-/** The data components in document order: what the Rule editor may target and the
- * renderer may submit. Layout containers and buttons have no Data Model field; mirror the
+type Node = Record<string, unknown>
+
+function asNode(value: unknown): Node | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Node : null
+}
+
+function fieldInfo(node: Node, key: string, type: string, parent?: string, localKey?: string): FormFieldInfo {
+  const label = typeof node.label === 'string' && node.label.trim().length > 0 ? node.label : (localKey ?? key)
+  return {
+    key,
+    type,
+    dayFirst: type === 'day' ? node.dayFirst === true : undefined,
+    label,
+    ...(parent === undefined ? {} : { parent }),
+    ...(localKey === undefined ? {} : { localKey }),
+  }
+}
+
+/** The data components in document order: top-level fields plus a Detail List's children
+ * at their dotted paths (`lines.amount`), so a cell never collides with a header field of
+ * the same key. Layout containers and buttons carry no Data Model field; mirror the
  * Publish allowlist (EgxGenesis.Forms/FormioSchema.cs). */
 export function formFields(components: unknown[] | undefined): FormFieldInfo[] {
   const fields: FormFieldInfo[] = []
@@ -32,25 +56,36 @@ export function formFields(components: unknown[] | undefined): FormFieldInfo[] {
       node.forEach(walk)
       return
     }
-    if (typeof node !== 'object' || node === null) return
-    if ('type' in node && typeof node.type === 'string' && !LAYOUT_TYPES[node.type]
-      && 'key' in node && typeof node.key === 'string' && node.key.trim().length > 0) {
-      fields.push({
-        key: node.key,
-        type: node.type,
-        dayFirst: node.type === 'day' ? 'dayFirst' in node && node.dayFirst === true : undefined,
-        label: 'label' in node && typeof node.label === 'string' && node.label.trim().length > 0
-          ? node.label
-          : node.key,
-      })
+    const component = asNode(node)
+    if (!component || typeof component.type !== 'string') return
+    const type = component.type
+    if (LAYOUT_TYPES[type]) {
+      if (type === 'columns' && Array.isArray(component.columns)) {
+        for (const column of component.columns) {
+          const columnObject = asNode(column)
+          if (columnObject) walk(columnObject.components)
+        }
+      }
+      walk(component.components)
+      return
     }
-    for (const value of Object.values(node)) walk(value)
+    if (typeof component.key !== 'string' || component.key.trim().length === 0) return
+    const key = component.key
+    fields.push(fieldInfo(component, key, type))
+    if (type !== 'datagrid' || !Array.isArray(component.components)) return
+    for (const child of component.components) {
+      const childObject = asNode(child)
+      if (!childObject || typeof childObject.type !== 'string' || LAYOUT_TYPES[childObject.type]) continue
+      if (typeof childObject.key !== 'string' || childObject.key.trim().length === 0) continue
+      fields.push(fieldInfo(childObject, `${key}.${childObject.key}`, childObject.type, key, childObject.key))
+    }
   }
   walk(components)
   return fields
 }
 
-/** The component keys that carry data, for the Renderer's submission filter. */
+/** The top-level component keys that carry data, for the Renderer's submission filter.
+ * A Detail List's cells travel inside their grid's rows, so only `lines` is a top-level key. */
 export function inputKeys(components: unknown[] | undefined): Set<string> {
-  return new Set(formFields(components).map((field) => field.key))
+  return new Set(formFields(components).filter((field) => field.parent === undefined).map((field) => field.key))
 }

@@ -18,6 +18,7 @@ using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Observability;
 using EgxGenesis.Pages;
 using EgxGenesis.Persistence;
+using EgxGenesis.Plugins;
 using EgxGenesis.Reporting;
 using PersistenceSecretStore = EgxGenesis.Persistence.ISecretStore;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -85,6 +86,7 @@ builder.Services
         ?? throw new InvalidOperationException("Audit:ReaderConnectionString is required (audit search, ADR-0023)."))
     .AddOutageNoticesModule(() => builder.Configuration["OutageNotices:ConnectionString"]
         ?? throw new InvalidOperationException("OutageNotices:ConnectionString is required (egx_app Outage Notice close, ADR-0033)."));
+RuleFunctionAdapter.RegisterFunctions();
 builder.Services.AddExportModule(sp => sp.GetRequiredService<IConfiguration>()["Applications:ConnectionString"]
     ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application packages, #224)."));
 // #235: Records re-checks Form Lookup values through this caller of IIntegrations.RunAsync.

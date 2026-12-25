@@ -2,6 +2,8 @@ using System.Text.Json;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Pages;
+using EgxGenesis.Plugins;
+using EgxGenesis.Rules;
 using EgxGenesis.Themes;
 
 namespace EgxGenesis.Modules.Applications;
@@ -35,7 +37,7 @@ public static class DefinitionValidator
     public static async Task<IReadOnlyList<DefinitionError>> ValidateAsync(Guid applicationId,
         IReadOnlyList<DraftDefinition> drafts, IRecords records, IApplications applications,
         ComponentRegistry? pageComponents = null, CancellationToken cancellationToken = default,
-        IDataOperationValidator? dataOperations = null)
+        IDataOperationValidator? dataOperations = null, RuleFunctionAdapter? ruleFunctions = null)
     {
         // A Page is checked before the Elsa call and before any row: an unknown Component, a
         // forbidden prop or a role the Release does not define activates nothing (#203).
@@ -90,6 +92,7 @@ public static class DefinitionValidator
         var models = changedModels.ToDictionary(model => model.Key,
             model => model.Value.Select(field => field.Name).ToHashSet(StringComparer.Ordinal),
             StringComparer.Ordinal);
+        var fieldDefinitions = new Dictionary<string, IReadOnlyList<DataModelField>>(changedModels, StringComparer.Ordinal);
         var endpointKeys = new HashSet<string>(StringComparer.Ordinal);
         if (drafts.Any(draft => draft.Kind == DefinitionKind.RolePermissions))
         {
@@ -128,13 +131,21 @@ public static class DefinitionValidator
             foreach (var step in ExtractStepEndpoints(workflow.Key, workflow.Content))
                 endpointKeys.Add(step.EndpointKey);
 
+        // #237: a Rule may call only the built-in functions and the Application's enabled plugins.
+        HashSet<string>? allowedFunctions = null;
+        if (ruleFunctions is not null && drafts.Any(draft => draft.Kind == DefinitionKind.Form))
+        {
+            allowedFunctions = RuleFunctions.BuiltInNames.ToHashSet(StringComparer.Ordinal);
+            allowedFunctions.UnionWith(await ruleFunctions.EnabledFunctionsAsync(applicationId, cancellationToken));
+        }
+
         foreach (var draft in drafts.OrderBy(draft => draft.Kind).ThenBy(draft => draft.Key, StringComparer.Ordinal))
         {
             switch (draft.Kind)
             {
                 case DefinitionKind.Form:
                     foreach (var error in await ValidateFormAsync(applicationId, draft.Content, changedModels,
-                                 records, cancellationToken))
+                                 records, allowedFunctions, cancellationToken))
                         errors.Add(new DefinitionError(DefinitionKind.Form, draft.Key, error));
                     foreach (var lookupKey in FormioSchema.Lookups(draft.Content).Values
                                  .Distinct(StringComparer.Ordinal))
@@ -164,8 +175,8 @@ public static class DefinitionValidator
                 {
                     var structural = ValidateRolePermissions(draft.Content).ToArray();
                     if (structural.Length == 0)
-                        await ValidateRoleReferencesAsync(draft.Content, models, endpointKeys, applicationId, records,
-                            cancellationToken);
+                        await ValidateRoleReferencesAsync(draft.Content, models, fieldDefinitions, endpointKeys,
+                            applicationId, records, cancellationToken);
                     foreach (var error in structural)
                         errors.Add(new DefinitionError(DefinitionKind.RolePermissions, draft.Key, error));
                     break;
@@ -340,7 +351,7 @@ public static class DefinitionValidator
 
     private static async Task<IReadOnlyList<string>> ValidateFormAsync(Guid applicationId,
         string content, IReadOnlyDictionary<string, IReadOnlyList<DataModelField>> changedModels,
-        IRecords records, CancellationToken cancellationToken)
+        IRecords records, IReadOnlyCollection<string>? allowedFunctions, CancellationToken cancellationToken)
     {
         var errors = FormioSchema.UnsupportedFeatures(content);
         if (errors.Count > 0)
@@ -359,8 +370,7 @@ public static class DefinitionValidator
             }
             var known = fields.ToDictionary(
                 field => field.Name,
-                field => new FormModelField(field.Name, field.Type, field.Required,
-                    field.Min, field.Max, field.MinLength, field.MaxLength, field.Format),
+                ToFormModelField,
                 StringComparer.Ordinal);
             var unknown = binding.Keys.Where(key => !known.ContainsKey(key)).Distinct().ToArray();
             if (unknown.Length > 0)
@@ -371,7 +381,7 @@ public static class DefinitionValidator
                 return looser;
         }
 
-        return FormRules.Validate(content).Select(error => $"rules: {error}").ToArray();
+        return FormRules.Validate(content, allowedFunctions).Select(error => $"rules: {error}").ToArray();
     }
 
     // #233: every Lookup in the Release binds a read-only Data Operation whose typed output
@@ -714,7 +724,9 @@ public static class DefinitionValidator
                 errors.Add($"Human Task \"{id}\": field_access_invalid_value — FieldAccess must be a JSON object of field key to read, write or hidden. / مهمة \"{id}\": يجب أن تكون صلاحية الحقول كائناً JSON يربط مفاتيح الحقول بقيم read أو write أو hidden.");
                 return;
             }
-            var requirements = FormFieldRequirements(formContent);
+            var requirements = new Dictionary<string, (bool Required, bool Prefilled)>(StringComparer.Ordinal);
+            foreach (var field in FormioSchema.FieldPaths(formContent))
+                requirements.TryAdd(field.Path, (field.Required, field.Prefilled));
             foreach (var entry in map.EnumerateObject())
             {
                 if (!requirements.TryGetValue(entry.Name, out var requirement))
@@ -734,48 +746,10 @@ public static class DefinitionValidator
         }
     }
 
-    private static Dictionary<string, (bool Required, bool Prefilled)> FormFieldRequirements(string content)
-    {
-        var result = new Dictionary<string, (bool, bool)>(StringComparer.Ordinal);
-        try
-        {
-            using var document = JsonDocument.Parse(content);
-            Walk(document.RootElement, result);
-        }
-        catch (JsonException)
-        {
-            // Unparseable Forms are reported by ValidateFormAsync.
-        }
-        return result;
-
-        static void Walk(JsonElement node, Dictionary<string, (bool, bool)> fields)
-        {
-            if (node.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in node.EnumerateArray())
-                    Walk(item, fields);
-                return;
-            }
-            if (node.ValueKind != JsonValueKind.Object)
-                return;
-            if (node.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
-                && !FormioSchema.IsLayout(type.GetString()!)
-                && node.TryGetProperty("key", out var key) && key.ValueKind == JsonValueKind.String
-                && key.GetString() is { Length: > 0 } fieldKey)
-            {
-                var required = node.TryGetProperty("validate", out var validate)
-                    && validate.ValueKind == JsonValueKind.Object
-                    && validate.TryGetProperty("required", out var flag)
-                    && flag.ValueKind == JsonValueKind.True;
-                var prefilled = node.TryGetProperty("defaultValue", out var value)
-                    && value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
-                    && !(value.ValueKind == JsonValueKind.String && string.IsNullOrEmpty(value.GetString()));
-                fields[fieldKey] = (required, prefilled);
-            }
-            foreach (var property in node.EnumerateObject())
-                Walk(property.Value, fields);
-        }
-    }
+    private static FormModelField ToFormModelField(DataModelField field) =>
+        new(field.Name, field.Type, field.Required, field.Min, field.Max, field.MinLength, field.MaxLength,
+            field.Format, field.MinRows, field.MaxRows,
+            field.Fields?.Select(ToFormModelField).ToArray());
 
     // #249: a Record Activity names an Entity and fields; every field must belong to the
     // Entity's Data Model Version, which is the changed Draft or the published Version.
@@ -1024,8 +998,9 @@ public static class DefinitionValidator
         || entity.StartsWith("Workflow.", StringComparison.Ordinal);
 
     private static async Task ValidateRoleReferencesAsync(string content,
-        Dictionary<string, HashSet<string>> models, HashSet<string> endpointKeys, Guid applicationId,
-        IRecords records, CancellationToken cancellationToken)
+        Dictionary<string, HashSet<string>> models,
+        Dictionary<string, IReadOnlyList<DataModelField>> fieldDefinitions,
+        HashSet<string> endpointKeys, Guid applicationId, IRecords records, CancellationToken cancellationToken)
     {
         using var document = JsonDocument.Parse(content);
         if (!document.RootElement.TryGetProperty("permissions", out var permissions)
@@ -1049,22 +1024,38 @@ public static class DefinitionValidator
                     || endpointField.ValueKind == JsonValueKind.String && string.IsNullOrEmpty(endpointField.GetString())))
                 continue;
 
-            if (!models.TryGetValue(entityName, out var fields))
+            if (!fieldDefinitions.TryGetValue(entityName, out var definitions))
             {
                 var published = await records.GetFieldDefinitionsAsync(applicationId, entityName,
                     cancellationToken);
                 if (published is null)
                     throw new InvalidPermissionException($"entity:{entityName}");
-                fields = published.Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
-                models[entityName] = fields;
+                definitions = published;
+                fieldDefinitions[entityName] = definitions;
             }
+            models[entityName] = definitions.Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
 
             if (permission.TryGetProperty("field", out var field)
                 && field.ValueKind == JsonValueKind.String
                 && field.GetString() is { Length: > 0 } fieldName
-                && !fields.Contains(fieldName))
+                && !HasPermissionField(definitions, fieldName))
                 throw new InvalidPermissionException($"field:{entityName}.{fieldName}");
         }
+    }
+
+    // A permission field names a top-level field or one sub-field of a Detail List (ADR-0057):
+    // "lines" or "lines.amount", the same dotted form Records enforces.
+    private static bool HasPermissionField(IReadOnlyList<DataModelField> fields, string name)
+    {
+        foreach (var field in fields)
+        {
+            if (field.Name == name)
+                return true;
+            if (field.Type == "list" && field.Fields is not null && name.StartsWith(field.Name + ".", StringComparison.Ordinal)
+                && field.Fields.Any(sub => string.Equals(sub.Name, name[(field.Name.Length + 1)..], StringComparison.Ordinal)))
+                return true;
+        }
+        return false;
     }
 
     private static bool NonEmptyString(JsonElement element, string property) =>
