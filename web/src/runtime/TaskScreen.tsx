@@ -168,8 +168,12 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
     )
   if (step === null) return null
 
-  const values = () => submissionValues(step.formSchema,
-    taskSubmission(form.current?.data() ?? step.record.data ?? {}, step.writableFields), 'null')
+  // submissionValues runs before taskSubmission: an absent writable cell on a stored row
+  // becomes null, then taskSubmission drops every cell this step cannot write (including
+  // hidden/read-only cells), so only explicit writable clears reach the server.
+  const values = () => taskSubmission(
+    submissionValues(step.formSchema, form.current?.data() ?? step.record.data ?? {}, 'null'),
+    step.writableFields)
 
   // Checkpoint E3: a stale revision is refused with 409. Say so where the screen shows
   // notices, then replace the Form with the server's newer record (unsaved input is lost).

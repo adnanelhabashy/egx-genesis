@@ -160,7 +160,7 @@ function PageView({ pageKey }: { pageKey: string }) {
     )
   }
   if (!schema) return <main><p role="status" aria-live="polite">{t('common.loading')}</p></main>
-  return <PageRenderer schema={schema} renderers={defaultRenderers} />
+  return <PageRenderer schema={schema} pageKey={pageKey} renderers={defaultRenderers} />
 }
 
 function isMenuItem(value: unknown): value is MenuItem {

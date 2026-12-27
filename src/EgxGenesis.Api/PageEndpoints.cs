@@ -21,26 +21,12 @@ public static class PageEndpoints
         app.MapGet("/api/runtime/pages/{key}", async (string key, HttpContext context,
             IApplications applications, IAccess access) =>
         {
-            if (ApplicationHost.SlugOf(context) is not { } slug)
-                return Results.BadRequest(new { error = "no_application" });
-            if (ActorAuthorization.ActorId(context) is not { } actorId)
-                return Results.Forbid();
-            var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
-            if (application is null)
-                return Results.NotFound(new { error = "unknown_application" });
+            var readable = await ReadablePageAsync(context, key, applications, access);
+            if (readable.Failure is not null)
+                return readable.Failure;
 
-            var groups = context.User.FindAll("groups").Select(claim => claim.Value).ToArray();
-            if (!await access.CanAsync(application.Id, actorId, groups, "read", $"Page.{key}",
-                    context.RequestAborted))
-                return PageNotFound();
-
-            var page = await applications.GetActiveDefinitionAsync(application.Id, DefinitionKind.Page, key,
-                context.RequestAborted);
-            if (page is null)
-                return PageNotFound();
-
-            using var document = JsonDocument.Parse(page.Content);
-            return Results.Ok(new { key = page.Key, schema = document.RootElement.Clone() });
+            using var document = JsonDocument.Parse(readable.Page!.Content);
+            return Results.Ok(new { key = readable.Page.Key, schema = document.RootElement.Clone() });
         }).RequireAuthorization(sessionRequired);
 
         app.MapGet("/api/runtime/pages", async (HttpContext context, IApplications applications, IAccess access) =>
@@ -59,7 +45,7 @@ public static class PageEndpoints
             var items = new List<PageLink>();
             foreach (var page in pages)
             {
-                if (!await access.CanAsync(application.Id, actorId, groups, "read", $"Page.{page.Key}",
+                if (!await CanReadPageAsync(access, application.Id, actorId, groups, page.Key,
                         context.RequestAborted))
                     continue;
                 using var document = JsonDocument.Parse(page.Content);
@@ -91,6 +77,38 @@ public static class PageEndpoints
         }).RequireAuthorization(sessionRequired);
 
         return app;
+    }
+
+    internal sealed record PageAccess(ApplicationInfo? Application, ActiveDefinition? Page, Guid ActorId,
+        IReadOnlyCollection<string> Groups, IResult? Failure);
+
+    internal static Task<bool> CanReadPageAsync(IAccess access, Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string pageKey, CancellationToken cancellationToken) =>
+        access.CanAsync(applicationId, actorId, groups, "read", $"Page.{pageKey}", cancellationToken);
+
+    // One Application host, actor, Page read grant and active Definition check, shared with
+    // the Dashboard component data route (#104).
+    internal static async Task<PageAccess> ReadablePageAsync(HttpContext context, string key,
+        IApplications applications, IAccess access)
+    {
+        if (ApplicationHost.SlugOf(context) is not { } slug)
+            return new PageAccess(null, null, Guid.Empty, [], Results.BadRequest(new { error = "no_application" }));
+        if (ActorAuthorization.ActorId(context) is not { } actorId)
+            return new PageAccess(null, null, Guid.Empty, [], Results.Forbid());
+        var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
+        if (application is null)
+            return new PageAccess(null, null, actorId, [],
+                Results.NotFound(new { error = "unknown_application" }));
+
+        var groups = context.User.FindAll("groups").Select(claim => claim.Value).ToArray();
+        if (!await CanReadPageAsync(access, application.Id, actorId, groups, key, context.RequestAborted))
+            return new PageAccess(application, null, actorId, groups, PageNotFound());
+
+        var page = await applications.GetActiveDefinitionAsync(application.Id, DefinitionKind.Page, key,
+            context.RequestAborted);
+        if (page is null)
+            return new PageAccess(application, null, actorId, groups, PageNotFound());
+        return new PageAccess(application, page, actorId, groups, null);
     }
 
     private static IResult PageNotFound() => Results.NotFound(new { error = "page_not_found" });

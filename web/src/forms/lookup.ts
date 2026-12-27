@@ -13,13 +13,128 @@ export type LookupInputDraft = {
   type: string
 }
 
-export type LookupMap = Record<string, LookupInputDraft[]>
+export interface LookupSearchDraft {
+  input?: string
+  minLength: number
+  pageSize: number
+}
+
+export interface LookupEntryDraft {
+  inputs: LookupInputDraft[]
+  search: LookupSearchDraft | null
+}
+
+export type LookupMap = Record<string, LookupInputDraft[] | LookupEntryDraft>
 
 export type LookupState =
   | { state: 'loading' }
   | { state: 'ready'; items: LookupItem[] }
   | { state: 'empty' }
   | { state: 'error'; message: string }
+
+export type LookupSearchState = 'idle' | 'tooShort' | 'loading' | 'empty' | 'ready'
+
+export interface LookupSearchOptions {
+  minLength: number
+  pageSize: number
+  lang: 'ar' | 'en'
+  onChange(state: LookupSearchState, items: LookupItem[]): void
+}
+
+export interface LookupSearchController {
+  search(q: string): void
+  select(item: LookupItem): void
+  dispose(): void
+  readonly state: LookupSearchState
+  readonly items: LookupItem[]
+  readonly selected: LookupItem | null
+}
+
+const SEARCH_DEBOUNCE_MS = 300
+
+function lookupEntry(map: LookupMap | undefined, key: string): LookupEntryDraft | undefined {
+  const entry = map?.[key]
+  if (!entry) return undefined
+  return Array.isArray(entry) ? { inputs: entry, search: null } : entry
+}
+
+/** Debounced type-ahead search (#160): 300 ms per keystroke burst, aborts the in-flight
+ * request and ignores late responses, and keeps `selected` independent of the current page. */
+export function createLookupSearch(
+  fetchPage: (q: string, signal: AbortSignal) => Promise<LookupItem[]>,
+  options: LookupSearchOptions,
+): LookupSearchController {
+  let state: LookupSearchState = 'idle'
+  let items: LookupItem[] = []
+  let selected: LookupItem | null = null
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let controller: AbortController | undefined
+  let requestId = 0
+
+  const emit = () => options.onChange(state, items)
+  const cancelInFlight = () => {
+    controller?.abort()
+    controller = undefined
+    requestId++
+  }
+  const run = (q: string) => {
+    controller = new AbortController()
+    const signal = controller.signal
+    const id = ++requestId
+    state = 'loading'
+    items = []
+    emit()
+    void fetchPage(q, signal).then((page) => {
+      if (signal.aborted || id !== requestId) return
+      items = page.slice(0, options.pageSize)
+      state = items.length === 0 ? 'empty' : 'ready'
+      emit()
+    }).catch(() => {
+      if (signal.aborted || id !== requestId) return
+      items = []
+      state = 'empty'
+      emit()
+    })
+  }
+  const search = (q: string) => {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    cancelInFlight()
+    const trimmed = q.trim()
+    if (trimmed.length === 0) {
+      run('')
+      return
+    }
+    if (trimmed.length < options.minLength) {
+      state = 'tooShort'
+      items = []
+      emit()
+      return
+    }
+    timer = setTimeout(() => {
+      timer = undefined
+      run(trimmed)
+    }, SEARCH_DEBOUNCE_MS)
+  }
+  const select = (item: LookupItem) => {
+    selected = item
+  }
+  const dispose = () => {
+    if (timer !== undefined) clearTimeout(timer)
+    timer = undefined
+    cancelInFlight()
+  }
+  return {
+    search,
+    select,
+    dispose,
+    get state() { return state },
+    get items() { return items },
+    get selected() { return selected },
+  }
+}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -62,21 +177,46 @@ export function lookupUrl(
   return `/api/lookups/${encodeURIComponent(key)}?${params.join('&')}`
 }
 
-/** Reads the active Form route's `lookups` map (Lookup key → declared inputs). */
+/** Builds the resolve URL for a saved key with the declared inputs (#160). */
+export function lookupResolveUrl(
+  key: string, inputs: LookupInputDraft[], values: Record<string, unknown>, value: string, lang: string,
+): string {
+  const params = inputs.map((input) =>
+    `${encodeURIComponent(input.name)}=${encodeURIComponent(inputValue(input, values))}`)
+  params.push(`value=${encodeURIComponent(value)}`, `lang=${encodeURIComponent(lang)}`)
+  return `/api/lookups/${encodeURIComponent(key)}/resolve?${params.join('&')}`
+}
+
+/** Reads the active Form route's `lookups` map (Lookup key → declared inputs and search settings). */
 export function readLookupMap(body: unknown): LookupMap {
   if (!isObject(body) || !isObject(body.lookups)) return {}
   const map: LookupMap = {}
-  for (const [key, entries] of Object.entries(body.lookups)) {
-    if (!Array.isArray(entries)) continue
+  for (const [key, rawEntry] of Object.entries(body.lookups)) {
+    let rawInputs: unknown = rawEntry
+    let rawSearch: unknown = null
+    if (isObject(rawEntry) && !Array.isArray(rawEntry)) {
+      rawInputs = rawEntry.inputs
+      rawSearch = rawEntry.search
+    }
+    if (!Array.isArray(rawInputs)) continue
     const inputs: LookupInputDraft[] = []
-    for (const entry of entries) {
+    for (const entry of rawInputs) {
       if (!isObject(entry) || typeof entry.name !== 'string' || typeof entry.source !== 'string'
         || typeof entry.type !== 'string') continue
       const from = entry.from
       if (from !== 'field' && from !== 'constant') continue
       inputs.push({ name: entry.name, from, source: entry.source, type: entry.type })
     }
-    map[key] = inputs
+    let search: LookupSearchDraft | null = null
+    if (isObject(rawSearch) && typeof rawSearch.minLength === 'number'
+      && typeof rawSearch.pageSize === 'number') {
+      search = {
+        ...(typeof rawSearch.input === 'string' ? { input: rawSearch.input } : {}),
+        minLength: rawSearch.minLength,
+        pageSize: rawSearch.pageSize,
+      }
+    }
+    map[key] = { inputs, search }
   }
   return map
 }
@@ -145,6 +285,10 @@ class LookupComponent extends TextFieldBase {
   private controller?: AbortController
   private requestId = 0
   private lastInputSignature: string | null = null
+  private search?: LookupSearchController
+  private searchQuery = ''
+  private resolveController?: AbortController
+  private resolveRequestId = 0
   private readonly onRootChange = () => this.reload()
 
   private get lookupKey(): string {
@@ -160,8 +304,51 @@ class LookupComponent extends TextFieldBase {
   }
 
   private get inputs(): LookupInputDraft[] {
-    const declared = this.options?.lookups?.[this.lookupKey]
-    return Array.isArray(declared) ? declared : []
+    return lookupEntry(this.options?.lookups, this.lookupKey)?.inputs ?? []
+  }
+
+  private get searchSettings(): LookupSearchDraft | null {
+    return lookupEntry(this.options?.lookups, this.lookupKey)?.search ?? null
+  }
+
+  private displayState(): string {
+    return this.search ? this.search.state : this.state.state
+  }
+
+  private createSearch(): LookupSearchController {
+    const settings = this.searchSettings!
+    return createLookupSearch(
+      (q, signal) => this.fetchSearchPage(q, signal),
+      {
+        minLength: settings.minLength,
+        pageSize: settings.pageSize,
+        lang: this.locale,
+        onChange: () => this.paint(),
+      },
+    )
+  }
+
+  private async fetchSearchPage(q: string, signal: AbortSignal): Promise<LookupItem[]> {
+    const state = await fetchLookup(this.lookupKey, this.locale, q, this.inputs, this.currentValues(), signal)
+    return state.state === 'ready' ? state.items : []
+  }
+
+  private resolveValue(value: string): void {
+    this.resolveController?.abort()
+    const controller = new AbortController()
+    this.resolveController = controller
+    const id = ++this.resolveRequestId
+    const url = lookupResolveUrl(this.lookupKey, this.inputs, this.currentValues(), value, this.locale)
+    void fetch(url, { credentials: 'same-origin', signal: controller.signal })
+      .then(async (response) => {
+        if (controller.signal.aborted || id !== this.resolveRequestId || response.status !== 200) return
+        const body: unknown = await response.json().catch(() => undefined)
+        if (controller.signal.aborted || id !== this.resolveRequestId) return
+        if (!isObject(body) || typeof body.value !== 'string' || typeof body.label !== 'string') return
+        this.search?.select({ value: body.value, label: body.label })
+        this.paint()
+      })
+      .catch(() => {})
   }
 
   private currentValues(): Record<string, unknown> {
@@ -185,7 +372,7 @@ class LookupComponent extends TextFieldBase {
 
   renderElement(value: unknown): string {
     const locale = this.locale
-    return `<div ref="lookupRoot" class="egx-lookup" dir="${languageInfo[locale].direction}" lang="${languageInfo[locale].tag}" data-lookup-root data-lookup-state="${this.state.state}">${this.bodyMarkup(value)}</div>`
+    return `<div ref="lookupRoot" class="egx-lookup" dir="${languageInfo[locale].direction}" lang="${languageInfo[locale].tag}" data-lookup-root data-lookup-state="${this.displayState()}">${this.bodyMarkup(value)}</div>`
   }
 
   attach(element: HTMLElement): Promise<unknown> {
@@ -198,6 +385,12 @@ class LookupComponent extends TextFieldBase {
       if (!target?.hasAttribute('data-lookup-input')) return
       this.updateValue(target.value, { modified: true })
     })
+    this.addEventListener(root, 'input', (event) => {
+      const target = event?.target as HTMLInputElement | undefined
+      if (!target?.hasAttribute('data-lookup-search')) return
+      this.searchQuery = target.value
+      this.search?.search(target.value)
+    })
     if (this.root?.on) this.root.on('change', this.onRootChange)
     else this.on?.('change', this.onRootChange)
     this.reload(true)
@@ -207,14 +400,21 @@ class LookupComponent extends TextFieldBase {
   destroy(): void {
     this.controller?.abort()
     this.controller = undefined
+    this.search?.dispose()
+    this.search = undefined
+    this.resolveController?.abort()
+    this.resolveController = undefined
     if (this.root?.off) this.root.off('change', this.onRootChange)
     else this.off?.('change', this.onRootChange)
     super.destroy()
   }
 
   private reload(force = false): void {
-    const root = this.rootElement()
-    if (!root) return
+    if (!this.rootElement()) return
+    if (this.searchSettings) {
+      this.reloadSearch(force)
+      return
+    }
     const signature = this.inputSignature()
     if (!force && signature === this.lastInputSignature) return
     this.lastInputSignature = signature
@@ -235,6 +435,26 @@ class LookupComponent extends TextFieldBase {
       })
   }
 
+  private reloadSearch(force: boolean): void {
+    const signature = this.inputSignature()
+    const changed = this.lastInputSignature !== null && signature !== this.lastInputSignature
+    if (!force && !changed) return
+    this.lastInputSignature = signature
+    if (changed) {
+      this.search?.dispose()
+      this.search = this.createSearch()
+      this.searchQuery = ''
+      if (!this.isEmpty(this.dataValue))
+        super.updateValue(null, { resetValue: true, modified: true })
+    } else if (!this.search) {
+      this.search = this.createSearch()
+    }
+    const current = this.dataValue
+    if (typeof current === 'string' && current.length > 0)
+      this.resolveValue(current)
+    this.search!.search(this.searchQuery)
+  }
+
   private applyState(state: LookupState): void {
     this.state = state
     const current = this.dataValue
@@ -248,7 +468,15 @@ class LookupComponent extends TextFieldBase {
 
   updateValue(value: unknown, flags: Record<string, unknown> = {}): boolean {
     const changed = super.updateValue(value, flags)
-    if (changed) this.paint()
+    if (changed) {
+      if (this.search && typeof value === 'string') {
+        const item = this.search.selected?.value === value
+          ? this.search.selected
+          : this.search.items.find((entry) => entry.value === value) ?? null
+        if (item) this.search.select(item)
+      }
+      this.paint()
+    }
     return changed
   }
 
@@ -261,13 +489,25 @@ class LookupComponent extends TextFieldBase {
     const root = this.rootElement()
     if (!root) return
     const locale = this.locale
+    const active = document.activeElement
+    const searchInput = root.querySelector<HTMLInputElement>('input[data-lookup-search]')
+    const refocus = active instanceof HTMLInputElement && active === searchInput
+    const cursor = refocus ? searchInput?.selectionStart ?? null : null
     root.setAttribute('dir', languageInfo[locale].direction)
     root.setAttribute('lang', languageInfo[locale].tag)
-    root.setAttribute('data-lookup-state', this.state.state)
+    root.setAttribute('data-lookup-state', this.displayState())
     root.innerHTML = this.bodyMarkup(this.dataValue)
+    if (refocus) {
+      const next = root.querySelector<HTMLInputElement>('input[data-lookup-search]')
+      if (next) {
+        next.focus()
+        if (cursor !== null) next.setSelectionRange(cursor, cursor)
+      }
+    }
   }
 
   private bodyMarkup(value: unknown): string {
+    if (this.search) return this.searchMarkup(value)
     const locale = this.locale
     if (this.state.state === 'loading')
       return `<p role="status" data-lookup-status>${escapeHtml(t(locale, 'lookup.loading'))}</p>`
@@ -276,6 +516,29 @@ class LookupComponent extends TextFieldBase {
     if (this.state.state === 'error')
       return `<p role="alert" data-lookup-status>${escapeHtml(t(locale, 'lookup.error'))}</p>`
     return this.isRadio ? this.radioMarkup(this.state.items, value) : this.selectMarkup(this.state.items, value)
+  }
+
+  private searchMarkup(value: unknown): string {
+    const locale = this.locale
+    const settings = this.searchSettings!
+    const state = this.search?.state ?? 'idle'
+    const label = escapeHtml(t(locale, 'lookup.search'))
+    const input = `<input type="search" class="form-control" data-lookup-search aria-label="${label}" placeholder="${label}" value="${escapeHtml(this.searchQuery)}">`
+    let status = ''
+    if (state === 'loading' || state === 'idle')
+      status = `<p role="status" data-lookup-status>${escapeHtml(t(locale, 'lookup.loading'))}</p>`
+    else if (state === 'tooShort')
+      status = `<p role="status" data-lookup-status>${escapeHtml(t(locale, 'lookup.tooShort').replace('{min}', String(settings.minLength)))}</p>`
+    else if (state === 'empty')
+      status = `<p role="status" data-lookup-status>${escapeHtml(t(locale, 'lookup.empty'))}</p>`
+    const items: LookupItem[] = []
+    if (this.search?.selected) items.push(this.search.selected)
+    for (const item of this.search?.items ?? [])
+      if (!items.some((existing) => existing.value === item.value)) items.push(item)
+    const options = items.length === 0
+      ? ''
+      : this.isRadio ? this.radioMarkup(items, value) : this.selectMarkup(items, value)
+    return `${input}${status}${options}`
   }
 
   private selectMarkup(items: LookupItem[], value: unknown): string {

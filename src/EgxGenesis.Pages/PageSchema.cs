@@ -84,8 +84,29 @@ public static class PageSchema
     {
         var (page, errors) = Read(content);
         if (page is not null && errors.Count == 0)
+        {
             ValidatePage(page, registry ?? ComponentRegistry.BuiltIn, knownRoles, errors);
+            ValidateKpiValueFields(page, errors);
+        }
         return errors;
+    }
+
+    // The #203 schema subset cannot express "valueField is required unless aggregate is count".
+    private static void ValidateKpiValueFields(PageDefinition page, List<string> errors)
+    {
+        foreach (var (id, component) in page.Components.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            if (component.Component != "kpi" || component.Version != 1)
+                continue;
+            if (component.Props["aggregate"] is not JsonValue aggregateValue
+                || !aggregateValue.TryGetValue<string>(out var aggregate)
+                || aggregate == "count")
+                continue;
+            if (component.Props["valueField"] is not JsonValue fieldValue
+                || !fieldValue.TryGetValue<string>(out var field)
+                || string.IsNullOrWhiteSpace(field))
+                errors.Add($"component \"{id}\": prop \"valueField\" is required when aggregate is not \"count\".");
+        }
     }
 
     private static (PageDefinition? Page, List<string> Errors) Read(string content)

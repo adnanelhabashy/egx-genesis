@@ -211,6 +211,8 @@ export const strings = {
   'lookup.loading': { ar: 'جارٍ تحميل الخيارات…', en: 'Loading options…' },
   'lookup.empty': { ar: 'لا توجد خيارات.', en: 'No options.' },
   'lookup.error': { ar: 'تعذّر تحميل الخيارات.', en: 'Could not load the options.' },
+  'lookup.search': { ar: 'ابحث في الخيارات', en: 'Search options' },
+  'lookup.tooShort': { ar: 'اكتب {min} أحرف على الأقل للبحث.', en: 'Type at least {min} characters to search.' },
   'lookupEditor.title': { ar: 'ربط المدخلات', en: 'Input mapping' },
   'lookupEditor.noInputs': { ar: 'لا توجد مدخلات بعد.', en: 'No inputs yet. Add one to filter this Lookup from another Form field.' },
   'lookupEditor.name': { ar: 'اسم المدخل', en: 'Input name' },
@@ -625,6 +627,28 @@ export const strings = {
   'grid.range': { ar: '{from}–{to} من {total}', en: '{from}–{to} of {total}' },
   'grid.yes': { ar: 'نعم', en: 'Yes' },
   'grid.no': { ar: 'لا', en: 'No' },
+  // Grid grouping, aggregates and export (#102).
+  'grid.groupBy': { ar: 'التجميع حسب', en: 'Group by' },
+  'grid.noGroup': { ar: 'بلا تجميع', en: 'No grouping' },
+  'grid.function': { ar: 'الدالة', en: 'Function' },
+  'grid.valueField': { ar: 'حقل القيمة', en: 'Value column' },
+  'grid.fn.count': { ar: 'العدد', en: 'Count' },
+  'grid.fn.sum': { ar: 'المجموع', en: 'Sum' },
+  'grid.fn.avg': { ar: 'المتوسط', en: 'Average' },
+  'grid.fn.min': { ar: 'الأدنى', en: 'Minimum' },
+  'grid.fn.max': { ar: 'الأعلى', en: 'Maximum' },
+  'grid.aggregate': { ar: 'الإجمالي', en: 'Totals' },
+  'grid.exportCsv': { ar: 'CSV', en: 'CSV' },
+  'grid.exportXlsx': { ar: 'XLSX', en: 'XLSX' },
+  'grid.exportTooLarge': {
+    ar: 'التصدير محدود بـ 10000 صف. ضيّق عوامل التصفية.',
+    en: 'Export is limited to 10 000 rows. Narrow the filters.',
+  },
+  'grid.exportUnreadable': {
+    ar: 'أحد الأعمدة المحددة غير قابل للقراءة.',
+    en: 'A selected column is not readable.',
+  },
+  'grid.exportFailed': { ar: 'تعذّر تصدير الجدول.', en: 'Could not export the grid.' },
   // Releases screen and host status (#217).
   'releases.title': { ar: 'الإصدارات', en: 'Releases' },
   'releases.empty': { ar: 'لا توجد إصدارات بعد', en: 'No Releases yet' },
@@ -969,6 +993,32 @@ export const strings = {
   'storageSwitch.mismatch': { ar: 'اختلاف بين المخزنين للسجل', en: 'Store mismatch for record' },
   'storageSwitch.loadFailed': { ar: 'تعذّر تحميل حالة التحويل.', en: 'Could not load the storage switch status.' },
   'storageSwitch.actionFailed': { ar: 'تعذّر تنفيذ خطوة التحويل.', en: 'The storage switch step failed.' },
+  // Data Grid (#378): accessible row and cell names for a Detail List grid.
+  'grid.addRow': { ar: 'إضافة صف {row}', en: 'Add row {row}' },
+  'grid.removeRow': { ar: 'حذف الصف {row}', en: 'Remove row {row}' },
+  'grid.moveUp': { ar: 'نقل الصف {row} لأعلى', en: 'Move row {row} up' },
+  'grid.moveDown': { ar: 'نقل الصف {row} لأسفل', en: 'Move row {row} down' },
+  'grid.dragRow': { ar: 'سحب الصف {row}', en: 'Drag row {row}' },
+  'grid.rowActions': { ar: 'إجراءات الصفوف', en: 'Row actions' },
+  'grid.addOrRemove': { ar: 'إضافة أو حذف', en: 'Add or remove' },
+  'grid.cell': { ar: '{label}، الصف {row}', en: '{label}, row {row}' },
+  'grid.rowMoved': { ar: 'تم نقل الصف {row}', en: 'Row {row} moved' },
+  // Stars Form component plugin (#238): native radio option names.
+  'stars.option': { ar: '{n} من 5', en: '{n} of 5' },
+  'stars.none': { ar: 'بدون تقييم', en: 'No rating' },
+  // Dashboards (#104): KPI cards and charts.
+  'dashboard.refresh': { ar: 'تحديث', en: 'Refresh' },
+  'dashboard.retry': { ar: 'إعادة المحاولة', en: 'Retry' },
+  'dashboard.error': { ar: 'تعذّر تحميل البيانات.', en: 'Could not load the data.' },
+  'dashboard.empty': { ar: 'لا توجد بيانات لعرضها.', en: 'No data to display.' },
+  'dashboard.chartDescription': {
+    ar: 'هذا رسم بياني لـ {label}: {items}',
+    en: 'Chart for {label}: {items}',
+  },
+  'dashboard.chartItem': {
+    ar: 'قيمة العنصر {category} هي {value}',
+    en: '{category}: {value}',
+  },
 } satisfies Record<string, Record<Locale, string>>
 
 export type StringKey = keyof typeof strings

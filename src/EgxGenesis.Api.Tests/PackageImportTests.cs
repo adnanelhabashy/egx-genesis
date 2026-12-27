@@ -33,7 +33,7 @@ public sealed class PackageImportTests(BffLoginFixture fixture) : IClassFixture<
     private const string AdminPassword = "sara-dev-only";
     private const string ValidForm =
         """{"display":"form","components":[{"type":"textfield","key":"name","label":"Name"}]}""";
-    private const string InvalidForm = """{"display":"form","components":[{"type":"datagrid"}]}""";
+    private const string InvalidForm = """{"display":"form","components":[{"type":"editgrid"}]}""";
     private const string ManagedModel =
         """{"storage":"managed","fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string","maxLength":10}]}""";
     // The root activity Elsa's Json materializer reads; a Definition Draft may wrap it in "root".

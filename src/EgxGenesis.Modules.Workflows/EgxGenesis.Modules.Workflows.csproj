@@ -18,6 +18,8 @@
     <PackageReference Include="DistributedLock.Postgres" Version="1.3.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
+    <!-- GHSA-r5w3-c3gf-w53h: Elsa pulls YamlDotNet 16.3.0 through NJsonSchema.Yaml; a direct reference lifts every project to the fixed version. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup>

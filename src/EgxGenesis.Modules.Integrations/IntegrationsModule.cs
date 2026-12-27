@@ -1,5 +1,6 @@
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Integrations.Connectors;
+using EgxGenesis.Plugins;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -94,6 +95,10 @@ public static class IntegrationsModuleRegistration
             () => (connectionString ?? throw new InvalidOperationException(
                 "Integrations:ConnectionString is required (Data Sources, #246)."))(sp),
             sp.GetRequiredService<ISecretStore>()));
+        // #236: connector plugin kinds are enabled per Application in applications.enabled_plugins.
+        services.TryAddSingleton(PluginRegistry.Discover(Path.Combine(AppContext.BaseDirectory, "plugins")));
+        services.AddSingleton<IConnectorPlugins>(sp => new ConnectorPluginCatalog(
+            sp.GetRequiredService<PluginRegistry>(), sp.GetRequiredService<IPluginRegistry>()));
         // #93: the Applications Publish seam; implemented here so Applications never references
         // Integrations.
         services.AddSingleton<IDataOperationValidator>(sp =>

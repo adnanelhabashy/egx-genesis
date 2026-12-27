@@ -214,6 +214,8 @@ listed above before the plugin is added.
 | Plugin | Version | Licence | Source (mirror) | Used for |
 |---|---|---|---|---|
 | egx.audit-note (`EgxGenesis.SamplePlugin`) | 1.0.0 | MIT | this repository | #163 sample Code Plugin proving the manifest, registry, per-Application enablement, Publish pins and Activity execution. Depends only on Elsa 3.7.1 and platform projects listed above; no extra package |
+| money-round (`plugins/money-round/plugin.json`) | 1.0.0 | MIT | this repository | #237 built-in trusted Rule function `egx_money_round`; no assembly or extra package |
+| egx.stars (`plugins/stars/plugin.json`) | 1.0.0 | MIT | this repository | #238 built-in Stars Form component; ships in the browser bundles, no package |
 
 ### Identity, reporting, documents, fonts
 

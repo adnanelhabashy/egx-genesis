@@ -9,11 +9,23 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../check-plugin-licences.sh", import.meta.url));
+const root = fileURLToPath(new URL("../../", import.meta.url));
 const sample = fileURLToPath(new URL("../../samples/EgxGenesis.SamplePlugin/plugin.json", import.meta.url));
 
 function check(manifest) {
   return spawnSync("bash", [script, manifest], { encoding: "utf8" });
 }
+
+test("Shipped_plugin_manifests_pass", () => {
+  for (const path of [
+    "plugins/money-round/plugin.json",
+    "plugins/stars/plugin.json",
+    "samples/EgxGenesis.SamplePlugin/plugin.json",
+  ]) {
+    const result = check(join(root, path));
+    assert.equal(result.status, 0, `${path}: ${result.stdout}${result.stderr}`);
+  }
+});
 
 test("Licence_gate", () => {
   const dir = mkdtempSync(join(tmpdir(), "egx-plugin-"));

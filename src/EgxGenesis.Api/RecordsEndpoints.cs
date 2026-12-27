@@ -1,6 +1,8 @@
+using System.Data;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using EgxGenesis.Export;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
@@ -21,6 +23,8 @@ namespace EgxGenesis.Api;
 /// </summary>
 public static class RecordsEndpoints
 {
+    private const int ExportLimit = 10_000;
+
     public sealed record WithdrawRequest(string? Reason);
 
     public static IEndpointRouteBuilder MapRecordsEndpoints(this IEndpointRouteBuilder app)
@@ -94,6 +98,128 @@ public static class RecordsEndpoints
                     RecordOutcome.Invalid => QueryError(result.Error ?? "invalid_filter", result.ErrorField),
                     _ => Results.Forbid(),
                 };
+            })
+            .RequireAuthorization(sessionRequired);
+
+        app.MapGet("/api/records/{entity}/aggregate",
+            async (string entity, HttpContext context, IApplications applications, IRecords records) =>
+            {
+                if (await RuntimeApplicationAsync(context, applications) is not { } application)
+                    return Results.NotFound(new { error = "not_an_application_host" });
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
+                    return Results.Forbid();
+
+                var model = await applications.GetActiveDefinitionAsync(application.Id,
+                    DefinitionKind.DataModel, entity, context.RequestAborted);
+                if (model is null)
+                    return Results.NotFound(new { error = "unknown_entity" });
+
+                var values = context.Request.Query;
+                var function = values["function"].ToString();
+                if (!RecordQueryBuilder.AggregateFunctions.Contains(function, StringComparer.Ordinal))
+                    return QueryError("invalid_aggregate", null);
+                if (TryParseFilters(values, out var filters) is { } filterError)
+                    return filterError;
+                var groupBy = values["groupBy"].ToString();
+                var valueField = values["valueField"].ToString();
+                var result = await records.AggregateAsync(application.Id, actorId, Groups(context), entity,
+                    new RecordAggregate(function,
+                        string.IsNullOrWhiteSpace(groupBy) ? null : groupBy,
+                        string.IsNullOrWhiteSpace(valueField) ? null : valueField,
+                        filters.Count == 0 ? null : filters),
+                    context.RequestAborted);
+                return result.Outcome switch
+                {
+                    RecordOutcome.Ok => Results.Ok(new
+                    {
+                        groups = result.Rows!.Select(row => new { group = row.Group, value = row.Value }),
+                    }),
+                    RecordOutcome.UnknownEntity => Results.NotFound(new { error = "unknown_entity" }),
+                    RecordOutcome.Invalid => QueryError(result.Error ?? "invalid_aggregate", result.ErrorField),
+                    _ => Results.Forbid(),
+                };
+            })
+            .RequireAuthorization(sessionRequired);
+
+        // #102: CSV/XLSX export through Records with the query's filters and sort, the
+        // same field permissions and Partner scope, and a hard row cap.
+        app.MapGet("/api/records/{entity}/export",
+            async (string entity, HttpContext context, IApplications applications, IRecords records) =>
+            {
+                if (await RuntimeApplicationAsync(context, applications) is not { } application)
+                    return Results.NotFound(new { error = "not_an_application_host" });
+                if (ActorAuthorization.ActorId(context) is not { } actorId)
+                    return Results.Forbid();
+
+                var format = context.Request.Query["format"].ToString();
+                if (format is not ("csv" or "xlsx"))
+                    return QueryError("invalid_format", null);
+
+                var model = await applications.GetActiveDefinitionAsync(application.Id,
+                    DefinitionKind.DataModel, entity, context.RequestAborted);
+                if (model is null)
+                    return Results.NotFound(new { error = "unknown_entity" });
+
+                if (TryParseFilters(context.Request.Query, out var filters) is { } filterError)
+                    return filterError;
+                if (TryParseSorts(context.Request.Query, out var sorts) is { } sortError)
+                    return sortError;
+                var search = context.Request.Query.TryGetValue("q", out var searchValues)
+                    && searchValues.Count > 0
+                    ? searchValues[0]
+                    : null;
+                var query = new RecordQuery(
+                    filters.Count == 0 ? null : filters,
+                    sorts.Count == 0 ? null : sorts,
+                    RecordQueryBuilder.DefaultTake,
+                    0,
+                    string.IsNullOrWhiteSpace(search) ? null : search);
+                var result = await records.ExportAsync(application.Id, actorId, Groups(context), entity, query,
+                    ExportLimit, context.RequestAborted);
+                switch (result.Outcome)
+                {
+                    case RecordOutcome.Ok:
+                    {
+                        var fields = result.Fields ?? [];
+                        var headers = new List<string>(fields.Count + 1) { "id" };
+                        headers.AddRange(fields);
+                        var rows = new List<string?[]>();
+                        foreach (var record in result.Records!)
+                        {
+                            var row = new string?[fields.Count + 1];
+                            row[0] = record.Id.ToString();
+                            for (var index = 0; index < fields.Count; index++)
+                                row[index + 1] = record.Data.TryGetPropertyValue(fields[index], out var value)
+                                    ? ExportText(value)
+                                    : null;
+                            rows.Add(row);
+                        }
+                        byte[] bytes;
+                        string contentType;
+                        if (format == "csv")
+                        {
+                            bytes = CsvExport.ToCsv(headers, rows);
+                            contentType = "text/csv; charset=utf-8";
+                        }
+                        else
+                        {
+                            bytes = ExcelExport.ToXlsxText(ExportTable(headers, rows), entity);
+                            contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                        }
+                        context.Response.Headers.ContentDisposition =
+                            $"attachment; filename=\"{entity}.{format}\"";
+                        return Results.File(bytes, contentType);
+                    }
+                    case RecordOutcome.UnknownEntity:
+                        return Results.NotFound(new { error = "unknown_entity" });
+                    case RecordOutcome.TooMany:
+                        return Results.Json(new { error = "export_too_large", limit = ExportLimit },
+                            statusCode: StatusCodes.Status400BadRequest);
+                    case RecordOutcome.Invalid:
+                        return QueryError(result.Error ?? "invalid_filter", result.UnreadableField);
+                    default:
+                        return Results.Forbid();
+                }
             })
             .RequireAuthorization(sessionRequired);
 
@@ -346,29 +472,10 @@ public static class RecordsEndpoints
                 return (null, QueryError("invalid_filter", "skip"));
         }
 
-        var sorts = new List<RecordSort>();
-        foreach (var raw in values["sort"])
-        {
-            if (string.IsNullOrWhiteSpace(raw))
-                return (null, QueryError("invalid_sort", null));
-            var parts = raw.Split(':');
-            if (parts.Length > 2 || parts[0].Length == 0)
-                return (null, QueryError("invalid_sort", parts[0]));
-            if (parts.Length == 2 && parts[1] is not ("asc" or "desc"))
-                return (null, QueryError("invalid_sort", parts[0]));
-            sorts.Add(new RecordSort(parts[0], parts.Length == 2 && parts[1] == "desc"));
-        }
-
-        var filters = new List<RecordFilter>();
-        foreach (var raw in values["filter"])
-        {
-            if (string.IsNullOrWhiteSpace(raw))
-                return (null, QueryError("invalid_filter", null));
-            var parts = raw.Split(':', 3);
-            if (parts.Length != 3 || parts[0].Length == 0 || parts[1].Length == 0)
-                return (null, QueryError("invalid_filter", parts[0].Length == 0 ? null : parts[0]));
-            filters.Add(new RecordFilter(parts[0], parts[1], parts[2]));
-        }
+        if (TryParseSorts(values, out var sorts) is { } sortError)
+            return (null, sortError);
+        if (TryParseFilters(values, out var filters) is { } filterError)
+            return (null, filterError);
 
         var search = values.TryGetValue("q", out var searchValues) && searchValues.Count > 0
             ? searchValues[0]
@@ -379,6 +486,55 @@ public static class RecordsEndpoints
             take,
             skip,
             string.IsNullOrWhiteSpace(search) ? null : search), null);
+    }
+
+    private static IResult? TryParseFilters(IQueryCollection values, out List<RecordFilter> filters)
+    {
+        filters = [];
+        foreach (var raw in values["filter"])
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return QueryError("invalid_filter", null);
+            var parts = raw.Split(':', 3);
+            if (parts.Length != 3 || parts[0].Length == 0 || parts[1].Length == 0)
+                return QueryError("invalid_filter", parts[0].Length == 0 ? null : parts[0]);
+            filters.Add(new RecordFilter(parts[0], parts[1], parts[2]));
+        }
+        return null;
+    }
+
+    private static IResult? TryParseSorts(IQueryCollection values, out List<RecordSort> sorts)
+    {
+        sorts = [];
+        foreach (var raw in values["sort"])
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return QueryError("invalid_sort", null);
+            var parts = raw.Split(':');
+            if (parts.Length > 2 || parts[0].Length == 0)
+                return QueryError("invalid_sort", parts[0]);
+            if (parts.Length == 2 && parts[1] is not ("asc" or "desc"))
+                return QueryError("invalid_sort", parts[0]);
+            sorts.Add(new RecordSort(parts[0], parts.Length == 2 && parts[1] == "desc"));
+        }
+        return null;
+    }
+
+    private static string? ExportText(JsonNode? value)
+    {
+        if (value is null) return null;
+        if (value is JsonValue scalar && scalar.TryGetValue<string>(out var text)) return text;
+        return value.ToJsonString();
+    }
+
+    private static DataTable ExportTable(IReadOnlyList<string> headers, IEnumerable<string?[]> rows)
+    {
+        var table = new DataTable();
+        foreach (var header in headers)
+            table.Columns.Add(header, typeof(string));
+        foreach (var row in rows)
+            table.Rows.Add(row.Select(cell => (object?)cell ?? DBNull.Value).ToArray());
+        return table;
     }
 
     private static IResult QueryOk(HttpContext context, RecordQueryResult result)

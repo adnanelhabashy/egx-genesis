@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { Formio } from '@formio/js/form'
-import { fetchLookup, lookupState, lookupUrl, registerLookupComponent } from './lookup'
+import {
+  createLookupSearch, fetchLookup, lookupState, lookupUrl, registerLookupComponent,
+  type LookupItem, type LookupSearchState,
+} from './lookup'
 
 function jsonResponse(status: number, body: unknown): Response {
   return { status, ok: status >= 200 && status < 300, json: async () => body } as Response
@@ -124,6 +127,59 @@ describe('Lookup component', () => {
     mockFetch(() => jsonResponse(403, { error: 'forbidden' }))
     const state = await fetchLookup('status', 'en', '', [], {}, new AbortController().signal)
     expect(state).toEqual({ state: 'error', message: 'forbidden' })
+  })
+
+  test('Debounce_and_out_of_order', async () => {
+    vi.useFakeTimers()
+    try {
+      const pending: { q: string; signal: AbortSignal; resolve: (items: LookupItem[]) => void }[] = []
+      const fetchPage = vi.fn((q: string, signal: AbortSignal) => new Promise<LookupItem[]>((resolve) => {
+        pending.push({ q, signal, resolve })
+      }))
+      const states: LookupSearchState[] = []
+      const search = createLookupSearch(fetchPage, {
+        minLength: 2, pageSize: 20, lang: 'en',
+        onChange: (state) => states.push(state),
+      })
+
+      search.search('a')
+      expect(search.state).toBe('tooShort')
+      expect(fetchPage).not.toHaveBeenCalled()
+
+      search.search('ce')
+      search.search('cem')
+      search.search('ceme')
+      vi.advanceTimersByTime(299)
+      expect(fetchPage).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(fetchPage).toHaveBeenCalledTimes(1)
+      expect(pending[0].q).toBe('ceme')
+      expect(search.state).toBe('loading')
+
+      search.select({ value: 'cement-co', label: 'Cement Co' })
+      search.search('bank')
+      expect(pending[0].signal.aborted).toBe(true)
+      vi.advanceTimersByTime(300)
+      expect(fetchPage).toHaveBeenCalledTimes(2)
+
+      pending[1].resolve([{ value: 'bank-co', label: 'Bank Co' }])
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(search.state).toBe('ready')
+      expect(search.items).toEqual([{ value: 'bank-co', label: 'Bank Co' }])
+      expect(search.selected).toEqual({ value: 'cement-co', label: 'Cement Co' })
+
+      // A late response from the aborted request never overwrites the newer page or selection.
+      pending[0].resolve([{ value: 'stale-co', label: 'Stale Co' }])
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(search.state).toBe('ready')
+      expect(search.items).toEqual([{ value: 'bank-co', label: 'Bank Co' }])
+      expect(search.selected).toEqual({ value: 'cement-co', label: 'Cement Co' })
+      expect(states).toContain('tooShort')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   test('Cascade_clears', async () => {

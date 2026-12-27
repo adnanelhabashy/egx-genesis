@@ -73,4 +73,34 @@ public class StepFieldAccessTests
             "SELECT array_agg(policyname::text ORDER BY policyname) FROM pg_policies WHERE tablename = 'human_tasks'");
         Assert.Equal(["isolation", "partner_scope", "resume_worker", "task_inbox", "timer_worker"], policies);
     }
+
+    [Fact]
+    public void Grid_child_paths_are_nameable_and_hidden_cells_are_removed()
+    {
+        const string form = """
+            {"entity":"Invoice","components":[
+              {"type":"datagrid","key":"lines","components":[
+                {"type":"textfield","key":"sku","label":"SKU"},
+                {"type":"textfield","key":"note","label":"Note"}
+              ]}
+            ]}
+            """;
+        var paths = EgxGenesis.Forms.FormioSchema.FieldPaths(form);
+        Assert.Equal(["lines", "lines.sku", "lines.note"], paths.Select(path => path.Path));
+        Assert.Equal("lines", paths[1].Parent);
+
+        var withoutNote = EgxGenesis.Forms.FormioSchema.WithoutFields(form,
+            new HashSet<string>(StringComparer.Ordinal) { "lines.note" });
+        Assert.Equal(["lines", "lines.sku"],
+            EgxGenesis.Forms.FormioSchema.FieldPaths(withoutNote).Select(path => path.Path));
+
+        var data = System.Text.Json.Nodes.JsonNode.Parse(
+            """{"lines":[{"_rowId":"a1f4a4a4-1111-4444-8444-000000000001","sku":"A","note":"secret"}]}""")!.AsObject();
+        EgxGenesis.Forms.FormioSchema.RemoveHiddenFields(data,
+            new HashSet<string>(StringComparer.Ordinal) { "lines.note" });
+        var row = data["lines"]!.AsArray()[0]!.AsObject();
+        Assert.True(row.ContainsKey("sku"));
+        Assert.True(row.ContainsKey("_rowId"));
+        Assert.False(row.ContainsKey("note"));
+    }
 }

@@ -1,0 +1,12 @@
+{
+  "id": "sample-http",
+  "version": "1.0.0",
+  "licence": "MIT",
+  "minimumPlatformVersion": "1.0.0",
+  "kind": "Connector",
+  "key": "sample-http",
+  "displayName": "Sample HTTP Connector",
+  "contributions": [
+    { "kind": "connector", "type": "EgxGenesis.SampleConnector.SampleConnector" }
+  ]
+}

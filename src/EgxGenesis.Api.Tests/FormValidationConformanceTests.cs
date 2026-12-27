@@ -34,6 +34,30 @@ public class FormValidationConformanceTests
         Assert.Empty(FormioValidation.Validate(component, "2026-12-11T14:30:00+02:00"));
     }
 
+    [Fact]
+    public void Stars_accepts_only_an_integer_1_to_5_or_empty_and_honours_required()
+    {
+        var optional = JsonNode.Parse("""{"type":"stars","key":"rating","validate":{"required":false}}""");
+        foreach (var valid in new JsonNode?[]
+                 {
+                     null, JsonValue.Create(""), JsonValue.Create(1), JsonValue.Create(3), JsonValue.Create(5),
+                 })
+            Assert.Empty(FormioValidation.Validate(optional, valid));
+
+        Assert.Equal(["min"], FormioValidation.Validate(optional, JsonValue.Create(0)));
+        Assert.Equal(["max"], FormioValidation.Validate(optional, JsonValue.Create(6)));
+        Assert.Equal(["integer"], FormioValidation.Validate(optional, JsonValue.Create(2.5)));
+        Assert.Equal(["integer"], FormioValidation.Validate(optional, JsonValue.Create("abc")));
+        Assert.Equal(["integer"], FormioValidation.Validate(optional, JsonValue.Create("3")));
+        Assert.Equal(["integer"], FormioValidation.Validate(optional,
+            JsonNode.Parse("""{"rating":3}""")));
+
+        var required = JsonNode.Parse("""{"type":"stars","key":"rating","validate":{"required":true}}""");
+        Assert.Equal(["required"], FormioValidation.Validate(required, null));
+        Assert.Equal(["required"], FormioValidation.Validate(required, JsonValue.Create("")));
+        Assert.Empty(FormioValidation.Validate(required, JsonValue.Create(4)));
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void ConformanceCase(string name, int index)

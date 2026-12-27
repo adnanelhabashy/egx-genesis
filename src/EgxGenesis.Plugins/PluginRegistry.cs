@@ -9,6 +9,7 @@ public sealed record LoadedPlugin(PluginManifest Manifest, Assembly Assembly);
 public sealed class PluginRegistry
 {
     private readonly IReadOnlyList<LoadedPlugin> plugins;
+    private readonly List<PluginManifest> builtIns = [];
 
     public PluginRegistry() : this([]) { }
 
@@ -39,6 +40,14 @@ public sealed class PluginRegistry
 
     public IReadOnlyList<LoadedPlugin> Plugins => plugins;
 
+    /// <summary>A plugin compiled into the platform image: it has a manifest but no assembly (#237).</summary>
+    public void RegisterBuiltIn(PluginManifest manifest) => builtIns.Add(manifest);
+
+    /// <summary>Every installed manifest, discovered and built in. Callers that need an
+    /// assembly (AddPluginActivities, TryGetPlugin, connector discovery) read Plugins.</summary>
+    public IEnumerable<PluginManifest> Manifests =>
+        plugins.Select(loaded => loaded.Manifest).Concat(builtIns);
+
     public bool TryGetPlugin(string activityTypeName, out LoadedPlugin plugin)
     {
         foreach (var candidate in plugins)
@@ -61,6 +70,10 @@ public static class PluginRegistration
     {
         foreach (var loaded in registry.Plugins)
         {
+            // #236: the registry discovers every plugin kind; only Activity plugins register
+            // Elsa Activities here (Connector, Rule function and Form component plugins do not).
+            if (!loaded.Manifest.Contributes(PluginKind.Activity))
+                continue;
             var pluginType = loaded.Assembly.GetTypes()
                 .FirstOrDefault(type => !type.IsAbstract && typeof(IPlugin).IsAssignableFrom(type))
                 ?? throw new InvalidOperationException(
