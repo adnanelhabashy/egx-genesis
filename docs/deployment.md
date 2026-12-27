@@ -250,6 +250,16 @@ dedicated scope → Add mapper → Authentication Method Reference), then run `v
 them. The login in which a user first sets up their authenticator does not count as MFA; they sign
 out and in again with a code.
 
+The realm's user profile also declares `partner_id` for admins only (#480), and `verify.sh` checks
+that declaration and refuses a profile whose `unmanagedAttributePolicy` lets users edit undeclared
+attributes. A realm imported before #480 lacks the declaration, so Keycloak drops the attribute and
+an invite answers an error after deleting the user it just created. To update an existing realm by
+hand, open **Realm settings → User Profile → Attributes**, add an attribute named `partner_id`,
+mark it multivalued, give **View** and **Edit** to **Admin** only (never **User**), save, then run
+`verify.sh`. Once the declaration is in place, the hourly `AccessReviewJob` fixes earlier Partner
+Users: for each user whose Keycloak `partner_id` is missing or different it stores the current
+Partner id and writes one `partner.mfa_enforced` audit row (actor `system`).
+
 ### Ending sessions (OIDC back-channel logout and revalidation)
 
 Configure the Keycloak `bff` client's **Backchannel Logout URL** as

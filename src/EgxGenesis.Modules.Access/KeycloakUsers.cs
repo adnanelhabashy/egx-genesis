@@ -10,6 +10,15 @@ namespace EgxGenesis.Modules.Access;
 /// <summary>A person as Keycloak holds them for Partner administration (ADR-0041, #242).</summary>
 public sealed record KeycloakIdentity(Guid Id, string Username, string Email);
 
+/// <summary>Outcome of reconciling a Partner User's Keycloak partner_id attribute (#480).</summary>
+public enum PartnerMfaResult
+{
+    Missing,
+    Unchanged,
+    Enforced,
+    NotStored,
+}
+
 /// <summary>The Keycloak Admin calls Partner administration needs: invite, disable, end
 /// sessions and read the platform Admin group. A separate seam so the Partner rules are
 /// testable without a live realm and the realm call is never mixed into a transaction.</summary>
@@ -18,8 +27,8 @@ public interface IKeycloakUsers
     Task<KeycloakIdentity?> FindByEmailAsync(string email, CancellationToken cancellationToken = default);
 
     /// <summary>Creates the invited person with the two required actions the email asks for,
-    /// then asks Keycloak to send that email.</summary>
-    Task<KeycloakIdentity> InviteAsync(string email, CancellationToken cancellationToken = default);
+    /// stores their Partner id for the MFA flow, then asks Keycloak to send that email.</summary>
+    Task<KeycloakIdentity> InviteAsync(string email, Guid partnerId, CancellationToken cancellationToken = default);
 
     Task<bool> IsEnabledAsync(Guid userId, CancellationToken cancellationToken = default);
     Task SetEnabledAsync(Guid userId, bool enabled, CancellationToken cancellationToken = default);
@@ -29,6 +38,11 @@ public interface IKeycloakUsers
     Task<bool> IsPlatformAdminAsync(Guid userId, CancellationToken cancellationToken = default);
 
     Task<string?> EmailAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Ensures the person's Keycloak <c>partner_id</c> is the current Partner (#480),
+    /// keeping every other field, attribute and required action untouched.</summary>
+    Task<PartnerMfaResult> EnsurePartnerIdAsync(Guid userId, Guid partnerId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -66,7 +80,7 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
         return document.RootElement.EnumerateArray().Select(Identity).FirstOrDefault();
     }
 
-    public async Task<KeycloakIdentity> InviteAsync(string email,
+    public async Task<KeycloakIdentity> InviteAsync(string email, Guid partnerId,
         CancellationToken cancellationToken = default)
     {
         var token = await TokenAsync(cancellationToken);
@@ -76,6 +90,7 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
             email,
             enabled = true,
             emailVerified = false,
+            attributes = new Dictionary<string, string[]> { ["partner_id"] = [partnerId.ToString()] },
             requiredActions = new[] { "UPDATE_PASSWORD", "CONFIGURE_TOTP" },
         };
         Guid userId;
@@ -87,6 +102,45 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
             userId = Guid.Parse((response.Headers.Location
                 ?? throw new KeycloakAdminException("Keycloak created the invited user without a Location."))
                 .Segments[^1]);
+        }
+
+        // Never leave a Partner User without the attribute that drives the MFA flow: an old
+        // realm without the declaration silently drops it, so verify and remove on failure.
+        JsonDocument user;
+        try
+        {
+            user = await UserAsync(userId, cancellationToken);
+        }
+        catch
+        {
+            try
+            {
+                await DeleteCreatedUserAsync(userId);
+            }
+            catch (Exception)
+            {
+                // Keep the original read-back error; cleanup is best effort.
+            }
+            throw;
+        }
+
+        bool stored;
+        using (user)
+            stored = ReadPartnerId(user.RootElement) == partnerId.ToString();
+        if (!stored)
+        {
+            var missing = new KeycloakAdminException(
+                "Keycloak did not store partner_id: the realm user profile is missing the partner_id declaration; declare it and verify with deploy/keycloak/verify.sh.");
+            try
+            {
+                await DeleteCreatedUserAsync(userId);
+            }
+            catch (Exception cleanup)
+            {
+                throw new KeycloakAdminException(
+                    $"{missing.Message} The created user could not be removed: {cleanup.Message}", cleanup);
+            }
+            throw missing;
         }
 
         // The invited person sets their password and second factor from this email. Without
@@ -107,6 +161,25 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
         }
 
         return new KeycloakIdentity(userId, email, email);
+    }
+
+    private async Task DeleteCreatedUserAsync(Guid userId)
+    {
+        // Clean up with an uncancelled token so a cancelled read-back does not leave the user behind.
+        var token = await TokenAsync(CancellationToken.None);
+        using var response = await SendRawAsync(HttpMethod.Delete, $"{adminBase}/users/{userId}", token,
+            null, CancellationToken.None);
+    }
+
+    private static string? ReadPartnerId(JsonElement user)
+    {
+        if (!user.TryGetProperty("attributes", out var attributes)
+            || attributes.ValueKind != JsonValueKind.Object
+            || !attributes.TryGetProperty("partner_id", out var values)
+            || values.ValueKind != JsonValueKind.Array
+            || values.GetArrayLength() != 1)
+            return null;
+        return values[0].GetString();
     }
 
     public async Task<bool> IsEnabledAsync(Guid userId, CancellationToken cancellationToken = default)
@@ -153,6 +226,41 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
         using var user = await TryUserAsync(userId, cancellationToken);
         return user is not null && user.RootElement.TryGetProperty("email", out var email)
             ? email.GetString() : null;
+    }
+
+    public async Task<PartnerMfaResult> EnsurePartnerIdAsync(Guid userId, Guid partnerId,
+        CancellationToken cancellationToken = default)
+    {
+        var token = await TokenAsync(cancellationToken);
+        using var response = await SendRawAsync(HttpMethod.Get, $"{adminBase}/users/{userId}", token, null,
+            cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return PartnerMfaResult.Missing;
+
+        var partnerValue = partnerId.ToString();
+        using (var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken)))
+        {
+            if (ReadPartnerId(document.RootElement) == partnerValue)
+                return PartnerMfaResult.Unchanged;
+
+            // Write the whole representation back: a partial PUT would clear the profile fields
+            // and required actions (ADR-0016).
+            var payload = JsonNode.Parse(document.RootElement.GetRawText())!.AsObject();
+            var attributes = payload["attributes"] as JsonObject ?? new JsonObject();
+            attributes["partner_id"] = new JsonArray(partnerValue);
+            payload["attributes"] = attributes;
+            using var content = new StringContent(payload.ToJsonString(), Encoding.UTF8,
+                "application/json");
+            using var updated = await SendAsync(HttpMethod.Put, $"{adminBase}/users/{userId}", token, content,
+                cancellationToken);
+        }
+
+        using var readBack = await SendAsync(HttpMethod.Get, $"{adminBase}/users/{userId}", token, null,
+            cancellationToken);
+        using var readDocument = JsonDocument.Parse(await readBack.Content.ReadAsStringAsync(cancellationToken));
+        return ReadPartnerId(readDocument.RootElement) == partnerValue
+            ? PartnerMfaResult.Enforced
+            : PartnerMfaResult.NotStored;
     }
 
     private async Task<JsonDocument?> TryUserAsync(Guid userId, CancellationToken cancellationToken)

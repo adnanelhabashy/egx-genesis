@@ -81,6 +81,9 @@ public sealed class BffLoginFixture : IAsyncLifetime
     internal static HttpClient CreateBrowser(WebApplicationFactory<Program> host, string authority) => new(
         new BrowserSession(new Uri(authority), host.Server.CreateHandler()));
 
+    internal static HttpClient CreateBrowser(HttpMessageHandler app, string authority) => new(
+        new BrowserSession(new Uri(authority), app));
+
     internal static WebApplicationFactory<Program> CreateApiFactory(
         string authority, IReadOnlyDictionary<string, string?>? overrides = null) =>
         new BffApiFactory(authority, new FakeAttachmentScanner(), new InMemoryAttachmentStore(), overrides);

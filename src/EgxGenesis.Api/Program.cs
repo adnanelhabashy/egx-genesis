@@ -61,6 +61,7 @@ builder.Services
         sp => sp.GetRequiredService<IConfiguration>()["Applications:AppConnectionString"]
             ?? throw new InvalidOperationException("Applications:AppConnectionString is required (egx_app Publish transaction, ADR-0053)."),
         pageComponents)
+    .AddSingleton(sp => new EdgeGatewayPolicy(sp.GetRequiredService<IConfiguration>()))
     .AddAccessModule(sp => sp.GetRequiredService<IConfiguration>()["Access:ConnectionString"]
         ?? throw new InvalidOperationException("Access:ConnectionString is required (Membership, ADR-0015)."))
     .AddRecordsModule(sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
