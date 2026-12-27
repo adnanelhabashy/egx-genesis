@@ -82,7 +82,7 @@ async function signIn(page, origin, returnPath, user, mfaState = null) {
     if (passwordVisible) {
       if (usernameVisible) await usernameInput.fill(user.username);
       await passwordInput.fill(user.password);
-      await page.locator("#kc-login").click();
+      await page.locator("#kc-login, button[type='submit'], input[type='submit']").first().click();
     } else if (await page.locator('input[name="totp"]').isVisible().catch(() => false)) {
       const enrolled = await page.locator('input[name="totpSecret"]').inputValue().catch(() => "");
       if (enrolled) {

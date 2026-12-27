@@ -287,11 +287,11 @@ public sealed class PartnerMfaTests(PartnerMfaFixture fixture)
             new EdgeHeaderHandler(externalHost.Server.CreateHandler()));
         using var browser = BffLoginFixture.CreateBrowser(switchable, fixture.Realm.Authority);
 
-        // Password-only sign-in to another Keycloak client (the internal bff on the platform
-        // host; no TOTP exists yet), then the user enrols in a separate browser: this browser
-        // keeps a password-only Keycloak SSO session.
+        // Password-only sign-in to another Keycloak client (no TOTP exists yet), then the user
+        // enrols in a separate browser: this browser keeps a password-only Keycloak SSO session
+        // and an older session cookie on the application host.
         var internalLogin = await KeycloakBrowser.TryLoginAsync(browser,
-            new Uri(PlatformOrigin, "/bff/login"), partner.Username, partner.Password);
+            new Uri(origin, "/bff/login"), partner.Username, partner.Password);
         internalLogin.Callback?.Dispose();
         Assert.True(internalLogin.LoggedIn && internalLogin.UsedCredentials);
         Assert.False(internalLogin.OtpPrompted);
@@ -328,7 +328,7 @@ public sealed class PartnerMfaTests(PartnerMfaFixture fixture)
         using var browser = BffLoginFixture.CreateBrowser(switchable, fixture.Realm.Authority);
 
         var internalLogin = await KeycloakBrowser.TryLoginAsync(browser,
-            new Uri(PlatformOrigin, "/bff/login"), partner.Username, partner.Password);
+            new Uri(origin, "/bff/login"), partner.Username, partner.Password);
         internalLogin.Callback?.Dispose();
         Assert.True(internalLogin.LoggedIn);
         var totpKey = await EnrolTotpAsync(partner, origin);

@@ -228,7 +228,10 @@ public static class BffAuthentication
                 if (context.Principal is not null
                     && await GatewayMfa.RequiresCodeAsync(context.HttpContext, context.Principal,
                         context.HttpContext.RequestAborted))
+                {
                     context.RejectPrincipal();
+                    await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                }
             };
 
             // The BFF's protected APIs answer 401 themselves; no HTML redirects to a login page.
