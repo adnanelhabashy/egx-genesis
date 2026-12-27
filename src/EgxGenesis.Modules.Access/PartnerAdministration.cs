@@ -97,8 +97,8 @@ internal sealed class PartnerAdministration(
         if (await users.FindByEmailAsync(email, cancellationToken) is not null)
             throw new EmailExistsException(email);
 
-        var identity = await users.InviteAsync(email, cancellationToken);
         var partnerId = Guid.NewGuid();
+        var identity = await users.InviteAsync(email, partnerId, cancellationToken);
         await using var tx = await ApplicationScope.BeginAsync(ConnectionString(), "egx_access", null,
             actorId, PartnerScope.ForPartner(partnerId), cancellationToken);
         await SetAsync(tx, "app.partner_admin_worker", "on", cancellationToken);
@@ -140,7 +140,7 @@ internal sealed class PartnerAdministration(
         if (await users.FindByEmailAsync(invitation, cancellationToken) is not null)
             throw new EmailExistsException(invitation);
 
-        var identity = await users.InviteAsync(invitation, cancellationToken);
+        var identity = await users.InviteAsync(invitation, partnerId, cancellationToken);
         await using var tx = await ApplicationScope.BeginAsync(ConnectionString(), "egx_access", null,
             actorId, PartnerScope.ForPartner(partnerId), cancellationToken);
         // No table links a Partner to Applications yet; the inviting administrator's own

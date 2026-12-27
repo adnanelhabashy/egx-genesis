@@ -252,6 +252,7 @@ public sealed class PartnerAdministrationTests(BffLoginFixture fixture) : IClass
         Assert.Contains("UPDATE_PASSWORD", invited.RequiredActions);
         Assert.Contains("CONFIGURE_TOTP", invited.RequiredActions);
         Assert.Equal(body.GetProperty("id").GetGuid(), invited.Id);
+        Assert.Equal([partnerId.ToString()], invited.Attributes["partner_id"]);
 
         using var list = await SendAsync(browser, HttpMethod.Get,
             new Uri(PlatformOrigin, $"/api/partners/{partnerId}/users"), null);

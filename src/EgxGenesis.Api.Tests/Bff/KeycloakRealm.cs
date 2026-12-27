@@ -8,7 +8,7 @@ namespace EgxGenesis.Api.Tests.Bff;
 
 /// <summary>A person as the Admin API returns them, for invite/enable assertions (#242).</summary>
 public sealed record KeycloakUser(Guid Id, string Username, string Email, bool Enabled,
-    IReadOnlyList<string> RequiredActions);
+    IReadOnlyList<string> RequiredActions, IReadOnlyDictionary<string, string[]> Attributes);
 
 /// <summary>
 /// Imports the development realm definition under a unique test name and removes it on teardown.
@@ -273,20 +273,20 @@ public sealed class KeycloakRealm
     /// dev realm lists only the seeded Applications (hr, procurement); a test that logs in on
     /// a freshly created Application adds its own, as per-Application clients will (#76).
     /// </summary>
-    public async Task AllowOriginAsync(Uri origin)
+    public async Task AllowOriginAsync(Uri origin, string clientName = ClientId)
     {
         using var http = new HttpClient();
         var adminToken = await AdminTokenAsync(http);
 
         using var search = await http.SendAsync(new HttpRequestMessage(
-            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/clients?clientId={ClientId}")
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/clients?clientId={clientName}")
         {
             Headers = { Authorization = new("Bearer", adminToken) },
         });
         search.EnsureSuccessStatusCode();
         var clientId = JsonDocument.Parse(await search.Content.ReadAsStringAsync())
             .RootElement.EnumerateArray().First().GetProperty("id").GetString()
-            ?? throw new InvalidOperationException($"Client {ClientId} has no id.");
+            ?? throw new InvalidOperationException($"Client {clientName} has no id.");
 
         using var found = await http.SendAsync(new HttpRequestMessage(
             HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/clients/{clientId}")
@@ -402,6 +402,27 @@ public sealed class KeycloakRealm
         await SendAsync(http, HttpMethod.Put,
             $"{BaseUrl}/admin/realms/{RealmName}/clients/{client["id"]!.GetValue<string>()}", adminToken,
             content: new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
+    }
+
+    /// <summary>Creates a test-only direct-grant client for Keycloak's Account API (#480).</summary>
+    public async Task<(string ClientId, string ClientSecret)> CreatePasswordGrantClientAsync()
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var clientId = $"account-test-{Guid.NewGuid():N}"[..24];
+        var secret = Guid.NewGuid().ToString("N");
+        await SendAsync(http, HttpMethod.Post, $"{BaseUrl}/admin/realms/{RealmName}/clients", adminToken,
+            content: JsonContent.Create(new
+            {
+                clientId,
+                secret,
+                publicClient = false,
+                standardFlowEnabled = false,
+                directAccessGrantsEnabled = true,
+                protocol = "openid-connect",
+                defaultClientScopes = new[] { "web-origins", "acr", "profile", "roles", "email", "basic" },
+            }));
+        return (clientId, secret);
     }
 
     public async Task ConfigureStudioClientAsync(IReadOnlyCollection<Uri> origins)
@@ -701,13 +722,79 @@ public sealed class KeycloakRealm
         full.EnsureSuccessStatusCode();
         using var document = JsonDocument.Parse(await full.Content.ReadAsStringAsync());
         var user = document.RootElement;
+        var attributes = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        if (user.TryGetProperty("attributes", out var values) && values.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in values.EnumerateObject())
+                attributes[property.Name] = property.Value.EnumerateArray()
+                    .Select(value => value.GetString() ?? "").ToArray();
+        }
         return new KeycloakUser(id,
             user.TryGetProperty("username", out var username) ? username.GetString() ?? "" : "",
             user.TryGetProperty("email", out var address) ? address.GetString() ?? "" : "",
             !user.TryGetProperty("enabled", out var enabled) || enabled.GetBoolean(),
             user.TryGetProperty("requiredActions", out var actions)
                 ? actions.EnumerateArray().Select(action => action.GetString() ?? "").ToArray()
-                : []);
+                : [],
+            attributes);
+    }
+
+    /// <summary>Adds the admin-only <c>partner_id</c> user-profile declaration to a realm that
+    /// was imported without it (#480), as an operator would by hand.</summary>
+    public async Task DeclarePartnerIdAsync()
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/profile")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        var profile = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+        var attributes = profile["attributes"]!.AsArray();
+        if (!attributes.Any(attribute => attribute?["name"]?.GetValue<string>() == "partner_id"))
+        {
+            attributes.Add(new JsonObject
+            {
+                ["name"] = "partner_id",
+                ["displayName"] = "partner_id",
+                ["multivalued"] = true,
+                ["permissions"] = new JsonObject
+                {
+                    ["view"] = new JsonArray("admin"),
+                    ["edit"] = new JsonArray("admin"),
+                },
+            });
+            await SendAsync(http, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/profile",
+                adminToken, content: new StringContent(profile.ToJsonString(), Encoding.UTF8,
+                    "application/json"));
+        }
+    }
+
+    /// <summary>Stands in for the invite email: sets the password and leaves only the TOTP
+    /// enrolment required action, with the profile fields Keycloak requires at login (#480).</summary>
+    public async Task ActivateInvitedUserAsync(Guid userId, string password,
+        string firstName = "Partner", string lastName = "User")
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        using var full = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        full.EnsureSuccessStatusCode();
+        var user = JsonNode.Parse(await full.Content.ReadAsStringAsync())!.AsObject();
+        user["firstName"] = firstName;
+        user["lastName"] = lastName;
+        user["emailVerified"] = true;
+        user["enabled"] = true;
+        user["requiredActions"] = new JsonArray("CONFIGURE_TOTP");
+        await SendAsync(http, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}",
+            adminToken, content: new StringContent(user.ToJsonString(), Encoding.UTF8, "application/json"));
+        await SendAsync(http, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}/reset-password",
+            adminToken, content: JsonContent.Create(new { type = "password", value = password, temporary = false }));
     }
 
     /// <summary>Creates a Keycloak person with the invite's required actions, for seeding

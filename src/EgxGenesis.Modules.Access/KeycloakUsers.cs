@@ -18,8 +18,8 @@ public interface IKeycloakUsers
     Task<KeycloakIdentity?> FindByEmailAsync(string email, CancellationToken cancellationToken = default);
 
     /// <summary>Creates the invited person with the two required actions the email asks for,
-    /// then asks Keycloak to send that email.</summary>
-    Task<KeycloakIdentity> InviteAsync(string email, CancellationToken cancellationToken = default);
+    /// stores their Partner id for the MFA flow, then asks Keycloak to send that email.</summary>
+    Task<KeycloakIdentity> InviteAsync(string email, Guid partnerId, CancellationToken cancellationToken = default);
 
     Task<bool> IsEnabledAsync(Guid userId, CancellationToken cancellationToken = default);
     Task SetEnabledAsync(Guid userId, bool enabled, CancellationToken cancellationToken = default);
@@ -66,7 +66,7 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
         return document.RootElement.EnumerateArray().Select(Identity).FirstOrDefault();
     }
 
-    public async Task<KeycloakIdentity> InviteAsync(string email,
+    public async Task<KeycloakIdentity> InviteAsync(string email, Guid partnerId,
         CancellationToken cancellationToken = default)
     {
         var token = await TokenAsync(cancellationToken);
@@ -76,6 +76,7 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
             email,
             enabled = true,
             emailVerified = false,
+            attributes = new Dictionary<string, string[]> { ["partner_id"] = [partnerId.ToString()] },
             requiredActions = new[] { "UPDATE_PASSWORD", "CONFIGURE_TOTP" },
         };
         Guid userId;
@@ -87,6 +88,26 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
             userId = Guid.Parse((response.Headers.Location
                 ?? throw new KeycloakAdminException("Keycloak created the invited user without a Location."))
                 .Segments[^1]);
+        }
+
+        // Never leave a Partner User without the attribute that drives the MFA flow: an old
+        // realm without the declaration silently drops it, so verify and remove on failure.
+        var stored = false;
+        try
+        {
+            using var user = await UserAsync(userId, cancellationToken);
+            stored = ReadPartnerId(user.RootElement) == partnerId.ToString();
+        }
+        catch
+        {
+            await DeleteCreatedUserAsync(userId, cancellationToken);
+            throw;
+        }
+        if (!stored)
+        {
+            await DeleteCreatedUserAsync(userId, cancellationToken);
+            throw new KeycloakAdminException(
+                "Keycloak did not store partner_id: the realm user profile is missing the partner_id declaration; declare it and verify with deploy/keycloak/verify.sh.");
         }
 
         // The invited person sets their password and second factor from this email. Without
@@ -107,6 +128,33 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
         }
 
         return new KeycloakIdentity(userId, email, email);
+    }
+
+    private async Task DeleteCreatedUserAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var token = await TokenAsync(cancellationToken);
+            using var response = await SendRawAsync(HttpMethod.Delete, $"{adminBase}/users/{userId}", token,
+                null, cancellationToken);
+        }
+        catch (KeycloakAdminException cleanup)
+        {
+            throw new KeycloakAdminException(
+                "Keycloak did not store partner_id and the created user could not be removed: declare partner_id in the realm user profile and verify with deploy/keycloak/verify.sh.",
+                cleanup);
+        }
+    }
+
+    private static string? ReadPartnerId(JsonElement user)
+    {
+        if (!user.TryGetProperty("attributes", out var attributes)
+            || attributes.ValueKind != JsonValueKind.Object
+            || !attributes.TryGetProperty("partner_id", out var values)
+            || values.ValueKind != JsonValueKind.Array
+            || values.GetArrayLength() != 1)
+            return null;
+        return values[0].GetString();
     }
 
     public async Task<bool> IsEnabledAsync(Guid userId, CancellationToken cancellationToken = default)
