@@ -114,6 +114,24 @@ test('TokensScreen_creates_shows_secret_once_and_revokes_with_csrf', async () =>
   expect(await screen.findByText('Revoked')).toBeTruthy()
 })
 
+test('TokensScreen_describes_each_scope_for_assistive_tech_in_both_languages', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json([])))
+
+  for (const locale of ['en', 'ar'] as const) {
+    const view = renderScreen(locale)
+    fireEvent.click(screen.getByRole('button', { name: t(locale, 'tokens.create') }))
+    for (const [scope, key] of [
+      ['records:read', 'tokens.scopeReadHint'],
+      ['records:write', 'tokens.scopeWriteHint'],
+    ] as const) {
+      const checkbox = screen.getByRole('checkbox', { name: scope })
+      const description = document.getElementById(checkbox.getAttribute('aria-describedby')!)
+      expect(description?.textContent).toBe(t(locale, key))
+    }
+    view.unmount()
+  }
+})
+
 test('TokensScreen_names_mfa_required_and_renders_rtl_arabic', async () => {
   vi.stubGlobal('fetch', vi.fn(async (_input: string | Request, init?: RequestInit) => {
     if (_input === '/bff/csrf') return json({ token: 'csrf-123' })
