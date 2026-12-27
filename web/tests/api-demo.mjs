@@ -563,33 +563,68 @@ async function signInAs(user, options = {}) {
 }
 
 let tcpServer;
-let tcpConnections = 0;
+let targetCalls = 0;
 let cleanupTasks = [];
 
+function pgParameter(name, value) {
+  const n = Buffer.from(name, "utf8");
+  const v = Buffer.from(value, "utf8");
+  const length = 4 + n.length + 1 + v.length + 1;
+  const message = Buffer.alloc(1 + length);
+  message[0] = 0x53; // ParameterStatus
+  message.writeInt32BE(length, 1);
+  n.copy(message, 5);
+  message[5 + n.length] = 0;
+  v.copy(message, 6 + n.length);
+  message[6 + n.length + v.length] = 0;
+  return message;
+}
+
 async function startFaultyServer() {
+  const ready = Buffer.concat([
+    Buffer.from([0x52, 0, 0, 0, 8, 0, 0, 0, 0]), // AuthenticationOk
+    pgParameter("server_version", "16.0"),
+    pgParameter("server_encoding", "UTF8"),
+    pgParameter("client_encoding", "UTF8"),
+    pgParameter("standard_conforming_strings", "on"),
+    pgParameter("integer_datetimes", "on"),
+    Buffer.from([0x4b, 0, 0, 0, 12, 0, 0, 0, 1, 0, 0, 0, 2]), // BackendKeyData
+    Buffer.from([0x5a, 0, 0, 0, 5, 0x49]), // ReadyForQuery
+  ]);
   tcpServer = net.createServer((socket) => {
-    tcpConnections += 1;
     socket.on("error", () => {});
-    // Speak just enough PostgreSQL to decline TLS, then drop the connection when the startup
-    // message arrives: one connector call fails uncertainly, exactly once.
-    let negotiated = false;
+    // Accept the PostgreSQL handshake and ReadyForQuery, then drop the connection on the
+    // first SQL request. Count targetCalls at the request, not the TCP socket, because the
+    // driver can open more than one socket for one connector invocation.
+    let sslDeclined = false;
+    let handshakeDone = false;
     let pending = Buffer.alloc(0);
     socket.on("data", (chunk) => {
-      if (negotiated) {
+      if (handshakeDone) {
+        targetCalls += 1;
         socket.destroy();
         return;
       }
       pending = Buffer.concat([pending, chunk]);
-      if (pending.length < 8) return;
-      const length = pending.readInt32BE(0);
-      const code = pending.readInt32BE(4);
-      if (length === 8 && code === 80877103) {
-        negotiated = true;
-        socket.write("N");
-        if (pending.length > 8) socket.destroy();
+      while (pending.length >= 4) {
+        const length = pending.readInt32BE(0);
+        if (length < 4 || pending.length < length) return;
+        const code = pending.length >= 8 ? pending.readInt32BE(4) : 0;
+        if (!sslDeclined && length === 8 && code === 80877103) {
+          sslDeclined = true;
+          pending = pending.subarray(8);
+          socket.write("N");
+          continue;
+        }
+        pending = pending.subarray(length);
+        handshakeDone = true;
+        socket.write(ready);
+        if (pending.length > 0) {
+          targetCalls += 1;
+          socket.destroy();
+        }
         return;
       }
-      socket.destroy();
     });
   });
   await new Promise((resolve, reject) => {
@@ -623,8 +658,9 @@ async function setupDemo() {
   const adminCsrf = await csrf(admin.context, platformOrigin);
   const created = await sendJson(admin.context, "POST", `${platformOrigin}/api/admin/applications`,
     { slug, name: "API Demo" }, adminCsrf);
-  assert.equal(created.status(), 201, `create application: ${redact(await created.text())}`);
-  state.applicationId = (await created.json()).id;
+  const createdBody = await created.text();
+  assert.equal(created.status(), 201, `create application: ${redact(createdBody)}`);
+  state.applicationId = JSON.parse(createdBody).id;
 
   const dataSources = [
     {
@@ -1075,7 +1111,6 @@ async function setupDemo() {
 test("demo_setup_creates_the_application_through_the_api", { timeout: 180_000 }, async () => {
   await setupDemo();
   const { admin, slug, applicationId } = state;
-  const csrfToken = await csrf(admin.context, platformOrigin);
 
   const design = await admin.context.get(`${platformOrigin}/api/design/applications`);
   assert.equal(design.status(), 200);
@@ -1103,11 +1138,11 @@ test("demo_setup_creates_the_application_through_the_api", { timeout: 180_000 },
 
   const sources = await admin.context.get(`${platformOrigin}/api/admin/data-sources?applicationId=${applicationId}`);
   assert.equal(sources.status(), 200);
-  const items = (await sources.json()).items;
+  const sourcesText = await sources.text();
+  const items = JSON.parse(sourcesText).items;
   assert.deepEqual(items.map((item) => item.key).sort(), ["faulty", "pg"]);
-  assert.equal(await sources.text().then((text) => text.includes(postgresSecret) || text.includes(faultySecret)), false,
+  assert.equal(sourcesText.includes(postgresSecret) || sourcesText.includes(faultySecret), false,
     "Data Source list exposed a secret");
-  assert.ok(csrfToken);
 });
 
 const tokenCache = new Map();
@@ -1157,8 +1192,7 @@ async function bearerJson(token, method, url, body, idempotencyKey) {
   });
 }
 
-async function startDisclosure(token, title, idempotencyKey) {
-  const startId = crypto.randomUUID();
+async function startDisclosure(token, title, idempotencyKey, startId = crypto.randomUUID()) {
   const body = { startId, data: { title, amount: 1250000.5 } };
   const response = await bearerJson(token, "POST", apiUrl("/disclosures"), body, idempotencyKey);
   const text = await response.text();
@@ -1181,21 +1215,30 @@ async function completeStep(token, recordId, path, outcome, idempotencyKey, dead
 }
 
 test("token_has_mfa_and_start_is_idempotent", async () => {
+  const preparer = state.people.preparer;
+  const enrolmentCsrf = await csrf(preparer.session.context, state.appOrigin);
+  const refused = await sendJson(preparer.session.context, "POST", `${state.appOrigin}/api/account/tokens`,
+    { name: "demo-enrolment-only", lifetimeDays: 90, scopes: ["endpoints:invoke"] }, enrolmentCsrf);
+  const refusedBody = await refused.text();
+  assert.equal(refused.status(), 403, `enrolment-only token: ${refused.status()} ${redact(refusedBody)}`);
+  assert.equal(JSON.parse(refusedBody).error, "mfa_required");
   const token = await getToken("preparer");
   const key = `idem-start-${state.runId}`;
-  const first = await startDisclosure(token, "Q3 financial statements", key);
+  const startId = crypto.randomUUID();
+  const first = await startDisclosure(token, "Q3 financial statements", key, startId);
   assert.equal(first.response.status(), 202, `start: ${first.response.status()} ${redact(first.text)}`);
-  assert.equal(first.json.startId, first.body.startId);
+  assert.equal(first.json.startId, startId);
   assert.match(first.json.recordId, /^[0-9a-f-]{36}$/);
-  const second = await startDisclosure(token, "Q3 financial statements", key);
+  const second = await startDisclosure(token, "Q3 financial statements", key, startId);
   assert.equal(second.response.status(), 202, `start replay: ${second.response.status()} ${redact(second.text)}`);
   assert.equal(second.text, first.text, "Idempotent replay must return the same payload");
   assert.equal(second.json.recordId, first.json.recordId);
   state.disclosureRecordId = first.json.recordId;
 
   const list = await bearerJson(token, "GET", apiUrl("/disclosures"));
-  assert.equal(list.status(), 200, `record list: ${list.status()} ${redact(await list.text())}`);
-  const records = await list.json();
+  const listText = await list.text();
+  assert.equal(list.status(), 200, `record list: ${list.status()} ${redact(listText)}`);
+  const records = JSON.parse(listText);
   assert.equal(records.filter((record) => record.data?.title === "Q3 financial statements").length, 1,
     "The idempotent start created more than one Business Record");
 });
@@ -1234,8 +1277,9 @@ test("duplicate_acts_once_and_a_new_payload_is_422", async () => {
   const first = await completeStep(preparer, recordId, "submit", "Submit", key);
   const body = { revision: 1, outcome: "Submit", data: {} };
   const replay = await bearerJson(preparer, "POST", apiUrl(`/disclosures/${recordId}/submit`), body, key);
-  assert.equal(replay.status(), 200, `replay: ${replay.status()} ${redact(await replay.text())}`);
-  assert.equal(await replay.text(), first.text, "Duplicate step with the same key must replay the first response");
+  const replayText = await replay.text();
+  assert.equal(replay.status(), 200, `replay: ${replay.status()} ${redact(replayText)}`);
+  assert.equal(replayText, first.text, "Duplicate step with the same key must replay the first response");
   const reused = await bearerJson(preparer, "POST", apiUrl(`/disclosures/${recordId}/submit`),
     { revision: 1, outcome: "Submit", data: { note: "changed payload" } }, key);
   const reusedBody = await reused.text();
@@ -1265,8 +1309,9 @@ test("another_callers_key_does_not_replay", async () => {
   const firstStart = crypto.randomUUID();
   const first = await bearerJson(preparer, "POST", apiUrl("/disclosures"),
     { startId: firstStart, data: { title: "First caller", amount: 10 } }, key);
-  assert.equal(first.status(), 202, `first caller: ${first.status()} ${redact(await first.text())}`);
-  const firstBody = await first.json();
+  const firstText = await first.text();
+  assert.equal(first.status(), 202, `first caller: ${first.status()} ${redact(firstText)}`);
+  const firstBody = JSON.parse(firstText);
   const secondStart = crypto.randomUUID();
   const second = await bearerJson(approver, "POST", apiUrl("/disclosures"),
     { startId: secondStart, data: { title: "Second caller", amount: 20 } }, key);
@@ -1334,8 +1379,8 @@ test("non_idempotent_failure_creates_an_incident_and_resolve_continues", { timeo
   assert.equal(open.attempt, 1, "A non-idempotent Data Operation must be called exactly once");
   assert.equal(open.detail?.outcome, "outcome_uncertain");
   assert.equal(open.detail?.errorCode, "source_error");
-  assert.ok(tcpConnections >= 1, "The faulty target was never called");
-  const connectionsAtIncident = tcpConnections;
+  assert.equal(targetCalls, 1, "The non-idempotent operation must reach the target exactly once");
+  const callsAtIncident = targetCalls;
 
   const noReason = await sendJson(state.admin.context, "POST",
     `${platformOrigin}/api/admin/applications/${state.slug}/incidents/${open.id}/actions`,
@@ -1376,7 +1421,7 @@ test("non_idempotent_failure_creates_an_incident_and_resolve_continues", { timeo
       : { done: false, last: `instance state=${instance?.state}` };
   }, "the Incident Workflow instance to finish");
   assert.equal(finished.state, "Finished");
-  assert.equal(tcpConnections, connectionsAtIncident, "Resolve must not call the non-idempotent target again");
+  assert.equal(targetCalls, callsAtIncident, "Resolve must not call the non-idempotent target again");
 });
 
 test("OpenApi_lists_every_endpoint", async () => {
@@ -1540,8 +1585,8 @@ test("disabled_users_token_is_rejected_within_five_minutes", { timeout: 330_000 
   const token = await getToken("preparer");
   const before = await bearerJson(token, "GET", apiUrl("/disclosures"));
   assert.equal(before.status(), 200, `token before disable: ${before.status()} ${redact(await before.text())}`);
-  const keycloak = await keycloakAdminToken();
   const disable = async (enabled) => {
+    const keycloak = await keycloakAdminToken();
     const user = await keycloakRequest(keycloak, `/users/${encodeURIComponent(preparer.id)}`);
     await keycloakRequest(keycloak, `/users/${encodeURIComponent(preparer.id)}`, {
       method: "PUT",
