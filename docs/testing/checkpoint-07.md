@@ -1,89 +1,138 @@
 # Checkpoint 7: after #97 (end of Phase 4)
 
-> **Draft, not yet run.** Written from the issues before the screens exist. When #97 merges, we walk every step in a browser, correct the button names and messages, and remove this note.
+> **Ready to run; not passed yet.** On 2026-12-27 we tried the steps on `main` (f8fca39) with a scripted browser and corrected this guide. The steps marked † were not tried in this form. The owner's run is still due.
 
-About 60 minutes. First do "Start the system" in the [README](README.md); this checkpoint also needs the test Oracle and OpenBao containers, and the README gets that command when #93 and #246 merge. It covers #86, #87, #89, #90, #91, #93 to #96, #159, #160, #186, #233 to #235, #244, #245, #246 and #247. You call the API from the **Swagger page** in the browser, with no other tool.
+About 45 minutes. It covers Endpoints and their docs page, Personal API Tokens, a Disclosure through the API, Data Sources, Incidents and Lookups.
 
-**Users:** Sara (Admin), a Creator, Preparer A (Partner, with OTP) and a user with no role.
+## Prepare
 
-## A. Publish an Endpoint and open its docs (#86)
+1. Start the secret store, then the system. Leave the second command running and wait for **Ready**.
 
-| # | Do this | You should see | Pass? |
-|---|---|---|---|
-| A1 | As the Creator, add an Endpoint `GET orders/{id}` (mode records) and publish | Published; no restart needed | ☐ |
-| A2 | Open https://hr.dev.localhost:5235/api/runtime/hr/v1/docs without a token | 401 | ☐ |
-| A3 | Create a token (section B), press **Authorize** on the docs page and paste it | Swagger UI, loaded with no internet, listing only Endpoints your role may call | ☐ |
-| A4 | Call the Endpoint with `not-a-guid` | 404 `route_not_found`, with a correlation id | ☐ |
-| A5 | Call a known path with the wrong method | 405 | ☐ |
+   ```bash
+   docker compose --profile openbao up -d --wait --no-recreate openbao
+   scripts/try-it.sh
+   ```
 
-## B. Personal API Tokens (#244, #245)
+2. In a second terminal, run the API demo. It takes 2 to 6 minutes and must end with **pass 11, fail 0**. It creates the Applications and users you need.
 
-| # | Do this | You should see | Pass? |
-|---|---|---|---|
-| B1 | Open /account/tokens after a login without MFA and press **Create** | "Multi-factor sign-in required"; no token made | ☐ |
-| B2 | Log in with OTP; create token "ci", 90 days, scope records:read | The value shows once with a copy button | ☐ |
-| B3 | Reload the page | The value is gone; the row shows created and expiry dates | ☐ |
-| B4 | Disable the user in Keycloak; wait up to 5 minutes; call an Endpoint with the token | 401 | ☐ |
-| B5 | Re-enable the user; then press **Revoke** and call again | 401 after revoke | ☐ |
+   ```bash
+   EGX_BASE_URL=https://dev.localhost:5235 node --test web/tests/api-demo.mjs
+   ```
 
-## C. Do a Disclosure through the API (#90, #87, #91)
+3. Log in as Sara and open https://dev.localhost:5235/admin. The list has two new Applications, `apidemo-<run>` and `apidemo-script-<run>`. Note the `<run>` part and use it wherever you see `<run>` below. If the demo ran more than once, take the last one of each in the list.
+4. Give yourself the test user's second factor (the demo made one that only it knows). Open http://127.0.0.1:8080/admin (`admin` / `admin-dev-only`), realm **egx-genesis**, **Users**, `preparer.<run>@partner.example`. †
+   - **Credentials**: delete the **Otp** row.
+   - **Details**, **Required user actions**: add **Configure OTP**, then **Save**.
 
-| # | Do this | You should see | Pass? |
-|---|---|---|---|
-| C1 | In the docs page, call `POST /disclosures` with a new startId | 202 with the startId and a recordId | ☐ |
-| C2 | Call the same start again with the same startId | The same answer; one record only | ☐ |
-| C3 | Call `approve` on the task with outcome Accept, the revision and an `Idempotency-Key` | 200 with the next revision | ☐ |
-| C4 | Repeat C3 exactly | The same answer replayed; the task does not move again | ☐ |
-| C5 | Same key, different body | 422 | ☐ |
-| C6 | An outcome the step does not allow; then an old revision | 400 with the allowed list; then 409 | ☐ |
-| C7 | Preparer A's token on Company B's task | 404 | ☐ |
-| C8 | Call an async Endpoint | 202 with an Execution id and status URL; the status URL shows Succeeded or Failed; another user gets 404 | ☐ |
+**Users:** Sara (`sara.adel` / `sara-dev-only`) in a normal window; the Preparer (`preparer.<run>@partner.example` / `preparer-dev-only`) in a private window. You need an authenticator app on your phone.
 
-## D. Service Identities (#89)
+The demo's last test disables the Preparer for a moment. If API calls answer 401 right after the demo, wait 5 minutes.
+
+## A. Personal API Tokens (#244, #245, #476)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| D1 | As Sara, create a Service Identity and call a records Endpoint with its token before any grant | 403 `endpoint_not_granted` | ☐ |
-| D2 | Grant it the Endpoint; call again | 200; the audit names the service, not a person | ☐ |
-| D3 | Call a Step Endpoint with the service token | 403 `service_cannot_act_on_tasks` | ☐ |
-| D4 | Revoke the grant; call again | 403 on the next call | ☐ |
+| A1 | As the Preparer, open https://apidemo-script-`<run>`.dev.localhost:5235/account/tokens, log in and set up your authenticator app | The Personal API Tokens page | ☐ |
+| A2 | Press **Create token**, enter a name, press **Create token** | "Multi-factor sign-in required."; no token. The login that sets up the app does not count | ☐ |
+| A3 | Close the private window, open a new one and log in again | You are asked for a code | ☐ |
+| A4 | Create a token named "ci", 90 days, with **both** scopes ticked | The token shows once, with a **Copy** button. Keep it for sections B and C | ☐ |
+| A5 | Reload the page | The token value is gone; the row shows the created and expiry dates | ☐ |
 
-## E. Data Sources and Data Operations (#246, #247, #93, #94)
-
-| # | Do this | You should see | Pass? |
-|---|---|---|---|
-| E1 | As Sara, open /admin/applications/<id>/data-sources and create an Oracle source with a secret | The row shows a `bao://…` reference, never the secret | ☐ |
-| E2 | Press **Test** | ok, and "writes refused" for a read-only account | ☐ |
-| E3 | Rotate the secret; Test again | Works, with no restart | ☐ |
-| E4 | Mark the source production; Test | Refused: no test runs against production | ☐ |
-| E5 | As the Creator, make a Data Operation with parameters; press Test | Rows and typed outputs | ☐ |
-| E6 | Write SQL that joins text into the query | Rejected: parameters only | ☐ |
-| E7 | A REST operation with a path `../admin`, or a host not in the allowlist | Refused; nothing reaches the target | ☐ |
-| E8 | Add **Run Data Operation** to a Workflow and run it | Its outputs are Workflow variables | ☐ |
-
-## F. Retries and Incidents (#95)
+## B. The API docs page (#86, #402)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| F1 | Stop the target system; run a Workflow with a non-idempotent write | One Incident, "outcome uncertain"; it was not retried | ☐ |
-| F2 | Open /admin/applications/hr/incidents | The Incident; no input, output or password values | ☐ |
-| F3 | Press **Retry** with no reason | Refused; nothing changes | ☐ |
-| F4 | Press **Resolve** with a reason | Closed; the Workflow goes on; audited | ☐ |
+| B1 | In a window with no login, open https://apidemo-script-`<run>`.dev.localhost:5235/api/runtime/apidemo-script-`<run>`/v1/docs | 401, no page | ☐ |
+| B2 | Open the same address as the Preparer | The docs page with six Endpoints under `/disclosures` | ☐ |
+| B3 | Press **Authorize**, paste the token, then open `GET /disclosures`, **Try it out**, **Execute** | 200 with a list | ☐ |
+| B4 | Open `GET /disclosures/{id}` and call it with the id `not-a-guid` | 404 `route_not_found`, with a correlation id | ☐ |
 
-## G. Lookups in Forms (#233, #234, #235, #159, #160)
+Do not use the page for the `POST` Endpoints: they always answer 400 `missing_idempotency_key` (#484). Section C uses the terminal instead.
+
+## C. A Disclosure through the API (#87, #90)
+
+Set these once in a terminal, in the project folder:
+
+```bash
+RUN=<run>
+export EGX_BASE_URL=https://apidemo-script-$RUN.dev.localhost:5235 EGX_TOKEN='<your token>'
+API=$EGX_BASE_URL/api/runtime/apidemo-script-$RUN/v1
+call() { curl -s -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer $EGX_TOKEN" -H "Content-Type: application/json" "$@"; }
+ID=$(uuidgen | tr 'A-Z' 'a-z')
+```
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| G1 | Open a Form with a Lookup select, in English then Arabic | Options in each language; Arabic right to left | ☐ |
-| G2 | Choose a sector, then a company | The company list follows the sector | ☐ |
-| G3 | Change the sector after choosing a company | The old company is cleared | ☐ |
-| G4 | A type-ahead select: type one letter, then three | Nothing for one; results after three; after reload the chosen label shows | ☐ |
-| G5 | Stop the Data Source; reload the Form within 5 minutes, then after | The last list, then "unavailable"; Submit is refused while the source is down | ☐ |
+| C1 | `scripts/demo-api.sh` | Three lines `revision=…`, then `openapi=…` and `docs=…` | ☐ |
+| C2 | `call -H "Idempotency-Key: s-$ID" -d "{\"startId\":\"$ID\",\"data\":{\"title\":\"By hand\",\"amount\":5}}" $API/disclosures` | 202 with a `startId` and a `recordId`. Then run `REC=<recordId>` | ☐ |
+| C3 | Repeat C2 exactly | The same answer, the same `recordId` | ☐ |
+| C4 | `call -H "Idempotency-Key: t-$ID" -d '{"revision":1,"outcome":"Submit","data":{}}' $API/disclosures/$REC/submit` | 200 with `"revision":2` (404 at first: wait a second and repeat) | ☐ |
+| C5 | Repeat C4 exactly | The same answer; the step does not run twice | ☐ |
+| C6 | C4 again, but change `"data":{}` to `"data":{"x":1}` | 422 `idempotency_key_reused` | ☐ |
+| C7 | `call -H "Idempotency-Key: n-$ID" -d '{"revision":1,"outcome":"Nope","data":{}}' $API/disclosures/$REC/approve` | 400 `disallowed_outcome`, with the allowed list | ☐ |
+| C8 | `call -H "Idempotency-Key: o-$ID" -d '{"revision":0,"outcome":"Accept","data":{}}' $API/disclosures/$REC/approve` | 409 `out_of_order` | ☐ |
+| C9 | On the tokens page press **Revoke**, then **Confirm revoke**; then `call $API/disclosures` | 401 | ☐ |
 
-## Known limits: do not report these
+## D. Data Sources (#246)
 
-- Managed Tables, Grids, Pages, Dashboards and reports come in Phase 5 (checkpoint 8).
-- The Partner gateway (#96) runs only in the production-like setup; its rate limits are proved by the automated tests.
+As Sara, open https://dev.localhost:5235/admin, press **Manage** next to `apidemo-<run>`, then **Data Sources**.
+
+| # | Do this | You should see | Pass? |
+|---|---|---|---|
+| D1 | Look at the two sources `pg` and `faulty` | Secret references starting `bao://`; never a secret | ☐ |
+| D2 | Add a source: key `mine`, a name, kind `postgres`, **Read only**, secret reference `bao://secret/data/applications/mine/mine`, allowed hosts `127.0.0.1:5432` | A new row | ☐ |
+| D3 | In its row, enter the new secret `Host=127.0.0.1;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=egx_genesis_try` and press **Rotate secret** | "Secret rotated."; the value is not shown | ☐ |
+| D4 | Press **Test** on that row | "The account can write but the source is read-only." This is correct: the test database account can write | ☐ |
+| D5 | Add another source with **Production** ticked, and press **Test** | "A production source is not tested." | ☐ |
+
+**Test** on `pg` says "The source is unreachable." although its Data Operation works. That is #485.
+
+## E. Incidents (#95)
+
+As Sara, open https://dev.localhost:5235/admin/applications/apidemo-`<run>`/incidents. The demo left one closed Incident. To make an open one, create a token as the Preparer on https://apidemo-`<run>`.dev.localhost:5235/account/tokens (tokens belong to one Application) and run:
+
+```bash
+ID=$(uuidgen | tr 'A-Z' 'a-z'); EGX_TOKEN='<the new token>'
+call -H "Idempotency-Key: i-$ID" -d "{\"startId\":\"$ID\",\"data\":{\"title\":\"Incident\",\"amount\":1}}" \
+  https://apidemo-$RUN.dev.localhost:5235/api/runtime/apidemo-$RUN/v1/incidents
+```
+
+| # | Do this | You should see | Pass? |
+|---|---|---|---|
+| E1 | Reload the Incidents page after a few seconds | A new **open** Incident: attempt 1, `outcome_uncertain`. It was not retried | ☐ |
+| E2 | Read the row | No input, output or password values | ☐ |
+| E3 | Leave **Reason** empty | **Retry**, **Cancel** and **Resolve** cannot be pressed | ☐ |
+| E4 | Enter a reason and press **Resolve** | The Incident is closed | ☐ |
+
+## F. Lookups in Forms (#233, #234, #235, #159, #160)
+
+The demo does not create Lookups. They are ready on Hossam's machine in the Application `apidemo-my5q4jjf45e6`; on another machine, skip this section and say so.
+
+As Sara, open https://apidemo-my5q4jjf45e6.dev.localhost:5235/runtime.html and press **lookup-demo** under **Start**.
+
+| # | Do this | You should see | Pass? |
+|---|---|---|---|
+| F1 | Choose the sector **Banks** | Company offers two banks | ☐ |
+| F2 | Choose a company, then change the sector to **Building materials** | The company is cleared; the list now has two other companies | ☐ |
+| F3 | Under **Search a company**, type `c`, then `cem` | "Type at least 3 characters to search."; then only Suez Cement | ☐ |
+| F4 | Switch the language to Arabic and open the Form again | Options in Arabic, right to left | ☐ |
+
+## Checked by automated tests only
+
+These have no screen, or the demo has nothing to show them with:
+
+- Service Identities (#89): creating one, granting and revoking an Endpoint, and refusing it on a step. There is only an Admin API, no screen.
+- Asynchronous Endpoints and their status address (#91).
+- Data Operations against Oracle, and the refusal of unsafe SQL, paths and hosts (#93, #94, #247).
+- The Lookup cache and what happens when its source is down (#234).
+- The Partner gateway and its rate limits (#96).
+
+## Known problems: do not report these
+
+- #480: Partner Users created through the real invite are not asked for a code after the first login.
+- #483: a token's scopes are not enforced; a read-only token can write.
+- #484: the docs page cannot call start or step Endpoints.
+- #485: the Data Sources screen has no connection settings, and **Test** disagrees with Data Operations.
 
 ## If a step fails
 
