@@ -72,18 +72,26 @@ function totpCode(key) {
 async function signIn(page, origin, returnPath, user, mfaState = null) {
   await page.goto(`${origin}/bff/login?returnUrl=${encodeURIComponent(returnPath)}`);
   const deadline = Date.now() + 45_000;
+  let otpPrompted = false;
   while (Date.now() < deadline) {
-    if (page.url().startsWith(`${origin}/`)) return;
-    if (await page.locator("#username").isVisible().catch(() => false)) {
-      await page.locator("#username").fill(user.username);
-      await page.locator("#password").fill(user.password);
+    if (page.url().startsWith(`${origin}/`)) break;
+    const usernameInput = page.locator("#username");
+    const passwordInput = page.locator("#password");
+    const usernameVisible = await usernameInput.isVisible().catch(() => false);
+    const passwordVisible = await passwordInput.isVisible().catch(() => false);
+    if (passwordVisible) {
+      if (usernameVisible) await usernameInput.fill(user.username);
+      await passwordInput.fill(user.password);
       await page.locator("#kc-login").click();
     } else if (await page.locator('input[name="totp"]').isVisible().catch(() => false)) {
       const enrolled = await page.locator('input[name="totpSecret"]').inputValue().catch(() => "");
       if (enrolled) {
         mfaState.key = Buffer.from(enrolled.replace(/\s+/g, ""), "utf8");
-      } else if (!mfaState?.key && process.env.EGX_MFA_SECRET) {
-        mfaState.key = base32Decode(process.env.EGX_MFA_SECRET);
+      } else {
+        otpPrompted = true;
+        if (!mfaState?.key && process.env.EGX_MFA_SECRET) {
+          mfaState.key = base32Decode(process.env.EGX_MFA_SECRET);
+        }
       }
       const code = mfaState?.key ? totpCode(mfaState.key) : (process.env.EGX_MFA_CODE ?? "");
       assert.ok(code, "Partner MFA TOTP secret or EGX_MFA_CODE is required");
@@ -93,6 +101,7 @@ async function signIn(page, origin, returnPath, user, mfaState = null) {
       const saveBtn = page.locator("#saveTOTPBtn, #kc-login, button[type='submit'], input[type='submit']").first();
       await saveBtn.click();
     } else if (await page.locator('input[name="otp"]').isVisible().catch(() => false)) {
+      otpPrompted = true;
       const key = mfaState?.key ?? (process.env.EGX_MFA_SECRET ? base32Decode(process.env.EGX_MFA_SECRET) : null);
       const code = key ? totpCode(key) : (process.env.EGX_MFA_CODE ?? "");
       assert.ok(code, "Partner OTP code is required");
@@ -108,6 +117,9 @@ async function signIn(page, origin, returnPath, user, mfaState = null) {
     const snippet = await page.locator("body").innerText().catch(() => "");
     throw new Error(`${error.message} at ${page.url()} (${JSON.stringify(snippet.slice(0, 400))})`);
   });
+  if ((mfaState?.key || process.env.EGX_MFA_SECRET) && !otpPrompted) {
+    throw new Error("Partner User has enrolled TOTP; login must ask for a code.");
+  }
 }
 
 async function apiJson(page, path, method = "GET", body = undefined) {
