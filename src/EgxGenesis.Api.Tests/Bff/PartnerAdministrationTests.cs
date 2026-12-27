@@ -1,9 +1,13 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Worker;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
@@ -42,6 +46,7 @@ public sealed class PartnerAdministrationTests(BffLoginFixture fixture) : IClass
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.True(await fixture.Realm.UserEnabledAsync("sara.adel"));
+        await ExecuteAsync("DELETE FROM access.partner_users WHERE user_id = $1", foreign);
     }
 
     [Theory]
@@ -141,6 +146,7 @@ public sealed class PartnerAdministrationTests(BffLoginFixture fixture) : IClass
         Assert.Equal(1L, await ScalarAsync<long>(
             "SELECT count(*) FROM access.partner_users WHERE partner_id = $1 AND user_id = $2",
             partnerId, platformAdmin));
+        await ExecuteAsync("DELETE FROM access.partner_users WHERE user_id = $1", platformAdmin);
     }
 
     [Fact]
@@ -484,6 +490,130 @@ public sealed class PartnerAdministrationTests(BffLoginFixture fixture) : IClass
         Assert.Single(await AuditAfterAsync(marker, "role.revoked"));
     }
 
+    [Fact]
+    public async Task Mfa_reconcile_backfills_old_users_and_is_idempotent()
+    {
+        var partnerId = await SeedPartnerAsync();
+        var username = $"old.{Guid.NewGuid():N}"[..20];
+        var email = $"{username}@egx.test";
+        var userId = await fixture.Realm.CreateUserAsync(username, "Old Partner", $"pw-{Guid.NewGuid():N}",
+            new Dictionary<string, string> { ["department"] = "Old Department" },
+            requiredActions: ["CONFIGURE_TOTP"]);
+        await fixture.Realm.SetUserEnabledAsync(userId, false);
+        await SeedPartnerUserAsync(partnerId, userId);
+
+        var before = await fixture.Realm.FindUserAsync(email);
+        Assert.NotNull(before);
+        Assert.False(before!.Attributes.ContainsKey("partner_id"));
+        Assert.Equal(["Old Department"], before.Attributes["department"]);
+        Assert.False(before.Enabled);
+        Assert.Contains("CONFIGURE_TOTP", before.RequiredActions);
+
+        var updatesBefore = await fixture.Realm.UserUpdateEventsAsync(userId);
+        var job = new AccessReviewJob(
+            fixture.Factory.Services.GetRequiredService<IPartnerAdministration>(),
+            new FakeTimeProvider(DateTimeOffset.UtcNow), NullLogger<AccessReviewJob>.Instance);
+        await job.RunAsync(default);
+
+        var after = await fixture.Realm.FindUserAsync(email);
+        Assert.NotNull(after);
+        Assert.Equal([partnerId.ToString()], after!.Attributes["partner_id"]);
+        Assert.Equal(["Old Department"], after.Attributes["department"]);
+        Assert.False(after.Enabled);
+        Assert.Contains("CONFIGURE_TOTP", after.RequiredActions);
+        Assert.Equal(username, after.Username);
+        Assert.Equal(1L, await ScalarAsync<long>(
+            """
+            SELECT count(*) FROM audit.audit_records
+            WHERE event_type = 'partner.mfa_enforced' AND actor = 'system'
+              AND details->>'partner' = $1 AND details->>'user' = $2
+            """, partnerId.ToString(), userId.ToString()));
+        var updatesAfterFirst = await fixture.Realm.UserUpdateEventsAsync(userId);
+        Assert.True(updatesAfterFirst > updatesBefore,
+            $"Expected an admin UPDATE event for {userId} (before {updatesBefore}, after {updatesAfterFirst}).");
+
+        await job.RunAsync(default);
+
+        Assert.Equal(1L, await ScalarAsync<long>(
+            """
+            SELECT count(*) FROM audit.audit_records
+            WHERE event_type = 'partner.mfa_enforced' AND actor = 'system'
+              AND details->>'partner' = $1 AND details->>'user' = $2
+            """, partnerId.ToString(), userId.ToString()));
+        Assert.Equal(updatesAfterFirst, await fixture.Realm.UserUpdateEventsAsync(userId));
+    }
+
+    [Fact]
+    public async Task Mfa_reconcile_continues_past_a_failing_user()
+    {
+        var partnerId = await SeedPartnerAsync();
+        var failing = await CreateOldUserAsync();
+        var healthy = await CreateOldUserAsync();
+        await SeedPartnerUserAsync(partnerId, failing.Id);
+        await SeedPartnerUserAsync(partnerId, healthy.Id);
+
+        var inner = fixture.Factory.Services.GetRequiredService<IKeycloakUsers>();
+        var logs = new CapturedLogs();
+        using var host = fixture.CreateHost().WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<ILoggerProvider>(logs);
+                services.RemoveAll<IKeycloakUsers>();
+                services.AddSingleton<IKeycloakUsers>(new FailingKeycloakUsers(inner, failing.Id));
+            }));
+
+        await host.Services.GetRequiredService<IPartnerAdministration>().ReconcilePartnerMfaAsync();
+
+        var healthyUser = await fixture.Realm.FindUserAsync(healthy.Email);
+        Assert.NotNull(healthyUser);
+        Assert.Equal([partnerId.ToString()], healthyUser!.Attributes["partner_id"]);
+        var failingUser = await fixture.Realm.FindUserAsync(failing.Email);
+        Assert.NotNull(failingUser);
+        Assert.False(failingUser!.Attributes.ContainsKey("partner_id"));
+        Assert.Equal(1L, await ScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'partner.mfa_enforced' AND details->>'user' = $1",
+            healthy.Id.ToString()));
+        Assert.Equal(0L, await ScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'partner.mfa_enforced' AND details->>'user' = $1",
+            failing.Id.ToString()));
+        Assert.Contains(logs.Snapshot(), entry => entry.Level == LogLevel.Error
+            && entry.Message.Contains(failing.Id.ToString(), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Mfa_reconcile_failure_does_not_stop_overdue_suspension()
+    {
+        var partnerId = await SeedPartnerAsync();
+        var email = NewEmail();
+        var target = await fixture.Realm.InviteUserAsync(email);
+        await SeedPartnerUserAsync(partnerId, target);
+        var period = new DateOnly(2026, 1, 1);
+        await ExecuteAsync(
+            "INSERT INTO access.access_reviews (partner_id, period_start, due_at) VALUES ($1, $2, $3)",
+            partnerId, period, DateTime.UtcNow.AddDays(-1));
+
+        var decorator = new ThrowingReconcileAdministration(
+            fixture.Factory.Services.GetRequiredService<IPartnerAdministration>());
+        var job = new AccessReviewJob(decorator, new FakeTimeProvider(DateTimeOffset.UtcNow),
+            NullLogger<AccessReviewJob>.Instance);
+        await job.RunAsync(default);
+
+        Assert.True(decorator.ReconcileCalled);
+        Assert.False(await fixture.Realm.UserEnabledAsync(email));
+        Assert.Equal(1L, await ScalarAsync<long>(
+            """
+            SELECT count(*) FROM audit.audit_records
+            WHERE event_type = 'partner.user_suspended' AND details->>'user' = $1
+            """, target.ToString()));
+    }
+
+    private async Task<(Guid Id, string Email)> CreateOldUserAsync()
+    {
+        var username = $"old.{Guid.NewGuid():N}"[..20];
+        var id = await fixture.Realm.CreateUserAsync(username, "Old User");
+        return (id, $"{username}@egx.test");
+    }
+
     private static string NewEmail() => $"invitee-{Guid.NewGuid():N}@egx.test";
 
     private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)
@@ -569,5 +699,120 @@ public sealed class PartnerAdministrationTests(BffLoginFixture fixture) : IClass
         await using var cmd = new NpgsqlCommand(sql, conn);
         foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
         return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private sealed class FailingKeycloakUsers(IKeycloakUsers inner, Guid failingUserId) : IKeycloakUsers
+    {
+        public Task<KeycloakIdentity?> FindByEmailAsync(string email, CancellationToken cancellationToken = default) =>
+            inner.FindByEmailAsync(email, cancellationToken);
+
+        public Task<KeycloakIdentity> InviteAsync(string email, Guid partnerId,
+            CancellationToken cancellationToken = default) => inner.InviteAsync(email, partnerId, cancellationToken);
+
+        public Task<bool> IsEnabledAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            inner.IsEnabledAsync(userId, cancellationToken);
+
+        public Task SetEnabledAsync(Guid userId, bool enabled, CancellationToken cancellationToken = default) =>
+            inner.SetEnabledAsync(userId, enabled, cancellationToken);
+
+        public Task EndSessionsAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            inner.EndSessionsAsync(userId, cancellationToken);
+
+        public Task<bool> IsPlatformAdminAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            inner.IsPlatformAdminAsync(userId, cancellationToken);
+
+        public Task<string?> EmailAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            inner.EmailAsync(userId, cancellationToken);
+
+        public Task<PartnerMfaResult> EnsurePartnerIdAsync(Guid userId, Guid partnerId,
+            CancellationToken cancellationToken = default) =>
+            userId == failingUserId
+                ? throw new KeycloakAdminException("simulated Keycloak failure")
+                : inner.EnsurePartnerIdAsync(userId, partnerId, cancellationToken);
+    }
+
+    private sealed class ThrowingReconcileAdministration(IPartnerAdministration inner) : IPartnerAdministration
+    {
+        public bool ReconcileCalled { get; private set; }
+
+        public Task<PartnerCreation> CreatePartnerAsync(string name, string administratorEmail, Guid actorId,
+            CancellationToken cancellationToken = default) =>
+            inner.CreatePartnerAsync(name, administratorEmail, actorId, cancellationToken);
+
+        public Task<PartnerUser?> InviteAsync(Guid partnerId, Guid actorId, string email,
+            CancellationToken cancellationToken = default) =>
+            inner.InviteAsync(partnerId, actorId, email, cancellationToken);
+
+        public Task<bool> GrantRolesAsync(Guid partnerId, Guid actorId, Guid userId,
+            IReadOnlyCollection<string> grant, IReadOnlyCollection<string> revoke,
+            CancellationToken cancellationToken = default) =>
+            inner.GrantRolesAsync(partnerId, actorId, userId, grant, revoke, cancellationToken);
+
+        public Task<bool> RemoveAsync(Guid partnerId, Guid actorId, Guid userId,
+            CancellationToken cancellationToken = default) =>
+            inner.RemoveAsync(partnerId, actorId, userId, cancellationToken);
+
+        public Task<bool> SetEnabledAsync(Guid partnerId, Guid actorId, Guid userId, bool enabled, string reason,
+            CancellationToken cancellationToken = default) =>
+            inner.SetEnabledAsync(partnerId, actorId, userId, enabled, reason, cancellationToken);
+
+        public Task<AccessReview?> GetReviewAsync(Guid partnerId, DateOnly periodStart,
+            CancellationToken cancellationToken = default) =>
+            inner.GetReviewAsync(partnerId, periodStart, cancellationToken);
+
+        public Task<bool> ConfirmReviewAsync(Guid partnerId, Guid actorId, DateOnly periodStart,
+            CancellationToken cancellationToken = default) =>
+            inner.ConfirmReviewAsync(partnerId, actorId, periodStart, cancellationToken);
+
+        public Task<int> RunDueReviewsAsync(DateTime nowUtc, CancellationToken cancellationToken = default) =>
+            inner.RunDueReviewsAsync(nowUtc, cancellationToken);
+
+        public Task ReconcilePartnerMfaAsync(CancellationToken cancellationToken = default)
+        {
+            ReconcileCalled = true;
+            throw new InvalidOperationException("simulated reconcile failure");
+        }
+
+        public Task<IReadOnlyList<PartnerSummary>> ListPartnersAsync(CancellationToken cancellationToken = default) =>
+            inner.ListPartnersAsync(cancellationToken);
+
+        public Task<IReadOnlyList<PartnerUserInfo>> ListUsersAsync(Guid partnerId, Guid actorId,
+            CancellationToken cancellationToken = default) =>
+            inner.ListUsersAsync(partnerId, actorId, cancellationToken);
+
+        public Task<bool> IsAdministratorAsync(Guid partnerId, Guid actorId,
+            CancellationToken cancellationToken = default) =>
+            inner.IsAdministratorAsync(partnerId, actorId, cancellationToken);
+
+        public Task<bool> IsPartnerUserAsync(Guid partnerId, Guid userId,
+            CancellationToken cancellationToken = default) =>
+            inner.IsPartnerUserAsync(partnerId, userId, cancellationToken);
+
+        public Task<bool> IsPlatformAdminAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            inner.IsPlatformAdminAsync(userId, cancellationToken);
+    }
+
+    private sealed record CapturedLog(string Category, LogLevel Level, string Message);
+
+    private sealed class CapturedLogs : ILoggerProvider
+    {
+        private readonly ConcurrentQueue<CapturedLog> entries = new();
+
+        public IReadOnlyList<CapturedLog> Snapshot() => entries.ToArray();
+
+        public ILogger CreateLogger(string categoryName) => new Capture(categoryName, entries);
+
+        public void Dispose() { }
+
+        private sealed class Capture(string category, ConcurrentQueue<CapturedLog> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter) =>
+                entries.Enqueue(new CapturedLog(category, logLevel, formatter(state, exception)));
+        }
     }
 }

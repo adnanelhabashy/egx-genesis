@@ -1047,6 +1047,23 @@ public sealed class KeycloakRealm
             content: new StringContent(user.ToJsonString(), Encoding.UTF8, "application/json"));
     }
 
+    /// <summary>Keycloak Admin API UPDATE events for one user, to prove a reconcile wrote nothing (#480).</summary>
+    public async Task<int> UserUpdateEventsAsync(Guid userId)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        var path = Uri.EscapeDataString($"users/{userId}");
+        using var response = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get,
+            $"{BaseUrl}/admin/realms/{RealmName}/admin-events?operationTypes=UPDATE&resourcePath={path}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.GetArrayLength();
+    }
+
     private async Task SetUserEnabledAsync(string username, bool enabled) =>
         await SetUserEnabledAsync(await GetUserIdAsync(username), enabled);
 

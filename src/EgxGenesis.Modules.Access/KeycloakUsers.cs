@@ -10,6 +10,15 @@ namespace EgxGenesis.Modules.Access;
 /// <summary>A person as Keycloak holds them for Partner administration (ADR-0041, #242).</summary>
 public sealed record KeycloakIdentity(Guid Id, string Username, string Email);
 
+/// <summary>Outcome of reconciling a Partner User's Keycloak partner_id attribute (#480).</summary>
+public enum PartnerMfaResult
+{
+    Missing,
+    Unchanged,
+    Enforced,
+    NotStored,
+}
+
 /// <summary>The Keycloak Admin calls Partner administration needs: invite, disable, end
 /// sessions and read the platform Admin group. A separate seam so the Partner rules are
 /// testable without a live realm and the realm call is never mixed into a transaction.</summary>
@@ -29,6 +38,11 @@ public interface IKeycloakUsers
     Task<bool> IsPlatformAdminAsync(Guid userId, CancellationToken cancellationToken = default);
 
     Task<string?> EmailAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Ensures the person's Keycloak <c>partner_id</c> is the current Partner (#480),
+    /// keeping every other field, attribute and required action untouched.</summary>
+    Task<PartnerMfaResult> EnsurePartnerIdAsync(Guid userId, Guid partnerId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -201,6 +215,41 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
         using var user = await TryUserAsync(userId, cancellationToken);
         return user is not null && user.RootElement.TryGetProperty("email", out var email)
             ? email.GetString() : null;
+    }
+
+    public async Task<PartnerMfaResult> EnsurePartnerIdAsync(Guid userId, Guid partnerId,
+        CancellationToken cancellationToken = default)
+    {
+        var token = await TokenAsync(cancellationToken);
+        using var response = await SendRawAsync(HttpMethod.Get, $"{adminBase}/users/{userId}", token, null,
+            cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return PartnerMfaResult.Missing;
+
+        var partnerValue = partnerId.ToString();
+        using (var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken)))
+        {
+            if (ReadPartnerId(document.RootElement) == partnerValue)
+                return PartnerMfaResult.Unchanged;
+
+            // Write the whole representation back: a partial PUT would clear the profile fields
+            // and required actions (ADR-0016).
+            var payload = JsonNode.Parse(document.RootElement.GetRawText())!.AsObject();
+            var attributes = payload["attributes"] as JsonObject ?? new JsonObject();
+            attributes["partner_id"] = new JsonArray(partnerValue);
+            payload["attributes"] = attributes;
+            using var content = new StringContent(payload.ToJsonString(), Encoding.UTF8,
+                "application/json");
+            using var updated = await SendAsync(HttpMethod.Put, $"{adminBase}/users/{userId}", token, content,
+                cancellationToken);
+        }
+
+        using var readBack = await SendAsync(HttpMethod.Get, $"{adminBase}/users/{userId}", token, null,
+            cancellationToken);
+        using var readDocument = JsonDocument.Parse(await readBack.Content.ReadAsStringAsync(cancellationToken));
+        return ReadPartnerId(readDocument.RootElement) == partnerValue
+            ? PartnerMfaResult.Enforced
+            : PartnerMfaResult.NotStored;
     }
 
     private async Task<JsonDocument?> TryUserAsync(Guid userId, CancellationToken cancellationToken)

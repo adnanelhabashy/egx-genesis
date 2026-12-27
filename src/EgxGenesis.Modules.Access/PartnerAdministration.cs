@@ -1,5 +1,6 @@
 using EgxGenesis.Modules.Audit;
 using EgxGenesis.Persistence;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace EgxGenesis.Modules.Access;
@@ -59,6 +60,10 @@ public interface IPartnerAdministration
     Task<int> RunDueReviewsAsync(DateTime nowUtc,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Backfills the Keycloak <c>partner_id</c> attribute of earlier Partner Users
+    /// and audits each user it changed (#480).</summary>
+    Task ReconcilePartnerMfaAsync(CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<PartnerSummary>> ListPartnersAsync(CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<PartnerUserInfo>> ListUsersAsync(Guid partnerId, Guid actorId,
@@ -81,7 +86,8 @@ public interface IPartnerAdministration
 /// named worker scopes. The connection string is read lazily like the other Access services.
 /// </summary>
 internal sealed class PartnerAdministration(
-    Func<string> connectionString, IKeycloakUsers users, IAudit audit, IOutbox outbox)
+    Func<string> connectionString, IKeycloakUsers users, IAudit audit, IOutbox outbox,
+    ILogger<PartnerAdministration>? logger = null)
     : IPartnerAdministration
 {
     // The outbox row needs an application_id and audit.notifications is read by the user's own
@@ -409,6 +415,65 @@ internal sealed class PartnerAdministration(
                 await users.SetEnabledAsync(userId, true, cancellationToken);
         }
         return true;
+    }
+
+    public async Task ReconcilePartnerMfaAsync(CancellationToken cancellationToken = default)
+    {
+        // Phase 1: read every Partner User row in one short transaction; Keycloak calls stay outside.
+        var rows = await ApplicationScope.RunAsync(ConnectionString(), null, null, PartnerScope.Internal,
+            async conn =>
+            {
+                var tx = ApplicationScope.Current!.Transaction;
+                await SetAsync(conn, tx, "app.partner_admin_worker", "on", cancellationToken);
+                var result = new List<(Guid PartnerId, Guid UserId)>();
+                await using var list = new NpgsqlCommand(
+                    "SELECT partner_id, user_id FROM access.partner_users ORDER BY partner_id, user_id", conn);
+                await using var reader = await list.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                    result.Add((reader.GetGuid(0), reader.GetGuid(1)));
+                return result;
+            });
+
+        // Phase 2: one failing user is logged and never stops the others.
+        var enforced = new List<(Guid PartnerId, Guid UserId)>();
+        foreach (var (partnerId, userId) in rows)
+        {
+            try
+            {
+                var result = await users.EnsurePartnerIdAsync(userId, partnerId, cancellationToken);
+                if (result == PartnerMfaResult.Enforced)
+                    enforced.Add((partnerId, userId));
+                else if (result == PartnerMfaResult.NotStored)
+                    logger?.LogError(
+                        "Keycloak did not store partner_id for Partner User {UserId}; declare partner_id in the realm user profile and verify with deploy/keycloak/verify.sh.",
+                        userId);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                logger?.LogError(exception, "Partner MFA reconcile failed for Partner User {UserId}.", userId);
+            }
+        }
+
+        if (enforced.Count == 0)
+            return;
+
+        // Phase 3: the enforcement is a privileged change and gets one audit row per stored user.
+        await ApplicationScope.RunAsync(ConnectionString(), null, null, PartnerScope.Internal, async conn =>
+        {
+            var tx = ApplicationScope.Current!.Transaction;
+            foreach (var (partnerId, userId) in enforced)
+                await RecordAsync(conn, tx, "partner.mfa_enforced", "system",
+                    new Dictionary<string, string?>
+                    {
+                        ["partner"] = partnerId.ToString(),
+                        ["user"] = userId.ToString(),
+                    }, cancellationToken);
+            return 0;
+        });
     }
 
     public async Task<int> RunDueReviewsAsync(DateTime nowUtc,
