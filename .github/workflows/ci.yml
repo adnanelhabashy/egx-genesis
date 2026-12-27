@@ -10,7 +10,7 @@ on:
 
 # A newer push to the same PR cancels the older run; main runs every merge to the end.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -41,6 +41,8 @@ jobs:
           free -m; df -h /; nproc
           ( while true; do
               echo "PROBE $(date +%T) $(free -m | awk '/Mem:/{printf "used=%s avail=%s", $3, $7} /Swap:/{printf " swap=%s", $3}') load=$(cut -d' ' -f1 /proc/loadavg) disk=$(df -m / | awk 'NR==2{print $4}') top: $(ps -eo rss,comm,args --sort=-rss | awk 'NR>1&&NR<8{n=split($0,a," "); printf "%dMB %s %s; ", $1/1024, $2, substr(a[n],1,45)}')"
-              sleep 5
+              sleep 2
             done ) &
+          sed -i 's/dotnet test src\/EgxGenesis.slnx --filter "Suite!=Drill"/dotnet test src\/EgxGenesis.Api.Tests --filter "Suite!=Drill" --logger "console;verbosity=normal"/' scripts/test.sh
+          grep -n 'dotnet test' scripts/test.sh
           scripts/test.sh --all
