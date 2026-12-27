@@ -18,7 +18,7 @@ public static class EndpointRouting
     public const string RuntimeBearerScheme = "RuntimeBearer";
     public const string RuntimeBearerFallbackScheme = "RuntimeBearerFallback";
     public const string RuntimeDocsScheme = "RuntimeDocs";
-    public const string PersonalTokenScheme = "PersonalToken";
+    public const string PersonalTokenScheme = PersonalTokenScopes.AuthenticationScheme;
 
     public static IServiceCollection AddRuntimeBearer(this IServiceCollection services)
     {

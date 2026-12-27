@@ -240,7 +240,7 @@ public sealed class PartnerGatewayTests(BffLoginFixture fixture) : IClassFixture
     private async Task<string> CreateTokenAsync(SeededApp app, Guid userId)
     {
         var tokens = fixture.Factory.Services.GetRequiredService<IPersonalTokens>();
-        var created = await tokens.CreateAsync(app.Id, userId, "gateway", ["endpoints:invoke"],
+        var created = await tokens.CreateAsync(app.Id, userId, "gateway", ["records:read"],
             TimeSpan.FromDays(7), "roles-hash");
         // Synthetic user ids in these gateway tests do not exist in Keycloak; seed the status cache.
         await fixture.Factory.Services.GetRequiredService<IUserStatusCache>()

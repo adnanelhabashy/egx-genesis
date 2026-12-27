@@ -449,7 +449,7 @@ public sealed class PersonalTokenStatusTests(PersonalTokenStatusFixture fixture)
         await PersonalTokenStatusFixture.ResetCacheAsync();
 
         using var browser = fixture.CreateBrowser();
-        var (token, userId, _) = await fixture.CreatePersonalTokenAsync(browser, scopes: ["records:read", "tasks:complete"]);
+        var (token, userId, _) = await fixture.CreatePersonalTokenAsync(browser, scopes: ["records:read", "records:write"]);
         var expectedHash = ApplicationRolesHash.Compute([], []);
 
         var apps = fixture.Factory.Services.GetRequiredService<IApplications>();
@@ -468,7 +468,7 @@ public sealed class PersonalTokenStatusTests(PersonalTokenStatusFixture fixture)
         Assert.Equal(expectedHash, result.Principal.FindFirst("application_roles_hash")?.Value);
         Assert.False(string.IsNullOrWhiteSpace(result.Principal.FindFirst("token_id")?.Value));
         Assert.Equal(
-            new[] { "records:read", "tasks:complete" },
+            new[] { "records:read", "records:write" },
             result.Principal.FindAll("scope").Select(c => c.Value).OrderBy(v => v, StringComparer.Ordinal).ToArray());
     }
 

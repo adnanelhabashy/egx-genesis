@@ -514,7 +514,11 @@ public sealed class ExecutionTests(BffLoginFixture fixture) : IClassFixture<BffL
             if (!header.StartsWith("Bearer ", StringComparison.Ordinal)
                 || !Guid.TryParse(header["Bearer ".Length..].Trim(), out var userId))
                 return Task.FromResult(AuthenticateResult.NoResult());
-            var identity = new ClaimsIdentity([new Claim("sub", userId.ToString())], Scheme.Name);
+            var identity = new ClaimsIdentity([
+                new Claim("sub", userId.ToString()),
+                new Claim("scope", "records:read"),
+                new Claim("scope", "records:write"),
+            ], Scheme.Name);
             return Task.FromResult(AuthenticateResult.Success(
                 new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
         }
