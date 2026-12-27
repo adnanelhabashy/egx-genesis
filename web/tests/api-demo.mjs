@@ -1156,8 +1156,15 @@ function apiUrl(path) {
   return `${state.appOrigin}/api/runtime/${state.slug}/v1${path}`;
 }
 
-async function getToken(role) {
-  if (!tokenCache.has(role)) {
+const ROLE_SCOPES = {
+  preparer: ["records:read", "records:write"],
+  approver: ["records:read", "records:write"],
+  examiner: ["records:write"],
+};
+
+async function getToken(role, scopes = ROLE_SCOPES[role]) {
+  const cacheKey = `${role}:${scopes.join(",")}`;
+  if (!tokenCache.has(cacheKey)) {
     const promise = (async () => {
       const person = state.people[role];
       const session = await signInAs(person, { totpKey: person.totpKey, usedCounter: person.usedCounter });
@@ -1165,7 +1172,11 @@ async function getToken(role) {
       person.tokenLoginOtp = session.otpSubmitted;
       try {
         const response = await sendJson(session.context, "POST", `${state.appOrigin}/api/account/tokens`,
-          { name: `demo-${role}`, lifetimeDays: 90, scopes: ["endpoints:invoke"] },
+          {
+            name: `demo-${role}-${scopes.map((scope) => scope.replace(":", "-")).join("+")}`,
+            lifetimeDays: 90,
+            scopes,
+          },
           await csrf(session.context, state.appOrigin));
         const body = await response.text();
         if (response.status() !== 201) {
@@ -1178,10 +1189,10 @@ async function getToken(role) {
         await session.context.dispose();
       }
     })();
-    tokenCache.set(role, promise);
+    tokenCache.set(cacheKey, promise);
     promise.catch(() => {});
   }
-  return tokenCache.get(role);
+  return tokenCache.get(cacheKey);
 }
 
 let bearerContext;
@@ -1225,7 +1236,7 @@ test("token_has_mfa_and_start_is_idempotent", async () => {
   const preparer = state.people.preparer;
   const enrolmentCsrf = await csrf(preparer.session.context, state.appOrigin);
   const refused = await sendJson(preparer.session.context, "POST", `${state.appOrigin}/api/account/tokens`,
-    { name: "demo-enrolment-only", lifetimeDays: 90, scopes: ["endpoints:invoke"] }, enrolmentCsrf);
+    { name: "demo-enrolment-only", lifetimeDays: 90, scopes: ["records:read"] }, enrolmentCsrf);
   const refusedBody = await refused.text();
   assert.equal(refused.status(), 403, `enrolment-only token: ${refused.status()} ${redact(refusedBody)}`);
   assert.equal(JSON.parse(refusedBody).error, "mfa_required");
@@ -1249,6 +1260,16 @@ test("token_has_mfa_and_start_is_idempotent", async () => {
   const records = JSON.parse(listText);
   assert.equal(records.filter((record) => record.data?.title === "Q3 financial statements").length, 1,
     "The idempotent start created more than one Business Record");
+
+  const readOnly = await getToken("preparer", ["records:read"]);
+  const denied = await startDisclosure(readOnly, "Read-only token must not start",
+    `idem-readonly-${state.runId}`);
+  assert.equal(denied.response.status(), 403,
+    `read-only start: ${denied.response.status()} ${redact(denied.text)}`);
+  assert.equal(denied.json.code, "insufficient_scope");
+  assert.ok(denied.json.detail.includes("records:write"));
+  assert.equal(denied.response.headers()["www-authenticate"],
+    'Bearer error="insufficient_scope", scope="records:write"');
 });
 
 test("three_people_complete_the_disclosure", { timeout: 120_000 }, async () => {
@@ -1494,7 +1515,7 @@ test("token_and_secrets_never_appear_in_output", { timeout: 120_000 }, async () 
   let token;
   try {
     const response = await sendJson(session.context, "POST", `${scriptOrigin}/api/account/tokens`,
-      { name: "demo-script", lifetimeDays: 90, scopes: ["endpoints:invoke"] },
+      { name: "demo-script", lifetimeDays: 90, scopes: ["records:write"] },
       await csrf(session.context, scriptOrigin));
     const body = await response.text();
     assert.equal(response.status(), 201, `create script token: ${response.status()} ${redact(body)}`);
