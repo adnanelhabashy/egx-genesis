@@ -53,6 +53,7 @@ The issue and `AGENTS.md` win over any skill. Example: no 80% coverage target; t
 - Every screen and message is Arabic and English (`web/src/i18n/strings.ts`, #180).
 - A new package needs a row in `docs/dependency-register.md` with version and licence.
 - CI runs only the Node tests that are named: add a new `scripts/tests/*.test.mjs` file to `scripts/test.sh` and `.github/workflows/ci.yml`.
+- Keep large values out of `TheoryData`/`MemberData`: xUnit serializes them at discovery, and a 10 MB array used 11 GB and killed the CI runner (#487). Build them inside a `[Fact]`.
 - A slow test is marked `[Trait("Suite","All")]`; the fast filter excludes it (`scripts/test.sh`, #151).
 - Deny by default (#190): every mapped endpoint needs a session unless it is on the allowlist in `EndpointAuthorizationTests`. A new public route goes on that list with a reason. A middleware that answers requests itself (no endpoint) gets no authorization check: give it its own.
 - Never run `docker compose up` from a second worktree while tests run elsewhere: it recreates the shared containers. `scripts/test.sh` and `scripts/try-it.sh` use `--no-recreate`. Never run `scripts/smoke.sh` on a machine you share; it deletes the volumes.
