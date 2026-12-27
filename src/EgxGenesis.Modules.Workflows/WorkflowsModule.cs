@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
@@ -763,17 +764,16 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return new HumanTaskCompletion(TaskCompletionStatus.FieldNotOnForm, row.Revision,
                 Field: offForm,
                 FieldErrors: new Dictionary<string, string[]> { [offForm] = ["field_not_on_step_form"] });
-        if (await FirstFieldNotWritableAsync(applicationId, actorId, groups, data.Value, binding, row,
-                form.Content, cancellationToken) is { } notWritable)
-            return new HumanTaskCompletion(TaskCompletionStatus.FieldNotWritable, row.Revision,
-                Field: notWritable,
-                FieldErrors: new Dictionary<string, string[]> { [notWritable] = ["field_not_writable_on_step"] });
-
         var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, row.RecordId!.Value,
             cancellationToken);
         if (current.Outcome != RecordOutcome.Ok || current.Record is null)
             return InvalidCompletion(row.Revision, [new RecordError("$", "The step's Business Record is not readable.")]);
         var record = current.Record;
+        if (await FirstFieldNotWritableAsync(applicationId, actorId, groups, data.Value, binding, row,
+                form.Content, record.Data, cancellationToken) is { } notWritable)
+            return new HumanTaskCompletion(TaskCompletionStatus.FieldNotWritable, row.Revision,
+                Field: notWritable,
+                FieldErrors: new Dictionary<string, string[]> { [notWritable] = ["field_not_writable_on_step"] });
         return await CompleteLockedAsync(applicationId, actorId, groups, partner, taskId, revision, outcome,
             async (tx, locked) =>
             {
@@ -975,20 +975,36 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (read.Outcome != RecordOutcome.Ok || read.Record is null)
             return null;
 
-        var hidden = binding.Keys
-            .Where(key => row.FieldAccess.GetValueOrDefault(key) == StepFieldAccess.Hidden)
+        var fieldPaths = FormioSchema.FieldPaths(form.Content);
+        var hidden = fieldPaths
+            .Where(field => row.FieldAccess.GetValueOrDefault(field.Path) == StepFieldAccess.Hidden)
+            .Select(field => field.Path)
             .ToHashSet(StringComparer.Ordinal);
-        foreach (var key in hidden)
-            read.Record.Data.Remove(key);
+        FormioSchema.RemoveHiddenFields(read.Record.Data, hidden);
 
         var writable = new List<string>();
-        foreach (var key in binding.Keys)
+        var gridWritable = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var field in fieldPaths)
         {
-            var resource = $"{binding.Entity}.{key}";
+            if (field.Parent is { } parent)
+            {
+                if (!gridWritable.TryGetValue(parent, out var parentWritable) || !parentWritable)
+                    continue;
+                var childResource = $"{binding.Entity}.{field.Path}";
+                var childRead = await Access().CanAsync(applicationId, actorId, groups, "read", childResource, cancellationToken);
+                var childWrite = await Access().CanAsync(applicationId, actorId, groups, "write", childResource, cancellationToken);
+                if (StepFieldAccess.Effective(childRead, childWrite, row.FieldAccess.GetValueOrDefault(field.Path)).Write)
+                    writable.Add(field.Path);
+                continue;
+            }
+            var resource = $"{binding.Entity}.{field.Path}";
             var roleRead = await Access().CanAsync(applicationId, actorId, groups, "read", resource, cancellationToken);
             var roleWrite = await Access().CanAsync(applicationId, actorId, groups, "write", resource, cancellationToken);
-            if (StepFieldAccess.Effective(roleRead, roleWrite, row.FieldAccess.GetValueOrDefault(key)).Write)
-                writable.Add(key);
+            var effective = StepFieldAccess.Effective(roleRead, roleWrite, row.FieldAccess.GetValueOrDefault(field.Path));
+            if (field.Type == "datagrid")
+                gridWritable[field.Path] = effective.Write;
+            if (effective.Write)
+                writable.Add(field.Path);
         }
         var facts = row.State == "Completed" && row.CompletedBy is { } completedBy
             && row.CompletedAt is { } completedAt && row.Outcome is { } completedOutcome
@@ -1084,16 +1100,15 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (FirstFieldNotOnForm(data, binding, form.Content) is { } offForm)
             return new HumanTaskActionResult(TaskActionStatus.FieldNotOnForm, row.Revision,
                 Field: offForm);
-        if (await FirstFieldNotWritableAsync(applicationId, actorId, groups, data, binding, row,
-                form.Content, cancellationToken) is { } notWritable)
-            return new HumanTaskActionResult(TaskActionStatus.FieldNotWritable, row.Revision, Field: notWritable);
-
         var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, row.RecordId!.Value,
             cancellationToken);
         if (current.Outcome != RecordOutcome.Ok || current.Record is null)
             return new HumanTaskActionResult(TaskActionStatus.Invalid, row.Revision,
                 Errors: [new RecordError("$", "The step's Business Record is not readable.")]);
         var record = current.Record;
+        if (await FirstFieldNotWritableAsync(applicationId, actorId, groups, data, binding, row,
+                form.Content, record.Data, cancellationToken) is { } notWritable)
+            return new HumanTaskActionResult(TaskActionStatus.FieldNotWritable, row.Revision, Field: notWritable);
 
         await using var tx = await ApplicationScope.BeginAsync(AppConnectionString(), "egx_workflows",
             applicationId, actorId, partner, cancellationToken, groups);
@@ -1233,30 +1248,191 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     {
         var bound = binding.Keys.ToHashSet(StringComparer.Ordinal);
         var buttons = FormioSchema.ButtonKeys(formContent).ToHashSet(StringComparer.Ordinal);
+        var fields = FormioSchema.FieldPaths(formContent);
+        var grids = fields.Where(field => field.Type == "datagrid" && field.Parent is null)
+            .Select(field => field.Path)
+            .ToHashSet(StringComparer.Ordinal);
+        var children = fields.Where(field => field.Parent is not null)
+            .Select(field => field.Path)
+            .ToHashSet(StringComparer.Ordinal);
         foreach (var property in data.EnumerateObject())
+        {
             if (!bound.Contains(property.Name) && !buttons.Contains(property.Name))
                 return property.Name;
+            if (!grids.Contains(property.Name) || property.Value.ValueKind != JsonValueKind.Array)
+                continue;
+            foreach (var row in property.Value.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object)
+                    continue;
+                foreach (var cell in row.EnumerateObject())
+                {
+                    if (cell.Name == "_rowId")
+                        continue;
+                    var path = $"{property.Name}.{cell.Name}";
+                    if (!children.Contains(path))
+                        return path;
+                }
+            }
+        }
         return null;
     }
 
-    // Step Field Access (#400): a submitted field must be Write for this actor at this step.
-    // Records still re-checks role grants inside the write transaction.
+    // Step Field Access (#400, #378): a submitted field must be Write for this actor at this
+    // step. A grid child is writable only when its list is writable; a cell compared with the
+    // stored row by _rowId that is unchanged is not a write. Records still re-checks role
+    // grants inside the write transaction.
     private async Task<string?> FirstFieldNotWritableAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, JsonElement data, FormBinding binding, StepRow row,
-        string formContent, CancellationToken cancellationToken)
+        string formContent, JsonObject storedData, CancellationToken cancellationToken)
     {
         var buttons = FormioSchema.ButtonKeys(formContent);
+        var fields = FormioSchema.FieldPaths(formContent);
+        var grids = fields.Where(field => field.Type == "datagrid" && field.Parent is null)
+            .Select(field => field.Path)
+            .ToHashSet(StringComparer.Ordinal);
+        var childrenByGrid = new Dictionary<string, Dictionary<string, FormFieldPath>>(StringComparer.Ordinal);
+        foreach (var child in fields.Where(field => field.Parent is not null))
+        {
+            if (!childrenByGrid.TryGetValue(child.Parent!, out var children))
+                childrenByGrid[child.Parent!] = children = new Dictionary<string, FormFieldPath>(StringComparer.Ordinal);
+            children.TryAdd(child.Path, child);
+        }
+        var dayFirst = FormioSchema.DayFirstComponents(formContent);
+        var writeCache = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var readCache = new Dictionary<string, bool>(StringComparer.Ordinal);
+
+        async Task<bool> CanWriteAsync(string fieldPath)
+        {
+            if (writeCache.TryGetValue(fieldPath, out var cached)) return cached;
+            var resource = $"{binding.Entity}.{fieldPath}";
+            var roleRead = await Access().CanAsync(applicationId, actorId, groups, "read", resource, cancellationToken);
+            var roleWrite = await Access().CanAsync(applicationId, actorId, groups, "write", resource, cancellationToken);
+            return writeCache[fieldPath] =
+                StepFieldAccess.Effective(roleRead, roleWrite, row.FieldAccess.GetValueOrDefault(fieldPath)).Write;
+        }
+
+        async Task<bool> CanReadAtStepAsync(string fieldPath)
+        {
+            if (readCache.TryGetValue(fieldPath, out var cached)) return cached;
+            var readable = row.FieldAccess.GetValueOrDefault(fieldPath) != StepFieldAccess.Hidden;
+            var dot = fieldPath.IndexOf('.');
+            if (readable && dot > 0)
+            {
+                var parent = fieldPath[..dot];
+                readable = row.FieldAccess.GetValueOrDefault(parent) != StepFieldAccess.Hidden
+                    && await Access().CanAsync(applicationId, actorId, groups, "read",
+                        $"{binding.Entity}.{parent}", cancellationToken);
+            }
+            if (readable)
+                readable = await Access().CanAsync(applicationId, actorId, groups, "read",
+                    $"{binding.Entity}.{fieldPath}", cancellationToken);
+            return readCache[fieldPath] = readable;
+        }
+
         foreach (var property in data.EnumerateObject())
         {
             if (buttons.Contains(property.Name, StringComparer.Ordinal))
                 continue;
-            var resource = $"{binding.Entity}.{property.Name}";
-            var roleRead = await Access().CanAsync(applicationId, actorId, groups, "read", resource, cancellationToken);
-            var roleWrite = await Access().CanAsync(applicationId, actorId, groups, "write", resource, cancellationToken);
-            if (!StepFieldAccess.Effective(roleRead, roleWrite, row.FieldAccess.GetValueOrDefault(property.Name)).Write)
+            if (grids.Contains(property.Name))
+            {
+                var listWritable = await CanWriteAsync(property.Name);
+                if (property.Value.ValueKind != JsonValueKind.Array
+                    || !childrenByGrid.TryGetValue(property.Name, out var children))
+                {
+                    if (!listWritable)
+                        return property.Name;
+                    continue;
+                }
+                var storedRows = storedData[property.Name] as JsonArray;
+                var storedById = storedRows?.OfType<JsonObject>()
+                    .Where(stored => stored["_rowId"] is JsonValue id && id.TryGetValue<string>(out var text)
+                        && Guid.TryParse(text, out _))
+                    .GroupBy(stored => Guid.Parse(stored["_rowId"]!.GetValue<string>()).ToString(), StringComparer.Ordinal)
+                    .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal)
+                    ?? new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+                var submittedIds = new List<string?>();
+                foreach (var item in property.Value.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object)
+                        continue;
+                    JsonObject? storedRow = null;
+                    string? parsedId = null;
+                    if (item.TryGetProperty("_rowId", out var id)
+                        && id.ValueKind == JsonValueKind.String
+                        && id.GetString() is { } rowId
+                        && Guid.TryParse(rowId, out var rowGuid))
+                    {
+                        parsedId = rowGuid.ToString();
+                        storedById.TryGetValue(parsedId, out storedRow);
+                    }
+                    submittedIds.Add(parsedId);
+                    foreach (var cell in item.EnumerateObject())
+                    {
+                        if (cell.Name == "_rowId")
+                            continue;
+                        var childPath = $"{property.Name}.{cell.Name}";
+                        if (!children.TryGetValue(childPath, out var child))
+                            return childPath;
+                        // The unchanged-resend exemption only applies when this actor can
+                        // actually read the cell at this step (role read, step access not
+                        // hidden); otherwise a right guess would reveal the stored value.
+                        if (storedRow is not null
+                            && SameCell(storedRow[cell.Name], cell.Value, childPath, child.Type, dayFirst)
+                            && await CanReadAtStepAsync(childPath))
+                            continue;
+                        // A changed (or unreadable) cell is named by its dotted path; it
+                        // needs both the list and the child write.
+                        if (!listWritable || !await CanWriteAsync(childPath))
+                            return childPath;
+                    }
+                }
+                if (!listWritable)
+                {
+                    var storedIds = storedRows?.OfType<JsonObject>()
+                        .Select(stored => stored["_rowId"] is JsonValue id && id.TryGetValue<string>(out var text)
+                            && Guid.TryParse(text, out var rowGuid) ? rowGuid.ToString() : null)
+                        .ToList() ?? [];
+                    if (!storedIds.SequenceEqual(submittedIds))
+                        return property.Name;
+                }
+                continue;
+            }
+            if (!await CanWriteAsync(property.Name))
                 return property.Name;
         }
         return null;
+    }
+
+    // A cell whose submitted value canonicalises to the stored cell is an unchanged resend,
+    // not a write (#378): days compare as calendar dates and numbers as decimals.
+    private static bool SameCell(JsonNode? stored, JsonElement submitted, string path, string componentType,
+        IReadOnlyDictionary<string, bool> dayFirst)
+    {
+        if (componentType == "day" && submitted.ValueKind == JsonValueKind.String
+            && FormioValidation.TryParseDay(submitted.GetString()!, dayFirst.GetValueOrDefault(path), out var day))
+            return stored is JsonValue storedDay && storedDay.TryGetValue<string>(out var storedText)
+                && storedText == day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        if (componentType == "number")
+        {
+            static decimal? Number(JsonNode? node) => node is JsonValue value
+                && (value.TryGetValue<decimal>(out var number)
+                    || value.TryGetValue<string>(out var text)
+                    && decimal.TryParse(text, System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out number))
+                ? number : null;
+            decimal? submittedNumber = submitted.ValueKind switch
+            {
+                JsonValueKind.Number => submitted.TryGetDecimal(out var number) ? number : null,
+                JsonValueKind.String => decimal.TryParse(submitted.GetString(),
+                    System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
+                    out var parsed) ? parsed : null,
+                _ => null,
+            };
+            if (submittedNumber is { } actual && Number(stored) is { } expected)
+                return actual == expected;
+        }
+        return JsonNode.DeepEquals(stored, JsonNode.Parse(submitted.GetRawText()));
     }
 
     private static HumanTaskCompletion InvalidCompletion(int revision, IReadOnlyList<RecordError> errors) =>

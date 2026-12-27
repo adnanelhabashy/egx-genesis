@@ -51,6 +51,13 @@ public interface IRecords
         IReadOnlyCollection<string> groups, string entity, RecordAggregate aggregate,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Every readable field of the matching rows for CSV/XLSX export (#102), under
+    /// the same permissions, Partner scope and filters as <see cref="QueryAsync"/>; refuses
+    /// when more than <paramref name="limit"/> rows match.</summary>
+    Task<RecordExportResult> ExportAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, RecordQuery query, int limit,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Merges submitted fields into a Business Record after checking its revision and
     /// validating against the asking Release's Data Model Version (ADR-0009 amendment).</summary>
     /// <param name="auditPath">The path that wrote the record in the <c>record.updated</c>
@@ -100,7 +107,13 @@ public enum RecordOutcome
     StaleRevision,
     /// <summary>The caller sent the reserved partner_owner_id column in the payload.</summary>
     PartnerOwnerNotSettable,
+    /// <summary>The matching rows exceed the export cap (#102).</summary>
+    TooMany,
 }
+
+public sealed record RecordExportResult(RecordOutcome Outcome,
+    IReadOnlyList<BusinessRecord>? Records = null, IReadOnlyList<string>? Fields = null,
+    string? UnreadableField = null, string? Error = null);
 
 public sealed record RecordError(string Field, string Message);
 
@@ -379,28 +392,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         if (versionModel is null)
             return new RecordQueryResult(RecordOutcome.UnknownEntity);
         var (fields, storage) = versionModel.Value;
-
-        // ADR-0047: a field the actor holds no read grant for never leaves Records.
-        // shortcut: one permission round trip per model field; batch CanAsync when a
-        // wide Entity makes it measurable.
-        var visible = new HashSet<string>(StringComparer.Ordinal);
-        var visibleSubs = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        foreach (var field in fields)
-        {
-            if (!await access.CanAsync(applicationId, actorId, groups, "read",
-                    $"{entity}.{field.Name}", cancellationToken))
-                continue;
-            visible.Add(field.Name);
-            if (field.Fields is { } subs)
-            {
-                var subsVisible = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var sub in subs)
-                    if (await access.CanAsync(applicationId, actorId, groups, "read",
-                            $"{entity}.{field.Name}.{sub.Name}", cancellationToken))
-                        subsVisible.Add(sub.Name);
-                visibleSubs[field.Name] = subsVisible;
-            }
-        }
+        var (visible, visibleSubs) = await VisibleFieldsAsync(applicationId, actorId, groups, entity, fields,
+            cancellationToken);
 
         if (storage == ManagedTables.ManagedStorage
             || await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, forShare: false, cancellationToken)
@@ -443,6 +436,117 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             total = (long)(await countCommand.ExecuteScalarAsync(cancellationToken))!;
         }
         return new RecordQueryResult(RecordOutcome.Ok, records, total);
+    }
+
+    // ADR-0047: a field the actor holds no read grant for never leaves Records.
+    // shortcut: one permission round trip per model field; batch CanAsync when a
+    // wide Entity makes it measurable.
+    private async Task<(HashSet<string> Visible, Dictionary<string, HashSet<string>> VisibleSubs)> VisibleFieldsAsync(
+        Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups, string entity,
+        IReadOnlyList<DataModelField> fields, CancellationToken cancellationToken)
+    {
+        var visible = new HashSet<string>(StringComparer.Ordinal);
+        var visibleSubs = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var field in fields)
+        {
+            if (!await access.CanAsync(applicationId, actorId, groups, "read",
+                    $"{entity}.{field.Name}", cancellationToken))
+                continue;
+            visible.Add(field.Name);
+            if (field.Fields is { } subs)
+            {
+                var subsVisible = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var sub in subs)
+                    if (await access.CanAsync(applicationId, actorId, groups, "read",
+                            $"{entity}.{field.Name}.{sub.Name}", cancellationToken))
+                        subsVisible.Add(sub.Name);
+                visibleSubs[field.Name] = subsVisible;
+            }
+        }
+        return (visible, visibleSubs);
+    }
+
+    public async Task<RecordExportResult> ExportAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, RecordQuery query, int limit,
+        CancellationToken cancellationToken = default)
+    {
+        if (!await access.CanAsync(applicationId, actorId, groups, "read", entity, cancellationToken))
+            return new RecordExportResult(RecordOutcome.Denied);
+        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId, groups,
+            (conn, _) => ExportInTransactionAsync(conn, null, applicationId, actorId, groups, entity, query,
+                limit, cancellationToken));
+    }
+
+    private async Task<RecordExportResult> ExportInTransactionAsync(NpgsqlConnection conn,
+        NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, RecordQuery query, int limit,
+        CancellationToken cancellationToken)
+    {
+        var versionModel = await LatestVersionAsync(conn, applicationId, entity, cancellationToken, transaction);
+        if (versionModel is null)
+            return new RecordExportResult(RecordOutcome.UnknownEntity);
+        var (_, fields, storage) = versionModel.Value;
+        var (visible, visibleSubs) = await VisibleFieldsAsync(applicationId, actorId, groups, entity, fields,
+            cancellationToken);
+        var fieldNames = fields.Where(field => visible.Contains(field.Name)).Select(field => field.Name).ToArray();
+
+        var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity,
+            forShare: false, cancellationToken);
+        var managed = storage == ManagedTables.ManagedStorage || switchState == StorageSwitchState.Done;
+        string targetSql;
+        if (managed)
+        {
+            var target = await ManagedTargetAsync(conn, transaction, applicationId, entity, cancellationToken);
+            if (target is null)
+                return new RecordExportResult(RecordOutcome.UnknownEntity);
+            targetSql = QualifiedTarget(target.Value);
+            storage = ManagedTables.ManagedStorage;
+        }
+        else
+        {
+            targetSql = "records.business_records";
+        }
+
+        var built = RecordQueryBuilder.BuildExport(fields, visible, query, limit, storage, targetSql,
+            applicationId, managed ? null : entity);
+        if (built.Error is not null)
+            return new RecordExportResult(RecordOutcome.Invalid, Error: built.Error.Error,
+                UnreadableField: built.Error.ErrorField);
+
+        var records = new List<BusinessRecord>();
+        await using (var cmd = new NpgsqlCommand(built.Sql!.Sql, conn, transaction))
+        {
+            foreach (var parameter in built.Sql.Parameters)
+                cmd.Parameters.Add(parameter);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                if (managed)
+                {
+                    var data = ReadManagedData(fields, reader, 3);
+                    var stripped = new JsonObject();
+                    foreach (var (key, value) in data.ToList())
+                        if (visible.Contains(key))
+                            stripped[key] = value?.DeepClone();
+                    records.Add(new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped,
+                        reader.GetInt32(2)));
+                }
+                else
+                {
+                    var data = JsonNode.Parse(reader.GetString(2))!.AsObject();
+                    var stripped = new JsonObject();
+                    foreach (var (key, value) in data.ToList())
+                        if (visible.Contains(key))
+                            stripped[key] = StripSubs(value,
+                                visibleSubs.TryGetValue(key, out var subs) ? subs : null);
+                    records.Add(new BusinessRecord(reader.GetGuid(0), reader.GetInt32(1), stripped,
+                        reader.GetInt32(3)));
+                }
+                if (records.Count > limit)
+                    return new RecordExportResult(RecordOutcome.TooMany);
+            }
+        }
+        return new RecordExportResult(RecordOutcome.Ok, records, fieldNames);
     }
 
     public async Task<RecordAggregateResult> AggregateAsync(Guid applicationId, Guid actorId,
@@ -689,12 +793,14 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             model = (reader.GetInt32(0), DataModelDefinition.Parse(reader.GetString(1)));
         }
 
+        var completedCells = new HashSet<string>(StringComparer.Ordinal);
         if (formContent is not null
             && string.Equals(FormioSchema.Binding(formContent).Entity, entity, StringComparison.Ordinal))
         {
             var rules = FormRules.Apply(formContent, JsonNode.Parse(payload.GetRawText())!.AsObject());
             if (rules.Errors.Count > 0)
                 return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
+            completedCells = CompleteListRows(model.Fields, stored, rules.Data);
 
             var formCheckData = stored.DeepClone().AsObject();
             foreach (var item in rules.Data)
@@ -708,6 +814,13 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             filteredSubmission = rules.Data;
             using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
             payload = filtered.RootElement.Clone();
+        }
+        else
+        {
+            var submitted = JsonNode.Parse(payload.GetRawText())!.AsObject();
+            completedCells = CompleteListRows(model.Fields, stored, submitted);
+            using var completed = JsonDocument.Parse(submitted.ToJsonString());
+            payload = completed.RootElement.Clone();
         }
 
         var unwritable = new List<string>();
@@ -726,7 +839,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             }
             if (field.Type == "list" && property.Value.ValueKind == JsonValueKind.Array)
                 await CheckUnwritableSubsAsync(applicationId, actorId, groups, entity, field,
-                    property.Value, stored[property.Name] as JsonArray, unwritable, cancellationToken);
+                    property.Value, stored[property.Name] as JsonArray, unwritable, cancellationToken,
+                    completedCells);
         }
         if (unwritable.Count > 0)
             return new RecordWriteResult(RecordOutcome.Denied, UnwritableFields: unwritable);
@@ -1171,11 +1285,19 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             var rules = FormRules.Apply(formContent, JsonNode.Parse(payload.GetRawText())!.AsObject());
             if (rules.Errors.Count > 0)
                 return Invalid(rules.Errors.Select(error => new RecordError(error.Field, error.Message)).ToArray());
+            _ = CompleteListRows(versionFields, stored, rules.Data);
             FormioValidation.CanonicalizeDayValues(formContent, rules.Data);
             FormioValidation.DropButtonValues(formContent, rules.Data);
             filteredSubmission = rules.Data;
             using var filtered = JsonDocument.Parse(rules.Data.ToJsonString());
             payload = filtered.RootElement.Clone();
+        }
+        else
+        {
+            var submitted = JsonNode.Parse(payload.GetRawText())!.AsObject();
+            _ = CompleteListRows(versionFields, stored, submitted);
+            using var completed = JsonDocument.Parse(submitted.ToJsonString());
+            payload = completed.RootElement.Clone();
         }
 
         var unwritable = new List<string>();
@@ -1191,7 +1313,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         foreach (var property in payload.EnumerateObject())
             merged[property.Name] = CanonicalValue(
                 versionFields.FirstOrDefault(field => field.Name == property.Name), property.Value);
-        var errors = Validate(versionFields, payload, merged);
+        var errors = Validate(versionFields, payload, merged, stored);
         if (errors.Count > 0)
             return new RecordWriteResult(RecordOutcome.Invalid, Errors: errors);
 
@@ -1647,10 +1769,53 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         }
     }
 
+    // #378: a submitted row whose _rowId matches a stored row keeps every sub-field the
+    // request omitted, exactly as an absent top-level field keeps its stored value. An
+    // explicit null is present, so it is a write and is validated/checked like any other.
+    // Returns the cells filled here so the permission check can tell an absent cell (not a
+    // caller write) from a caller-sent cell.
+    private static HashSet<string> CompleteListRows(IReadOnlyList<DataModelField> fields, JsonObject stored, JsonObject submitted)
+    {
+        var completed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in fields)
+        {
+            if (field.Type != "list" || field.Fields is not { Count: > 0 } subs)
+                continue;
+            if (submitted[field.Name] is not JsonArray rows || stored[field.Name] is not JsonArray storedRows)
+                continue;
+            var byId = storedRows.OfType<JsonObject>()
+                .Where(row => row["_rowId"] is JsonValue id && id.TryGetValue<string>(out var text)
+                    && Guid.TryParse(text, out _))
+                .GroupBy(row => Guid.Parse(row["_rowId"]!.GetValue<string>()).ToString(), StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            foreach (var item in rows)
+            {
+                if (item is not JsonObject row
+                    || row["_rowId"] is not JsonValue idValue
+                    || !idValue.TryGetValue<string>(out var rowId)
+                    || !Guid.TryParse(rowId, out var parsedRowId)
+                    || !byId.TryGetValue(parsedRowId.ToString(), out var storedRow))
+                    continue;
+                foreach (var sub in subs)
+                    if (!row.ContainsKey(sub.Name)
+                        && storedRow.TryGetPropertyValue(sub.Name, out var storedValue))
+                    {
+                        row[sub.Name] = storedValue?.DeepClone();
+                        completed.Add(CompletedCellKey(field.Name, parsedRowId, sub.Name));
+                    }
+            }
+        }
+        return completed;
+    }
+
+    private static string CompletedCellKey(string list, Guid rowId, string subField) =>
+        $"{list}[{rowId}].{subField}";
+
     private async Task CheckUnwritableSubsAsync(
         Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups, string entity,
         DataModelField field, JsonElement rows, JsonArray? storedRows,
-        List<string> unwritable, CancellationToken cancellationToken)
+        List<string> unwritable, CancellationToken cancellationToken,
+        IReadOnlySet<string>? completedCells = null)
     {
         var subs = field.Fields ?? [];
         var storedById = storedRows?.OfType<JsonObject>()
@@ -1659,17 +1824,38 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal)
             ?? new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         var grants = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var reads = new Dictionary<string, bool>(StringComparer.Ordinal);
+        async Task<bool> CanReadAsync(string subName)
+        {
+            if (reads.TryGetValue(subName, out var cached)) return cached;
+            var listRead = await access.CanAsync(applicationId, actorId, groups, "read",
+                $"{entity}.{field.Name}", cancellationToken);
+            var subRead = listRead && await access.CanAsync(applicationId, actorId, groups, "read",
+                $"{entity}.{field.Name}.{subName}", cancellationToken);
+            return reads[subName] = subRead;
+        }
         foreach (var row in rows.EnumerateArray())
         {
             if (row.ValueKind != JsonValueKind.Object) continue;
-            var storedRow = row.TryGetProperty("_rowId", out var id) && Guid.TryParse(id.GetString(), out var rowId)
-                && storedById.TryGetValue(rowId.ToString(), out var existing) ? existing : null;
+            var rowId = row.TryGetProperty("_rowId", out var id)
+                && id.ValueKind == JsonValueKind.String ? id.GetString() : null;
+            var rowGuid = rowId is not null && Guid.TryParse(rowId, out var parsedRowId)
+                ? parsedRowId : (Guid?)null;
+            var storedRow = rowGuid is not null && storedById.TryGetValue(rowGuid.Value.ToString(), out var existing)
+                ? existing : null;
             foreach (var property in row.EnumerateObject())
             {
                 var sub = subs.FirstOrDefault(candidate => candidate.Name == property.Name);
                 if (sub is null) continue;
-                if (storedRow is not null
-                    && JsonNode.DeepEquals(storedRow[property.Name], CanonicalValue(sub, property.Value)))
+                // A cell CompleteListRows restored from storage is not a caller write.
+                if (rowGuid is not null && completedCells?.Contains(
+                        CompletedCellKey(field.Name, rowGuid.Value, property.Name)) == true)
+                    continue;
+                var unchanged = storedRow is not null
+                    && JsonNode.DeepEquals(storedRow[property.Name], CanonicalValue(sub, property.Value));
+                // An unchanged resend is not a write only when the caller can read the cell;
+                // otherwise a right guess must look the same as a wrong one.
+                if (unchanged && await CanReadAsync(sub.Name))
                     continue;
                 if (!grants.TryGetValue(sub.Name, out var allowed))
                 {

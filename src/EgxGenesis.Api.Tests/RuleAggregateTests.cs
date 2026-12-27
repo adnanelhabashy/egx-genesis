@@ -11,6 +11,92 @@ using Microsoft.Extensions.DependencyInjection;
 public class RuleAggregateMappingTests
 {
     [Fact]
+    public void Per_row_visibility_drops_the_hidden_cell_and_required_uses_the_row_path()
+    {
+        const string form = """
+            {"entity":"Invoice","components":[
+              {"type":"datagrid","key":"lines","components":[
+                {"type":"textfield","key":"sku"},
+                {"type":"number","key":"amount"}
+              ]}
+            ],"rules":[
+              {"key":"visible-paid","kind":"visibility","target":"lines.amount",
+               "expression":{"op":"eq","args":[{"field":"lines.sku"},{"lit":{"t":"string","v":"paid"}}]},
+               "tests":[{"name":"paid","data":{"lines.sku":{"t":"string","v":"paid"}},
+                         "expect":{"value":{"t":"bool","v":true}}}]},
+              {"key":"require-paid","kind":"required","target":"lines.amount",
+               "expression":{"op":"eq","args":[{"field":"lines.sku"},{"lit":{"t":"string","v":"paid"}}]},
+               "tests":[{"name":"paid","data":{"lines.sku":{"t":"string","v":"paid"}},
+                         "expect":{"value":{"t":"bool","v":true}}}]}
+            ]}
+            """;
+        Assert.Empty(FormRules.Validate(form));
+
+        var hidden = FormRules.Apply(form, JsonNode.Parse(
+            """{"lines":[{"sku":"paid","amount":10},{"sku":"free","amount":20}]}""")!.AsObject());
+        Assert.Empty(hidden.Errors);
+        var rows = hidden.Data["lines"]!.AsArray();
+        Assert.Equal(10, rows[0]!["amount"]!.GetValue<int>());
+        Assert.False(rows[1]!.AsObject().ContainsKey("amount"));
+
+        var missing = FormRules.Apply(form, JsonNode.Parse(
+            """{"lines":[{"sku":"paid","amount":10},{"sku":"paid"},{"sku":"free","amount":20}]}""")!.AsObject());
+        var error = Assert.Single(missing.Errors);
+        Assert.Equal("lines[1].amount", error.Field);
+        Assert.Equal("Required.", error.Message);
+    }
+
+    [Fact]
+    public void Per_row_rules_keep_header_aggregates_working()
+    {
+        const string form = """
+            {"entity":"Invoice","components":[
+              {"type":"datagrid","key":"lines","components":[
+                {"type":"textfield","key":"sku"},
+                {"type":"number","key":"amount"}
+              ]},
+              {"type":"number","key":"total"}
+            ],"rules":[
+              {"key":"visible-paid","kind":"visibility","target":"lines.amount",
+               "expression":{"op":"eq","args":[{"field":"lines.sku"},{"lit":{"t":"string","v":"paid"}}]},
+               "tests":[{"name":"paid","data":{"lines.sku":{"t":"string","v":"paid"}},
+                         "expect":{"value":{"t":"bool","v":true}}}]},
+              {"key":"total","kind":"calculation","target":"total",
+               "expression":{"op":"sum","args":[{"field":"lines.amount"}]},
+               "tests":[{"name":"rows","data":{"lines.amount":{"t":"list","v":[]}},
+                         "expect":{"value":{"t":"decimal","v":"0"}}}]}
+            ]}
+            """;
+        Assert.Empty(FormRules.Validate(form));
+
+        var result = FormRules.Apply(form, JsonNode.Parse(
+            """{"lines":[{"sku":"paid","amount":"10.25"},{"sku":"free","amount":"20.25"}],"total":"99"}""")!.AsObject());
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(10.25m, result.Data["total"]!.GetValue<decimal>());
+    }
+
+    [Fact]
+    public void Calculations_may_not_target_a_grid_child()
+    {
+        const string form = """
+            {"entity":"Invoice","components":[
+              {"type":"datagrid","key":"lines","components":[
+                {"type":"number","key":"amount"}
+              ]}
+            ],"rules":[
+              {"key":"line-amount","kind":"calculation","target":"lines.amount",
+               "expression":{"op":"add","args":[{"field":"lines.amount"},{"lit":{"t":"decimal","v":"1"}}]},
+               "tests":[{"name":"x","data":{"lines.amount":{"t":"decimal","v":"1"}},
+                         "expect":{"value":{"t":"decimal","v":"2"}}}]}
+            ]}
+            """;
+
+        Assert.Contains(FormRules.Validate(form),
+            error => error.Contains("must be a header field, not a datagrid child"));
+    }
+
+    [Fact]
     public void Detail_list_maps_to_row_objects_and_projects_subfields()
     {
         var field = new DataModelField("lines", "list", false, null, null, null, null, null,

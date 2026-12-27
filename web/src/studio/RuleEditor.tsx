@@ -127,7 +127,7 @@ function RuleCard({ rule, fields, errors, onChange, onRemove }: RuleCardProps) {
     const expression = kind === 'calculation'
       ? calculationToExpression(defaultCalculation(fields))
       : conditionToExpression(group('and', [defaultCondition(fields)]))
-    const numeric = fields.find((field) => NUMERIC_COMPONENT_TYPES[field.type])
+    const numeric = fields.find((field) => field.parent === undefined && NUMERIC_COMPONENT_TYPES[field.type])
     const target = kind === 'calculation'
       ? numeric?.key ?? first.key
       : fields.find((field) => field.key === rule.target)?.key ?? fields[1]?.key ?? first.key
@@ -157,7 +157,9 @@ function RuleCard({ rule, fields, errors, onChange, onRemove }: RuleCardProps) {
         <label className={fieldLabelClass}>
           {t('rules.field')}
           <select className={controlClass} value={rule.target} onChange={(event) => onChange({ ...rule, target: event.target.value })}>
-            {fields.map((field) => <option key={field.key} value={field.key}>{field.label} ({field.key})</option>)}
+            {(rule.kind === 'calculation'
+              ? fields.filter((field) => field.parent === undefined && NUMERIC_COMPONENT_TYPES[field.type])
+              : fields).map((field) => <option key={field.key} value={field.key}>{field.label} ({field.key})</option>)}
           </select>
         </label>
         <Button type="button" variant="destructive" size="sm" onClick={onRemove}>
@@ -419,7 +421,7 @@ function ListInput({ field, value, onChange }: {
 
 function CalculationEditor({ rule, fields, onChange }: { rule: RuleDefinition; fields: FormFieldInfo[]; onChange: (rule: RuleDefinition) => void }) {
   const { t } = useLocale()
-  const numericFields = fields.filter((field) => NUMERIC_COMPONENT_TYPES[field.type])
+  const numericFields = fields.filter((field) => field.parent === undefined && NUMERIC_COMPONENT_TYPES[field.type])
   const parsed = expressionToCalculation(rule.expression)
   if (!parsed) return <AdvancedExpression rule={rule} fields={fields} onChange={onChange} />
   if (numericFields.length === 0) return <p>{t('rules.calculationNeedsNumber')}</p>
@@ -720,7 +722,7 @@ function defaultLiteral(field: FormFieldInfo): TaggedValue {
 }
 
 function defaultCalculation(fields: FormFieldInfo[]): RuleCalculation {
-  const numeric = fields.filter((field) => NUMERIC_COMPONENT_TYPES[field.type])
+  const numeric = fields.filter((field) => field.parent === undefined && NUMERIC_COMPONENT_TYPES[field.type])
   const left = numeric[0]?.key ?? fields[0]?.key ?? ''
   return { op: 'add', left: { kind: 'field', field: left }, right: { kind: 'literal', value: '0' } }
 }

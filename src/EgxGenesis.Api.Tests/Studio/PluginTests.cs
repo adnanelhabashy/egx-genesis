@@ -281,6 +281,63 @@ public sealed class PluginTests(StudioFixture fixture) : IClassFixture<StudioFix
             bffApplication.Id));
     }
 
+    [Fact]
+    public async Task Built_in_plugins_are_listed_and_toggled()
+    {
+        var adminId = await fixture.UserIdAsync(AdminUsername);
+        var applications = fixture.Bff.Factory.Services.GetRequiredService<IApplications>();
+        var application = await CreateApplicationAsync(applications, "Built-in Plugins");
+        var marker = await PluginDb.ScalarAsync<long>("SELECT coalesce(max(seq), 0) FROM audit.audit_records");
+
+        using var browser = fixture.Bff.CreateBrowser();
+        await fixture.LoginPlatformAsync(browser, AdminUsername, AdminPassword);
+        using var listed = await SendAdminAsync(browser, HttpMethod.Get,
+            new Uri(PlatformOrigin, $"/api/admin/applications/{application.Id}/plugins"));
+        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+        var plugins = JsonDocument.Parse(await listed.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("plugins").EnumerateArray()
+            .ToDictionary(plugin => plugin.GetProperty("id").GetString()!);
+
+        foreach (var pluginId in new[] { "egx.stars", "money-round" })
+        {
+            var plugin = plugins[pluginId];
+            Assert.Equal("1.0.0", plugin.GetProperty("version").GetString());
+            Assert.Equal("MIT", plugin.GetProperty("licence").GetString());
+            Assert.False(plugin.GetProperty("enabled").GetBoolean());
+
+            using var enabled = await SendAdminAsync(browser, HttpMethod.Put,
+                new Uri(PlatformOrigin, $"/api/admin/applications/{application.Id}/plugins/{pluginId}"),
+                new { enabled = true });
+            Assert.Equal(HttpStatusCode.NoContent, enabled.StatusCode);
+            Assert.Equal(1L, await PluginDb.ScalarAsync<long>(
+                """
+                SELECT count(*) FROM applications.enabled_plugins
+                WHERE application_id = $1 AND plugin_id = $2 AND plugin_version = '1.0.0' AND enabled_by = $3
+                """, application.Id, pluginId, adminId));
+
+            using var disabled = await SendAdminAsync(browser, HttpMethod.Put,
+                new Uri(PlatformOrigin, $"/api/admin/applications/{application.Id}/plugins/{pluginId}"),
+                new { enabled = false });
+            Assert.Equal(HttpStatusCode.NoContent, disabled.StatusCode);
+            Assert.Equal(0L, await PluginDb.ScalarAsync<long>(
+                "SELECT count(*) FROM applications.enabled_plugins WHERE application_id = $1 AND plugin_id = $2",
+                application.Id, pluginId));
+        }
+
+        var enabledEvents = await AuditEventsAsync(marker, "plugin.enabled");
+        var disabledEvents = await AuditEventsAsync(marker, "plugin.disabled");
+        foreach (var pluginId in new[] { "egx.stars", "money-round" })
+        {
+            foreach (var events in new[] { enabledEvents, disabledEvents })
+            {
+                var audit = Assert.Single(events, row => row.Plugin == pluginId);
+                Assert.Equal(adminId.ToString(), audit.Actor);
+                Assert.Equal(application.Id.ToString(), audit.Application);
+                Assert.Equal("1.0.0", audit.Version);
+            }
+        }
+    }
+
     private sealed record AuditEventRow(string EventType, string Actor, string? Application,
         string? Plugin, string? Version);
 

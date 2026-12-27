@@ -42,7 +42,7 @@ public class PageSchemaTests
             ("action", 1, "page.action",
                 """{"type":"object","required":["label"],"properties":{"label":{"type":"string"},"url":{"type":"url"}}}"""),
             ("chart", 1, "page.chart",
-                """{"type":"object","required":["entity","groupBy","valueField","aggregate"],"properties":{"entity":{"type":"string"},"groupBy":{"type":"string"},"valueField":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"chartType":{"type":"string","enum":["bar","line","pie"]},"filters":{"type":"array"},"label":{"type":"string"}}}"""),
+                """{"type":"object","required":["entity","groupBy","valueField","aggregate","chartType"],"properties":{"entity":{"type":"string"},"groupBy":{"type":"string"},"valueField":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"chartType":{"type":"string","enum":["bar","line","pie"]},"filters":{"type":"array"},"label":{"type":"string"}}}"""),
             ("form", 1, "page.form",
                 """{"type":"object","required":["form"],"properties":{"form":{"type":"string"}}}"""),
             ("grid", 1, "page.grid",

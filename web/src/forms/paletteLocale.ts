@@ -12,3 +12,9 @@ export function setPaletteLocale(locale: PaletteLocale): void {
 export function paletteText(text: Record<PaletteLocale, string>): string {
   return text[current]
 }
+
+/** The Data Grid component's palette title (#378). */
+export const datagridTitle: Record<PaletteLocale, string> = {
+  ar: 'شبكة البيانات',
+  en: 'Data Grid',
+}

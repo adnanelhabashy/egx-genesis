@@ -4,9 +4,11 @@ import { useEffect, useRef } from 'react'
 import { Formio } from '@formio/js'
 import { useLocale } from '../i18n/LocaleProvider'
 import { dir as localeDir } from '../i18n/strings'
+import { registerAccessibleGridComponent } from './accessibleGrid'
 import { registerAttachmentComponent } from './attachment'
 import { builderEditFormLockdown, builderPaletteFor } from './builder'
 import { registerLocalisedTextComponent } from './localisedText'
+import { registerPluginComponents } from './pluginComponents'
 import { enableNoEval, formioOptions } from './options'
 import { isFormSchema, type FormSchema } from './schema'
 import { defaultTheme, themeVariables, type ThemeTokens } from './themeTokens'
@@ -28,10 +30,14 @@ export interface FormBuilderProps {
   schema: FormSchema
   onChange?: (schema: FormSchema) => void
   theme?: ThemeTokens
+  enabledComponents?: readonly string[]
 }
 
+const NO_PLUGINS: readonly string[] = []
+
 /** Mounts the builder once per schema; edits report through `onChange`. */
-export default function FormBuilder({ schema, onChange, theme = defaultTheme }: FormBuilderProps) {
+export default function FormBuilder({ schema, onChange, theme = defaultTheme,
+  enabledComponents = NO_PLUGINS }: FormBuilderProps) {
   const host = useRef<HTMLDivElement>(null)
   const change = useRef(onChange)
   const { locale, dir } = useLocale()
@@ -45,6 +51,8 @@ export default function FormBuilder({ schema, onChange, theme = defaultTheme }: 
     enableNoEval()
     registerAttachmentComponent()
     registerLocalisedTextComponent()
+    registerAccessibleGridComponent()
+    registerPluginComponents()
     let builder: BuilderInstance | undefined
     let cancelled = false
     // The settings dialog is moved to document.body, so it carries the Theme itself.
@@ -54,7 +62,7 @@ export default function FormBuilder({ schema, onChange, theme = defaultTheme }: 
     const initial = edited.current?.from === schema ? edited.current.value : schema
     void Formio.builder(host.current!, initial, formioOptions({
       language: localeRef.current,
-      builder: builderPaletteFor(localeRef.current),
+      builder: builderPaletteFor(localeRef.current, enabledComponents),
       editForm: builderEditFormLockdown,
       dialogAttr: { class: 'egx-form-dialog form-area', dir: localeDir(localeRef.current), lang: localeRef.current, style: `${dialogStyle};font-family:${theme.font}` },
     })).then((created: unknown) => {
@@ -74,7 +82,7 @@ export default function FormBuilder({ schema, onChange, theme = defaultTheme }: 
       cancelled = true
       builder?.destroy?.()
     }
-  }, [schema, theme, locale])
+  }, [schema, theme, locale, enabledComponents])
 
   return (
     <section className="form-area" dir={dir} lang={locale} style={themeVariables(theme)}>

@@ -1,0 +1,9 @@
+{
+  "id": "egx.stars",
+  "version": "1.0.0",
+  "licence": "MIT",
+  "minimumPlatformVersion": "1.0.0",
+  "kind": "FormComponent",
+  "key": "stars",
+  "contributions": []
+}

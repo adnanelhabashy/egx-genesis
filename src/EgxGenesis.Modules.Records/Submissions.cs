@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Persistence;
 using Npgsql;
@@ -21,8 +22,8 @@ public sealed record SubmissionReceipt(
             return this;
         var data = new JsonObject();
         foreach (var (key, value) in Data)
-            if (!hidden.Contains(key))
-                data[key] = value?.DeepClone();
+            data[key] = value?.DeepClone();
+        FormioSchema.RemoveHiddenFields(data, hidden);
         var attachments = new JsonArray();
         foreach (var item in Attachments)
             if (item?["field"]?.GetValue<string>() is not { } field || !hidden.Contains(field))

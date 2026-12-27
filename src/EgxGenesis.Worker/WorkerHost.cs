@@ -9,6 +9,7 @@ using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Observability;
 using EgxGenesis.Pages;
 using EgxGenesis.Persistence;
+using EgxGenesis.Plugins;
 using PersistenceSecretStore = EgxGenesis.Persistence.ISecretStore;
 
 namespace EgxGenesis.Worker;
@@ -75,6 +76,7 @@ public static class WorkerHost
                 ?? throw new InvalidOperationException("Endpoints:ConnectionString is required (Endpoint idempotency, #87)."))
             .AddAuditModule(sp => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
                 ?? throw new InvalidOperationException("Audit:ConnectionString is required (audit trail, ADR-0023)."));
+        RuleFunctionAdapter.RegisterFunctions();
         // #91: async Endpoint Executions run on the worker when the Endpoints store is configured.
         if (!string.IsNullOrWhiteSpace(builder.Configuration["Endpoints:ConnectionString"]))
             builder.Services.AddHostedService<ExecutionWorker>();

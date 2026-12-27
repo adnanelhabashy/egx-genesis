@@ -206,6 +206,8 @@ export function validateRule(rule: RuleDefinition, fields: readonly RuleField[])
   if (!(rule.kind in RULE_KINDS)) errors.push(`unknown kind "${String(rule.kind)}"`)
   if (!field) {
     errors.push(`target "${rule.target}" is not a field on this Form`)
+  } else if (rule.kind === 'calculation' && field.parent !== undefined) {
+    errors.push(`calculation target "${rule.target}" must be a header field, not a datagrid child`)
   } else if (rule.kind === 'calculation' && field.type !== 'number' && field.type !== 'integer') {
     errors.push(`calculation target "${rule.target}" must be a number field`)
   }

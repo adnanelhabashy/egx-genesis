@@ -2,10 +2,19 @@ import { Fragment, type JSX } from 'react'
 import defaultRenderers from './defaultRenderers'
 import type { PageDefinition } from './pageSchema'
 
-export type PageComponentRenderer = (props: Record<string, unknown>) => JSX.Element
+export interface PageComponentContext {
+  id: string
+  pageKey: string
+}
+
+export type PageComponentRenderer = (
+  props: Record<string, unknown>,
+  context: PageComponentContext,
+) => JSX.Element
 
 export interface PageRendererProps {
   schema: PageDefinition
+  pageKey?: string
   renderers?: Record<string, PageComponentRenderer>
 }
 
@@ -21,7 +30,7 @@ function safeProps(props: Record<string, unknown>): Record<string, unknown> {
   return picked
 }
 
-export default function PageRenderer({ schema, renderers = defaultRenderers }: PageRendererProps) {
+export default function PageRenderer({ schema, pageKey = '', renderers = defaultRenderers }: PageRendererProps) {
   const nested = new Set<string>()
   for (const component of Object.values(schema.components))
     for (const child of component.children ?? []) nested.add(child)
@@ -40,7 +49,7 @@ export default function PageRenderer({ schema, renderers = defaultRenderers }: P
       console.warn('Unknown page component: ' + type)
       body = <div role="note">Unknown component: {String(type)}</div>
     } else {
-      body = Renderer(safeProps(component.props ?? {}))
+      body = Renderer(safeProps(component.props ?? {}), { id, pageKey })
     }
     const children = (component.children ?? [])
       .map(renderNode)

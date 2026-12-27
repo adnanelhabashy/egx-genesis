@@ -34,6 +34,8 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
     <!-- IDataOperationValidator seam (#93) and the published Data Operation Definition. -->
     <ProjectReference Include="..\EgxGenesis.Modules.Applications\EgxGenesis.Modules.Applications.csproj" />
+    <!-- Connector plugin manifests, PluginRegistry and IPluginRegistry (#236). -->
+    <ProjectReference Include="..\EgxGenesis.Plugins\EgxGenesis.Plugins.csproj" />
     <!-- #95: Incident gauges on the EgxGenesis.Platform meter. -->
     <ProjectReference Include="..\EgxGenesis.Observability\EgxGenesis.Observability.csproj" />
   </ItemGroup>
@@ -43,4 +45,8 @@
     <InternalsVisibleTo Include="EgxGenesis.Api.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- GHSA-r5w3-c3gf-w53h: the transitive YamlDotNet 16.3.0 (via Elsa) is vulnerable; 18.1.2 is the fix. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+  </ItemGroup>
 </Project>

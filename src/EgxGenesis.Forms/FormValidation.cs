@@ -31,6 +31,16 @@ public static class FormioValidation
         if (FormioSetting.Flag(settings, "required") && !HasRequiredValue(type, value))
             errors.Add("required");
 
+        if (type == "datagrid")
+        {
+            var count = value is JsonArray rows ? rows.Count : 0;
+            if (FormioSetting.Integer(settings, "minLength") is { } minRows && count < minRows)
+                errors.Add("minLength");
+            if (FormioSetting.Integer(settings, "maxLength") is { } maxRows && count > maxRows)
+                errors.Add("maxLength");
+            return [.. errors];
+        }
+
         if (type is "textfield" or "textarea" or "email" && !string.IsNullOrEmpty(text))
         {
             if (FormioSetting.Integer(settings, "minLength") is { } minLength && text.Length < minLength)
@@ -55,6 +65,19 @@ public static class FormioValidation
 
             if (FormioSetting.Number(settings, "max") is { } max && (!hasNumber || number > max))
                 errors.Add("max");
+        }
+
+        // #238: a stars component holds an integer 1..5 or is empty; the server decides,
+        // whatever the browser sent.
+        if (type == "stars" && value is not null && text != "")
+        {
+            if (!TryStars(value, out var stars))
+                errors.Add("integer");
+            else
+            {
+                if (stars < 1) errors.Add("min");
+                if (stars > 5) errors.Add("max");
+            }
         }
 
         if (type == "day" && value is not null && text != "" &&
@@ -99,13 +122,32 @@ public static class FormioValidation
         return true;
     }
 
-    /// <summary>Rewrites a bound Form's day values to the YYYY-MM-DD the Data Model stores.</summary>
+    /// <summary>Rewrites a bound Form's day values to the YYYY-MM-DD the Data Model stores,
+    /// per Detail Row for a grid's day cells.</summary>
     public static void CanonicalizeDayValues(string formContent, JsonObject data)
     {
         foreach (var (key, dayFirst) in FormioSchema.DayFirstComponents(formContent))
-            if (data[key] is JsonValue value && value.TryGetValue<string>(out var text)
-                && TryParseDay(text, dayFirst, out var date))
-                data[key] = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        {
+            var dot = key.IndexOf('.');
+            if (dot < 0)
+            {
+                CanonicalizeDay(data, key, dayFirst);
+                continue;
+            }
+            var gridKey = key[..dot];
+            var childKey = key[(dot + 1)..];
+            if (data[gridKey] is JsonArray rows)
+                foreach (var row in rows)
+                    if (row is JsonObject rowObject)
+                        CanonicalizeDay(rowObject, childKey, dayFirst);
+        }
+    }
+
+    private static void CanonicalizeDay(JsonObject container, string property, bool dayFirst)
+    {
+        if (container[property] is JsonValue value && value.TryGetValue<string>(out var text)
+            && TryParseDay(text, dayFirst, out var date))
+            container[property] = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
     /// <summary>Removes a Form's button values from the submitted data. The Studio's builder
@@ -155,14 +197,45 @@ public static class FormioValidation
                 }
                 else if (component["key"] is JsonValue keyValue && keyValue.TryGetValue<string>(out var key))
                 {
-                    foreach (var rule in Validate(component, data[key]))
-                        errors.Add(new FormValidationError(key, rule));
+                    if (type == "datagrid")
+                        WalkGrid(component, key, data, errors);
+                    else
+                        foreach (var rule in Validate(component, data[key]))
+                            errors.Add(new FormValidationError(key, rule));
                 }
                 break;
             case JsonArray array:
                 foreach (var item in array)
                     WalkSubmission(item, data, errors);
                 break;
+        }
+    }
+
+    private static void WalkGrid(JsonObject component, string key, JsonObject data, List<FormValidationError> errors)
+    {
+        var value = data[key];
+        foreach (var rule in Validate(component, value))
+            errors.Add(new FormValidationError(key, rule));
+        if (value is not JsonArray rows || component["components"] is not JsonArray children)
+            return;
+        for (var index = 0; index < rows.Count; index++)
+        {
+            if (rows[index] is not JsonObject row)
+                continue;
+            foreach (var item in children)
+            {
+                if (item is not JsonObject child)
+                    continue;
+                var childType = child["type"] is JsonValue typeValue && typeValue.TryGetValue<string>(out var type)
+                    ? type : null;
+                if (childType is null || FormioSchema.IsLayout(childType))
+                    continue;
+                if (child["key"] is not JsonValue keyValue || !keyValue.TryGetValue<string>(out var childKey)
+                    || childKey.Trim().Length == 0)
+                    continue;
+                foreach (var rule in Validate(child, row[childKey]))
+                    errors.Add(new FormValidationError($"{key}[{index}].{childKey}", rule));
+            }
         }
     }
 
@@ -192,6 +265,18 @@ public static class FormioValidation
 
     private static bool TryNumber(JsonNode value, string? text, out decimal number) =>
         decimal.TryParse(text ?? value.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out number);
+
+    private static bool TryStars(JsonNode? value, out decimal stars)
+    {
+        stars = 0;
+        if (value is not JsonValue scalar || scalar.GetValueKind() != JsonValueKind.Number
+            || !decimal.TryParse(scalar.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture,
+                out var number)
+            || number != decimal.Truncate(number))
+            return false;
+        stars = number;
+        return true;
+    }
 
     /// <summary>Whether a value satisfies a Data Model <c>format</c> constraint (ADR-0017).</summary>
     public static bool MatchesFormat(string format, string value) => format switch

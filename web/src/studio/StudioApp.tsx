@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { SaveIcon } from 'lucide-react'
 import { csrfToken } from '../csrf'
 import FormBuilder from '../forms/FormBuilder'
+import { enabledPluginComponents } from '../forms/pluginComponents'
 import { formFields, isFormSchema, type FormFieldInfo, type FormSchema } from '../forms/schema'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
@@ -53,6 +54,7 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
   const [fields, setFields] = useState<FormFieldInfo[]>([])
   const [rulesInvalid, setRulesInvalid] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [enabledPlugins, setEnabledPlugins] = useState<readonly string[]>([])
   const latest = useRef<FormSchema>(emptyForm)
   const builderDocument = useMemo(() => {
     if (status.kind !== 'ready') return emptyForm
@@ -63,8 +65,12 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
   useEffect(() => {
     let active = true
     void (async () => {
-      const response = await fetch(url, { credentials: 'same-origin' })
+      const [response, plugins] = await Promise.all([
+        fetch(url, { credentials: 'same-origin' }),
+        enabledPluginComponents(application),
+      ])
       if (!active) return
+      setEnabledPlugins(plugins)
       if (response.status === 401) {
         setStatus({ kind: 'error', message: { key: 'studio.signIn' } })
         return
@@ -108,7 +114,7 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
       setStatus({ kind: 'error', message: { key } })
     })
     return () => { active = false }
-  }, [url])
+  }, [url, application])
 
   // Entity and Rules live at the schema root; they are kept out of the builder's schema so
   // editing components never drops them (Form.io writes back only what it knows).
@@ -194,7 +200,7 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
         <>
           <Card className="overflow-hidden">
             <CardContent className="pt-6">
-              <FormBuilder schema={builderDocument} onChange={(schema) => {
+              <FormBuilder schema={builderDocument} enabledComponents={enabledPlugins} onChange={(schema) => {
                 latest.current = schema
                 setFields(formFields(schema.components))
               }} />

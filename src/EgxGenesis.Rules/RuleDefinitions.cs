@@ -35,7 +35,9 @@ public static partial class RuleDefinitions
 
     /// <summary>Parses and structurally validates a Form's <c>rules</c> array.</summary>
     public static (IReadOnlyList<RuleDefinition> Rules, IReadOnlyList<string> Errors) Parse(
-        JsonNode? rules, IReadOnlyCollection<string> fields, IReadOnlyDictionary<string, string>? componentTypes = null)
+        JsonNode? rules, IReadOnlyCollection<string> fields,
+        IReadOnlyDictionary<string, string>? componentTypes = null,
+        IReadOnlyCollection<string>? allowedFunctions = null)
     {
         var errors = new List<string>();
         var parsed = new List<RuleDefinition>();
@@ -85,7 +87,9 @@ public static partial class RuleDefinitions
                 errors.Add($"{path}.target must be a field on this Form");
                 continue;
             }
-            if (kind == RuleKind.Calculation && componentTypes is not null
+            if (kind == RuleKind.Calculation && componentTypes is not null && IsGridChildTarget(target, componentTypes))
+                errors.Add($"{path}.target \"{target}\" must be a header field, not a datagrid child");
+            else if (kind == RuleKind.Calculation && componentTypes is not null
                 && componentTypes.TryGetValue(target, out var componentType)
                 && componentType is not ("number" or "integer"))
                 errors.Add($"{path}.target \"{target}\" must be a number field for a calculation");
@@ -96,7 +100,7 @@ public static partial class RuleDefinitions
                 errors.Add($"{path}.expression is required");
                 continue;
             }
-            errors.AddRange(RuleAst.Validate(expression, fields)
+            errors.AddRange(RuleAst.Validate(expression, fields, allowedFunctions)
                 .Select(error => $"{path}.{error}"));
 
             if (kind == RuleKind.Calculation && FieldKeys(expression).Contains(target))
@@ -118,6 +122,12 @@ public static partial class RuleDefinitions
 
         errors.AddRange(CalculationCycles(parsed));
         return (parsed, errors);
+    }
+
+    private static bool IsGridChildTarget(string target, IReadOnlyDictionary<string, string> componentTypes)
+    {
+        var dot = target.IndexOf('.');
+        return dot > 0 && componentTypes.TryGetValue(target[..dot], out var prefix) && prefix == "datagrid";
     }
 
     private static List<RuleTestCase> ParseTests(JsonNode? tests, string path, List<string> errors)

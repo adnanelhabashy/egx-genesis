@@ -11,12 +11,12 @@ Weights: S = 1, M = 2, L = 3, XL = 5 (relative effort, not days). Each phase is 
 
 ## Start now (2026-12-15)
 
-Phases 0 and 1 are done. **Phase 2 is the current phase**; #75 is merged (2026-12-19), so **checkpoint 4 is reached** and is not yet walked. **Checkpoint 5 is reached** (#79, #82, #243 merged) and was walked on 2026-12-19 but not passed (its four failed steps, #445, #446, #447 and #448, are fixed; run it again): start no new issue until it passes (rule 8). By the owner's choice (2026-12-19, round 9) #85, #91, #100, #225, #222, #111 and #380 ran before checkpoints 4 and 5 were walked (all merged; checkpoint 6 is now reached too, none of 4 to 6 is walked or marked passed). By the owner's choice (2026-12-14), #204, #358, #360, #205 and #105 ran before that walk (all merged), and on 2026-12-15 Lane A's #363, #87, #244 and #89 (all merged). All coding issues are `ready-for-agent`. Free now:
+Phases 0 and 1 are done. **Phase 2 is the current phase**; #75 is merged (2026-12-19), so **checkpoint 4 is reached** and is not yet walked. **Checkpoint 5 passed on 2026-12-21**: walked 2026-12-19 with four failures, all fixed (A4 #445, A5 #448, B4 #446, E5 #447), then A4, A5, B4 and E5 were re-walked in a browser on 2026-12-21 and pass ([results](../testing/checkpoint-05.md)). Lane B then ran #102, #104, #236 and #237 (all merged 2026-12-21; round 11). By the owner's choice (2026-12-19, round 9) #85, #91, #100, #225, #222, #111 and #380 ran before checkpoints 4 and 5 were walked (all merged; checkpoint 6 is now reached too, none of 4 to 6 is walked or marked passed). By the owner's choice (2026-12-14), #204, #358, #360, #205 and #105 ran before that walk (all merged), and on 2026-12-15 Lane A's #363, #87, #244 and #89 (all merged). All coding issues are `ready-for-agent`. Free now:
 
 | Lane | First | Also free |
 |---|---|---|
-| A (Adnan) | Checkpoints 4 and 5 are due (#75 merged 2026-12-19; walk both in a browser before more issues) | Phase 4 free: #97 API and integration demo (all blockers merged; it ends checkpoint 7). Phase 5 free: #165 Content plugins (#163 and #225 merged), #378, #379, #381 (#377 merged). #183 References between Entities is blocked by #160 (Lane B). Phase 6 free: #226 Import screen (#225 merged), #191 Retention and cleanup jobs (#91 merged). Follow-ups to triage: #337, #350. Next migration is 049 (045 #91, 046 #100, 047 #111, 048 #225; 043 #245, 044 #99; 038 is an unused gap) |
-| B (Hossam) | Checkpoint 5 was walked 2026-12-19, not passed ([results](../testing/checkpoint-05.md)); run it again with the corrected guide | Phase 4 free: #160 Type-ahead Lookups (#234, #235 and #159 merged 2026-12-19); it unblocks #183. Plugin kinds free: #236, #237, #238 (#163 merged). #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Phase 5 free: #102 Grid grouping and export, #104 Dashboards (#101 merged). Follow-ups to triage: #319, #320, #321, #338, #339, #340. Next migration is 049 (039 #400, 040 #95, 041 #101, 043 #245, 044 #99; #233 and #96 took none; 038 is an unused gap; shared numbering) |
+| A (Adnan) | Checkpoint 4 is due (#75 merged 2026-12-19; walk it in a browser before more issues). Checkpoint 5 passed 2026-12-21 | Phase 4 free: #97 API and integration demo (all blockers merged; it ends checkpoint 7). Phase 5 free: #378, #379, #381 (#377 merged). Phase 7 free: #165 Content plugins (#163 and #225 merged; with #238 it ends checkpoint 10). #183 References between Entities is free (#160 merged 2026-12-20). Phase 6 free: #226 Import screen (#225 merged), #191 Retention and cleanup jobs (#91 merged). Follow-ups to triage: #337, #350. Next migration is 051 (050 #236, 049 #446, 045 #91, 046 #100, 047 #111, 048 #225; 043 #245, 044 #99; 038 is an unused gap) |
+| B (Hossam) | Checkpoint 5 passed 2026-12-21. #107 Builders demo is free (#102 and #104 merged 2026-12-21, so every blocker is merged); it ends checkpoint 8 | Plugin kinds: #236 and #237 merged 2026-12-21; #238 Form component plugin kind is free (#70, #163 merged) and with Lane A's #165 ends checkpoint 10. #206 (blocked: its step 5 needs CI on a runner that reaches harbor.local, which conflicts with GitHub-hosted CI; owner decision needed). Follow-ups to triage: #319, #320, #321, #338, #339, #340, #449, #464, #468 (#236's Publish gate: pick where a connector plugin key is chosen and checked; #164 waits on it). Next migration is 051 (050 #236, 049 #446, 039 #400, 040 #95, 041 #101, 043 #245, 044 #99; #102, #104, #237, #233 and #96 took none; 038 is an unused gap; shared numbering) |
 
 Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then open your issue.
 
@@ -27,7 +27,7 @@ Read [`docs/agents/executor-guide.md`](../agents/executor-guide.md) once, then o
 3. Issues marked **both** are done together.
 4. **Security fixes go first in any phase:** #190 (deny anonymous by default), and the security criteria in #77 (Partner scoping of Human Tasks), #176 (no default Accept), #87 (idempotency scoped to the caller) and #192 (end sessions when access ends).
 5. Start only issues labelled `ready-for-agent`. A new issue without that label waits for the owner.
-6. **Trackers are not work items.** Take the children and close the tracker when the last one merges: #78 (#242, #243); ~~#88~~ (closed); ~~#92~~ (closed); ~~#103~~ (closed); #108 (#224, #225, #226); #109 (#227, #228, #229); #110 (#206, #207, #208, #230, #231, #232); #158 (~~#233~~, #234, #235); #164 (#236, #237, #238); #171 (#209, #210, #211, #212, #213); #179 (#214, #215, #216, #217, #218, #219); ~~#182~~ (closed); #376 master-detail, ADR-0057 (#377, #378, #379, #380, #381, ~~#382~~).
+6. **Trackers are not work items.** Take the children and close the tracker when the last one merges: #78 (#242, #243); ~~#88~~ (closed); ~~#92~~ (closed); ~~#103~~ (closed); #108 (#224, #225, #226); #109 (#227, #228, #229); #110 (#206, #207, #208, #230, #231, #232); #158 (~~#233~~, #234, #235); #164 (~~#236~~, ~~#237~~, #238, #468); #171 (#209, #210, #211, #212, #213); #179 (#214, #215, #216, #217, #218, #219); ~~#182~~ (closed); #376 master-detail, ADR-0057 (#377, #378, #379, #380, #381, ~~#382~~).
 7. "needs" in a table lists blockers in the same phase. The full list is at the top of each issue.
 8. **Test checkpoints.** When the last issue of a checkpoint (table below) merges, stop starting new issues until the checkpoint passes: run `scripts/test.sh --all`, walk every step of the draft `docs/testing/checkpoint-NN.md` in a browser on `main` with `scripts/try-it.sh`, correct the draft to what the screens really show and mark it "Run and checked" in `docs/testing/README.md`, and fix any failure first. The owner then runs the same document.
 9. **Shared machine.** Never run `docker compose up` from a second worktree, and never `scripts/smoke.sh` while others test: both recreate the shared containers. Use `--no-recreate`, as `scripts/test.sh` and `scripts/try-it.sh` do.
@@ -85,7 +85,7 @@ Dependency decisions from the review:
 
 ## Phase 2: Core workflow (A 7 · B 7) — current
 
-Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #241, #76, #77, #79, #80, #81, #82, #83, #84, #185, #192, #242, #243. Phase 4 done early: #90, #186, #86, #87, #89, #244, #246, #247. Phase 5 done early: #98, #377, #203, #204, #205, #105, #358, #360, #363. Phase 6 done early: #227, #228. Phase 7 done early: #162.
+Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #151, #166, #172, #173, #174, #175, #176, #177, #180, #181, #184, #190, #193, #195, #199, #209, #210, #211, #212, #213, #214, #215, #216, #218, #178, #220, #221, #239. Phase 3 done early: #241, #76, #77, #79, #80, #81, #82, #83, #84, #185, #192, #242, #243. Phase 4 done early: #90, #186, #86, #87, #89, #244, #246, #247. Phase 5 done early: #98, #377, #203, #204, #205, #105, #358, #360, #363, #101, #102, #104. Phase 6 done early: #227, #228. Phase 7 done early: #162, #163, #236, #237.
 
 **Critical path:** ~~#221~~ → ~~#220~~ → ~~#210~~ (after ~~#209~~) → ~~#174~~ → ~~#176~~/~~#178~~ (after ~~#177~~) → #75. Most of the phase waits on it, so Lane B helps with it whenever its own next row is blocked.
 
@@ -142,7 +142,7 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 |  |  | ~~#234 Options route, cache and outage behaviour (needs ~~#96~~, ~~#233~~)~~ | M |
 |  |  | ~~#235 Lookup renderer and server-side value check (needs ~~#233~~, ~~#234~~)~~ | M |
 |  |  | ~~#159 Dependent Lookups (needs ~~#233~~, ~~#234~~, ~~#235~~)~~ | M |
-|  |  | #160 Type-ahead Lookups (needs ~~#159~~, ~~#233~~, ~~#234~~, ~~#235~~) | M |
+|  |  | ~~#160 Type-ahead Lookups (needs ~~#159~~, ~~#233~~, ~~#234~~, ~~#235~~)~~ | M |
 |  |  | #97 API and integration demo (needs ~~#87~~, ~~#90~~, ~~#93~~, ~~#94~~, ~~#95~~, ~~#244~~, ~~#245~~, ~~#402~~) | S |
 
 ## Phase 5: Builders and data (A 33 · B 27)
@@ -154,16 +154,16 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | ~~#99 Migration planner (needs #98)~~ | L | ~~#204 Page editor (Puck) (needs #203)~~ | L |
 | ~~#363 Elsa Studio login for every new Application~~ | S | ~~#360 Design system~~ | L |
 | ~~#117 Reporting Views (needs #98)~~ | L | ~~#205 Published Pages in the Runtime~~ | L |
-| #106 Custom domains | M | #102 Grid grouping and export (needs ~~#101~~) | M |
+| #106 Custom domains | M | ~~#102 Grid grouping and export (needs ~~#101~~)~~ | M |
 | ~~#100 Storage Mode switch~~ (needs ~~#98~~, ~~#99~~) | L | ~~#105 Themes and Layout Templates~~ | M |
-| ~~#118 Telerik reports (needs #117, #204)~~ | L | #104 Dashboards (needs ~~#101~~, ~~#203~~, ~~#205~~) | M |
+| ~~#118 Telerik reports (needs #117, #204)~~ | L | ~~#104 Dashboards (needs ~~#101~~, ~~#203~~, ~~#205~~)~~ | M |
 | ~~#377 Detail List field type (ADR-0057)~~ | L | #378 Data Grid Form component (needs ~~#377~~) | L |
 | #379 Detail Lists on record page, history, Endpoints, OpenAPI (needs ~~#377~~) | M | ~~#382 Outcome Comment on Return/Reject~~ | M |
 | ~~#380 Rule aggregates over Detail Rows~~ (needs ~~#377~~) | M |  |  |
 | #381 Managed Table storage for Detail Lists (needs ~~#98~~, ~~#377~~) | M |  |  |
 | ~~#402 Application API docs page: session access, Personal API Token, Genesis look~~ | M | ~~#400 Step Field Access: Read, Write or Hidden per field at a step~~ | M |
 | ~~#401 Report authoring inside Genesis (needs #118, #117)~~ | M |  |  |
-|  |  | #107 Builders demo (needs ~~#363~~, ~~#98~~, ~~#101~~, #102, #104, ~~#105~~, ~~#118~~, ~~#204~~, ~~#205~~) | M |
+|  |  | #107 Builders demo (needs ~~#363~~, ~~#98~~, ~~#101~~, ~~#102~~, ~~#104~~, ~~#105~~, ~~#118~~, ~~#204~~, ~~#205~~) | M |
 
 ## Phase 6: Production readiness (A 17 · B 16)
 
@@ -188,8 +188,8 @@ Weights count open work only. Done: #63, #64, #65, #66, #67, #68, #69, #70, #71,
 | Lane A | W | Lane B | W |
 |---|---|---|---|
 | ~~#162 ADR: Plugins (ADR-0056)~~ | S | ~~#163 Code plugins: registry (needs #162; ADR-0056)~~ | L |
-| #165 Content plugins (needs ~~#162~~, ~~#163~~; ADR-0056) | M | #236 Connector plugin kind (needs ~~#163~~) | M |
-|  |  | #237 Rule function plugin kind (needs ~~#163~~) | M |
+| #165 Content plugins (needs ~~#162~~, ~~#163~~; ADR-0056) | M | ~~#236 Connector plugin kind (needs ~~#163~~)~~; Publish gate split to #468 | M |
+|  |  | ~~#237 Rule function plugin kind (needs ~~#163~~)~~ | M |
 |  |  | #238 Form component plugin kind (needs ~~#163~~) | M |
 
 ## Decisions and what still waits for EGX
