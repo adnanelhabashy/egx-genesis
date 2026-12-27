@@ -164,7 +164,7 @@ public static class BffEndpoints
     private static bool TryUserId(HttpContext context, out Guid userId) =>
         Guid.TryParse(context.User.FindFirst("sub")?.Value, out userId);
 
-    private static bool IsLocalReturnUrl(string? returnUrl) =>
+    internal static bool IsLocalReturnUrl(string? returnUrl) =>
         returnUrl is ['/', ..]
         && !returnUrl.StartsWith("//", StringComparison.Ordinal)
         && !returnUrl.Contains('\\')

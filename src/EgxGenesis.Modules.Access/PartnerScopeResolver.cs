@@ -7,6 +7,9 @@ public interface IPartnerScope
 {
     Task<PartnerScope> ResolveAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
+
+    /// <summary>True when the server-side <c>access.partner_users</c> has a row for this user.</summary>
+    Task<bool> IsPartnerUserAsync(Guid userId, CancellationToken cancellationToken = default);
 }
 
 // Resolves the caller's Partner on the server from access.partner_users on every request
@@ -16,6 +19,16 @@ public interface IPartnerScope
 internal sealed class PartnerScopeResolver(Func<string> connectionString) : IPartnerScope
 {
     private string? resolved;
+
+    public async Task<bool> IsPartnerUserAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        await using var tx = await ApplicationScope.BeginAsync(
+            resolved ??= connectionString(), "egx_access", null, userId, PartnerScope.Internal, cancellationToken);
+        await using var cmd = new NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM access.partner_users WHERE user_id = $1)", tx.Connection, tx.Transaction);
+        cmd.Parameters.AddWithValue(userId);
+        return (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+    }
 
     public async Task<PartnerScope> ResolveAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)

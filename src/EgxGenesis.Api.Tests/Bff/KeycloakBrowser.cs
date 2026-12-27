@@ -186,6 +186,75 @@ public static partial class KeycloakBrowser
         throw new HttpRequestException("Keycloak did not complete the MFA login redirect chain.");
     }
 
+    /// <summary>Follows a full login chain, including BFF OIDC callback redirects, answering
+    /// credential and OTP forms. Stops at the final redirect back to the application, or at a
+    /// non-form refusal such as 403 <c>mfa_required</c> (#480).</summary>
+    public static async Task<LoginAttempt> FollowLoginAsync(HttpClient client, Uri loginUrl,
+        string username, string password, string totpSecret, byte[]? totpKey = null, int maxHops = 25)
+    {
+        var enrolledKey = totpKey;
+        var otpPrompted = false;
+        var usedCredentials = false;
+        using var challenge = await GetAsync(client, loginUrl);
+        var url = Resolve(challenge.RequestMessage!.RequestUri!, RedirectOf(challenge));
+        var response = await GetAsync(client, url);
+
+        for (var hop = 0; hop < maxHops; hop++)
+        {
+            if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.RedirectKeepVerb)
+            {
+                var requestUri = response.RequestMessage!.RequestUri!;
+                var next = Resolve(requestUri, RedirectOf(response));
+                if (requestUri.Host == loginUrl.Host
+                    && requestUri.AbsolutePath == "/signin-oidc"
+                    && next.Host == loginUrl.Host)
+                    return new(true, usedCredentials, response, enrolledKey, otpPrompted, hop + 1);
+                response.Dispose();
+                url = next;
+                response = await GetAsync(client, url);
+                continue;
+            }
+
+            var html = await response.Content.ReadAsStringAsync();
+            if (!html.Contains("<form", StringComparison.OrdinalIgnoreCase))
+                return new(false, usedCredentials, response, enrolledKey, otpPrompted, hop + 1);
+
+            var formUri = response.RequestMessage!.RequestUri!;
+            response.Dispose();
+            var form = ParseForm(html);
+            var fields = new Dictionary<string, string>(form.Fields);
+            if (html.Contains("name=\"username\"", StringComparison.Ordinal)
+                || html.Contains("name=\"password\"", StringComparison.Ordinal))
+            {
+                usedCredentials = true;
+                if (html.Contains("name=\"username\"", StringComparison.Ordinal))
+                    fields["username"] = username;
+                if (html.Contains("name=\"password\"", StringComparison.Ordinal))
+                    fields["password"] = password;
+            }
+            else if (html.Contains("name=\"otp\"", StringComparison.Ordinal)
+                     || html.Contains("name=\"totp\"", StringComparison.Ordinal))
+            {
+                var enrolling = fields.TryGetValue("totpSecret", out var enrolled) && enrolled.Length > 0;
+                if (enrolling)
+                    enrolledKey = System.Text.Encoding.UTF8.GetBytes(enrolled!.Replace(" ", ""));
+                else
+                    otpPrompted = true;
+                var key = enrolledKey
+                    ?? throw new HttpRequestException("Keycloak asked for an OTP code but no TOTP key is known.");
+                if (html.Contains("name=\"totp\"", StringComparison.Ordinal))
+                    fields["totp"] = TotpCode(key);
+                if (html.Contains("name=\"otp\"", StringComparison.Ordinal))
+                    fields["otp"] = TotpCode(key, DateTimeOffset.UtcNow.AddSeconds(30));
+            }
+
+            response = await PostFormAsync(client, Resolve(formUri, form.Action), fields);
+        }
+
+        response.Dispose();
+        throw new HttpRequestException($"Keycloak did not complete the login chain within {maxHops} hops.");
+    }
+
     /// <summary>A real MFA login (#476): enrols TOTP in one browser, then signs in from a fresh
     /// one with a code. Keycloak reports <c>amr</c> = <c>otp</c> only for a login that answered
     /// the OTP form; the enrolment login proved just the password.</summary>
@@ -241,7 +310,7 @@ public static partial class KeycloakBrowser
     }
 
     public readonly record struct LoginAttempt(bool LoggedIn, bool UsedCredentials, HttpResponseMessage? Callback,
-        byte[]? TotpKey = null, bool OtpPrompted = false);
+        byte[]? TotpKey = null, bool OtpPrompted = false, int Hops = 0);
 
     public static async Task<HttpResponseMessage> GetAsync(HttpClient client, Uri url)
     {

@@ -3,6 +3,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Modules.Access;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -229,6 +231,258 @@ public sealed class PartnerMfaTests(PartnerMfaFixture fixture)
         }
     }
 
+    [Fact(Timeout = 180_000)]
+    public async Task Gateway_refuses_partner_session_without_mfa_and_leaves_other_sessions()
+    {
+        var origin = await SeedExternalApplicationAsync();
+        using var host = fixture.CreateGatewayHost(external: false);
+        var partner = await CreatePartnerUserAsync(origin, partnerAttribute: true, enrolled: false);
+
+        using var partnerBrowser = BffLoginFixture.CreateBrowser(host, fixture.Realm.Authority);
+        var partnerLogin = await KeycloakBrowser.TryLoginAsync(partnerBrowser,
+            new Uri(origin, "/bff/login"), partner.Username, partner.Password);
+        partnerLogin.Callback?.Dispose();
+        Assert.True(partnerLogin.LoggedIn && partnerLogin.UsedCredentials);
+
+        using (var offGateway = await partnerBrowser.GetAsync(new Uri(origin, "/bff/user")))
+            Assert.Equal(HttpStatusCode.OK, offGateway.StatusCode);
+        using (var onGateway = await GetOnGatewayAsync(partnerBrowser, new Uri(origin, "/bff/user")))
+            Assert.Equal(HttpStatusCode.Unauthorized, onGateway.StatusCode);
+
+        var plain = await CreateNonPartnerUserAsync();
+        using var plainBrowser = BffLoginFixture.CreateBrowser(host, fixture.Realm.Authority);
+        var plainLogin = await KeycloakBrowser.TryLoginAsync(plainBrowser,
+            new Uri(origin, "/bff/login"), plain.Username, plain.Password);
+        plainLogin.Callback?.Dispose();
+        Assert.True(plainLogin.LoggedIn);
+        using var plainOnGateway = await GetOnGatewayAsync(plainBrowser, new Uri(origin, "/bff/user"));
+        Assert.Equal(HttpStatusCode.OK, plainOnGateway.StatusCode);
+    }
+
+    [Fact(Timeout = 180_000)]
+    public async Task Gateway_accepts_partner_session_with_mfa()
+    {
+        var origin = await SeedExternalApplicationAsync();
+        var partner = await CreatePartnerUserAsync(origin, partnerAttribute: true, enrolled: true);
+        using var host = fixture.CreateGatewayHost(external: true);
+        using var browser = BffLoginFixture.CreateBrowser(host, fixture.Realm.Authority);
+        var login = await KeycloakBrowser.TryLoginWithTotpAsync(browser,
+            new Uri(origin, "/bff/login"), partner.Username, partner.Password, "", partner.TotpKey);
+        login.Callback?.Dispose();
+        Assert.True(login.LoggedIn && login.OtpPrompted);
+
+        using var onGateway = await GetOnGatewayAsync(browser, new Uri(origin, "/bff/user"));
+        Assert.Equal(HttpStatusCode.OK, onGateway.StatusCode);
+    }
+
+    [Fact(Timeout = 180_000)]
+    public async Task Sso_bypass_without_otp_ends_in_code_prompt_and_keeps_return_url()
+    {
+        var origin = await SeedExternalApplicationAsync();
+        var partner = await CreatePartnerUserAsync(origin, partnerAttribute: true, enrolled: false);
+        using var internalHost = fixture.CreateGatewayHost(external: false);
+        using var externalHost = fixture.CreateGatewayHost(external: true);
+        using var switchable = new SwitchableHandler(
+            new ForwardingHandler(internalHost.Server.CreateHandler()),
+            new EdgeHeaderHandler(externalHost.Server.CreateHandler()));
+        using var browser = BffLoginFixture.CreateBrowser(switchable, fixture.Realm.Authority);
+
+        // Password-only sign-in to another Keycloak client (the internal bff on the platform
+        // host; no TOTP exists yet), then the user enrols in a separate browser: this browser
+        // keeps a password-only Keycloak SSO session.
+        var internalLogin = await KeycloakBrowser.TryLoginAsync(browser,
+            new Uri(PlatformOrigin, "/bff/login"), partner.Username, partner.Password);
+        internalLogin.Callback?.Dispose();
+        Assert.True(internalLogin.LoggedIn && internalLogin.UsedCredentials);
+        Assert.False(internalLogin.OtpPrompted);
+        var totpKey = await EnrolTotpAsync(partner, origin);
+
+        switchable.UseExternal = true;
+        var gatewayLogin = await KeycloakBrowser.FollowLoginAsync(browser,
+            new Uri(origin, "/bff/login?returnUrl=%2Fbff%2Fuser"), partner.Username, partner.Password, "",
+            totpKey);
+        Assert.NotNull(gatewayLogin.Callback);
+        using var callback = gatewayLogin.Callback!;
+        Assert.True(gatewayLogin.LoggedIn,
+            $"Gateway login did not complete: {(int)callback.StatusCode} {await callback.Content.ReadAsStringAsync()}");
+        Assert.True(gatewayLogin.OtpPrompted, "The SSO bypass must end in a real code prompt.");
+        Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+        Assert.Equal("/bff/user",
+            new Uri(origin, callback.Headers.Location!.ToString()).PathAndQuery);
+        Assert.True(gatewayLogin.Hops < 20, $"Login took {gatewayLogin.Hops} hops.");
+
+        using var onGateway = await browser.GetAsync(new Uri(origin, "/bff/user"));
+        Assert.Equal(HttpStatusCode.OK, onGateway.StatusCode);
+    }
+
+    [Fact(Timeout = 180_000)]
+    public async Task Gateway_prompt_login_rejects_open_redirect()
+    {
+        var origin = await SeedExternalApplicationAsync();
+        var partner = await CreatePartnerUserAsync(origin, partnerAttribute: true, enrolled: false);
+        using var internalHost = fixture.CreateGatewayHost(external: false);
+        using var externalHost = fixture.CreateGatewayHost(external: true);
+        using var switchable = new SwitchableHandler(
+            new ForwardingHandler(internalHost.Server.CreateHandler()),
+            new EdgeHeaderHandler(externalHost.Server.CreateHandler()));
+        using var browser = BffLoginFixture.CreateBrowser(switchable, fixture.Realm.Authority);
+
+        var internalLogin = await KeycloakBrowser.TryLoginAsync(browser,
+            new Uri(PlatformOrigin, "/bff/login"), partner.Username, partner.Password);
+        internalLogin.Callback?.Dispose();
+        Assert.True(internalLogin.LoggedIn);
+        var totpKey = await EnrolTotpAsync(partner, origin);
+
+        switchable.UseExternal = true;
+        var gatewayLogin = await KeycloakBrowser.FollowLoginAsync(browser,
+            new Uri(origin, "/bff/login?returnUrl=%2F%2Fevil.example"), partner.Username, partner.Password, "",
+            totpKey);
+        Assert.NotNull(gatewayLogin.Callback);
+        using var callback = gatewayLogin.Callback!;
+        Assert.True(gatewayLogin.LoggedIn, $"Gateway login did not complete: {(int)callback.StatusCode}");
+        Assert.True(gatewayLogin.OtpPrompted);
+        var redirect = new Uri(origin, callback.Headers.Location!.ToString());
+        Assert.Equal("/", redirect.PathAndQuery);
+        Assert.NotEqual("evil.example", redirect.Host);
+    }
+
+    [Fact(Timeout = 180_000)]
+    public async Task Gateway_login_without_stored_partner_id_stops_with_403_mfa_required()
+    {
+        var origin = await SeedExternalApplicationAsync();
+        // A DB Partner User whose Keycloak user lost the partner_id attribute cannot complete
+        // OTP; the prompt=login retry must stop once instead of looping.
+        var partner = await CreatePartnerUserAsync(origin, partnerAttribute: false, enrolled: false);
+        using var host = fixture.CreateGatewayHost(external: true);
+        using var browser = BffLoginFixture.CreateBrowser(
+            new EdgeHeaderHandler(host.Server.CreateHandler()), fixture.Realm.Authority);
+        var attempt = await KeycloakBrowser.FollowLoginAsync(browser,
+            new Uri(origin, "/bff/login?returnUrl=%2Fbff%2Fuser"), partner.Username, partner.Password, "");
+        Assert.NotNull(attempt.Callback);
+        using var callback = attempt.Callback!;
+        Assert.False(attempt.LoggedIn);
+        Assert.Equal(HttpStatusCode.Forbidden, callback.StatusCode);
+        Assert.Contains("mfa_required", await callback.Content.ReadAsStringAsync());
+        Assert.True(attempt.Hops < 20, $"Login retried endlessly ({attempt.Hops} hops).");
+    }
+
+    private async Task<Uri> SeedExternalApplicationAsync()
+    {
+        var slug = "mfa" + Guid.NewGuid().ToString("N")[..10];
+        await ExecuteAsync("INSERT INTO applications.applications (slug, name) VALUES ($1, 'MFA Gateway')", slug);
+        await ExecuteAsync("UPDATE applications.applications SET external = true WHERE slug = $1", slug);
+        return new Uri($"https://{slug}.{BffLoginFixture.PlatformDomain}");
+    }
+
+    private async Task<PartnerSeed> CreatePartnerUserAsync(Uri origin, bool partnerAttribute, bool enrolled)
+    {
+        await fixture.Realm.AllowOriginAsync(origin, KeycloakRealm.ClientId);
+        await fixture.Realm.AllowOriginAsync(origin, KeycloakRealm.ExternalClientId);
+        var partnerId = Guid.NewGuid();
+        await ExecuteAsync("INSERT INTO access.partners (id, key, name) VALUES ($1, $2, $3)",
+            partnerId, $"partner-{partnerId:N}", "MFA Partner");
+        var username = $"partner.{Guid.NewGuid():N}"[..20];
+        var password = $"pw-{Guid.NewGuid():N}";
+        var attributes = partnerAttribute
+            ? new Dictionary<string, string> { ["partner_id"] = partnerId.ToString() }
+            : null;
+        var userId = await fixture.Realm.CreateUserAsync(username, "Partner User", password, attributes,
+            requiredActions: enrolled ? ["CONFIGURE_TOTP"] : null);
+        await ExecuteAsync("INSERT INTO access.partner_users (user_id, partner_id) VALUES ($1, $2)",
+            userId, partnerId);
+
+        byte[]? totpKey = null;
+        if (enrolled)
+        {
+            using var browser = fixture.CreateExternalBrowser();
+            var enrolment = await KeycloakBrowser.TryLoginWithTotpAsync(browser,
+                new Uri(origin, "/bff/login"), username, password, "");
+            enrolment.Callback?.Dispose();
+            Assert.True(enrolment.LoggedIn && enrolment.TotpKey is not null,
+                "Partner enrolment did not complete.");
+            totpKey = enrolment.TotpKey;
+        }
+        return new PartnerSeed(partnerId, userId, username, password, totpKey);
+    }
+
+    private async Task<byte[]> EnrolTotpAsync(PartnerSeed partner, Uri origin)
+    {
+        await fixture.Realm.SetRequiredActionsAsync(partner.UserId, "CONFIGURE_TOTP");
+        using var browser = fixture.CreateExternalBrowser();
+        var enrolment = await KeycloakBrowser.TryLoginWithTotpAsync(browser,
+            new Uri(origin, "/bff/login"), partner.Username, partner.Password, "");
+        enrolment.Callback?.Dispose();
+        Assert.True(enrolment.LoggedIn && enrolment.TotpKey is not null,
+            "Partner enrolment did not complete.");
+        return enrolment.TotpKey!;
+    }
+
+    private async Task<(string Username, string Password)> CreateNonPartnerUserAsync()
+    {
+        var username = $"plain.{Guid.NewGuid():N}"[..20];
+        var password = $"pw-{Guid.NewGuid():N}";
+        await fixture.Realm.CreateUserAsync(username, "Plain User", password);
+        return (username, password);
+    }
+
+    private static async Task<HttpResponseMessage> GetOnGatewayAsync(HttpClient browser, Uri url)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.TryAddWithoutValidation("X-Egx-Edge", "gateway");
+        return await browser.SendAsync(request);
+    }
+
+    private sealed record PartnerSeed(Guid PartnerId, Guid UserId, string Username, string Password,
+        byte[]? TotpKey);
+
+    private class ForwardingHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected virtual void Prepare(HttpRequestMessage request) { }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Prepare(request);
+            return base.SendAsync(request, cancellationToken);
+        }
+
+        public Task<HttpResponseMessage> ForwardAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Prepare(request);
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class EdgeHeaderHandler(HttpMessageHandler inner) : ForwardingHandler(inner)
+    {
+        protected override void Prepare(HttpRequestMessage request)
+        {
+            if (!request.Headers.Contains("X-Egx-Edge"))
+                request.Headers.TryAddWithoutValidation("X-Egx-Edge", "gateway");
+        }
+    }
+
+    private sealed class SwitchableHandler(ForwardingHandler internalHandler, ForwardingHandler externalHandler)
+        : HttpMessageHandler
+    {
+        public bool UseExternal { get; set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            (UseExternal ? externalHandler : internalHandler).ForwardAsync(request, cancellationToken);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                internalHandler.Dispose();
+                externalHandler.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)
     {
         var attempt = await KeycloakBrowser.TryLoginAsync(
@@ -271,7 +525,6 @@ public sealed class PartnerMfaTests(PartnerMfaFixture fixture)
 public sealed class PartnerMfaFixture : IAsyncLifetime
 {
     public KeycloakRealm Realm { get; private set; } = null!;
-    public WebApplicationFactory<Program> InternalFactory { get; private set; } = null!;
     public WebApplicationFactory<Program> ExternalFactory { get; private set; } = null!;
 
     public async Task InitializeAsync()
@@ -280,14 +533,22 @@ public sealed class PartnerMfaFixture : IAsyncLifetime
         var rendered = await KeycloakRealm.RenderAsync("realm.template.json",
             KeycloakProvisioningFixture.TemplateValues);
         Realm = await KeycloakRealm.ImportAsync(rendered, unmanagedAttributes: false);
-        InternalFactory = CreateFactory(KeycloakRealm.ClientId,
-            KeycloakProvisioningFixture.TemplateValues["BFF_CLIENT_SECRET"]);
         ExternalFactory = CreateFactory(KeycloakRealm.ExternalClientId,
             KeycloakProvisioningFixture.TemplateValues["BFF_EXTERNAL_CLIENT_SECRET"]);
     }
 
-    private WebApplicationFactory<Program> CreateFactory(string clientId, string clientSecret) =>
-        BffLoginFixture.CreateApiFactory(Realm.Authority, new Dictionary<string, string?>
+    public WebApplicationFactory<Program> CreateGatewayHost(bool external) =>
+        CreateFactory(external ? KeycloakRealm.ExternalClientId : KeycloakRealm.ClientId,
+                KeycloakProvisioningFixture.TemplateValues[external ? "BFF_EXTERNAL_CLIENT_SECRET" : "BFF_CLIENT_SECRET"],
+                edgeGateway: true)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+                services.AddTransient<IStartupFilter>(_ =>
+                    new RemoteAddressStartupFilter(IPAddress.Parse("127.0.0.1")))));
+
+    private WebApplicationFactory<Program> CreateFactory(string clientId, string clientSecret,
+        bool edgeGateway = false)
+    {
+        var overrides = new Dictionary<string, string?>
         {
             ["Auth:ClientId"] = clientId,
             ["Auth:ClientSecret"] = clientSecret,
@@ -295,16 +556,31 @@ public sealed class PartnerMfaFixture : IAsyncLifetime
             ["Auth:ManageUsersClientSecret"] = KeycloakProvisioningFixture.TemplateValues["EGX_MANAGE_USERS_CLIENT_SECRET"],
             ["Keycloak:AdminClientSecret"] = KeycloakProvisioningFixture.TemplateValues["EGX_USER_STATUS_CLIENT_SECRET"],
             ["Platform:InternalClient:ClientSecret"] = KeycloakProvisioningFixture.TemplateValues["PLATFORM_INTERNAL_CLIENT_SECRET"],
-        });
+        };
+        if (edgeGateway)
+            overrides["Edge:GatewaySources"] = "127.0.0.1/32";
+        return BffLoginFixture.CreateApiFactory(Realm.Authority, overrides);
+    }
 
-    public HttpClient CreateInternalBrowser() => BffLoginFixture.CreateBrowser(InternalFactory, Realm.Authority);
     public HttpClient CreateExternalBrowser() => BffLoginFixture.CreateBrowser(ExternalFactory, Realm.Authority);
 
     public async Task DisposeAsync()
     {
         if (ExternalFactory is not null) await ExternalFactory.DisposeAsync();
-        if (InternalFactory is not null) await InternalFactory.DisposeAsync();
         if (Realm is not null) await Realm.DeleteAsync();
         NpgsqlConnection.ClearAllPools();
+    }
+
+    private sealed class RemoteAddressStartupFilter(IPAddress remote) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, nextMiddleware) =>
+            {
+                context.Connection.RemoteIpAddress = remote;
+                await nextMiddleware();
+            });
+            next(app);
+        };
     }
 }

@@ -739,6 +739,23 @@ public sealed class KeycloakRealm
             attributes);
     }
 
+    /// <summary>Sets a user's required actions through the Admin API (#480).</summary>
+    public async Task SetRequiredActionsAsync(Guid userId, params string[] actions)
+    {
+        using var http = new HttpClient();
+        var adminToken = await AdminTokenAsync(http);
+        using var full = await http.SendAsync(new HttpRequestMessage(
+            HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}")
+        {
+            Headers = { Authorization = new("Bearer", adminToken) },
+        });
+        full.EnsureSuccessStatusCode();
+        var user = JsonNode.Parse(await full.Content.ReadAsStringAsync())!.AsObject();
+        user["requiredActions"] = new JsonArray([.. actions.Select(action => JsonValue.Create(action))]);
+        await SendAsync(http, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}", adminToken,
+            content: new StringContent(user.ToJsonString(), Encoding.UTF8, "application/json"));
+    }
+
     /// <summary>Adds the admin-only <c>partner_id</c> user-profile declaration to a realm that
     /// was imported without it (#480), as an operator would by hand.</summary>
     public async Task DeclarePartnerIdAsync()
