@@ -70,6 +70,7 @@ function totpCode(key) {
 }
 
 async function signIn(page, origin, returnPath, user, mfaState = null) {
+  const mustPrompt = Boolean(mfaState?.key) || Boolean(process.env.EGX_MFA_SECRET);
   await page.goto(`${origin}/bff/login?returnUrl=${encodeURIComponent(returnPath)}`);
   const deadline = Date.now() + 45_000;
   let otpPrompted = false;
@@ -117,8 +118,8 @@ async function signIn(page, origin, returnPath, user, mfaState = null) {
     const snippet = await page.locator("body").innerText().catch(() => "");
     throw new Error(`${error.message} at ${page.url()} (${JSON.stringify(snippet.slice(0, 400))})`);
   });
-  if ((mfaState?.key || process.env.EGX_MFA_SECRET) && !otpPrompted) {
-    throw new Error("Partner User has enrolled TOTP; login must ask for a code.");
+  if (mustPrompt && !otpPrompted) {
+    throw new Error("Partner User has already enrolled TOTP; login must ask for a code.");
   }
 }
 
