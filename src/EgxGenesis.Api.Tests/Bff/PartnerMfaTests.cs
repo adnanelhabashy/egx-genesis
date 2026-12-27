@@ -30,6 +30,15 @@ public sealed class PartnerMfaTests(PartnerMfaFixture fixture)
         await realm.InitializeAsync(unmanagedAttributes: false);
         try
         {
+            var sara = await realm.FindUserAsync("sara.adel@egx.example");
+            Assert.NotNull(sara);
+            Assert.Equal(["Platform Operations"], sara!.Attributes["department"]);
+            Assert.Equal(["CN=Omar Fahmy,OU=Platform,DC=egx,DC=local"], sara.Attributes["manager"]);
+            var amira = await realm.FindUserAsync("amira.hassan@egx.example");
+            Assert.NotNull(amira);
+            Assert.Equal(["Disclosure Operations"], amira!.Attributes["department"]);
+            Assert.Equal(["CN=Ahmed Mahmoud,OU=Disclosure,DC=egx,DC=local"], amira.Attributes["manager"]);
+
             using var host = BffLoginFixture.CreateApiFactory(realm.Authority);
             using var adminBrowser = BffLoginFixture.CreateBrowser(host, realm.Authority);
             await LoginAsync(adminBrowser, PlatformOrigin, "sara.adel", "sara-dev-only");

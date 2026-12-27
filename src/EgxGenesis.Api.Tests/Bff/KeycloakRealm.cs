@@ -106,25 +106,9 @@ public sealed class KeycloakRealm
         realm["adminEventsEnabled"] = true;
         // Dev user ids make the local Membership seed deterministic; Keycloak ids are global,
         // so every disposable test realm must generate its own instead.
-        var seededAttributes = new Dictionary<string, Dictionary<string, string[]>>(StringComparer.Ordinal);
         if (realm["users"] is JsonArray users)
-        {
-            foreach (var user in users.OfType<JsonObject>())
-            {
-                if (user["username"]?.GetValue<string>() is { } username
-                    && user["attributes"] is JsonObject attributes)
-                {
-                    var values = attributes
-                        .Where(entry => entry.Value is JsonArray)
-                        .ToDictionary(entry => entry.Key,
-                            entry => entry.Value!.AsArray().Select(value => value!.GetValue<string>()).ToArray(),
-                            StringComparer.Ordinal);
-                    if (values.Count > 0)
-                        seededAttributes[username] = values;
-                }
-                user.Remove("id");
-            }
-        }
+            foreach (var user in users)
+                user?.AsObject().Remove("id");
 
         // Flow IDs are globally unique across realms in Keycloak's database; remap any template
         // flow IDs and client binding overrides to fresh UUIDs per disposable test realm (#222).
@@ -171,9 +155,9 @@ public sealed class KeycloakRealm
             await Task.Delay(TimeSpan.FromMilliseconds(200));
         }
 
-        // Directory attributes (department, manager) are not part of Keycloak's declarative
-        // user profile — in production the AD/LDAP federation writes them — so allow admins
-        // (and this fixture, standing in for the sync) to set unmanaged attributes (ADR-0016).
+        // Directory attributes (department, manager) are not part of the production template's
+        // declarative user profile — the AD/LDAP federation writes them — so allow admins (and
+        // this fixture, standing in for the sync) to set unmanaged attributes (ADR-0016).
         // The profile resource is replaced wholesale, so read it, set the policy, write it back.
         // Suites that prove the shipped profile itself opt out with unmanagedAttributes: false.
         if (!unmanagedAttributes)
@@ -192,35 +176,6 @@ public sealed class KeycloakRealm
         profileConfig["unmanagedAttributePolicy"] = JsonSerializer.SerializeToElement("ADMIN_EDIT");
         await SendAsync(SharedHttp, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/profile", adminToken,
             content: JsonContent.Create(profileConfig));
-
-        // The shipped profile declares only the default fields and partner_id, so an import
-        // drops the dev realm's seeded directory attributes; put them back as the LDAP sync would.
-        foreach (var (username, attributes) in seededAttributes)
-        {
-            using var search = await SharedHttp.SendAsync(new HttpRequestMessage(
-                HttpMethod.Get,
-                $"{BaseUrl}/admin/realms/{RealmName}/users?username={Uri.EscapeDataString(username)}&exact=true")
-            {
-                Headers = { Authorization = new("Bearer", adminToken) },
-            });
-            search.EnsureSuccessStatusCode();
-            using var found = JsonDocument.Parse(await search.Content.ReadAsStringAsync());
-            var userId = found.RootElement.EnumerateArray().Single().GetProperty("id").GetString()!;
-
-            using var full = await SharedHttp.SendAsync(new HttpRequestMessage(
-                HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}")
-            {
-                Headers = { Authorization = new("Bearer", adminToken) },
-            });
-            full.EnsureSuccessStatusCode();
-            var user = JsonNode.Parse(await full.Content.ReadAsStringAsync())!.AsObject();
-            var merged = user["attributes"]?.AsObject() ?? new JsonObject();
-            foreach (var (name, values) in attributes)
-                merged[name] = new JsonArray([.. values.Select(value => JsonValue.Create(value))]);
-            user["attributes"] = merged;
-            await SendAsync(SharedHttp, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}",
-                adminToken, content: new StringContent(user.ToJsonString(), Encoding.UTF8, "application/json"));
-        }
     }
 
     /// <summary>

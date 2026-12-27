@@ -106,22 +106,41 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
 
         // Never leave a Partner User without the attribute that drives the MFA flow: an old
         // realm without the declaration silently drops it, so verify and remove on failure.
-        var stored = false;
+        JsonDocument user;
         try
         {
-            using var user = await UserAsync(userId, cancellationToken);
-            stored = ReadPartnerId(user.RootElement) == partnerId.ToString();
+            user = await UserAsync(userId, cancellationToken);
         }
         catch
         {
-            await DeleteCreatedUserAsync(userId, cancellationToken);
+            try
+            {
+                await DeleteCreatedUserAsync(userId);
+            }
+            catch (Exception)
+            {
+                // Keep the original read-back error; cleanup is best effort.
+            }
             throw;
         }
+
+        bool stored;
+        using (user)
+            stored = ReadPartnerId(user.RootElement) == partnerId.ToString();
         if (!stored)
         {
-            await DeleteCreatedUserAsync(userId, cancellationToken);
-            throw new KeycloakAdminException(
+            var missing = new KeycloakAdminException(
                 "Keycloak did not store partner_id: the realm user profile is missing the partner_id declaration; declare it and verify with deploy/keycloak/verify.sh.");
+            try
+            {
+                await DeleteCreatedUserAsync(userId);
+            }
+            catch (Exception cleanup)
+            {
+                throw new KeycloakAdminException(
+                    $"{missing.Message} The created user could not be removed: {cleanup.Message}", cleanup);
+            }
+            throw missing;
         }
 
         // The invited person sets their password and second factor from this email. Without
@@ -144,20 +163,12 @@ internal sealed class KeycloakUsers : IKeycloakUsers, IDisposable
         return new KeycloakIdentity(userId, email, email);
     }
 
-    private async Task DeleteCreatedUserAsync(Guid userId, CancellationToken cancellationToken)
+    private async Task DeleteCreatedUserAsync(Guid userId)
     {
-        try
-        {
-            var token = await TokenAsync(cancellationToken);
-            using var response = await SendRawAsync(HttpMethod.Delete, $"{adminBase}/users/{userId}", token,
-                null, cancellationToken);
-        }
-        catch (KeycloakAdminException cleanup)
-        {
-            throw new KeycloakAdminException(
-                "Keycloak did not store partner_id and the created user could not be removed: declare partner_id in the realm user profile and verify with deploy/keycloak/verify.sh.",
-                cleanup);
-        }
+        // Clean up with an uncancelled token so a cancelled read-back does not leave the user behind.
+        var token = await TokenAsync(CancellationToken.None);
+        using var response = await SendRawAsync(HttpMethod.Delete, $"{adminBase}/users/{userId}", token,
+            null, CancellationToken.None);
     }
 
     private static string? ReadPartnerId(JsonElement user)
