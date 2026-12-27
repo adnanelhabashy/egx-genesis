@@ -1468,7 +1468,10 @@ function runDemoScript(env) {
   const script = fileURLToPath(new URL("../../scripts/demo-api.sh", import.meta.url));
   const root = fileURLToPath(new URL("../..", import.meta.url));
   return new Promise((resolve) => {
-    const child = spawn("bash", [script], { cwd: root, env: { ...process.env, ...env } });
+    const child = spawn("bash", [script], {
+      cwd: root,
+      env: { ...process.env, ...(config.caFile ? { CURL_CA_BUNDLE: config.caFile } : {}), ...env },
+    });
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => child.kill("SIGKILL"), 120_000);

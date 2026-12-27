@@ -10,6 +10,8 @@
 #
 # Usage:
 #   EGX_BASE_URL=https://<slug>.dev.localhost:5235 EGX_TOKEN=<token> scripts/demo-api.sh
+# On Linux, export CURL_CA_BUNDLE to the caFile field of `try-it.sh --keep`'s
+# DISCLOSURE_STACK line so curl trusts the temporary dev CA.
 # Optional: EGX_APP_SLUG overrides the slug derived from EGX_BASE_URL's first host label.
 # Prints three revision=<n> lines, then openapi=<url> and docs=<url>.
 set -euo pipefail

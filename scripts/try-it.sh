@@ -178,6 +178,8 @@ Ready.
 Press Ctrl+C to stop.
 TEXT
 if (( keep )); then
-  printf 'DISCLOSURE_STACK {"studioUrl":"https://dev.localhost:5235/studio/","runtimeUrl":"https://disclosure.dev.localhost:5235/runtime.html","keycloakUrl":"http://127.0.0.1:8080","realm":"egx-genesis"}\n'
+  ca_json=""
+  if [[ -n "${cert_dir:-}" ]]; then ca_json=",\"caFile\":\"$cert_dir/ca.pem\""; fi
+  printf 'DISCLOSURE_STACK {"studioUrl":"https://dev.localhost:5235/studio/","runtimeUrl":"https://disclosure.dev.localhost:5235/runtime.html","keycloakUrl":"http://127.0.0.1:8080","realm":"egx-genesis"%s}\n' "$ca_json"
 fi
 wait
