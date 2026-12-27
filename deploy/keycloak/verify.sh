@@ -207,6 +207,7 @@ jq -e --arg domain "$PLATFORM_DOMAIN" '
   and ($c.redirectUris | index("https://procurement." + $domain + "/signin-oidc") != null)
   and $c.attributes["backchannel.logout.url"] == ("https://" + $domain + "/bff/backchannel-logout")
   and $c.attributes["backchannel.logout.session.required"] == "true"
+  and ($c.protocolMappers | any(.protocolMapper == "oidc-amr-mapper" and .config["id.token.claim"] == "true"))
   and ($c.protocolMappers | any(.name == "audience-bff" and .protocolMapper == "oidc-audience-mapper"))
   and ($c.protocolMappers | any(.name == "department" and .protocolMapper == "oidc-usermodel-attribute-mapper" and .config["id.token.claim"] == "true"))
   and ($c.protocolMappers | any(.name == "manager" and .protocolMapper == "oidc-usermodel-attribute-mapper" and .config["id.token.claim"] == "true"))
@@ -224,6 +225,7 @@ jq -e --arg domain "$PLATFORM_DOMAIN" --arg fid "$partner_mfa_id" '
   and ($c.redirectUris | index("https://" + $domain + "/signin-oidc") == null)
   and ($c.redirectUris | index("https://hr." + $domain + "/signin-oidc") != null)
   and ($c.redirectUris | index("https://procurement." + $domain + "/signin-oidc") != null)
+  and ($c.protocolMappers | any(.protocolMapper == "oidc-amr-mapper" and .config["id.token.claim"] == "true"))
   and ($c.protocolMappers | any(.name == "audience-bff-external" and .protocolMapper == "oidc-audience-mapper"))
   and ($c.protocolMappers | any(.name == "department" and .protocolMapper == "oidc-usermodel-attribute-mapper" and .config["id.token.claim"] == "true"))
   and ($c.protocolMappers | any(.name == "manager" and .protocolMapper == "oidc-usermodel-attribute-mapper" and .config["id.token.claim"] == "true"))
@@ -245,6 +247,11 @@ jq -e '
   and any(.[]; .displayName == "browser-partner-mfa staff" and .requirement == "CONDITIONAL")
   and any(.[]; .providerId == "deny-access-authenticator" and .requirement == "REQUIRED" and .level == 2)
 ' <<<"$executions" >/dev/null || fail "browser-partner-mfa executions mismatch"
+# The completed OTP step is what puts amr=otp in the ID token; Personal API Tokens need it (#476).
+otp_config_id=$(jqr '.[] | select(.providerId == "auth-otp-form") | .authenticationConfig // empty' <<<"$executions")
+[ -n "$otp_config_id" ] || fail "the OTP form has no authenticator reference"
+jq -e '.config["default.reference.value"] == "otp" and (.config["default.reference.maxAge"] | tonumber) > 0' \
+  <<<"$(api_get "/authentication/config/$otp_config_id")" >/dev/null || fail "OTP authenticator reference mismatch"
 
 # egx-admins group and realm role mapping.
 admin_group=$(api_get "/groups?search=egx-admins&exact=true")

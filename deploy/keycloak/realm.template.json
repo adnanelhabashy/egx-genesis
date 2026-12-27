@@ -132,6 +132,7 @@
           "requirement": "REQUIRED",
           "priority": 20,
           "autheticatorFlow": false,
+          "authenticatorConfig": "partner-otp",
           "userSetupAllowed": false
         }
       ]
@@ -164,6 +165,13 @@
     }
   ],
   "authenticatorConfig": [
+    {
+      "alias": "partner-otp",
+      "config": {
+        "default.reference.value": "otp",
+        "default.reference.maxAge": "28800"
+      }
+    },
     {
       "alias": "partner-id-present",
       "config": {
@@ -340,6 +348,15 @@
       ],
       "protocolMappers": [
         {
+          "name": "amr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-amr-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true"
+          }
+        },
+        {
           "name": "audience-bff",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
@@ -429,6 +446,15 @@
         "basic"
       ],
       "protocolMappers": [
+        {
+          "name": "amr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-amr-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true"
+          }
+        },
         {
           "name": "audience-bff-external",
           "protocol": "openid-connect",

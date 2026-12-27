@@ -241,6 +241,15 @@ via `authenticationFlowBindingOverrides.browser` to `browser-partner-mfa`, which
 `elsa-studio` expose `groups` in ID and access tokens (`id.token.claim=true`,
 `access.token.claim=true`).
 
+Creating a Personal API Token needs an MFA login (ADR-0031), which the platform reads from the ID
+token's `amr` claim. Two settings supply it (#476): the OTP step carries an authenticator reference
+(`partner-otp`: value `otp`, max age 28800 s, the realm's SSO session lifetime) and both BFF clients
+have the `oidc-amr-mapper`. A realm imported before #476 has neither, so apply both by hand
+(Authentication → `browser-partner-mfa` → OTP Form → settings; Clients → `bff` and `bff-external` →
+dedicated scope → Add mapper → Authentication Method Reference), then run `verify.sh`, which checks
+them. The login in which a user first sets up their authenticator does not count as MFA; they sign
+out and in again with a code.
+
 ### Ending sessions (OIDC back-channel logout and revalidation)
 
 Configure the Keycloak `bff` client's **Backchannel Logout URL** as

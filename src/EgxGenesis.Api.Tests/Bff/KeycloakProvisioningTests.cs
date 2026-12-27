@@ -68,14 +68,14 @@ public sealed class KeycloakProvisioningTests(KeycloakProvisioningFixture fixtur
             new Dictionary<string, string>
             {
                 ["partner_id"] = partnerId.ToString(),
-                ["amr"] = "otp",
             },
             requiredActions: ["CONFIGURE_TOTP"]);
         await SeedPartnerUserAsync(partnerId, partnerUserId);
 
         using var partnerBrowser = fixture.CreateExternalBrowser();
-        var partnerLogin = await KeycloakBrowser.TryLoginWithTotpAsync(
-            partnerBrowser, new Uri(BffLoginFixture.HrOrigin, "/bff/login"), partnerUsername, partnerPassword, "");
+        var partnerLogin = await KeycloakBrowser.EnrolThenLoginWithOtpAsync(
+            fixture.CreateExternalBrowser, partnerBrowser, new Uri(BffLoginFixture.HrOrigin, "/bff/login"),
+            partnerUsername, partnerPassword);
         partnerLogin.Callback?.Dispose();
         Assert.True(partnerLogin.LoggedIn && partnerLogin.UsedCredentials, "Partner MFA login did not complete.");
 
@@ -83,6 +83,17 @@ public sealed class KeycloakProvisioningTests(KeycloakProvisioningFixture fixtur
         Assert.Equal(HttpStatusCode.OK, partnerUser.StatusCode);
         Assert.Equal(partnerUsername,
             JsonDocument.Parse(await partnerUser.Content.ReadAsStringAsync()).RootElement.GetProperty("username").GetString());
+
+        // #476: the rendered realm itself reports the OTP login, so the token's MFA gate opens.
+        using var tokenRequest = new HttpRequestMessage(HttpMethod.Post,
+            new Uri(BffLoginFixture.HrOrigin, "/api/account/tokens"))
+        {
+            Content = JsonContent.Create(new { name = "ci", lifetimeDays = 1, scopes = new[] { "records:read" } }),
+        };
+        tokenRequest.Headers.Add("X-CSRF-Token", await BffLoginFixture.CsrfTokenAsync(partnerBrowser));
+        using var tokenResponse = await partnerBrowser.SendAsync(tokenRequest);
+        Assert.True(tokenResponse.StatusCode == HttpStatusCode.Created,
+            $"{(int)tokenResponse.StatusCode} {await tokenResponse.Content.ReadAsStringAsync()}");
     }
 
     [Fact(Timeout = 120_000)]
