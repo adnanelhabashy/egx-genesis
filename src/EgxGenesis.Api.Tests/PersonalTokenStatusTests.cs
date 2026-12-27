@@ -48,9 +48,9 @@ public sealed class PersonalTokenStatusFixture : IAsyncLifetime
     {
         var name = username ?? $"token.status.{Guid.NewGuid():N}"[..24];
         const string password = "mfa-dev-only-password";
-        var userId = await Realm.CreateMfaUserAsync(name, password, "");
-        var login = await KeycloakBrowser.TryLoginWithTotpAsync(
-            browser, new Uri(BffLoginFixture.HrOrigin, "/bff/login"), name, password, "");
+        var userId = await Realm.CreateMfaUserAsync(name, password);
+        var login = await KeycloakBrowser.EnrolThenLoginWithOtpAsync(
+            () => CreateBrowser(), browser, new Uri(BffLoginFixture.HrOrigin, "/bff/login"), name, password);
         Assert.True(login.LoggedIn && login.UsedCredentials, $"MFA login failed for {name}.");
 
         var csrf = await BffLoginFixture.CsrfTokenAsync(browser);

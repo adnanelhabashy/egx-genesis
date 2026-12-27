@@ -105,6 +105,12 @@ await ensureServiceClient(manageUsers.clientId, manageUsers.secret,
   realmFile.users.find((user) => user.serviceAccountClientId === manageUsers.clientId)
     .clientRoles["realm-management"]);
 
+// #245: Personal API Tokens check the user's enabled state and roles through this read-only client.
+const userStatus = realmFile.clients.find((client) => client.clientId === "egx-user-status");
+await ensureServiceClient(userStatus.clientId, userStatus.secret,
+  realmFile.users.find((user) => user.serviceAccountClientId === userStatus.clientId)
+    .clientRoles["realm-management"]);
+
 // #89: the platform-internal Service Identity client, with the Runtime audience mapper.
 // An already-imported realm skips startup import, so converge it here too.
 async function ensureAudienceClient(clientId, secret, audience) {
@@ -140,6 +146,23 @@ async function ensureAudienceClient(clientId, secret, audience) {
     method: "PUT",
     body: JSON.stringify({ ...client, ...spec, protocolMappers }),
   });
+}
+
+// #476: an already-imported realm lacks the OTP step's authenticator reference and the BFF's
+// amr mapper, so an OTP login would not count as MFA. Converge both from the checked-in realm.
+const amrMapper = realmFile.clients.find((client) => client.clientId === "bff")
+  .protocolMappers.find((mapper) => mapper.protocolMapper === "oidc-amr-mapper");
+const [bff] = await admin("/clients?clientId=bff");
+if (!bff.protocolMappers?.some((mapper) => mapper.protocolMapper === amrMapper.protocolMapper)) {
+  await admin(`/clients/${bff.id}/protocol-mappers/models`, { method: "POST", body: JSON.stringify(amrMapper) });
+}
+const otpReference = realmFile.authenticatorConfig.find((config) => config.alias === "partner-otp");
+// A realm imported before the Partner flow (#76) still logs in with another flow; use the live one.
+const { browserFlow } = await admin("");
+const otpStep = (await admin(`/authentication/flows/${encodeURIComponent(browserFlow)}/executions`))
+  .find((execution) => execution.providerId === "auth-otp-form");
+if (otpStep && !otpStep.authenticationConfig) {
+  await admin(`/authentication/executions/${otpStep.id}/config`, { method: "POST", body: JSON.stringify(otpReference) });
 }
 
 const platformInternalSpec = realmFile.clients.find((client) => client.clientId === "platform-internal");
