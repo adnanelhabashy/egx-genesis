@@ -362,7 +362,7 @@ public static class FormRules
         {
             // Form.io submits an untouched text field as ""; the TypeScript tagger keeps
             // it as an empty string and only numeric, checkbox and calendar empties become null.
-            return componentType is "number" or "integer" or "day" or "datetime"
+            return componentType is "number" or "integer" or "stars" or "day" or "datetime"
                 ? new RuleValue.NullValue()
                 : new RuleValue.StringValue(string.Empty);
         }
@@ -385,7 +385,7 @@ public static class FormRules
             throw new RuleFormatException("a datetime field must hold a date-time with a UTC offset");
         }
 
-        if (componentType is "number" or "integer")
+        if (componentType is "number" or "integer" or "stars")
         {
             if (value is JsonValue number && number.TryGetValue<decimal>(out var decimalNumber))
                 return new RuleValue.DecimalValue(decimalNumber);

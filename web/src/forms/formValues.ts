@@ -51,6 +51,15 @@ export function submissionValues(schema: FormSchema, data: Record<string, unknow
       if (changed) values[grid] = next
     }
   for (const field of fields) {
+    // #238: clearing a stars field on a stored record sends null (an explicit update) rather
+    // than omitting the key and keeping the previous rating.
+    if (field.type === 'stars' && field.parent === undefined) {
+      const cleared = values[field.key] === null || values[field.key] === undefined || values[field.key] === ''
+      if (!cleared) continue
+      if (empty === 'omit') delete values[field.key]
+      else values[field.key] = null
+      continue
+    }
     if (field.type !== 'day' && field.type !== 'datetime') continue
     if (field.parent === undefined) {
       if (!(field.key in values)) continue

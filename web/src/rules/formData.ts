@@ -27,7 +27,7 @@ export interface TaggedFormData {
   errors: { field: string; message: string }[]
 }
 
-export const NUMERIC_COMPONENT_TYPES: Record<string, true> = { number: true, integer: true }
+export const NUMERIC_COMPONENT_TYPES: Record<string, true> = { number: true, integer: true, stars: true }
 
 const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/

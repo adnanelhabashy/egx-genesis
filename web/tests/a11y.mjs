@@ -97,6 +97,11 @@ test("a11y_baseline", async (t) => {
           contentType: "application/json",
           body: JSON.stringify({ content: JSON.stringify(schema), revision: 1, canEdit: true }),
         }));
+        await page.route(/\/api\/design\/applications\/disclosure\/plugins\?kind=FormComponent$/, (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ keys: [] }),
+        }));
         await page.route("**/api/design/applications/disclosure/definitions/DataModel/Disclosure", (route) => route.fulfill({
           status: 200,
           contentType: "application/json",
@@ -217,6 +222,58 @@ test("data grid passes axe and exposes row controls in ar and en", { timeout: 90
         assert.equal(await page.getByRole("button", { name: remove }).count(), 1);
         const add = locale === "ar" ? "إضافة صف 3" : "Add row 3";
         assert.equal(await page.getByRole("button", { name: add }).count(), 1);
+
+        const violations = await axeViolations(page);
+        assert.deepEqual(violations, [], `${locale}: ${JSON.stringify(violations)}`);
+      });
+      assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+    });
+  }
+});
+
+test("stars component passes axe in ar and en", { timeout: 90_000 }, async () => {
+  for (const locale of ["ar", "en"]) {
+    await withDistServer(async (origin) => {
+      const offline = offlineReport();
+      await withOfflineBrowser(origin, offline, async (page) => {
+        const schema = {
+          display: "form",
+          entity: "Review",
+          components: [
+            { type: "stars", key: "rating", label: locale === "ar" ? "التقييم" : "Rating" },
+            { type: "button", key: "submit", label: locale === "ar" ? "إرسال" : "Submit", action: "submit" },
+          ],
+        };
+        const json = (body) => ({
+          status: 200, contentType: "application/json", body: JSON.stringify(body),
+        });
+        await page.route("**/bff/preferences", (route) => route.fulfill(json({ language: locale })));
+        await page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
+        await page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+        await page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
+        await page.route("**/api/runtime/context", (route) => route.fulfill(json({
+          applicationId: "5eed0000-0000-4000-8000-000000000001",
+          slug: "review", name: "Review", partnerMode: "internal",
+        })));
+        await page.route("**/api/runtime/entry-points", (route) => route.fulfill(json({ items: [] })));
+        await page.route("**/api/runtime/forms/main", (route) => route.fulfill(json({
+          kind: "Form", key: "main", version: 1, content: JSON.stringify(schema),
+        })));
+        await page.route("**/api/runtime/pages", (route) => route.fulfill(json({ items: [] })));
+        await page.route("**/api/runtime/navigation", (route) => route.fulfill(json({
+          theme: null, menu: [], landingPage: null,
+        })));
+        await page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
+
+        await page.goto(`${origin}/runtime.html`);
+        await page.locator("fieldset.egx-stars").waitFor();
+        assert.equal(await page.locator("fieldset.egx-stars input[type='radio']").count(), 6);
+        assert.equal(await page.locator("fieldset.egx-stars legend").innerText(),
+          locale === "ar" ? "التقييم" : "Rating");
+        const first = await page.locator(".egx-star-option").nth(0).boundingBox();
+        const second = await page.locator(".egx-star-option").nth(1).boundingBox();
+        if (locale === "ar") assert.ok(first.x > second.x, "Arabic stars run right to left");
+        else assert.ok(first.x < second.x, "English stars run left to right");
 
         const violations = await axeViolations(page);
         assert.deepEqual(violations, [], `${locale}: ${JSON.stringify(violations)}`);

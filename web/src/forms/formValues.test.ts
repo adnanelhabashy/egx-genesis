@@ -139,3 +139,17 @@ test('a cleared number cell on a stored row sends null while a new row stays abs
     ],
   })
 })
+
+test('a cleared stars field is omitted on create and sent as null on update', () => {
+  const schema = {
+    display: 'form',
+    entity: 'Review',
+    components: [{ type: 'stars', key: 'rating', label: 'Rating' }],
+  }
+
+  expect(submissionValues(schema, { rating: 4 })).toEqual({ rating: 4 })
+  expect(submissionValues(schema, { rating: null })).toEqual({})
+  expect(submissionValues(schema, {}, 'null')).toEqual({ rating: null })
+  expect(submissionValues(schema, { rating: null }, 'null')).toEqual({ rating: null })
+  expect(submissionValues(schema, { rating: '' }, 'null')).toEqual({ rating: null })
+})

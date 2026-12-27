@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using EgxGenesis.Forms;
 using EgxGenesis.Persistence;
+using EgxGenesis.Plugins;
 using Npgsql;
 
 namespace EgxGenesis.Export;
@@ -31,19 +32,21 @@ public sealed class ReleaseInvalidException(IReadOnlyList<string> errors)
 /// content hash. Reads only the registry, Releases and Definition Versions inside the
 /// Application's scope; never Memberships, role grants, Data Sources or Business Records.
 /// </summary>
-public sealed class ApplicationPackage(string connectionString)
+public sealed class ApplicationPackage(string connectionString, FormComponentAdapter? components = null)
 {
     private static readonly DateTimeOffset FixedTimestamp = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly Regex KeyPattern =
         new("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", RegexOptions.CultureInvariant);
+    private readonly IReadOnlySet<string> knownComponents =
+        components?.KnownComponents() ?? FormComponentAdapter.BuiltInComponentTypes;
 
     public async Task<byte[]> ExportAsync(Guid applicationId, int releaseNo,
         CancellationToken cancellationToken = default) =>
         await ApplicationScope.RunAsync(connectionString, applicationId, null, PartnerScope.Internal,
-            conn => ExportAsync(conn, applicationId, releaseNo, cancellationToken));
+            conn => ExportAsync(conn, applicationId, releaseNo, knownComponents, cancellationToken));
 
     private static async Task<byte[]> ExportAsync(NpgsqlConnection conn, Guid applicationId, int releaseNo,
-        CancellationToken cancellationToken)
+        IReadOnlySet<string> knownComponents, CancellationToken cancellationToken)
     {
         string slug;
         string name;
@@ -89,12 +92,15 @@ public sealed class ApplicationPackage(string connectionString)
         }
 
         // #224: the active Release is what a target environment would publish, so re-run the
-        // Form schema validator before handing out its package.
+        // Form schema validator before handing out its package. #238: a published Release's
+        // known component plugins stay valid for export even after the plugin is disabled;
+        // an unknown component type is still refused.
         if (activeRelease == releaseNo)
         {
             var errors = new List<string>();
             foreach (var definition in definitions.Where(definition => definition.Kind == "Form"))
-                errors.AddRange(FormioSchema.UnsupportedFeatures(definition.Content));
+                errors.AddRange(FormioSchema.UnsupportedFeatures(definition.Content,
+                    enabledPluginTypes: knownComponents, knownPluginTypes: knownComponents));
             if (errors.Count > 0)
                 throw new ReleaseInvalidException(errors);
         }

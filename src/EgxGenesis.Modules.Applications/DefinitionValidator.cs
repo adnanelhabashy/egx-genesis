@@ -37,7 +37,8 @@ public static class DefinitionValidator
     public static async Task<IReadOnlyList<DefinitionError>> ValidateAsync(Guid applicationId,
         IReadOnlyList<DraftDefinition> drafts, IRecords records, IApplications applications,
         ComponentRegistry? pageComponents = null, CancellationToken cancellationToken = default,
-        IDataOperationValidator? dataOperations = null, RuleFunctionAdapter? ruleFunctions = null)
+        IDataOperationValidator? dataOperations = null, RuleFunctionAdapter? ruleFunctions = null,
+        IReadOnlySet<string>? enabledPluginTypes = null, IReadOnlySet<string>? knownPluginTypes = null)
     {
         // A Page is checked before the Elsa call and before any row: an unknown Component, a
         // forbidden prop or a role the Release does not define activates nothing (#203).
@@ -145,7 +146,7 @@ public static class DefinitionValidator
             {
                 case DefinitionKind.Form:
                     foreach (var error in await ValidateFormAsync(applicationId, draft.Content, changedModels,
-                                 records, allowedFunctions, cancellationToken))
+                                 records, allowedFunctions, enabledPluginTypes, knownPluginTypes, cancellationToken))
                         errors.Add(new DefinitionError(DefinitionKind.Form, draft.Key, error));
                     foreach (var lookupKey in FormioSchema.Lookups(draft.Content).Values
                                  .Distinct(StringComparer.Ordinal))
@@ -351,9 +352,11 @@ public static class DefinitionValidator
 
     private static async Task<IReadOnlyList<string>> ValidateFormAsync(Guid applicationId,
         string content, IReadOnlyDictionary<string, IReadOnlyList<DataModelField>> changedModels,
-        IRecords records, IReadOnlyCollection<string>? allowedFunctions, CancellationToken cancellationToken)
+        IRecords records, IReadOnlyCollection<string>? allowedFunctions,
+        IReadOnlySet<string>? enabledPluginTypes, IReadOnlySet<string>? knownPluginTypes,
+        CancellationToken cancellationToken)
     {
-        var errors = FormioSchema.UnsupportedFeatures(content);
+        var errors = FormioSchema.UnsupportedFeatures(content, enabledPluginTypes, knownPluginTypes);
         if (errors.Count > 0)
             return errors;
 
