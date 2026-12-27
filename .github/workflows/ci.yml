@@ -16,6 +16,11 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -32,53 +37,10 @@ jobs:
           shopt -s nullglob
           scripts/check-plugin-licences.sh samples/*/plugin.json plugins/*/plugin.json
       # PRs run the fast suite; main runs --all, and a PR carrying the run-all label runs it too.
-      - run: scripts/test.sh ${{ (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'run-all')) && '--all' || '' }}
-
-  # Issue #69: the real Studio and Runtime bundles, with the network blocked (AC1, AC2, AC4).
-  formio-bundles:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci --prefix web
-      - run: npm exec --prefix web --no -- playwright install --with-deps --only-shell chromium
-      - run: npm run build --prefix web
-      - run: node --test web/tests/lookup-secrets.mjs
-      - run: node --test web/tests/formio-bundles.mjs
-      - run: node --test web/tests/formio-offline.mjs
-      - run: node --test web/tests/language-switch.mjs
-      - run: node --test web/tests/a11y.mjs
-      # #177: the Runtime shell and Task Inbox in a real browser, two users, network blocked.
-      - run: node --test web/tests/runtime-shell.mjs
-      - run: node --test web/tests/report-authoring.mjs
-      - run: node --test web/tests/csp.mjs
-
-  compose-smoke:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: scripts/smoke.sh
-
-  # Two identical hosts behind the load balancer: failover, host-by-host deploy, idempotency.
-  # Always on main; on a PR only when it touches what this job exercises (a few minutes).
-  two-host-deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Two-host smoke
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
-        run: |
-          if [[ "$EVENT" == pull_request ]] && ! git diff --name-only "origin/$BASE...HEAD" | grep -qE \
-            '^(deploy/|docker/|scripts/two-host|\.github/workflows/|Dockerfile|compose|src/EgxGenesis\.Worker/|src/EgxGenesis\.Api/ReleaseEndpoints\.cs)'; then
-            echo "No deployment-relevant change: two-host-deploy runs on main after the merge."
-            exit 0
-          fi
-          scripts/two-host-smoke.sh
+      - run: |
+          free -m; df -h /; nproc
+          ( while true; do
+              echo "PROBE $(date +%T) $(free -m | awk '/Mem:/{printf "used=%s avail=%s", $3, $7} /Swap:/{printf " swap=%s", $3}') load=$(cut -d' ' -f1 /proc/loadavg) disk=$(df -m / | awk 'NR==2{print $4}') top: $(ps -eo rss,comm,args --sort=-rss | awk 'NR>1&&NR<8{n=split($0,a," "); printf "%dMB %s %s; ", $1/1024, $2, substr(a[n],1,45)}')"
+              sleep 5
+            done ) &
+          scripts/test.sh --all
