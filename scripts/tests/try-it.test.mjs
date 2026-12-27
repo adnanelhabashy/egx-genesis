@@ -310,7 +310,12 @@ test("service clients get only their realm-management roles and provisioning is 
       ["CN=Ahmed Mahmoud,OU=Disclosure,DC=egx,DC=local"]);
     assert.ok(state.profile.attributes.some((attribute) => attribute.name === "manager"));
     assert.ok(state.profile.attributes.some((attribute) => attribute.name === "department"));
-    assert.equal(state.profilePuts, 2); // manager, then department, each declared once; the second run adds none
+    const partnerId = state.profile.attributes.filter((attribute) => attribute.name === "partner_id");
+    assert.equal(partnerId.length, 1, "partner_id must be declared exactly once across two runs");
+    assert.deepEqual(partnerId[0].permissions, { view: ["admin"], edit: ["admin"] });
+    assert.equal(state.profile.unmanagedAttributePolicy, undefined,
+      "do not set unmanagedAttributePolicy; declare partner_id with admin-only permissions");
+    assert.equal(state.profilePuts, 3); // manager, department and partner_id, each declared once
     assert.equal(state.userPuts, 1);
   } finally {
     server.closeAllConnections();
