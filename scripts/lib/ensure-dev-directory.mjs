@@ -261,4 +261,19 @@ if (managerDn) {
     }
   }
 }
+// #480: the realm files do not declare partner_id in the user profile yet, so Keycloak 26
+// drops it and the conditional OTP flow never sees the Partner user. Admin-only so a Partner
+// cannot clear their own MFA requirement; remove this when the realm files declare it.
+{
+  const profile = await admin("/users/profile")
+  if (!profile.attributes.some((attribute) => attribute.name === "partner_id")) {
+    profile.attributes.push({
+      name: "partner_id",
+      displayName: "partner_id",
+      multivalued: true,
+      permissions: { view: ["admin"], edit: ["admin"] },
+    })
+    await admin("/users/profile", { method: "PUT", body: JSON.stringify(profile) })
+  }
+}
 console.log(manager.id)

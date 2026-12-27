@@ -135,7 +135,7 @@ async function signIn(base, username, password, options = {}) {
         await context.dispose();
         throw new Error(`Signed in but /bff/user returned ${user.status()}`);
       }
-      return { context, totpKey, usedCounter, enrolledHere };
+      return { context, totpKey, usedCounter, enrolledHere, otpSubmitted: submittedOtp };
     }
     const form = parseForm(html);
     if (!form) {
@@ -202,7 +202,7 @@ async function signIn(base, username, password, options = {}) {
           await context.dispose();
           throw new Error(`Signed in but /bff/user returned ${user.status()}`);
         }
-        return { context, totpKey, usedCounter, enrolledHere };
+        return { context, totpKey, usedCounter, enrolledHere, otpSubmitted: submittedOtp };
       }
       response = await context.get(location, { maxRedirects: 20 });
     }
@@ -275,6 +275,12 @@ async function configurePartnerUser(token, userId, partnerId, password, first, l
     method: "PUT",
     body: JSON.stringify({ type: "password", value: password, temporary: false }),
   });
+  const stored = await keycloakRequest(token, `/users/${encodeURIComponent(userId)}`);
+  const storedPartner = stored.attributes?.partner_id ?? [];
+  if (storedPartner.length !== 1 || storedPartner[0] !== partnerId) {
+    throw new Error(`Keycloak did not store partner_id for user ${userId} (got ${JSON.stringify(storedPartner)}); ` +
+      "the realm user profile must declare partner_id, as scripts/lib/ensure-dev-directory.mjs does (#480).");
+  }
 }
 
 function makeZip(entries) {
@@ -1156,6 +1162,7 @@ async function getToken(role) {
       const person = state.people[role];
       const session = await signInAs(person, { totpKey: person.totpKey, usedCounter: person.usedCounter });
       person.usedCounter = session.usedCounter;
+      person.tokenLoginOtp = session.otpSubmitted;
       try {
         const response = await sendJson(session.context, "POST", `${state.appOrigin}/api/account/tokens`,
           { name: `demo-${role}`, lifetimeDays: 90, scopes: ["endpoints:invoke"] },
@@ -1223,6 +1230,7 @@ test("token_has_mfa_and_start_is_idempotent", async () => {
   assert.equal(refused.status(), 403, `enrolment-only token: ${refused.status()} ${redact(refusedBody)}`);
   assert.equal(JSON.parse(refusedBody).error, "mfa_required");
   const token = await getToken("preparer");
+  assert.equal(preparer.tokenLoginOtp, true, "The token login did not ask for an OTP code");
   const key = `idem-start-${state.runId}`;
   const startId = crypto.randomUUID();
   const first = await startDisclosure(token, "Q3 financial statements", key, startId);
