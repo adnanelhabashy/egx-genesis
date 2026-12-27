@@ -736,6 +736,45 @@ test("the Runtime renders Stars in ar and en as a numeric native radio group", a
   assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
 });
 
+test("a required Stars field announces that it is missing and then answered", async () => {
+  const offline = offlineReport();
+  await withBundles(offline, async (page, origin) => {
+    const json = (body) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    await page.route("**/bff/preferences", (route) => route.fulfill(json({ language: "en" })));
+    await page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
+    await page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+    await page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
+    await page.route("**/api/runtime/context", (route) => route.fulfill(json({
+      applicationId: "5eed0000-0000-4000-8000-000000000001", slug: "hr", name: "HR", partnerMode: "internal",
+    })));
+    await page.route("**/api/runtime/entry-points", (route) => route.fulfill(json({ items: [] })));
+    await page.route("**/api/runtime/pages", (route) => route.fulfill(json({ items: [] })));
+    await page.route("**/api/runtime/navigation", (route) => route.fulfill(json({
+      theme: null, menu: [], landingPage: null,
+    })));
+    await page.route("**/api/runtime/forms/main", (route) => route.fulfill(json({
+      kind: "Form", key: "main", version: 1, content: JSON.stringify({
+        display: "form",
+        entity: "Review",
+        components: [
+          { type: "stars", key: "rating", label: "Rating", validate: { required: true } },
+          { type: "button", key: "submit", label: "Submit", action: "submit" },
+        ],
+      }),
+    })));
+    await page.goto(`${origin}/runtime.html`);
+    const group = page.getByRole("radiogroup", { name: "Rating" });
+    await group.waitFor();
+    assert.equal(await group.getAttribute("aria-required"), "true");
+    await page.locator(".egx-renderer button[type='submit']").click();
+    await page.locator("fieldset.egx-stars[aria-invalid='true']").waitFor();
+    await page.locator(".formio-component-rating .formio-errors", { hasText: "Rating is required" }).waitFor();
+    await group.getByLabel("3 of 5").check();
+    await page.locator("fieldset.egx-stars[aria-invalid='false']").waitFor();
+  });
+  assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+});
+
 test("a Stars task disables read-only controls and clearing sends null", async () => {
   const offline = offlineReport();
   await withBundles(offline, async (page, origin) => {

@@ -2,7 +2,7 @@
 // group of five ratings plus a clear choice when the field is optional. Its value is an
 // integer 1..5 or null. Everything it injects into HTML is escaped and local: no eval,
 // no new Function, no network request, no external URL.
-import { Components, Formio } from '@formio/js/form'
+import { Components } from '@formio/js/form'
 import { languageInfo, t, type Locale } from '../../i18n/strings'
 import { paletteText } from '../paletteLocale'
 
@@ -25,6 +25,8 @@ interface StarsFieldBase {
     callback: (event?: Event) => void): void
   updateComponentValue(value: unknown, flags?: Record<string, unknown>): boolean
   attach(element: HTMLElement): Promise<unknown>
+  setErrorClasses(elements: HTMLElement[], dirty: boolean, hasErrors: boolean, hasMessages: boolean,
+    element?: HTMLElement): void
 }
 
 const TextFieldBase = Components.components
@@ -103,7 +105,7 @@ export class StarsComponent extends TextFieldBase {
     const options = [1, 2, 3, 4, 5].map((rating) => option(rating)).join('')
       + (required ? '' : option(null))
     const legendClass = this.component.hideLabel ? 'visually-hidden' : 'form-label'
-    return `<fieldset class="egx-stars" ref="starsGroup" dir="${languageInfo[locale].direction}" lang="${languageInfo[locale].tag}">
+    return `<fieldset class="egx-stars" ref="starsGroup" role="radiogroup" aria-required="${required}" dir="${languageInfo[locale].direction}" lang="${languageInfo[locale].tag}">
       <legend class="${legendClass}">${label}${required ? '<span class="required-star" aria-hidden="true">*</span>' : ''}</legend>
       <div class="egx-stars-options">${options}</div>
     </fieldset>`
@@ -120,6 +122,14 @@ export class StarsComponent extends TextFieldBase {
     }
     this.syncRadios()
     return attached
+  }
+
+  // Form.io marks refs.input as invalid; Stars has none, so the radio group carries the state.
+  setErrorClasses(elements: HTMLElement[], dirty: boolean, hasErrors: boolean, hasMessages: boolean,
+    element?: HTMLElement): void {
+    super.setErrorClasses(elements, dirty, hasErrors, hasMessages, element)
+    const group = this.refs.starsGroup
+    if (group instanceof HTMLElement) group.setAttribute('aria-invalid', String(hasErrors))
   }
 
   updateValue(value: unknown, flags: Record<string, unknown> = {}): boolean {
@@ -145,11 +155,4 @@ export class StarsComponent extends TextFieldBase {
       radio.disabled = this.disabled
     }
   }
-}
-
-/** Registers the Stars component platform-wide (ADR-0003 custom pattern). */
-export function registerStarsComponent(): void {
-  const plugin = { components: { stars: StarsComponent } }
-  // oxlint-disable-next-line react-hooks/rules-of-hooks -- Formio.use is Form.io's plugin API, not a React hook
-  Formio.use(plugin)
 }
