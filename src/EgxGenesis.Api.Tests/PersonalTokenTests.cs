@@ -37,6 +37,26 @@ public sealed class PersonalTokenTests(BffLoginFixture fixture) : IClassFixture<
             "SELECT id FROM access.personal_tokens", row => row.GetGuid(0)));
     }
 
+    // #476: enrolling an authenticator proves only the password, so that first session is not MFA.
+    [Fact]
+    public async Task Enrolment_login_alone_is_not_mfa()
+    {
+        await BffLoginFixture.ResetPersonalTokensAsync();
+        const string password = "mfa-dev-only-password";
+        await fixture.Realm.CreateMfaUserAsync("token.enrolling", password);
+        using var browser = fixture.CreateBrowser();
+        var login = await KeycloakBrowser.TryLoginWithTotpAsync(
+            browser, new Uri(BffLoginFixture.HrOrigin, "/bff/login"), "token.enrolling", password, "");
+        login.Callback?.Dispose();
+        Assert.True(login.LoggedIn && login.TotpKey is not null);
+
+        var csrf = await BffLoginFixture.CsrfTokenAsync(browser);
+        using var refused = await SendAsync(browser, HttpMethod.Post, "/api/account/tokens", csrf,
+            new { name = "ci", lifetimeDays = 90, scopes = new[] { "records:read" } });
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Contains("mfa_required", await refused.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public async Task Create_list_revoke()
     {
@@ -384,11 +404,10 @@ public sealed class PersonalTokenTests(BffLoginFixture fixture) : IClassFixture<
     private async Task<HttpClient> LoginWithMfaAsync(string username)
     {
         var password = "mfa-dev-only-password";
-        const string secret = ""; // first login enrols TOTP using the secret Keycloak's page issues
-        await fixture.Realm.CreateMfaUserAsync(username, password, secret);
+        await fixture.Realm.CreateMfaUserAsync(username, password);
         var browser = fixture.CreateBrowser();
-        var login = await KeycloakBrowser.TryLoginWithTotpAsync(
-            browser, new Uri(BffLoginFixture.HrOrigin, "/bff/login"), username, password, secret);
+        var login = await KeycloakBrowser.EnrolThenLoginWithOtpAsync(
+            () => fixture.CreateBrowser(), browser, new Uri(BffLoginFixture.HrOrigin, "/bff/login"), username, password);
         var callbackBody = login.Callback is null ? "<null>" : await login.Callback.Content.ReadAsStringAsync();
         Assert.True(login.LoggedIn && login.UsedCredentials,
             $"MFA login failed for {username}: {login.Callback?.StatusCode} {callbackBody}");

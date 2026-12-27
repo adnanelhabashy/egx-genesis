@@ -96,10 +96,13 @@ public static partial class KeycloakBrowser
 
     /// <summary>Completes a login that lands on Keycloak's TOTP enrolment (or OTP entry) page
     /// (#244), answering with a real RFC 6238 code. On enrolment the page carries the secret
-    /// Keycloak generated; otherwise <paramref name="totpSecret"/> supplies it.</summary>
+    /// Keycloak generated; otherwise <paramref name="totpSecret"/> or <paramref name="totpKey"/>
+    /// supplies it.</summary>
     public static async Task<LoginAttempt> TryLoginWithTotpAsync(
-        HttpClient client, Uri loginUrl, string username, string password, string totpSecret)
+        HttpClient client, Uri loginUrl, string username, string password, string totpSecret,
+        byte[]? totpKey = null)
     {
+        var enrolledKey = totpKey;
         using var challenge = await GetAsync(client, loginUrl);
         var url = Resolve(challenge.RequestMessage!.RequestUri!, RedirectOf(challenge));
 
@@ -112,7 +115,7 @@ public static partial class KeycloakBrowser
                 if (url.Host == loginUrl.Host)
                 {
                     response.Dispose();
-                    return new(true, UsedCredentials: true, await GetAsync(client, url));
+                    return new(true, UsedCredentials: true, await GetAsync(client, url), enrolledKey);
                 }
                 response.Dispose();
                 continue;
@@ -125,7 +128,8 @@ public static partial class KeycloakBrowser
             response.Dispose();
             var form = ParseForm(html);
             if (!html.Contains("name=\"username\"", StringComparison.Ordinal)
-                && !html.Contains("name=\"totp\"", StringComparison.Ordinal))
+                && !html.Contains("name=\"totp\"", StringComparison.Ordinal)
+                && !html.Contains("name=\"otp\"", StringComparison.Ordinal))
             {
                 var delivered = await PostFormAsync(client, Resolve(url, form.Action), form.Fields);
                 return new(true, UsedCredentials: false, delivered);
@@ -137,18 +141,24 @@ public static partial class KeycloakBrowser
                 fields["username"] = username;
                 fields["password"] = password;
             }
-            var key = fields.TryGetValue("totpSecret", out var enrolled) && enrolled.Length > 0
-                ? System.Text.Encoding.UTF8.GetBytes(enrolled.Replace(" ", ""))
-                : Base32Decode(totpSecret);
+            if (fields.TryGetValue("totpSecret", out var enrolled) && enrolled.Length > 0)
+                enrolledKey = System.Text.Encoding.UTF8.GetBytes(enrolled.Replace(" ", ""));
+            var key = enrolledKey ?? Base32Decode(totpSecret);
             if (html.Contains("name=\"totp\"", StringComparison.Ordinal))
                 fields["totp"] = TotpCode(key);
+            if (html.Contains("name=\"otp\"", StringComparison.Ordinal))
+            {
+                // Keycloak accepts a code once; enrolment used the current one, and the policy's
+                // look-around window also accepts the next.
+                fields["otp"] = TotpCode(key, DateTimeOffset.UtcNow.AddSeconds(30));
+            }
 
             using var submitted = await PostFormAsync(client, Resolve(url, form.Action), fields);
             if (submitted.Headers.Location is { } location)
             {
                 url = Resolve(url, location.ToString());
                 if (url.Host == loginUrl.Host)
-                    return new(true, UsedCredentials: true, await GetAsync(client, url));
+                    return new(true, UsedCredentials: true, await GetAsync(client, url), enrolledKey);
                 continue;
             }
 
@@ -156,18 +166,33 @@ public static partial class KeycloakBrowser
             if (nextHtml.Contains("<form", StringComparison.OrdinalIgnoreCase))
             {
                 var next = ParseForm(nextHtml);
-                if (nextHtml.Contains("name=\"totp\"", StringComparison.Ordinal)
+                if ((nextHtml.Contains("name=\"totp\"", StringComparison.Ordinal)
+                        || nextHtml.Contains("name=\"otp\"", StringComparison.Ordinal))
                     && !next.Fields.ContainsKey("username"))
                 {
                     url = Resolve(url, next.Action);
                     continue;
                 }
                 var posted = await PostFormAsync(client, Resolve(url, next.Action), next.Fields);
-                return new(true, UsedCredentials: true, posted);
+                return new(true, UsedCredentials: true, posted, enrolledKey);
             }
             return new(false, UsedCredentials: true, submitted);
         }
         throw new HttpRequestException("Keycloak did not complete the MFA login redirect chain.");
+    }
+
+    /// <summary>A real MFA login (#476): enrols TOTP in one browser, then signs in from a fresh
+    /// one with a code. Keycloak reports <c>amr</c> = <c>otp</c> only for a login that answered
+    /// the OTP form; the enrolment login proved just the password.</summary>
+    public static async Task<LoginAttempt> EnrolThenLoginWithOtpAsync(
+        Func<HttpClient> createBrowser, HttpClient browser, Uri loginUrl, string username, string password)
+    {
+        using var enrolment = createBrowser();
+        var enrolled = await TryLoginWithTotpAsync(enrolment, loginUrl, username, password, "");
+        enrolled.Callback?.Dispose();
+        if (!enrolled.LoggedIn || enrolled.TotpKey is null)
+            return enrolled;
+        return await TryLoginWithTotpAsync(browser, loginUrl, username, password, "", enrolled.TotpKey);
     }
 
     /// <summary>RFC 6238 TOTP (HMAC-SHA1, 6 digits, 30-second step) for Keycloak's default policy.</summary>
@@ -210,7 +235,8 @@ public static partial class KeycloakBrowser
         return output.ToArray();
     }
 
-    public readonly record struct LoginAttempt(bool LoggedIn, bool UsedCredentials, HttpResponseMessage? Callback);
+    public readonly record struct LoginAttempt(bool LoggedIn, bool UsedCredentials, HttpResponseMessage? Callback,
+        byte[]? TotpKey = null);
 
     public static async Task<HttpResponseMessage> GetAsync(HttpClient client, Uri url)
     {

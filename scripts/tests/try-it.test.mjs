@@ -89,7 +89,12 @@ test("dev realm import defines the directory client and Amira's manager", () => 
 
 test("service clients get only their realm-management roles and provisioning is idempotent", async () => {
   const state = {
-    clients: [{ id: "realm-mgmt-uuid", clientId: "realm-management" }],
+    clients: [
+      { id: "realm-mgmt-uuid", clientId: "realm-management" },
+      { id: "bff-uuid", clientId: "bff", protocolMappers: [{ name: "groups", protocolMapper: "oidc-group-membership-mapper" }] },
+    ],
+    otpStep: { id: "otp-step", providerId: "auth-otp-form" },
+    otpConfigs: [],
     serviceAccountRoles: {},
     realmRoles: { "sa-egx-directory": [{ id: "default-role", name: "default-roles-egx-genesis" }] },
     defaultScopes: {},
@@ -118,6 +123,27 @@ test("service clients get only their realm-management roles and provisioning is 
     if (url.pathname === "/admin/realms/egx-genesis/clients" && req.method === "POST") {
       state.posts += 1;
       state.clients.push({ id: `${body.clientId}-uuid`, ...body });
+      res.statusCode = 201;
+      res.end("{}");
+      return;
+    }
+    if (url.pathname === "/admin/realms/egx-genesis") {
+      res.end(JSON.stringify({ browserFlow: "browser" }));
+      return;
+    }
+    if (url.pathname === "/admin/realms/egx-genesis/authentication/flows/browser/executions") {
+      res.end(JSON.stringify([{ id: "cookie-step", providerId: "auth-cookie" }, state.otpStep]));
+      return;
+    }
+    if (url.pathname === "/admin/realms/egx-genesis/authentication/executions/otp-step/config" && req.method === "POST") {
+      state.otpConfigs.push(body);
+      state.otpStep.authenticationConfig = "otp-config";
+      res.statusCode = 201;
+      res.end("{}");
+      return;
+    }
+    if (url.pathname === "/admin/realms/egx-genesis/clients/bff-uuid/protocol-mappers/models" && req.method === "POST") {
+      state.clients.find((client) => client.clientId === "bff").protocolMappers.push(body);
       res.statusCode = 201;
       res.end("{}");
       return;
@@ -250,7 +276,13 @@ test("service clients get only their realm-management roles and provisioning is 
     const keycloakAdmin = state.clients.find((client) => client.clientId === "egx-keycloak-admin");
     const manageUsers = state.clients.find((client) => client.clientId === "egx-manage-users");
     const platformInternal = state.clients.find((client) => client.clientId === "platform-internal");
-    assert.equal(state.clients.length, 5);
+    assert.equal(state.clients.length, 7);
+    // #476: a completed OTP step reaches the ID token, added once to an already-imported realm.
+    const bff = state.clients.find((client) => client.clientId === "bff");
+    assert.deepEqual(bff.protocolMappers.map((mapper) => mapper.protocolMapper),
+      ["oidc-group-membership-mapper", "oidc-amr-mapper"]);
+    assert.deepEqual(state.otpConfigs.map((config) => config.config["default.reference.value"]), ["otp"]);
+    assert.deepEqual(state.serviceAccountRoles["sa-egx-user-status"], ["view-users", "view-realm", "view-events"]);
     assert.equal(directory.publicClient, false);
     assert.equal(directory.serviceAccountsEnabled, true);
     assert.equal(directory.standardFlowEnabled, false);
@@ -273,7 +305,7 @@ test("service clients get only their realm-management roles and provisioning is 
     assert.equal(state.users.length, 1);
     assert.equal(state.users[0].firstName, "Ahmed");
     assert.equal(state.users[0].lastName, "Mahmoud");
-    assert.equal(state.posts, 4);
+    assert.equal(state.posts, 5);
     assert.deepEqual(state.amira.attributes.manager,
       ["CN=Ahmed Mahmoud,OU=Disclosure,DC=egx,DC=local"]);
     assert.ok(state.profile.attributes.some((attribute) => attribute.name === "manager"));
