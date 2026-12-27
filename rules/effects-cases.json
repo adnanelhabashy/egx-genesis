@@ -247,7 +247,78 @@
       ],
       "data": { "lines": [ { "amount": "10.25" }, { "amount": "20.25" }, { "amount": "5.00" } ] },
       "expect": { "hidden": [], "required": [], "calculated": { "total": { "t": "decimal", "v": "35.5" } }, "errors": [] }
+    },
+    {
+      "name": "stars-read-and-conditionally-required",
+      "fields": [
+        { "key": "rating", "type": "stars" },
+        { "key": "reason", "type": "textfield" }
+      ],
+      "rules": [
+        {
+          "key": "reason-required",
+          "kind": "required",
+          "target": "reason",
+          "expression": { "op": "eq", "args": [ { "field": "rating" }, { "lit": { "t": "decimal", "v": "5" } } ] },
+          "tests": [ { "name": "five", "data": { "rating": { "t": "decimal", "v": "5" } }, "expect": { "value": { "t": "bool", "v": true } } } ]
+        }
+      ],
+      "data": { "rating": 5 },
+      "expect": { "hidden": [], "required": [ "reason" ], "calculated": {}, "errors": [] }
+    },
+    {
+      "name": "stars-visibility-by-rating",
+      "fields": [
+        { "key": "rating", "type": "stars" },
+        { "key": "note", "type": "textfield" }
+      ],
+      "rules": [
+        {
+          "key": "note-visible",
+          "kind": "visibility",
+          "target": "note",
+          "expression": { "op": "gt", "args": [ { "field": "rating" }, { "lit": { "t": "decimal", "v": "2" } } ] },
+          "tests": [ { "name": "two", "data": { "rating": { "t": "decimal", "v": "2" } }, "expect": { "value": { "t": "bool", "v": false } } } ]
+        }
+      ],
+      "data": { "rating": 1, "note": "hidden" },
+      "expect": { "hidden": [ "note" ], "required": [], "calculated": {}, "errors": [] }
+    },
+    {
+      "name": "stars-empty-string-is-null",
+      "fields": [
+        { "key": "rating", "type": "stars" },
+        { "key": "note", "type": "textfield" }
+      ],
+      "rules": [
+        {
+          "key": "note-visible",
+          "kind": "visibility",
+          "target": "note",
+          "expression": { "op": "is_null", "args": [ { "field": "rating" } ] },
+          "tests": [ { "name": "empty", "data": { "rating": { "t": "null" } }, "expect": { "value": { "t": "bool", "v": true } } } ]
+        }
+      ],
+      "data": { "rating": "", "note": "visible" },
+      "expect": { "hidden": [], "required": [], "calculated": {}, "errors": [] }
+    },
+    {
+      "name": "stars-read-in-a-calculation",
+      "fields": [
+        { "key": "rating", "type": "stars" },
+        { "key": "total", "type": "number" }
+      ],
+      "rules": [
+        {
+          "key": "total",
+          "kind": "calculation",
+          "target": "total",
+          "expression": { "op": "add", "args": [ { "field": "rating" }, { "lit": { "t": "decimal", "v": "1" } } ] },
+          "tests": [ { "name": "four", "data": { "rating": { "t": "decimal", "v": "4" } }, "expect": { "value": { "t": "decimal", "v": "5" } } } ]
+        }
+      ],
+      "data": { "rating": 4 },
+      "expect": { "hidden": [], "required": [], "calculated": { "total": { "t": "decimal", "v": "5" } }, "errors": [] }
     }
-
   ]
 }

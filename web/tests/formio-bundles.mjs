@@ -455,10 +455,10 @@ const gridSchema = {
 const gridRowOne = "a1f4a4a4-1111-4444-8444-000000000001";
 const gridRowTwo = "a1f4a4a4-1111-4444-8444-000000000002";
 
-async function routeTaskPage(page, { language, writableFields, record, onPost }) {
+async function routeTaskPage(page, { language, writableFields, record, onPost,
+  formSchema = gridSchema, taskId = "5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f",
+  recordId = "6f1c2a44-3b7e-4b0e-9a2f-1f7f2f0c9d11", entity = "Invoice" }) {
   const applicationId = "5eed0000-0000-4000-8000-000000000001";
-  const taskId = "5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f";
-  const recordId = "6f1c2a44-3b7e-4b0e-9a2f-1f7f2f0c9d11";
   await page.route("**/bff/preferences", (route) => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify({ language }),
   }));
@@ -497,8 +497,8 @@ async function routeTaskPage(page, { language, writableFields, record, onPost })
           id: taskId, applicationId, name: "Review invoice", revision: 1, state: "Claimed",
           formKey: "invoice.review", formVersion: 1, recordId, allowedOutcomes: ["Accept"],
         },
-        formSchema: gridSchema,
-        record: { id: recordId, entity: "Invoice", revision: 1, dataModelVersion: 1, data: record },
+        formSchema,
+        record: { id: recordId, entity, revision: 1, dataModelVersion: 1, data: record },
         allowedOutcomes: ["Accept"],
         writableFields,
         processing: false,
@@ -662,6 +662,171 @@ test("a read-only Data Grid exposes no row controls", async () => {
   assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
 });
 
+test("the Runtime renders Stars in ar and en as a numeric native radio group", async () => {
+  const offline = offlineReport();
+  const posted = [];
+  await withBundles(offline, async (page, origin) => {
+    let language = "en";
+    const json = (body, status = 200) => ({
+      status,
+      contentType: status === 200 ? "application/json" : "application/problem+json",
+      body: JSON.stringify(body),
+    });
+    await page.route("**/bff/preferences", (route) => route.fulfill(json({ language })));
+    await page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
+    await page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+    await page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
+    await page.route("**/api/runtime/context", (route) => route.fulfill(json({
+      applicationId: "5eed0000-0000-4000-8000-000000000001",
+      slug: "hr", name: "HR", partnerMode: "internal",
+    })));
+    await page.route("**/api/runtime/entry-points", (route) => route.fulfill(json({ items: [] })));
+    await page.route("**/api/runtime/forms/main", (route) => {
+      const label = language === "ar" ? "التقييم" : "Rating";
+      const schema = {
+        display: "form",
+        entity: "Review",
+        components: [
+          { type: "stars", key: "rating", label },
+          { type: "button", key: "submit", label: language === "ar" ? "إرسال" : "Submit", action: "submit" },
+        ],
+      };
+      return route.fulfill(json({
+        kind: "Form", key: "main", version: 1, content: JSON.stringify(schema),
+      }));
+    });
+    await page.route("**/api/runtime/pages", (route) => route.fulfill(json({ items: [] })));
+    await page.route("**/api/runtime/navigation", (route) => route.fulfill(json({
+      theme: null, menu: [], landingPage: null,
+    })));
+    await page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
+    await page.route("**/api/records/Review", (route) => {
+      posted.push({ language, body: JSON.parse(route.request().postData() ?? "{}") });
+      return route.fulfill(json({ id: "11111111-1111-1111-1111-111111111111" }, 201));
+    });
+
+    for (const locale of ["ar", "en"]) {
+      language = locale;
+      await page.goto(`${origin}/runtime.html`);
+      await page.locator("fieldset.egx-stars").waitFor();
+      assert.equal(await page.locator("fieldset.egx-stars input[type='radio']").count(), 6);
+      assert.equal(await page.locator("fieldset.egx-stars legend").innerText(),
+        locale === "ar" ? "التقييم" : "Rating");
+      assert.equal(await page.locator("label[for='rating-3']").innerText(),
+        locale === "ar" ? "3 من 5" : "3 of 5");
+      assert.equal(await page.locator("label[for='rating-none']").innerText(),
+        locale === "ar" ? "بدون تقييم" : "No rating");
+
+      const first = await page.locator(".egx-star-option").nth(0).boundingBox();
+      const second = await page.locator(".egx-star-option").nth(1).boundingBox();
+      if (locale === "ar") assert.ok(first.x > second.x, "Arabic stars run right to left");
+      else assert.ok(first.x < second.x, "English stars run left to right");
+
+      await page.getByLabel(locale === "ar" ? "4 من 5" : "4 of 5").check();
+      const response = page.waitForResponse((candidate) =>
+        candidate.url().includes("/api/records/Review") && candidate.request().method() === "POST");
+      await page.locator(".egx-renderer button[type='submit']").click();
+      await response;
+      const last = posted.at(-1);
+      assert.equal(last.language, locale);
+      assert.deepEqual(last.body, { rating: 4 });
+      assert.equal(typeof last.body.rating, "number");
+    }
+  });
+  assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+});
+
+test("a required Stars field announces that it is missing and then answered", async () => {
+  const offline = offlineReport();
+  await withBundles(offline, async (page, origin) => {
+    const json = (body) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    await page.route("**/bff/preferences", (route) => route.fulfill(json({ language: "en" })));
+    await page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
+    await page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+    await page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
+    await page.route("**/api/runtime/context", (route) => route.fulfill(json({
+      applicationId: "5eed0000-0000-4000-8000-000000000001", slug: "hr", name: "HR", partnerMode: "internal",
+    })));
+    await page.route("**/api/runtime/entry-points", (route) => route.fulfill(json({ items: [] })));
+    await page.route("**/api/runtime/pages", (route) => route.fulfill(json({ items: [] })));
+    await page.route("**/api/runtime/navigation", (route) => route.fulfill(json({
+      theme: null, menu: [], landingPage: null,
+    })));
+    await page.route("**/api/runtime/forms/main", (route) => route.fulfill(json({
+      kind: "Form", key: "main", version: 1, content: JSON.stringify({
+        display: "form",
+        entity: "Review",
+        components: [
+          { type: "stars", key: "rating", label: "Rating", validate: { required: true } },
+          { type: "button", key: "submit", label: "Submit", action: "submit" },
+        ],
+      }),
+    })));
+    await page.goto(`${origin}/runtime.html`);
+    const group = page.getByRole("radiogroup", { name: "Rating" });
+    await group.waitFor();
+    assert.equal(await group.getAttribute("aria-required"), "true");
+    await page.locator(".egx-renderer button[type='submit']").click();
+    await page.locator("fieldset.egx-stars[aria-invalid='true']").waitFor();
+    await page.locator(".formio-component-rating .formio-errors", { hasText: "Rating is required" }).waitFor();
+    await group.getByLabel("3 of 5").check();
+    await page.locator("fieldset.egx-stars[aria-invalid='false']").waitFor();
+  });
+  assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+});
+
+test("a Stars task disables read-only controls and clearing sends null", async () => {
+  const offline = offlineReport();
+  await withBundles(offline, async (page, origin) => {
+    const starsSchema = {
+      display: "form",
+      entity: "Review",
+      components: [{ type: "stars", key: "rating", label: "Rating" }],
+    };
+    let posted;
+    const writable = await routeTaskPage(page, {
+      language: "en",
+      writableFields: ["rating"],
+      record: { rating: 4 },
+      formSchema: starsSchema,
+      entity: "Review",
+      taskId: "5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e70",
+      recordId: "6f1c2a44-3b7e-4b0e-9a2f-1f7f2f0c9d12",
+      onPost: (body) => { posted = body; },
+    });
+    await page.goto(`${origin}/tasks/${writable.taskId}`);
+    await page.locator("fieldset.egx-stars").waitFor();
+    assert.equal(await page.getByLabel("4 of 5").isChecked(), true);
+
+    await page.getByLabel("No rating").check();
+    const completed = page.waitForResponse((response) =>
+      response.url().includes(`/api/tasks/${writable.taskId}`) && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Accept" }).click();
+    await completed;
+    assert.ok(posted?.data, "the completion posted the task data");
+    assert.equal(Object.hasOwn(posted.data, "rating"), true, "clearing a stored rating keeps the key");
+    assert.equal(posted.data.rating, null);
+
+    const readOnly = await routeTaskPage(page, {
+      language: "en",
+      writableFields: [],
+      record: { rating: 4 },
+      formSchema: starsSchema,
+      entity: "Review",
+      taskId: "5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e71",
+      recordId: "6f1c2a44-3b7e-4b0e-9a2f-1f7f2f0c9d13",
+      onPost: () => {},
+    });
+    await page.goto(`${origin}/tasks/${readOnly.taskId}`);
+    await page.locator("fieldset.egx-stars").waitFor();
+    const disabled = await page.locator("fieldset.egx-stars input[type='radio']")
+      .evaluateAll((inputs) => inputs.every((input) => input.disabled));
+    assert.equal(disabled, true, "every stars control is disabled for a read-only field");
+    assert.equal(await page.getByLabel("4 of 5").isChecked(), true);
+  });
+  assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+});
+
 test("the Studio bundle offers the supported palette, locked down, offline", async () => {
   const seed = {
     display: "form",
@@ -708,6 +873,12 @@ test("the Studio bundle offers the supported palette, locked down, offline", asy
         { kind: "Form", key: "main", draftRevision: 1, activeVersion: null, differsFromActive: false },
       ] }),
     }));
+    await page.route(/\/api\/design\/applications\/demo\/plugins\?kind=FormComponent$/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ keys: [] }),
+      }));
     await page.route("**/bff/csrf", (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -777,6 +948,110 @@ test("the Studio bundle offers the supported palette, locked down, offline", asy
     };
     walk(form, "form");
     assert.deepEqual(offenders, []);
+  });
+  assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
+});
+
+test("Form_component_bundles", { timeout: 60_000 }, async () => {
+  const seed = {
+    display: "form",
+    components: [{ type: "textfield", key: "name", label: "Name", input: true }],
+  };
+  const offline = offlineReport();
+  await withBundles(offline, async (page, origin) => {
+    let releasePlugins;
+    const pluginGate = new Promise((resolve) => { releasePlugins = resolve; });
+    let markPluginRequested;
+    const pluginRequested = new Promise((resolve) => { markPluginRequested = resolve; });
+
+    await page.route("**/bff/preferences", (route) => {
+      if (route.request().method() === "PUT") return route.fulfill({ status: 204 });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ language: "en" }),
+      });
+    });
+    await page.route("**/api/design/applications", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ applications: [
+        { id: "5eed0000-0000-4000-8000-000000000001", slug: "demo", name: "Demo", roles: ["creator"] },
+      ] }),
+    }));
+    await page.route("**/api/design/applications/demo/definitions", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ definitions: [
+        { kind: "Form", key: "main", draftRevision: 1, activeVersion: null, differsFromActive: false },
+      ] }),
+    }));
+    await page.route("**/api/design/applications/demo/definitions/Form/main", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ content: JSON.stringify(seed), revision: 1, canEdit: true }),
+    }));
+    await page.route(/\/api\/design\/applications\/demo\/plugins\?kind=FormComponent$/, async (route) => {
+      markPluginRequested();
+      await pluginGate;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ keys: ["stars"] }),
+      });
+    });
+    await page.route("**/bff/csrf", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ token: "test-token" }),
+    }));
+    await page.route("**/bff/user", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ platformDomain: "egx.test", elsaStudioPort: 5237 }),
+    }));
+
+    await page.goto(`${origin}/studio.html?application=demo`);
+    await page.getByRole("link", { name: "Form · main" }).click();
+    await pluginRequested;
+    assert.equal(await page.locator(".egx-builder").count(), 0,
+      "the Studio waits for the plugin list before mounting the builder");
+    releasePlugins();
+    await page.locator(".component-settings-button-edit").first().waitFor({ state: "attached" });
+    await page.locator(".egx-builder [ref='sidebar-component'][data-type='stars']").waitFor();
+
+    const offered = await page.locator(".egx-builder [ref='sidebar-component'][data-type]")
+      .evaluateAll((elements) => elements.map((element) => element.dataset.type).sort());
+    assert.deepEqual(offered, [...supportedTypes, "stars"].sort());
+    assert.match(
+      await page.locator(".egx-builder [ref='sidebar-component'][data-type='stars']").innerText(),
+      /Stars/,
+    );
+
+    // Drag Stars in and check every setting that means nothing for a rating is hidden.
+    await page.locator("[ref='sidebar-component'][data-type='stars']")
+      .dragTo(page.locator(".egx-builder .formio-component-name").first(), { targetPosition: { x: 20, y: 8 } });
+    await page.locator(".component-edit-container").waitFor({ state: "visible" });
+    const settings = await page.locator(".component-edit-container").innerText();
+    for (const title of [
+      "Logic", "Custom Validation", "JSONLogic Validation", "Calculated Value", "Conditional",
+      "Minimum Length", "Maximum Length", "Regular Expression Pattern", "Prefix", "Suffix",
+      "Placeholder", "Input Mask", "Display Mask",
+    ]) assert.equal(settings.includes(title), false, `stars settings still offer ${title}`);
+    await page.locator(".component-edit-container [ref='saveButton']").click();
+    await page.locator(".egx-builder .formio-component-stars").waitFor();
+
+    // A language switch keeps the unsaved component and localizes the palette entry.
+    await page.getByRole("button", { name: "Language" }).click();
+    await page.getByRole("menuitemradio", { name: /العربية/ }).click();
+    await page.locator("html[lang='ar']").waitFor();
+    await page.locator(".egx-builder [ref='sidebar-component'][data-type='stars']").waitFor();
+    assert.match(
+      await page.locator(".egx-builder [ref='sidebar-component'][data-type='stars']").innerText(),
+      /تقييم/,
+    );
+    assert.equal(await page.locator(".egx-builder .formio-component-stars").count(), 1,
+      "a language switch dropped the unsaved stars component");
   });
   assert.equal(offlinePassed(offline), true, JSON.stringify(offline));
 });

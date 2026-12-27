@@ -41,8 +41,13 @@ public static class FormioSchema
         "conditionalAddButton", "enableRowGroups", "rowGroups", "groupToggle",
     ];
 
-    /// <summary>Errors for a Draft's content, empty when the Form may be published.</summary>
-    public static IReadOnlyList<string> UnsupportedFeatures(string content)
+    /// <summary>Errors for a Draft's content, empty when the Form may be published. A
+    /// component plugin type is accepted only when it is both known (<paramref name="knownPluginTypes"/>)
+    /// and enabled for this Application (<paramref name="enabledPluginTypes"/>); a caller that
+    /// passes neither refuses every plugin type.</summary>
+    public static IReadOnlyList<string> UnsupportedFeatures(string content,
+        IReadOnlySet<string>? enabledPluginTypes = null,
+        IReadOnlySet<string>? knownPluginTypes = null)
     {
         JsonNode? form;
         try
@@ -70,7 +75,7 @@ public static class FormioSchema
                     || string.IsNullOrWhiteSpace(name)))
                 errors.Add("entity must be a non-empty string");
             DuplicateComponentKeys(root["components"], null, new HashSet<string>(StringComparer.Ordinal), errors);
-            Walk(root, "form", errors);
+            Walk(root, "form", errors, false, enabledPluginTypes, knownPluginTypes);
         }
         return errors;
     }
@@ -690,6 +695,7 @@ public static class FormioSchema
             "datetime" => "datetime",
             "localisedText" => "localisedText",
             "number" => FormioSetting.Flag(settings, "integer") ? "integer" : "number",
+            "stars" => "integer",
             "checkbox" => "boolean",
             _ => null,
         };
@@ -700,19 +706,21 @@ public static class FormioSchema
             return;
         }
 
-        var compatible = field.Type switch
-        {
-            "string" => componentType == "string",
-            "number" => componentType is "number" or "integer",
-            "integer" => componentType == "integer",
-            "boolean" => componentType == "boolean",
-            "date" => componentType == "date",
-            "datetime" => componentType == "datetime",
-            "decimal" => componentType is "number" or "integer",
-            "localisedText" => componentType == "localisedText",
-            "attachment" => componentType == "attachment",
-            _ => false,
-        };
+        var compatible = type == "stars"
+            ? field.Type == "integer"
+            : field.Type switch
+            {
+                "string" => componentType == "string",
+                "number" => componentType is "number" or "integer",
+                "integer" => componentType == "integer",
+                "boolean" => componentType == "boolean",
+                "date" => componentType == "date",
+                "datetime" => componentType == "datetime",
+                "decimal" => componentType is "number" or "integer",
+                "localisedText" => componentType == "localisedText",
+                "attachment" => componentType == "attachment",
+                _ => false,
+            };
         if (!compatible)
             errors.Add($"component key \"{key}\" is a \"{type}\" component but field \"{fieldPath}\" is \"{field.Type}\"");
 
@@ -725,8 +733,12 @@ public static class FormioSchema
             errors.Add(LooserError(key, "required", "false", entity, fieldPath, "true"));
         CheckBound(errors, key, "minLength", field.MinLength, FormioSetting.Integer(settings, "minLength"), entity, fieldPath, below: true);
         CheckBound(errors, key, "maxLength", field.MaxLength, FormioSetting.Integer(settings, "maxLength"), entity, fieldPath, below: false);
-        CheckBound(errors, key, "min", field.Min, FormioSetting.Number(settings, "min"), entity, fieldPath, below: true);
-        CheckBound(errors, key, "max", field.Max, FormioSetting.Number(settings, "max"), entity, fieldPath, below: false);
+        // A stars component holds an integer 1..5, so those are the bounds compared with the
+        // Data Model field's min/max.
+        var min = type == "stars" ? 1m : FormioSetting.Number(settings, "min");
+        var max = type == "stars" ? 5m : FormioSetting.Number(settings, "max");
+        CheckBound(errors, key, "min", field.Min, min, entity, fieldPath, below: true);
+        CheckBound(errors, key, "max", field.Max, max, entity, fieldPath, below: false);
     }
 
     private static void CheckBound<T>(List<string> errors, string key, string rule, T? limit, T? actual,
@@ -745,7 +757,8 @@ public static class FormioSchema
         ? $"""component "{key}": {rule} absent is looser than Entity "{entity}" field "{fieldKey}" {rule} {expected}"""
         : $"""component "{key}": {rule} {actual} is looser than Entity "{entity}" field "{fieldKey}" {rule} {expected}""";
 
-    private static void Walk(JsonNode? node, string path, List<string> errors, bool inGrid = false)
+    private static void Walk(JsonNode? node, string path, List<string> errors, bool inGrid = false,
+        IReadOnlySet<string>? enabledPluginTypes = null, IReadOnlySet<string>? knownPluginTypes = null)
     {
         switch (node)
         {
@@ -758,8 +771,8 @@ public static class FormioSchema
                         errors.Add($"{path}.type: a nested datagrid is not supported");
                     else if (inGrid && !GridChildTypes.Contains(type))
                         errors.Add($"{path}.type: component '{type}' is not supported inside a datagrid");
-                    if (!SupportedTypes.Contains(type))
-                        errors.Add($"{path}.type: component '{type}' is not supported");
+                    if (ComponentTypeError(type, path, enabledPluginTypes, knownPluginTypes) is { } typeError)
+                        errors.Add(typeError);
                 }
 
                 if (type == "datagrid"
@@ -811,14 +824,26 @@ public static class FormioSchema
                     if (ForbiddenKeys.Contains(key) && HasContent(value))
                         errors.Add($"{path}.{key} is not supported");
                     var childInGrid = inGrid || (type == "datagrid" && key == "components");
-                    Walk(value, $"{path}.{key}", errors, childInGrid);
+                    Walk(value, $"{path}.{key}", errors, childInGrid, enabledPluginTypes, knownPluginTypes);
                 }
                 break;
             case JsonArray array:
                 for (var index = 0; index < array.Count; index++)
-                    Walk(array[index], $"{path}[{index}]", errors, inGrid);
+                    Walk(array[index], $"{path}[{index}]", errors, inGrid, enabledPluginTypes, knownPluginTypes);
                 break;
         }
+    }
+
+    private static string? ComponentTypeError(string type, string path,
+        IReadOnlySet<string>? enabledPluginTypes, IReadOnlySet<string>? knownPluginTypes)
+    {
+        if (SupportedTypes.Contains(type))
+            return null;
+        if (knownPluginTypes?.Contains(type) == true)
+            return enabledPluginTypes?.Contains(type) == true
+                ? null
+                : $"{path}.type: component '{type}' is not enabled for this Application";
+        return $"{path}.type: component '{type}' is not supported";
     }
 
     private static string? String(JsonObject component, string name) =>

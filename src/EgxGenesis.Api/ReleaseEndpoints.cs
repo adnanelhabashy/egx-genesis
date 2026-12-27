@@ -119,6 +119,21 @@ public static class ReleaseEndpoints
                 : Results.Ok(new { content = draft.Content });
         });
 
+        // #238: the Studio palette offers only the Form component plugins this Application
+        // has enabled; the same Creator/Reviewer authority as the Draft it edits.
+        design.MapGet("/plugins", async (string slug, string? kind, HttpContext context,
+            IApplications applications, IAccess access, FormComponentAdapter components) =>
+        {
+            var (application, _, failure) = await AuthorizeAsync(context, slug, applications, access,
+                membership => membership.Creator || membership.Reviewer);
+            if (failure is not null)
+                return failure;
+            if (!string.Equals(kind, nameof(PluginKind.FormComponent), StringComparison.Ordinal))
+                return Results.BadRequest(new { error = "invalid_plugin_kind" });
+            var keys = await components.EnabledComponentsAsync(application.Id, context.RequestAborted);
+            return Results.Ok(new { keys = keys.OrderBy(key => key, StringComparer.Ordinal).ToArray() });
+        });
+
         // Per-Definition Drafts (#209, ADR-0006): an Application holds several Forms, models,
         // workflows and role sets, each addressed by kind and a stable key, with an optimistic
         // revision so two Creators cannot silently overwrite each other. Creators save and
@@ -334,7 +349,7 @@ public static class ReleaseEndpoints
             ActiveRouteCache routes, ReleaseRefreshClient refresh, WorkflowReleaseClient workflowReleases,
             IConfiguration configuration, ComponentRegistry pageComponents, DdlClient ddl,
             IDataOperationValidator dataOperations, IReportingViews reportingViews,
-            RuleFunctionAdapter ruleFunctions) =>
+            RuleFunctionAdapter ruleFunctions, FormComponentAdapter formComponents) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -351,9 +366,12 @@ public static class ReleaseEndpoints
             {
                 // Every changed Draft is validated before any Elsa Version is published (#210).
                 var drafts = await applications.GetChangedDraftsAsync(application.Id, context.RequestAborted);
+                var knownPluginTypes = formComponents.KnownComponents();
+                var enabledPluginTypes = await formComponents.EnabledComponentsAsync(application.Id,
+                    context.RequestAborted);
                 var errors = await DefinitionValidator.ValidateAsync(
                     application.Id, drafts, records, applications, pageComponents, context.RequestAborted,
-                    dataOperations, ruleFunctions);
+                    dataOperations, ruleFunctions, enabledPluginTypes, knownPluginTypes);
                 DefinitionValidator.ThrowIfInvalid(errors);
 
                 // #98: a Managed Table is provisioned by the worker's DDL login before any

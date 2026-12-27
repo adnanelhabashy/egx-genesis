@@ -117,6 +117,11 @@ test("Language_switch_keeps_state", async (t) => {
         contentType: "application/json",
         body: JSON.stringify({ content: JSON.stringify(schema), revision: 1, canEdit: true }),
       }));
+      await page.route(/\/api\/design\/applications\/disclosure\/plugins\?kind=FormComponent$/, (route) => route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ keys: [] }),
+      }));
 
       await page.goto(`${origin}/studio.html?application=disclosure`);
       await page.getByRole("link", { name: "Form · main" }).click();

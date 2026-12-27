@@ -402,6 +402,32 @@
   cursor: pointer;
 }
 
+/* Stars Form component plugin (#238): a native radio group with a text name per rating. */
+.form-area .egx-stars {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.form-area .egx-stars > legend {
+  float: none;
+  width: auto;
+  padding-inline: 0;
+  margin-block-end: 0.4375rem;
+}
+
+.form-area .egx-stars-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.form-area .egx-star-option {
+  min-height: 2.5rem;
+  margin: 0;
+}
+
 /* Day / Month / Year grid */
 .form-area [ref='dayContainer'] {
   display: grid;

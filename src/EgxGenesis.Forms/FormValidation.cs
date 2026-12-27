@@ -67,6 +67,19 @@ public static class FormioValidation
                 errors.Add("max");
         }
 
+        // #238: a stars component holds an integer 1..5 or is empty; the server decides,
+        // whatever the browser sent.
+        if (type == "stars" && value is not null && text != "")
+        {
+            if (!TryStars(value, out var stars))
+                errors.Add("integer");
+            else
+            {
+                if (stars < 1) errors.Add("min");
+                if (stars > 5) errors.Add("max");
+            }
+        }
+
         if (type == "day" && value is not null && text != "" &&
             (text is null || !IsValidDay(text, FormioSetting.Flag(schema["dayFirst"]))))
             errors.Add("invalid_day");
@@ -252,6 +265,18 @@ public static class FormioValidation
 
     private static bool TryNumber(JsonNode value, string? text, out decimal number) =>
         decimal.TryParse(text ?? value.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out number);
+
+    private static bool TryStars(JsonNode? value, out decimal stars)
+    {
+        stars = 0;
+        if (value is not JsonValue scalar || scalar.GetValueKind() != JsonValueKind.Number
+            || !decimal.TryParse(scalar.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture,
+                out var number)
+            || number != decimal.Truncate(number))
+            return false;
+        stars = number;
+        return true;
+    }
 
     /// <summary>Whether a value satisfies a Data Model <c>format</c> constraint (ADR-0017).</summary>
     public static bool MatchesFormat(string format, string value) => format switch

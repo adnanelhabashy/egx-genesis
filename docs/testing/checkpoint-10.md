@@ -21,9 +21,9 @@ About 30 minutes. First do "Start the system" in the [README](README.md). This c
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| B1 | Enable the Stars component for A; open a Form in A's Studio | "تقييم" (Stars) in the palette; its settings have no Logic, Custom Validation or Calculated Value | ☐ |
-| B2 | Place it; publish; open the Form in the Runtime | The star field works; nothing loads from the internet | ☐ |
-| B3 | In B, try to publish a Form with Stars | Not in the palette; Publish fails ("not enabled for this Application") | ☐ |
+| B1 | Enable the Stars component (`egx.stars`) for A; open a Form in A's Studio | Stars in the English Studio, «تقييم» in the Arabic Studio; its settings have no Logic, Custom Validation, JSONLogic Validation, Calculated Value, Conditional, length, pattern, mask, prefix, suffix or placeholder settings | ☐ |
+| B2 | Place it on the Form (bound to an integer Data Model field); publish; open the Form in the Runtime | A native radio group of 1–5 (plus No rating when optional) saves an integer; nothing loads from the internet | ☐ |
+| B3 | In B, try to publish a Form with a stars field | Not in the palette; Publish fails with `invalid_form` ("component 'stars' is not enabled for this Application") | ☐ |
 
 ## C. Rule function plugin (#237)
 

@@ -398,4 +398,81 @@ public class FormioSchemaTests
         Assert.False(Assert.Single(FormioSchema.FieldPaths(emptyRows), field => field.Path == "lines").Prefilled);
         Assert.True(Assert.Single(FormioSchema.FieldPaths(aValue), field => field.Path == "lines").Prefilled);
     }
+
+    [Fact]
+    public void Stars_requires_the_plugin_to_be_known_and_enabled()
+    {
+        const string form = """{"components":[{"type":"stars","key":"rating"}]}""";
+        var stars = new HashSet<string>(StringComparer.Ordinal) { "stars" };
+
+        Assert.Contains(FormioSchema.UnsupportedFeatures(form),
+            error => error.Contains("component 'stars' is not supported"));
+        Assert.Contains(FormioSchema.UnsupportedFeatures(form, knownPluginTypes: stars),
+            error => error.Contains("component 'stars' is not enabled for this Application"));
+        Assert.Contains(FormioSchema.UnsupportedFeatures(form, enabledPluginTypes: stars),
+            error => error.Contains("component 'stars' is not supported"));
+        Assert.Empty(FormioSchema.UnsupportedFeatures(form, stars, stars));
+    }
+
+    [Fact]
+    public void Stars_is_refused_inside_a_datagrid()
+    {
+        const string form = """
+            {"components":[{"type":"datagrid","key":"lines","components":[
+              {"type":"stars","key":"rating"}
+            ]}]}
+            """;
+        var stars = new HashSet<string>(StringComparer.Ordinal) { "stars" };
+
+        Assert.Contains(FormioSchema.UnsupportedFeatures(form, stars, stars),
+            error => error.Contains("component 'stars' is not supported inside a datagrid"));
+    }
+
+    [Theory]
+    [InlineData("string", "string")]
+    [InlineData("number", "number")]
+    [InlineData("decimal", "decimal")]
+    public void Stars_binds_only_to_an_integer_field(string fieldType, string expectedType)
+    {
+        var fields = new Dictionary<string, FormModelField>
+        {
+            ["rating"] = new("rating", fieldType, false, null, null, null, null, null),
+        };
+
+        Assert.Contains(FormioSchema.LooserThanModel(
+                """{"entity":"Review","components":[{"type":"stars","key":"rating"}]}""", fields),
+            error => error.Contains("is a \"stars\" component but field \"rating\" is \"" + expectedType + "\""));
+    }
+
+    [Fact]
+    public void Stars_bounds_are_one_to_five_and_stricter_only()
+    {
+        const string form = """
+            {"entity":"Review","components":[{"type":"stars","key":"rating","validate":{"required":true}}]}
+            """;
+        Dictionary<string, FormModelField> Fields(bool required, decimal? min, decimal? max) =>
+            new() { ["rating"] = new("rating", "integer", required, min, max, null, null, null) };
+
+        Assert.Empty(FormioSchema.LooserThanModel(form, Fields(true, 1, 5)));
+        Assert.Empty(FormioSchema.LooserThanModel(form, Fields(true, 0, 10)));
+        Assert.Contains(FormioSchema.LooserThanModel(form, Fields(true, 2, 5)),
+            error => error.Contains("min 1 is looser") && error.Contains("min 2"));
+        Assert.Contains(FormioSchema.LooserThanModel(form, Fields(true, 1, 3)),
+            error => error.Contains("max 5 is looser") && error.Contains("max 3"));
+        Assert.Contains(FormioSchema.LooserThanModel(
+                """{"entity":"Review","components":[{"type":"stars","key":"rating"}]}""",
+                Fields(true, 1, 5)),
+            error => error.Contains("required false is looser"));
+    }
+
+    [Fact]
+    public void WithoutFields_removes_a_stars_component()
+    {
+        const string form = """
+            {"components":[{"type":"stars","key":"rating"},{"type":"textfield","key":"note"}]}
+            """;
+        var without = FormioSchema.WithoutFields(form, new HashSet<string> { "rating" });
+
+        Assert.Equal(["note"], FormioSchema.FieldPaths(without).Select(path => path.Path));
+    }
 }

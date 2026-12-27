@@ -15,6 +15,7 @@
 import { Components } from '@formio/js'
 import type { FormioOptions } from './options'
 import { paletteText, setPaletteLocale, type PaletteLocale } from './paletteLocale'
+import { PLUGIN_COMPONENT_TYPES } from './pluginComponents'
 
 /**
  * Edit-form entries removed from every component: Description/Tooltip and the input and
@@ -22,54 +23,64 @@ import { paletteText, setPaletteLocale, type PaletteLocale } from './paletteLoca
  * outside the ADR-0017 subset; Widget Settings, custom CSS, Logic and Conditional tabs and
  * every JavaScript/JSONLogic field go with them.
  */
-const LOCKDOWN_OVERRIDES = [
-  {
-    key: 'display',
-    components: [
-      { key: 'description', ignore: true },
-      { key: 'tooltip', ignore: true },
-      { key: 'inputMask', ignore: true },
-      { key: 'displayMask', ignore: true },
-      { key: 'widget', ignore: true },
-      { key: 'widget.type', ignore: true },
-      { key: 'customClass', ignore: true },
-      { key: 'conditionalAddButton', ignore: true },
-      { key: 'enableRowGroups', ignore: true },
-      { key: 'rowGroups', ignore: true },
-      { key: 'groupToggle', ignore: true },
-    ],
-  },
-  { key: 'logic', ignore: true },
-  {
-    key: 'data',
-    components: [
-      { key: 'customDefaultValuePanel', ignore: true },
-      { key: 'customDefaultValue', ignore: true },
-      { key: 'customDefaultValue-js', ignore: true },
-      { key: 'customDefaultValue-json', ignore: true },
-      { key: 'calculateValuePanel', ignore: true },
-      { key: 'calculateValue', ignore: true },
-      { key: 'calculateValue-js', ignore: true },
-      { key: 'calculateValue-json', ignore: true },
-      { key: 'calculateServer', ignore: true },
-      { key: 'allowCalculateOverride', ignore: true },
-      { key: 'serverOverride', ignore: true },
-      ...ignore('dataSrc', 'data.custom', 'data.json', 'data.url', 'data.resource', 'template', 'multiple'),
-    ],
-  },
-  {
-    key: 'validation',
-    components: [
-      { key: 'custom-validation-js', ignore: true },
-      { key: 'json-validation-json', ignore: true },
-      { key: 'validate.custom', ignore: true },
-      { key: 'validate.json', ignore: true },
-      ...ignore('unique', 'validate.unique', 'validateWhenHidden', 'validateOn',
-        'fields.day.required', 'fields.month.required', 'fields.year.required', 'minDate', 'maxDate'),
-    ],
-  },
-  { key: 'conditional', ignore: true },
-]
+function lockdownOverrides(extraDisplay: string[] = [], extraValidation: string[] = []): unknown[] {
+  return [
+    {
+      key: 'display',
+      components: [
+        { key: 'description', ignore: true },
+        { key: 'tooltip', ignore: true },
+        { key: 'inputMask', ignore: true },
+        { key: 'displayMask', ignore: true },
+        { key: 'widget', ignore: true },
+        { key: 'widget.type', ignore: true },
+        { key: 'customClass', ignore: true },
+        { key: 'conditionalAddButton', ignore: true },
+        { key: 'enableRowGroups', ignore: true },
+        { key: 'rowGroups', ignore: true },
+        { key: 'groupToggle', ignore: true },
+        ...ignore(...extraDisplay),
+      ],
+    },
+    { key: 'logic', ignore: true },
+    {
+      key: 'data',
+      components: [
+        { key: 'customDefaultValuePanel', ignore: true },
+        { key: 'customDefaultValue', ignore: true },
+        { key: 'customDefaultValue-js', ignore: true },
+        { key: 'customDefaultValue-json', ignore: true },
+        { key: 'calculateValuePanel', ignore: true },
+        { key: 'calculateValue', ignore: true },
+        { key: 'calculateValue-js', ignore: true },
+        { key: 'calculateValue-json', ignore: true },
+        { key: 'calculateServer', ignore: true },
+        { key: 'allowCalculateOverride', ignore: true },
+        { key: 'serverOverride', ignore: true },
+        ...ignore('dataSrc', 'data.custom', 'data.json', 'data.url', 'data.resource', 'template', 'multiple'),
+      ],
+    },
+    {
+      key: 'validation',
+      components: [
+        { key: 'custom-validation-js', ignore: true },
+        { key: 'json-validation-json', ignore: true },
+        { key: 'validate.custom', ignore: true },
+        { key: 'validate.json', ignore: true },
+        ...ignore('unique', 'validate.unique', 'validateWhenHidden', 'validateOn',
+          'fields.day.required', 'fields.month.required', 'fields.year.required', 'minDate', 'maxDate'),
+        ...ignore(...extraValidation),
+      ],
+    },
+    { key: 'conditional', ignore: true },
+  ]
+}
+
+const LOCKDOWN_OVERRIDES = lockdownOverrides()
+const STARS_OVERRIDES = lockdownOverrides(
+  ['prefix', 'suffix', 'placeholder'],
+  ['validate.minLength', 'validate.maxLength', 'validate.pattern', 'validate.minWords', 'validate.maxWords'],
+)
 
 const DAY_OVERRIDES = [
   { key: 'day', components: ignore('fields.day.hide') },
@@ -93,15 +104,23 @@ export const SUPPORTED_TYPES = [
   'columns', 'fieldset', 'panel',
 ]
 
-/** `editForm` option: the same lockdown for every supported component type. */
+/** `editForm` option: the same lockdown for every supported and plugin component type. */
 export const builderEditFormLockdown: Record<string, unknown> = Object.fromEntries(
-  SUPPORTED_TYPES.map((type) => [type, type === 'day' ? [...LOCKDOWN_OVERRIDES, ...DAY_OVERRIDES] : LOCKDOWN_OVERRIDES]),
+  [...SUPPORTED_TYPES, ...PLUGIN_COMPONENT_TYPES].map((type) => [
+    type,
+    type === 'day' ? [...LOCKDOWN_OVERRIDES, ...DAY_OVERRIDES]
+      : type === 'stars' ? STARS_OVERRIDES
+        : LOCKDOWN_OVERRIDES,
+  ]),
 )
 
 /** Only the explicit palette is registered in the builder sidebar (premium File excluded,
- * ADR-0050; layout containers for the supported subset included). */
-export function builderPaletteFor(locale: PaletteLocale): FormioOptions {
+ * ADR-0050; layout containers for the supported subset included). The enabled plugin types
+ * are added only for an Application where the server says they are enabled. */
+export function builderPaletteFor(locale: PaletteLocale,
+  enabledComponents: readonly string[] = []): FormioOptions {
   setPaletteLocale(locale)
+  const plugins = enabledComponents.filter((type) => PLUGIN_COMPONENT_TYPES.includes(type))
   return {
     basic: false,
     advanced: false,
@@ -113,7 +132,7 @@ export function builderPaletteFor(locale: PaletteLocale): FormioOptions {
       title: paletteText({ ar: 'مكوّنات النموذج', en: 'Form components' }),
       weight: 0,
       default: true,
-      components: Object.fromEntries(SUPPORTED_TYPES.map((type) => [type, true])),
+      components: Object.fromEntries([...SUPPORTED_TYPES, ...plugins].map((type) => [type, true])),
     },
   }
 }

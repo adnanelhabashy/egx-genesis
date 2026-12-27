@@ -285,7 +285,7 @@ internal sealed class ApplicationsModule(
     IAccess? access = null, IOutbox? outbox = null, ComponentRegistry? pageComponents = null,
     PluginRegistry? plugins = null, IManagedTableDdl? ddl = null,
     IReportingViews? reportingViews = null, IDataOperationValidator? dataOperations = null,
-    RuleFunctionAdapter? ruleFunctions = null) : IApplications
+    RuleFunctionAdapter? ruleFunctions = null, FormComponentAdapter? formComponents = null) : IApplications
 {
     private readonly DefinitionsModule definitions = new(connectionString);
     private readonly ComponentRegistry pages = pageComponents ?? ComponentRegistry.BuiltIn;
@@ -1702,10 +1702,15 @@ internal sealed class ApplicationsModule(
             previous[model.Key] = await records.GetLatestDefinitionAsync(applicationId, model.Key,
                 cancellationToken);
 
+        var knownPluginTypes = formComponents?.KnownComponents();
+        var enabledPluginTypes = formComponents is null
+            ? null
+            : await formComponents.EnabledComponentsAsync(applicationId, cancellationToken);
         try
         {
             DefinitionValidator.ThrowIfInvalid(await DefinitionValidator.ValidateAsync(applicationId, drafts,
-                records, this, pages, cancellationToken, dataOperations, ruleFunctions));
+                records, this, pages, cancellationToken, dataOperations, ruleFunctions, enabledPluginTypes,
+                knownPluginTypes));
 
             // #210: every imported Data Model pin becomes a Data Model Version before the DDL call.
             if (models.Length > 0)
@@ -1872,18 +1877,22 @@ public static class ApplicationsModuleRegistration
         Func<IServiceProvider, string?>? appConnectionString = null, ComponentRegistry? pageComponents = null)
     {
         var plugins = PluginRegistry.Discover(Path.Combine(AppContext.BaseDirectory, "plugins"));
-        // #237: the money-round Rule function plugin is built in (no assembly); the registry is
-        // the instance Applications, ApplicationPluginRegistry and RuleFunctionAdapter share.
+        // #237/#238: the money-round Rule function and stars Form component plugins are built
+        // in (no assembly); the registry is the instance Applications, ApplicationPluginRegistry
+        // and adapters share.
         plugins.RegisterBuiltIn(RuleFunctionAdapter.MoneyRoundPlugin);
+        plugins.RegisterBuiltIn(FormComponentAdapter.StarsPlugin);
         services.AddSingleton(plugins);
         services.AddSingleton<IPluginRegistry>(sp => new ApplicationPluginRegistry(plugins, sp));
         services.AddSingleton(sp => new RuleFunctionAdapter(sp.GetRequiredService<IPluginRegistry>()));
+        services.AddSingleton(sp => new FormComponentAdapter(sp.GetRequiredService<IPluginRegistry>()));
         services.AddSingleton<IApplications>(sp => new ApplicationsModule(
             () => connectionString(sp), sp.GetRequiredService<IRecords>(),
             appConnectionString is null ? null : () => appConnectionString(sp) ?? connectionString(sp),
             sp.GetService<IAccess>(), sp.GetService<IOutbox>(), pageComponents, plugins,
             sp.GetService<IManagedTableDdl>(), sp.GetService<IReportingViews>(),
-            sp.GetService<IDataOperationValidator>(), sp.GetRequiredService<RuleFunctionAdapter>()));
+            sp.GetService<IDataOperationValidator>(), sp.GetRequiredService<RuleFunctionAdapter>(),
+            sp.GetRequiredService<FormComponentAdapter>()));
         services.AddSingleton<IDefinitions>(sp => new DefinitionsModule(() => connectionString(sp)));
         return services;
     }
