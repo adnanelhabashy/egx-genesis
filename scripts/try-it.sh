@@ -66,7 +66,13 @@ export Endpoints__RetentionConnectionString="Host=127.0.0.1;Port=5432;Username=e
 export Reporting__ConnectionString="Host=127.0.0.1;Port=5432;Username=egx_reporting;Password=egx-reporting-dev-only;Database=$db"
 export OutageNotices__ConnectionString="Host=127.0.0.1;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=$db"
 export Integrations__ConnectionString="Host=127.0.0.1;Port=5432;Username=egx_integrations;Password=egx-integrations-dev-only;Database=$db"
+# #246 / #97: the Worker resolves Data Source secrets from the dev-mode OpenBao container.
+export Integrations__OpenBao__Url=http://127.0.0.1:8200 Integrations__OpenBao__Token=openbao-dev-only
 export Directory__KeycloakAdminUrl=http://127.0.0.1:8080 Directory__Realm=egx-genesis
+# #245: Personal API Tokens check the user's Keycloak enabled state and roles; the dev realm's
+# read-only egx-user-status service account backs the cache and the admin-event listener.
+export Keycloak__AdminBaseUrl=http://127.0.0.1:8080 Keycloak__AdminRealm=egx-genesis
+export Keycloak__AdminClientId=egx-user-status Keycloak__AdminClientSecret=egx-user-status-dev-only
 # .NET on Windows tries ::1 first for localhost and waits ~20 s, longer than the Keycloak admin client's 10 s.
 export Auth__Authority=http://127.0.0.1:8080/realms/egx-genesis
 export Platform__InternalClient__ClientId=platform-internal Platform__InternalClient__ClientSecret=platform-internal-dev-only

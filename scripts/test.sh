@@ -47,6 +47,7 @@ if [[ "$mode" == "--all" ]]; then
   fi
   echo "$EGX_DISCLOSURE_STACK" | node --test web/tests/disclosure-flow.mjs
   echo "$EGX_DISCLOSURE_STACK" | node --test web/tests/partner-disclosure.mjs
+  echo "$EGX_DISCLOSURE_STACK" | node --test web/tests/api-demo.mjs
   if [[ -n "${stack_pid:-}" ]]; then
     cleanup_disclosure_stack
     trap - EXIT
