@@ -253,6 +253,18 @@ otp_config_id=$(jqr '.[] | select(.providerId == "auth-otp-form") | .authenticat
 jq -e '.config["default.reference.value"] == "otp" and (.config["default.reference.maxAge"] | tonumber) > 0' \
   <<<"$(api_get "/authentication/config/$otp_config_id")" >/dev/null || fail "OTP authenticator reference mismatch"
 
+# Partner MFA (#480): partner_id must be declared for admins only, and the profile must not let
+# users edit undeclared attributes.
+user_profile=$(api_get "/users/profile")
+jq -e '
+  ((.unmanagedAttributePolicy // "") as $policy | ($policy == "" or $policy == "ADMIN_EDIT" or $policy == "ADMIN_VIEW"))
+  and ([.attributes[] | select(.name == "partner_id")] as $partner
+    | ($partner | length) == 1
+      and (($partner[0].permissions.view // []) | (index("admin") != null and index("user") == null))
+      and (($partner[0].permissions.edit // []) | (index("admin") != null and index("user") == null)))
+' <<<"$user_profile" >/dev/null \
+  || fail "partner_id must be declared in the user profile for admins only, and unmanagedAttributePolicy must not let users edit attributes"
+
 # egx-admins group and realm role mapping.
 admin_group=$(api_get "/groups?search=egx-admins&exact=true")
 admin_group_id=$(jqr '.[] | select(.name == "egx-admins") | .id // empty' <<<"$admin_group")

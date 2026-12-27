@@ -52,12 +52,14 @@ public sealed class KeycloakRealm
 
     public string Authority => $"{BaseUrl}/realms/{RealmName}";
 
-    public async Task InitializeAsync(int? accessTokenLifespanSeconds = null)
+    public async Task InitializeAsync(int? accessTokenLifespanSeconds = null, bool unmanagedAttributes = true,
+        Action<JsonObject>? mutate = null)
     {
         var realm = JsonNode.Parse(await File.ReadAllTextAsync("egx-genesis-realm.json"))!.AsObject();
         if (accessTokenLifespanSeconds is { } seconds)
             realm["accessTokenLifespan"] = seconds;
-        await ImportRealmObjectAsync(realm);
+        mutate?.Invoke(realm);
+        await ImportRealmObjectAsync(realm, unmanagedAttributes);
     }
 
     /// <summary>Renders a realm template by replacing <c>__KEY__</c> placeholders from <paramref name="values"/>;
@@ -79,14 +81,14 @@ public sealed class KeycloakRealm
     }
 
     /// <summary>Imports a pre-rendered realm definition under a fresh unique realm name (#222).</summary>
-    public static async Task<KeycloakRealm> ImportAsync(string renderedRealmJson)
+    public static async Task<KeycloakRealm> ImportAsync(string renderedRealmJson, bool unmanagedAttributes = true)
     {
         var realm = JsonNode.Parse(renderedRealmJson)?.AsObject()
             ?? throw new InvalidOperationException("Rendered realm JSON must be an object.");
         var imported = new KeycloakRealm();
         try
         {
-            await imported.ImportRealmObjectAsync(realm);
+            await imported.ImportRealmObjectAsync(realm, unmanagedAttributes);
             return imported;
         }
         catch
@@ -96,7 +98,7 @@ public sealed class KeycloakRealm
         }
     }
 
-    private async Task ImportRealmObjectAsync(JsonObject realm)
+    private async Task ImportRealmObjectAsync(JsonObject realm, bool unmanagedAttributes)
     {
         var adminToken = await AdminTokenAsync(SharedHttp);
         realm["realm"] = RealmName;
@@ -104,9 +106,25 @@ public sealed class KeycloakRealm
         realm["adminEventsEnabled"] = true;
         // Dev user ids make the local Membership seed deterministic; Keycloak ids are global,
         // so every disposable test realm must generate its own instead.
+        var seededAttributes = new Dictionary<string, Dictionary<string, string[]>>(StringComparer.Ordinal);
         if (realm["users"] is JsonArray users)
-            foreach (var user in users)
-                user?.AsObject().Remove("id");
+        {
+            foreach (var user in users.OfType<JsonObject>())
+            {
+                if (user["username"]?.GetValue<string>() is { } username
+                    && user["attributes"] is JsonObject attributes)
+                {
+                    var values = attributes
+                        .Where(entry => entry.Value is JsonArray)
+                        .ToDictionary(entry => entry.Key,
+                            entry => entry.Value!.AsArray().Select(value => value!.GetValue<string>()).ToArray(),
+                            StringComparer.Ordinal);
+                    if (values.Count > 0)
+                        seededAttributes[username] = values;
+                }
+                user.Remove("id");
+            }
+        }
 
         // Flow IDs are globally unique across realms in Keycloak's database; remap any template
         // flow IDs and client binding overrides to fresh UUIDs per disposable test realm (#222).
@@ -157,6 +175,10 @@ public sealed class KeycloakRealm
         // user profile — in production the AD/LDAP federation writes them — so allow admins
         // (and this fixture, standing in for the sync) to set unmanaged attributes (ADR-0016).
         // The profile resource is replaced wholesale, so read it, set the policy, write it back.
+        // Suites that prove the shipped profile itself opt out with unmanagedAttributes: false.
+        if (!unmanagedAttributes)
+            return;
+
         // Refresh the 60-second admin-cli token in case realm import + discovery took close to a minute.
         adminToken = await AdminTokenAsync(SharedHttp);
         using var profile = await SharedHttp.SendAsync(new HttpRequestMessage(
@@ -170,6 +192,35 @@ public sealed class KeycloakRealm
         profileConfig["unmanagedAttributePolicy"] = JsonSerializer.SerializeToElement("ADMIN_EDIT");
         await SendAsync(SharedHttp, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/profile", adminToken,
             content: JsonContent.Create(profileConfig));
+
+        // The shipped profile declares only the default fields and partner_id, so an import
+        // drops the dev realm's seeded directory attributes; put them back as the LDAP sync would.
+        foreach (var (username, attributes) in seededAttributes)
+        {
+            using var search = await SharedHttp.SendAsync(new HttpRequestMessage(
+                HttpMethod.Get,
+                $"{BaseUrl}/admin/realms/{RealmName}/users?username={Uri.EscapeDataString(username)}&exact=true")
+            {
+                Headers = { Authorization = new("Bearer", adminToken) },
+            });
+            search.EnsureSuccessStatusCode();
+            using var found = JsonDocument.Parse(await search.Content.ReadAsStringAsync());
+            var userId = found.RootElement.EnumerateArray().Single().GetProperty("id").GetString()!;
+
+            using var full = await SharedHttp.SendAsync(new HttpRequestMessage(
+                HttpMethod.Get, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}")
+            {
+                Headers = { Authorization = new("Bearer", adminToken) },
+            });
+            full.EnsureSuccessStatusCode();
+            var user = JsonNode.Parse(await full.Content.ReadAsStringAsync())!.AsObject();
+            var merged = user["attributes"]?.AsObject() ?? new JsonObject();
+            foreach (var (name, values) in attributes)
+                merged[name] = new JsonArray([.. values.Select(value => JsonValue.Create(value))]);
+            user["attributes"] = merged;
+            await SendAsync(SharedHttp, HttpMethod.Put, $"{BaseUrl}/admin/realms/{RealmName}/users/{userId}",
+                adminToken, content: new StringContent(user.ToJsonString(), Encoding.UTF8, "application/json"));
+        }
     }
 
     /// <summary>
