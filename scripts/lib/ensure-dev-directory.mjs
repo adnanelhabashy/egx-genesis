@@ -105,6 +105,12 @@ await ensureServiceClient(manageUsers.clientId, manageUsers.secret,
   realmFile.users.find((user) => user.serviceAccountClientId === manageUsers.clientId)
     .clientRoles["realm-management"]);
 
+// #245: Personal API Tokens check the user's enabled state and roles through this read-only client.
+const userStatus = realmFile.clients.find((client) => client.clientId === "egx-user-status");
+await ensureServiceClient(userStatus.clientId, userStatus.secret,
+  realmFile.users.find((user) => user.serviceAccountClientId === userStatus.clientId)
+    .clientRoles["realm-management"]);
+
 // #89: the platform-internal Service Identity client, with the Runtime audience mapper.
 // An already-imported realm skips startup import, so converge it here too.
 async function ensureAudienceClient(clientId, secret, audience) {
