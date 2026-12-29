@@ -35,6 +35,20 @@ public sealed class AccessReviewJob(
     }
 
     /// <summary>One deterministic pass; the tests run it with a fixed clock.</summary>
-    public Task RunAsync(CancellationToken cancellationToken) =>
-        partners.RunDueReviewsAsync(clock.GetUtcNow().UtcDateTime, cancellationToken);
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        await partners.RunDueReviewsAsync(clock.GetUtcNow().UtcDateTime, cancellationToken);
+        try
+        {
+            await partners.ReconcilePartnerMfaAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Partner MFA reconcile failed; the next tick retries.");
+        }
+    }
 }

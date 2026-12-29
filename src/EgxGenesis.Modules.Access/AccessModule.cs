@@ -637,6 +637,7 @@ public static class AccessModuleRegistration
             .AddKeycloakServiceClients()
             .AddSingleton<IPartnerAdministration>(sp => new PartnerAdministration(
                 () => connectionString(sp), sp.GetRequiredService<IKeycloakUsers>(),
-                sp.GetRequiredService<IAudit>(), sp.GetRequiredService<IOutbox>()));
+                sp.GetRequiredService<IAudit>(), sp.GetRequiredService<IOutbox>(),
+                sp.GetService<ILogger<PartnerAdministration>>()));
     }
 }

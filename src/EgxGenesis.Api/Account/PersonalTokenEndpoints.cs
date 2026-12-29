@@ -2,6 +2,7 @@ using System.Security.Claims;
 using EgxGenesis.Api.Auth;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Endpoints;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 
@@ -34,7 +35,9 @@ public static class PersonalTokenEndpoints
             if (ApplicationHost.ApplicationOf(context) is not { } application)
                 return Unauthorized();
             if (body?.Name is not { } name || string.IsNullOrWhiteSpace(name) || name.Length > 100
-                || body.Scopes is not { Length: > 0 } || body.Scopes.Any(string.IsNullOrWhiteSpace)
+                || body.Scopes is not { Length: > 0 }
+                || body.Scopes.Any(scope => string.IsNullOrWhiteSpace(scope)
+                    || !PersonalTokenScopes.IsKnown(scope.Trim()))
                 || body.LifetimeDays is < 1 or > 365)
                 return BadRequest("invalid_token_request");
 

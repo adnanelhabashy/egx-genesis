@@ -7,6 +7,7 @@
 # and accept invoke grants plus the Disclosure entity permissions. The three steps are
 # performed by the same token holder, so that role covers all three step outcomes. The
 # `web/tests/api-demo.mjs` demo creates such an Application for this script.
+# The token needs the records:write scope; records:read cannot start or complete steps.
 #
 # Usage:
 #   EGX_BASE_URL=https://<slug>.dev.localhost:5235 EGX_TOKEN=<token> scripts/demo-api.sh

@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Npgsql;
 
@@ -289,6 +291,119 @@ public sealed class KeycloakProvisioningTests(KeycloakProvisioningFixture fixtur
         incomplete.Remove("BFF_CLIENT_SECRET");
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             KeycloakRealm.RenderAsync("realm.template.json", incomplete));
+    }
+
+    [Fact(Timeout = 180_000)]
+    public async Task Verify_script_requires_admin_only_partner_id_declaration()
+    {
+        var rendered = await KeycloakRealm.RenderAsync("realm.template.json", TemplateValuesForVerify());
+        var directory = Directory.CreateTempSubdirectory("egx-verify-");
+        try
+        {
+            var good = Path.Combine(directory.FullName, "realm.json");
+            await File.WriteAllTextAsync(good, rendered);
+            var pass = await RunVerifyAsync(good);
+            Assert.True(pass.ExitCode == 0, $"verify.sh failed on the rendered template:\n{pass.Output}");
+
+            foreach (var (name, mutate) in new (string Name, Action<JsonObject> Mutate)[]
+                     {
+                         ("missing", realm => MutatePartnerId(realm, profile => RemovePartnerId(profile))),
+                         ("user_view", realm => MutatePartnerId(realm, profile =>
+                             SetPartnerIdPermissions(profile, ["admin", "user"], ["admin"]))),
+                         ("user_edit", realm => MutatePartnerId(realm, profile =>
+                             SetPartnerIdPermissions(profile, ["admin"], ["admin", "user"]))),
+                         ("unmanaged", realm => SetProfileField(realm, profile =>
+                             profile["unmanagedAttributePolicy"] = "ENABLED")),
+                     })
+            {
+                var mutant = JsonNode.Parse(rendered)!.AsObject();
+                mutate(mutant);
+                var bad = Path.Combine(directory.FullName, $"{name}.json");
+                await File.WriteAllTextAsync(bad, mutant.ToJsonString());
+                var fail = await RunVerifyAsync(bad);
+                Assert.True(fail.ExitCode != 0, $"verify.sh accepted realm variant '{name}':\n{fail.Output}");
+                Assert.Contains("partner_id", fail.Output, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static IReadOnlyDictionary<string, string> TemplateValuesForVerify()
+    {
+        var values = new Dictionary<string, string>(KeycloakProvisioningFixture.TemplateValues)
+        {
+            ["SMTP_HOST"] = "127.0.0.1",
+            ["LDAP_HOST"] = KeycloakProvisioningFixture.LdapHost,
+        };
+        return values;
+    }
+
+    private static void MutatePartnerId(JsonObject realm, Action<JsonObject> mutate) =>
+        SetProfileField(realm, mutate);
+
+    private static void SetProfileField(JsonObject realm, Action<JsonObject> mutate)
+    {
+        var config = realm["components"]?["org.keycloak.userprofile.UserProfileProvider"]?[0]?["config"]
+            ?? throw new InvalidOperationException("Realm template has no user-profile component.");
+        var profile = JsonNode.Parse(config["kc.user.profile.config"]![0]!.GetValue<string>())!.AsObject();
+        mutate(profile);
+        config["kc.user.profile.config"] = new JsonArray(profile.ToJsonString());
+    }
+
+    private static void RemovePartnerId(JsonObject profile)
+    {
+        var attributes = profile["attributes"]!.AsArray();
+        var partner = attributes.FirstOrDefault(attribute => attribute?["name"]?.GetValue<string>() == "partner_id");
+        Assert.NotNull(partner);
+        attributes.Remove(partner);
+    }
+
+    private static void SetPartnerIdPermissions(JsonObject profile, string[] view, string[] edit)
+    {
+        var partner = profile["attributes"]!.AsArray()
+            .Single(attribute => attribute?["name"]?.GetValue<string>() == "partner_id")!.AsObject();
+        partner["permissions"] = new JsonObject
+        {
+            ["view"] = new JsonArray([.. view.Select(value => JsonValue.Create(value))]),
+            ["edit"] = new JsonArray([.. edit.Select(value => JsonValue.Create(value))]),
+        };
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunVerifyAsync(string realmFile)
+    {
+        var root = FindRepoRoot();
+        var start = new ProcessStartInfo("bash",
+            [Path.Combine(root, "deploy", "keycloak", "verify.sh"), "--realm-file", realmFile])
+        {
+            WorkingDirectory = root,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.Environment["KEYCLOAK_URL"] = KeycloakRealm.BaseUrl;
+        start.Environment["KEYCLOAK_ADMIN_USER"] = "admin";
+        start.Environment["KEYCLOAK_ADMIN_PASSWORD"] = "admin-dev-only";
+        start.Environment["PLATFORM_DOMAIN"] = BffLoginFixture.PlatformDomain;
+        start.Environment["LDAP_HOST"] = KeycloakProvisioningFixture.LdapHost;
+        start.Environment["SMTP_HOST"] = "127.0.0.1";
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("Could not start verify.sh.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await Task.WhenAll(stdout, stderr);
+        await process.WaitForExitAsync();
+        return (process.ExitCode, await stdout + await stderr);
+    }
+
+    private static string FindRepoRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "scripts", "build.sh")))
+            directory = directory.Parent;
+        return directory?.FullName
+            ?? throw new InvalidOperationException("Could not find the repository root.");
     }
 
     private static async Task<IReadOnlyList<string>> FlowNamesAsync(KeycloakRealm realm, params string[] clientIds)

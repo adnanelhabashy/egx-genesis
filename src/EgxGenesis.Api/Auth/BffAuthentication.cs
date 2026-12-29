@@ -1,7 +1,9 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using EgxGenesis.Api.Account;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using Microsoft.AspNetCore.Authentication;
@@ -122,6 +124,28 @@ internal sealed class BffTicketStore(
         ticket.Properties.ExpiresUtc ?? time.GetUtcNow().AddHours(8);
 }
 
+/// <summary>ADR-0027 amendment (#480): a Partner User's browser session through the internet
+/// gateway must carry <c>amr</c> <c>otp</c>/<c>mfa</c> (or the shared <c>acr</c> rule); without
+/// it the API treats the session as absent and a login restarts once with <c>prompt=login</c>.</summary>
+internal static class GatewayMfa
+{
+    public const string PromptLoginItem = "EgxGenesis.GatewayMfa.PromptLogin";
+
+    public static async Task<bool> RequiresCodeAsync(HttpContext context, ClaimsPrincipal principal,
+        CancellationToken cancellationToken)
+    {
+        if (PersonalTokenEndpoints.HasMfa(principal))
+            return false;
+        var edge = context.RequestServices.GetRequiredService<EdgeGatewayPolicy>();
+        if (!edge.IsGateway(context))
+            return false;
+        if (!Guid.TryParse(principal.FindFirst("sub")?.Value, out var userId))
+            return false;
+        return await context.RequestServices.GetRequiredService<IPartnerScope>()
+            .IsPartnerUserAsync(userId, cancellationToken);
+    }
+}
+
 /// <summary>Cookie and OIDC wiring for the BFF (ADR-0025), all from the box — no Duende.BFF (ADR-0050).</summary>
 public static class BffAuthentication
 {
@@ -193,12 +217,21 @@ public static class BffAuthentication
                 // ADR-0023: every completed login lands in the tamper-evident audit (issue #58).
                 await BffEndpoints.RecordAuditAsync(context.HttpContext, context.Principal, "login");
             };
-            options.Events.OnValidatePrincipal = context =>
+            options.Events.OnValidatePrincipal = async context =>
             {
                 if (!context.Properties.Items.TryGetValue(sessionHost, out var host)
                     || !string.Equals(host, context.Request.Host.Host, StringComparison.OrdinalIgnoreCase))
+                {
                     context.RejectPrincipal();
-                return Task.CompletedTask;
+                    return;
+                }
+                if (context.Principal is not null
+                    && await GatewayMfa.RequiresCodeAsync(context.HttpContext, context.Principal,
+                        context.HttpContext.RequestAborted))
+                {
+                    context.RejectPrincipal();
+                    await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                }
             };
 
             // The BFF's protected APIs answer 401 themselves; no HTML redirects to a login page.
@@ -239,6 +272,38 @@ public static class BffAuthentication
                 options.MapInboundClaims = false; // keep Keycloak's claim names (sub, name, department…)
                 options.SaveTokens = true; // tokens live in the server-side ticket, never the browser
                 options.TokenValidationParameters.NameClaimType = "name";
+                options.Events.OnRedirectToIdentityProvider = context =>
+                {
+                    if (context.Properties.Items.ContainsKey(GatewayMfa.PromptLoginItem))
+                        context.ProtocolMessage.Prompt = "login";
+                    return Task.CompletedTask;
+                };
+                options.Events.OnTokenValidated = async context =>
+                {
+                    if (context.Principal is null
+                        || !await GatewayMfa.RequiresCodeAsync(context.HttpContext, context.Principal,
+                            context.HttpContext.RequestAborted))
+                        return;
+
+                    if (!context.Properties.Items.ContainsKey(GatewayMfa.PromptLoginItem))
+                    {
+                        var retry = new AuthenticationProperties
+                        {
+                            RedirectUri = BffEndpoints.IsLocalReturnUrl(context.Properties.RedirectUri)
+                                ? context.Properties.RedirectUri
+                                : "/",
+                        };
+                        retry.Items[GatewayMfa.PromptLoginItem] = "1";
+                        context.HandleResponse();
+                        await context.HttpContext.ChallengeAsync(OidcScheme, retry);
+                        return;
+                    }
+
+                    context.HandleResponse();
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    await context.Response.WriteAsJsonAsync(new { error = "mfa_required" },
+                        cancellationToken: context.HttpContext.RequestAborted);
+                };
                 options.Events.OnRedirectToIdentityProviderForSignOut = context =>
                 {
                     // Keycloak can confirm RP-initiated logout using the client ID.

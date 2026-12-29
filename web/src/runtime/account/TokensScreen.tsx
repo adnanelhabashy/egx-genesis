@@ -56,7 +56,10 @@ interface CreatedToken {
   expiresAt: string
 }
 
-const SCOPE_OPTIONS = ['records:read', 'records:write'] as const
+const SCOPE_OPTIONS: readonly { name: string; hintKey: StringKey }[] = [
+  { name: 'records:read', hintKey: 'tokens.scopeReadHint' },
+  { name: 'records:write', hintKey: 'tokens.scopeWriteHint' },
+]
 
 const ERROR_KEYS: Record<string, StringKey> = {
   mfa_required: 'tokens.mfaRequired',
@@ -213,13 +216,19 @@ export default function TokensScreen({ canAdminister }: TokensScreenProps) {
                   </label>
                   <fieldset className="space-y-2">
                     <legend className="text-sm font-medium">{t('tokens.scopes')}</legend>
-                    {SCOPE_OPTIONS.map((scope) => (
-                      <label key={scope} className="flex items-center gap-2 text-sm">
-                        <Checkbox checked={scopes.includes(scope)}
-                          onCheckedChange={(checked) => toggleScope(scope, checked === true)} />
-                        <span className="font-mono text-xs">{scope}</span>
-                      </label>
-                    ))}
+                    {SCOPE_OPTIONS.map(({ name: scope, hintKey }) => {
+                      const hintId = `token-scope-${scope.replace(':', '-')}-hint`
+                      return (
+                        <div key={scope} className="space-y-1">
+                          <label className="flex items-center gap-2 text-sm">
+                            <Checkbox checked={scopes.includes(scope)} aria-describedby={hintId}
+                              onCheckedChange={(checked) => toggleScope(scope, checked === true)} />
+                            <span className="font-mono text-xs">{scope}</span>
+                          </label>
+                          <p id={hintId} className="ps-6 text-xs text-muted-foreground">{t(hintKey)}</p>
+                        </div>
+                      )
+                    })}
                   </fieldset>
                   <DialogFooter>
                     <Button type="submit" loading={busy} disabled={busy || scopes.length === 0}>{t('tokens.create')}</Button>

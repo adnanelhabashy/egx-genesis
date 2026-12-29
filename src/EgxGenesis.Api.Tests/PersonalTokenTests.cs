@@ -58,6 +58,38 @@ public sealed class PersonalTokenTests(BffLoginFixture fixture) : IClassFixture<
     }
 
     [Fact]
+    public async Task Create_refuses_scopes_outside_the_list()
+    {
+        await BffLoginFixture.ResetPersonalTokensAsync();
+        using var browser = await LoginWithMfaAsync("token.scopes");
+        var csrf = await BffLoginFixture.CsrfTokenAsync(browser);
+        var db = new SharedTablesFixture();
+
+        foreach (var scopes in new[]
+                 {
+                     new[] { "admin:all" },
+                     new[] { "records:read", "admin:all" },
+                     new[] { "Records:Read" },
+                     new[] { "RECORDS:WRITE" },
+                 })
+        {
+            using var bad = await SendAsync(browser, HttpMethod.Post, "/api/account/tokens", csrf,
+                new { name = "ci", lifetimeDays = 90, scopes });
+            Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+            Assert.Contains("invalid_token_request", await bad.Content.ReadAsStringAsync());
+            Assert.Equal(0L, await db.AdminQuerySingleAsync<long>(
+                "SELECT count(*) FROM access.personal_tokens"));
+        }
+
+        // Known scopes are still trimmed and de-duplicated.
+        using var created = await SendAsync(browser, HttpMethod.Post, "/api/account/tokens", csrf,
+            new { name = "trimmed", lifetimeDays = 90, scopes = new[] { " records:read ", "records:read", "records:write" } });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var body = await created.Content.ReadFromJsonAsync<CreatedBody>();
+        Assert.Equal(new[] { "records:read", "records:write" }, body!.Scopes);
+    }
+
+    [Fact]
     public async Task Create_list_revoke()
     {
         await BffLoginFixture.ResetPersonalTokensAsync();

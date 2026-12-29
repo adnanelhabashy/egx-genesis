@@ -103,6 +103,7 @@ public static partial class KeycloakBrowser
         byte[]? totpKey = null)
     {
         var enrolledKey = totpKey;
+        var otpPrompted = false;
         using var challenge = await GetAsync(client, loginUrl);
         var url = Resolve(challenge.RequestMessage!.RequestUri!, RedirectOf(challenge));
 
@@ -115,7 +116,7 @@ public static partial class KeycloakBrowser
                 if (url.Host == loginUrl.Host)
                 {
                     response.Dispose();
-                    return new(true, UsedCredentials: true, await GetAsync(client, url), enrolledKey);
+                    return new(true, UsedCredentials: true, await GetAsync(client, url), enrolledKey, otpPrompted);
                 }
                 response.Dispose();
                 continue;
@@ -132,7 +133,7 @@ public static partial class KeycloakBrowser
                 && !html.Contains("name=\"otp\"", StringComparison.Ordinal))
             {
                 var delivered = await PostFormAsync(client, Resolve(url, form.Action), form.Fields);
-                return new(true, UsedCredentials: false, delivered);
+                return new(true, UsedCredentials: false, delivered, OtpPrompted: otpPrompted);
             }
 
             var fields = new Dictionary<string, string>(form.Fields);
@@ -141,8 +142,12 @@ public static partial class KeycloakBrowser
                 fields["username"] = username;
                 fields["password"] = password;
             }
-            if (fields.TryGetValue("totpSecret", out var enrolled) && enrolled.Length > 0)
-                enrolledKey = System.Text.Encoding.UTF8.GetBytes(enrolled.Replace(" ", ""));
+            var enrolling = fields.TryGetValue("totpSecret", out var enrolled) && enrolled.Length > 0;
+            if (enrolling)
+                enrolledKey = System.Text.Encoding.UTF8.GetBytes(enrolled!.Replace(" ", ""));
+            else if (html.Contains("name=\"totp\"", StringComparison.Ordinal)
+                     || html.Contains("name=\"otp\"", StringComparison.Ordinal))
+                otpPrompted = true;
             var key = enrolledKey ?? Base32Decode(totpSecret);
             if (html.Contains("name=\"totp\"", StringComparison.Ordinal))
                 fields["totp"] = TotpCode(key);
@@ -158,7 +163,7 @@ public static partial class KeycloakBrowser
             {
                 url = Resolve(url, location.ToString());
                 if (url.Host == loginUrl.Host)
-                    return new(true, UsedCredentials: true, await GetAsync(client, url), enrolledKey);
+                    return new(true, UsedCredentials: true, await GetAsync(client, url), enrolledKey, otpPrompted);
                 continue;
             }
 
@@ -174,11 +179,80 @@ public static partial class KeycloakBrowser
                     continue;
                 }
                 var posted = await PostFormAsync(client, Resolve(url, next.Action), next.Fields);
-                return new(true, UsedCredentials: true, posted, enrolledKey);
+                return new(true, UsedCredentials: true, posted, enrolledKey, otpPrompted);
             }
             return new(false, UsedCredentials: true, submitted);
         }
         throw new HttpRequestException("Keycloak did not complete the MFA login redirect chain.");
+    }
+
+    /// <summary>Follows a full login chain, including BFF OIDC callback redirects, answering
+    /// credential and OTP forms. Stops at the final redirect back to the application, or at a
+    /// non-form refusal such as 403 <c>mfa_required</c> (#480).</summary>
+    public static async Task<LoginAttempt> FollowLoginAsync(HttpClient client, Uri loginUrl,
+        string username, string password, string totpSecret, byte[]? totpKey = null, int maxHops = 25)
+    {
+        var enrolledKey = totpKey;
+        var otpPrompted = false;
+        var usedCredentials = false;
+        using var challenge = await GetAsync(client, loginUrl);
+        var url = Resolve(challenge.RequestMessage!.RequestUri!, RedirectOf(challenge));
+        var response = await GetAsync(client, url);
+
+        for (var hop = 0; hop < maxHops; hop++)
+        {
+            if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.RedirectKeepVerb)
+            {
+                var requestUri = response.RequestMessage!.RequestUri!;
+                var next = Resolve(requestUri, RedirectOf(response));
+                if (requestUri.Host == loginUrl.Host
+                    && requestUri.AbsolutePath == "/signin-oidc"
+                    && next.Host == loginUrl.Host)
+                    return new(true, usedCredentials, response, enrolledKey, otpPrompted, hop + 1);
+                response.Dispose();
+                url = next;
+                response = await GetAsync(client, url);
+                continue;
+            }
+
+            var html = await response.Content.ReadAsStringAsync();
+            if (!html.Contains("<form", StringComparison.OrdinalIgnoreCase))
+                return new(false, usedCredentials, response, enrolledKey, otpPrompted, hop + 1);
+
+            var formUri = response.RequestMessage!.RequestUri!;
+            response.Dispose();
+            var form = ParseForm(html);
+            var fields = new Dictionary<string, string>(form.Fields);
+            if (html.Contains("name=\"username\"", StringComparison.Ordinal)
+                || html.Contains("name=\"password\"", StringComparison.Ordinal))
+            {
+                usedCredentials = true;
+                if (html.Contains("name=\"username\"", StringComparison.Ordinal))
+                    fields["username"] = username;
+                if (html.Contains("name=\"password\"", StringComparison.Ordinal))
+                    fields["password"] = password;
+            }
+            else if (html.Contains("name=\"otp\"", StringComparison.Ordinal)
+                     || html.Contains("name=\"totp\"", StringComparison.Ordinal))
+            {
+                var enrolling = fields.TryGetValue("totpSecret", out var enrolled) && enrolled.Length > 0;
+                if (enrolling)
+                    enrolledKey = System.Text.Encoding.UTF8.GetBytes(enrolled!.Replace(" ", ""));
+                else
+                    otpPrompted = true;
+                var key = enrolledKey
+                    ?? throw new HttpRequestException("Keycloak asked for an OTP code but no TOTP key is known.");
+                if (html.Contains("name=\"totp\"", StringComparison.Ordinal))
+                    fields["totp"] = TotpCode(key);
+                if (html.Contains("name=\"otp\"", StringComparison.Ordinal))
+                    fields["otp"] = TotpCode(key, DateTimeOffset.UtcNow.AddSeconds(30));
+            }
+
+            response = await PostFormAsync(client, Resolve(formUri, form.Action), fields);
+        }
+
+        response.Dispose();
+        throw new HttpRequestException($"Keycloak did not complete the login chain within {maxHops} hops.");
     }
 
     /// <summary>A real MFA login (#476): enrols TOTP in one browser, then signs in from a fresh
@@ -236,7 +310,7 @@ public static partial class KeycloakBrowser
     }
 
     public readonly record struct LoginAttempt(bool LoggedIn, bool UsedCredentials, HttpResponseMessage? Callback,
-        byte[]? TotpKey = null);
+        byte[]? TotpKey = null, bool OtpPrompted = false, int Hops = 0);
 
     public static async Task<HttpResponseMessage> GetAsync(HttpClient client, Uri url)
     {

@@ -374,6 +374,8 @@ export const strings = {
   'tokens.namePlaceholder': { ar: 'مثال: build-script', en: 'e.g. build-script' },
   'tokens.lifetimeDays': { ar: 'المدة (بالأيام، 1–365)', en: 'Lifetime (days, 1–365)' },
   'tokens.scopes': { ar: 'النطاقات', en: 'Scopes' },
+  'tokens.scopeReadHint': { ar: 'للقراءة فقط: استرجاع السجلات أو الاستعلام عنها أو سردها.', en: 'Read only: get, query or list records.' },
+  'tokens.scopeWriteHint': { ar: 'للكتابة فقط: إنشاء السجلات أو تحديثها، وبدء سير العمل أو تنفيذ خطواته.', en: 'Write only: create or update records, and start workflows or complete steps.' },
   'tokens.createdOnce': { ar: 'انسخ الرمز الآن. لن يظهر مرة أخرى.', en: 'Copy the token now. It will not be shown again.' },
   'tokens.copy': { ar: 'نسخ', en: 'Copy' },
   'tokens.copied': { ar: 'تم النسخ', en: 'Copied' },

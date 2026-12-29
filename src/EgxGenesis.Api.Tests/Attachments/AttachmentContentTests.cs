@@ -36,8 +36,6 @@ public class AttachmentContentTests
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
                 "<workbook xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'><sheets/></workbook>"),
                 AttachmentCheckOutcome.Ok, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
-            // A renamed executable: the PE header, not the ".pdf" name, decides.
-            { "renamed-executable", Executable(), AttachmentCheckOutcome.UnsupportedType, null },
             { "gif-is-not-allowlisted", [0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x00], AttachmentCheckOutcome.UnsupportedType, null },
             { "truncated-zip", [0x50, 0x4B, 0x03, 0x04, 0x00], AttachmentCheckOutcome.UnsupportedType, null },
             { "pptx", OfficePackage("ppt/presentation.xml",
@@ -45,9 +43,31 @@ public class AttachmentContentTests
                 "<presentation xmlns='http://schemas.openxmlformats.org/presentationml/2006/main'/>"),
                 AttachmentCheckOutcome.UnsupportedType, null },
             { "empty", [], AttachmentCheckOutcome.UnsupportedType, null },
-            { "too-large", new byte[AttachmentContent.MaxBytes + 1], AttachmentCheckOutcome.PayloadTooLarge, null },
         };
         return cases;
+    }
+
+    // Large payloads stay out of TypeCases: xUnit serializes theory data at discovery, and these
+    // two rows cost it over 11 GB (#487).
+    [Fact]
+    public void Too_large_payload_is_refused()
+    {
+        var check = AttachmentContent.Check(new byte[AttachmentContent.MaxBytes + 1]);
+
+        Assert.Equal(AttachmentCheckOutcome.PayloadTooLarge, check.Outcome);
+        Assert.Null(check.ContentType);
+        Assert.NotNull(check.ErrorCode);
+    }
+
+    // A renamed executable: the PE header, not the ".pdf" name, decides.
+    [Fact]
+    public void Renamed_executable_is_refused()
+    {
+        var check = AttachmentContent.Check(Executable());
+
+        Assert.Equal(AttachmentCheckOutcome.UnsupportedType, check.Outcome);
+        Assert.Null(check.ContentType);
+        Assert.NotNull(check.ErrorCode);
     }
 
     [Fact]

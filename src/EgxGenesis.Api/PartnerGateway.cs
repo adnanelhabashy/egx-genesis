@@ -1,7 +1,6 @@
 using System.Threading.RateLimiting;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -65,12 +64,9 @@ public sealed class PartnerCallerMiddleware(RequestDelegate next)
             return;
         }
 
-        // UseAuthentication runs the default cookie scheme (BffAuthentication); the Runtime
-        // dispatcher is bearer-only, so authenticate the Runtime Bearer scheme here as well.
-        var authentication = await context.AuthenticateAsync(EndpointRouting.RuntimeBearerScheme);
-        if (authentication.Succeeded && authentication.Principal is not null)
-            context.User = authentication.Principal;
-
+        // UseAuthorization has already set context.User from the route's policy schemes
+        // (RuntimeBearer, RuntimeDocs or the cookie). Never re-authenticate here: a bearer
+        // token must never replace the cookie principal on a cookie-only Runtime route (#483).
         if (context.User.Identity?.IsAuthenticated != true)
         {
             await next(context);
