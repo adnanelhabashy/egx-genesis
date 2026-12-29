@@ -84,6 +84,20 @@ public sealed class EndpointDispatcher(
                 "route_not_found", "Not found", $"No Endpoint matches {method.Method} {context.Request.Path}.");
         }
 
+        // #483: a Personal API Token is refused before the body is read, before the grant
+        // check and before any Idempotency-Key or Execution work. A Service Identity JWT also
+        // carries a scope claim and must keep today's behaviour.
+        if (PersonalTokenScopes.IsPersonalToken(context.User)
+            && !PersonalTokenScopes.Allows(match.Entry, context.User))
+        {
+            var needed = PersonalTokenScopes.NeededFor(match.Entry);
+            context.Response.Headers.WWWAuthenticate =
+                $"Bearer error=\"insufficient_scope\", scope=\"{needed}\"";
+            return EndpointProblems.Write(context, StatusCodes.Status403Forbidden,
+                "insufficient_scope", "Forbidden",
+                $"The Personal API Token lacks the {needed} scope required by this Endpoint.");
+        }
+
         JsonElement body = default;
         if (method != HttpMethod.Get && method != HttpMethod.Head && context.Request.ContentLength != 0)
         {
