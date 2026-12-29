@@ -16,7 +16,7 @@ public sealed record CreateDataSourceRequest(
     string? SecretReference, string[] AllowedHosts, string? Secret, string? Settings);
 public sealed record UpdateDataSourceRequest(
     string? Name, string? Mode, bool? IsProduction, string? SecretReference,
-    string[]? AllowedHosts, string? Secret);
+    string[]? AllowedHosts, string? Secret, string? Settings = null);
 
 public interface IDataSources
 {
@@ -30,6 +30,10 @@ public interface IDataSources
 public sealed class DataSourceKeyTakenException(string key)
     : Exception($"A Data Source with key '{key}' already exists.");
 
+/// <summary>The kind is unknown or its settings are not valid (#485); nothing was written.</summary>
+public sealed class InvalidDataSourceSettingsException(string kind)
+    : Exception($"The settings are not valid for a Data Source of kind '{kind}'.");
+
 // The row, its audit append and the secret write (#246): the row commits first, so a duplicate
 // key answers 409 before ISecretStore.WriteAsync could overwrite another source's credential.
 internal sealed class DataSourceModule(Func<string> connectionString, ISecretStore secretStore) : IDataSources
@@ -40,6 +44,8 @@ internal sealed class DataSourceModule(Func<string> connectionString, ISecretSto
     public async Task<DataSource> CreateAsync(Guid applicationId, Guid actorId,
         CreateDataSourceRequest request, CancellationToken cancellationToken = default)
     {
+        if (!DataSourceKinds.Accepts(request.Kind, request.Settings ?? "{}"))
+            throw new InvalidDataSourceSettingsException(request.Kind);
         var reference = request.Secret is not null
             ? OpenBaoSecretStore.ReferenceFor(applicationId, request.Key)
             : request.SecretReference;
@@ -120,6 +126,8 @@ internal sealed class DataSourceModule(Func<string> connectionString, ISecretSto
             var existing = await FindAsync(scope.Connection, scope.Transaction, applicationId, key,
                 cancellationToken);
             if (existing is null) return null;
+            if (request.Settings is not null && !DataSourceKinds.Accepts(existing.Kind, request.Settings))
+                throw new InvalidDataSourceSettingsException(existing.Kind);
 
             var reference = request.Secret is not null
                 ? OpenBaoSecretStore.ReferenceFor(applicationId, key)
@@ -127,7 +135,8 @@ internal sealed class DataSourceModule(Func<string> connectionString, ISecretSto
             await using var cmd = new NpgsqlCommand(
                 $"""
                 UPDATE integrations.data_sources
-                SET name = $3, mode = $4, is_production = $5, secret_reference = $6, allowed_hosts = $7
+                SET name = $3, mode = $4, is_production = $5, secret_reference = $6, allowed_hosts = $7,
+                    settings = $8::jsonb
                 WHERE application_id = $1 AND key = $2
                 RETURNING {Columns}
                 """, scope.Connection, scope.Transaction);
@@ -139,6 +148,7 @@ internal sealed class DataSourceModule(Func<string> connectionString, ISecretSto
             cmd.Parameters.AddWithValue(reference);
             cmd.Parameters.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.Text,
                 request.AllowedHosts ?? existing.AllowedHosts.ToArray());
+            cmd.Parameters.AddWithValue(request.Settings ?? existing.Settings);
             await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
             {
                 await reader.ReadAsync(cancellationToken);

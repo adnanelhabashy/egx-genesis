@@ -16,6 +16,9 @@ public sealed class DataSourceTests : IClassFixture<SharedTablesFixture>
     private static readonly Guid AppA = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid AppB = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
+    private const string Settings =
+        """{"host":"db.internal","port":5432,"database":"erp","username":"reader"}""";
+
     private readonly SharedTablesFixture db;
     private readonly InMemorySecretStore secrets = new();
     private readonly IDataSources dataSources;
@@ -33,7 +36,7 @@ public sealed class DataSourceTests : IClassFixture<SharedTablesFixture>
     {
         await db.ResetDataAsync();
         var created = await dataSources.CreateAsync(AppA, Guid.NewGuid(), new CreateDataSourceRequest(
-            "erp", "ERP", "postgres", "read_only", false, null, ["db.internal:5432"], "hunter2", null));
+            "erp", "ERP", "postgres", "read_only", false, null, ["db.internal:5432"], "hunter2", Settings));
 
         Assert.Equal("bao://secret/data/applications/" + AppA + "/erp", await db.AdminQuerySingleAsync<string>(
             $"SELECT secret_reference FROM integrations.data_sources WHERE id = '{created.Id}'"));
@@ -59,7 +62,7 @@ public sealed class DataSourceTests : IClassFixture<SharedTablesFixture>
     {
         await db.ResetDataAsync();
         await dataSources.CreateAsync(AppA, Guid.NewGuid(), new CreateDataSourceRequest(
-            "erp", "ERP", "postgres", "read_only", false, null, [], "hunter2", null));
+            "erp", "ERP", "postgres", "read_only", false, null, [], "hunter2", Settings));
 
         // App B's scope sees nothing, even with the Application filter forgotten.
         var visible = await ApplicationScope.RunAsync(SharedTablesFixture.ConnectionStringFor("integrations"),
