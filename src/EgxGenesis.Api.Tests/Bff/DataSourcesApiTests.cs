@@ -276,7 +276,9 @@ public sealed class DataSourcesApiTests(BffLoginFixture fixture) : IClassFixture
         {
             using var refused = await Create(kind, "refused", settings);
             Assert.True(refused.StatusCode == HttpStatusCode.BadRequest, $"{kind} {settings}: {refused.StatusCode}");
-            Assert.Equal("invalid_data_source", await ErrorAsync(refused));
+            // #468: a kind that is not built in could be a connector plugin, and none is enabled here.
+            Assert.Equal(kind is "mysql" or "Postgres" ? "connector_kind_disabled" : "invalid_data_source",
+                await ErrorAsync(refused));
         }
         Assert.Equal((long)valid.Length, await AdminScalarAsync<long>(
             "SELECT count(*) FROM integrations.data_sources WHERE application_id = $1", applicationId));
@@ -471,6 +473,155 @@ public sealed class DataSourcesApiTests(BffLoginFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.Conflict, tested.StatusCode);
         Assert.Equal("invalid_settings", await ErrorAsync(tested));
     }
+
+    // #468: a connector plugin kind is offered and accepted only where its plugin is enabled.
+    [Fact]
+    public async Task Connector_plugin_kind_needs_an_enabled_plugin()
+    {
+        var secrets = new InMemorySecretStore();
+        using var host = CreateHost(secrets);
+        using var browser = fixture.CreateBrowser(host);
+        await LoginAsync(browser, PlatformOrigin, AdminUsername, AdminPassword);
+        var applications = host.Services.GetRequiredService<IApplications>();
+        var adminId = await LookupRouteTests.SubOfAsync(AdminUsername);
+        var enabled = await CreateApplicationAsync(applications);
+        var other = await CreateApplicationAsync(applications);
+        await applications.SetPluginEnabledAsync(enabled.Id, adminId, "sample-http", true);
+
+        Assert.Equal(["sample-http"], await KindsAsync(browser, enabled.Id));
+        Assert.Empty(await KindsAsync(browser, other.Id));
+
+        // Enabled only in another Application, unknown, and settings the manifest cannot declare.
+        (Guid Application, string Kind, object Settings, string Error)[] refusals =
+        [
+            (other.Id, "sample-http", new { }, "connector_kind_disabled"),
+            (enabled.Id, "missing-http", new { }, "connector_kind_disabled"),
+            (enabled.Id, "Sample-Http", new { }, "connector_kind_disabled"),
+            (enabled.Id, "sample-http", new { host = "x.internal" }, "invalid_data_source"),
+        ];
+        foreach (var (application, kind, settings, error) in refusals)
+        {
+            using var refused = await CreatePluginSourceAsync(browser, application, kind, settings);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Equal(error, await ErrorAsync(refused));
+        }
+        Assert.Empty(secrets.Writes);
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM integrations.data_sources WHERE application_id IN ($1, $2)", enabled.Id, other.Id));
+
+        using (var created = await CreatePluginSourceAsync(browser, enabled.Id))
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using (var tested = await TestAsync(browser, enabled.Id))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, tested.StatusCode);
+            Assert.Equal("test_not_supported", await ErrorAsync(tested));
+        }
+
+        // Disabled after it was enabled: no longer offered, and no new source.
+        await applications.SetPluginEnabledAsync(enabled.Id, adminId, "sample-http", false);
+        Assert.Empty(await KindsAsync(browser, enabled.Id));
+        using var disabled = await CreatePluginSourceAsync(browser, enabled.Id, key: "second");
+        Assert.Equal(HttpStatusCode.BadRequest, disabled.StatusCode);
+        Assert.Equal("connector_kind_disabled", await ErrorAsync(disabled));
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM integrations.data_sources WHERE application_id = $1", enabled.Id));
+    }
+
+    [Fact]
+    public async Task Connector_kinds_route_is_admin_only()
+    {
+        var url = new Uri(PlatformOrigin, $"/api/admin/data-sources/kinds?applicationId={Guid.NewGuid()}");
+        using (var anonymous = fixture.CreateBrowser())
+        using (var denied = await anonymous.GetAsync(url))
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+
+        using var browser = fixture.CreateBrowser();
+        await LoginAsync(browser, PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        using var forbidden = await browser.GetAsync(url);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+    }
+
+    [Fact]
+    public async Task Publish_rejects_disabled_connector()
+    {
+        var secrets = new InMemorySecretStore();
+        using var host = CreateHost(secrets);
+        using var browser = fixture.CreateBrowser(host);
+        await LoginAsync(browser, PlatformOrigin, AdminUsername, AdminPassword);
+        var applications = host.Services.GetRequiredService<IApplications>();
+        var adminId = await LookupRouteTests.SubOfAsync(AdminUsername);
+        var application = await CreateApplicationAsync(applications);
+        await applications.SetPluginEnabledAsync(application.Id, adminId, "sample-http", true);
+        using (var created = await CreatePluginSourceAsync(browser, application.Id))
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        await applications.SaveDraftAsync(application.Id, adminId, DefinitionKind.DataOperation, "sync",
+            """
+            {"dataSource":"erp","kind":"plugin","inputs":[],"outputs":[],
+             "readOnly":true,"idempotent":false,"timeoutSeconds":10,"maxRows":5}
+            """, 0);
+        Task<HttpResponseMessage> Publish() => SendAdminAsync(browser, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/design/applications/{application.Slug}/publish"), new { });
+        Task<HttpResponseMessage> RunDraft() => SendAdminAsync(browser, HttpMethod.Post, new Uri(PlatformOrigin,
+            $"/api/admin/applications/{application.Id}/data-operations/sync/run"), new { inputs = new { } });
+        Task<OperationResult> Run() => host.Services.GetRequiredService<IIntegrations>().RunAsync(application.Id,
+            "sync", new Dictionary<string, object?>(), adminId, [], CancellationToken.None);
+
+        await applications.SetPluginEnabledAsync(application.Id, adminId, "sample-http", false);
+        using (var rejected = await Publish())
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            var body = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal("DataOperation", body.GetProperty("kind").GetString());
+            Assert.Equal("sync", body.GetProperty("key").GetString());
+            Assert.StartsWith("connector_kind_disabled: ",
+                Assert.Single(body.GetProperty("errors").EnumerateArray()).GetString());
+        }
+        Assert.Equal(0L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM applications.releases WHERE application_id = $1", application.Id));
+        using (var refused = await RunDraft())
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Equal("connector_kind_disabled", JsonDocument.Parse(await refused.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("code").GetString());
+        }
+        Assert.Equal(0, secrets.ResolveCalls);
+
+        await applications.SetPluginEnabledAsync(application.Id, adminId, "sample-http", true);
+        using (var published = await Publish())
+            Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+        var ran = await Run();
+        Assert.True(ran.Outcome == OperationOutcome.Ok, $"{ran.Outcome}: {ran.ErrorCode} {ran.Message}");
+        Assert.Equal(1, secrets.ResolveCalls);
+        using (var tested = await RunDraft())
+            Assert.Contains("\"Ok\"", await tested.Content.ReadAsStringAsync());
+        Assert.Equal(2, secrets.ResolveCalls);
+
+        // Disabling the plugin stops a published Operation before its secret is resolved.
+        await applications.SetPluginEnabledAsync(application.Id, adminId, "sample-http", false);
+        var stopped = await Run();
+        Assert.Equal((OperationOutcome.Refused, "connector_kind_disabled"), (stopped.Outcome, stopped.ErrorCode));
+        Assert.Equal(2, secrets.ResolveCalls);
+    }
+
+    private static async Task<ApplicationInfo> CreateApplicationAsync(IApplications applications) =>
+        (await applications.CreateAsync("cp-" + Guid.NewGuid().ToString("N")[..12], "Connector plugins"))!;
+
+    private static async Task<string?[]> KindsAsync(HttpClient browser, Guid applicationId)
+    {
+        using var response = await browser.GetAsync(
+            new Uri(PlatformOrigin, $"/api/admin/data-sources/kinds?applicationId={applicationId}"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("items")
+            .EnumerateArray().Select(kind => kind.GetProperty("key").GetString()).ToArray();
+    }
+
+    private static Task<HttpResponseMessage> CreatePluginSourceAsync(HttpClient browser, Guid applicationId,
+        string kind = "sample-http", object? settings = null, string key = "erp") =>
+        SendAdminAsync(browser, HttpMethod.Post, new Uri(PlatformOrigin, "/api/admin/data-sources"), new
+        {
+            applicationId, key, name = "Plugin source", kind, mode = "read_only", isProduction = false,
+            secret = "hunter2", allowedHosts = Array.Empty<string>(), settings = settings ?? new { },
+        });
 
     private static Task<HttpResponseMessage> TestAsync(HttpClient browser, Guid applicationId) =>
         SendAdminAsync(browser, HttpMethod.Post,
