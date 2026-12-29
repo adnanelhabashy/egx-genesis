@@ -1,11 +1,12 @@
 import { useLocale } from '../i18n/LocaleProvider'
 
-export type DataOperationKind = 'sql' | 'oracle-sql' | 'rest' | 'sqlserver' | 'smtp'
+export type DataOperationKind = 'sql' | 'oracle-sql' | 'rest' | 'sqlserver' | 'smtp' | 'plugin'
 
 export interface DataOperation {
   dataSource: string
   kind: DataOperationKind
-  sql: string
+  /** SQL kinds only; a plugin Operation (#468) has none of the kind-specific fields. */
+  sql?: string
   /** REST kind (#94): fixed method, path template and fixed query keys with literal or {input} values. */
   method?: string
   path?: string
@@ -26,6 +27,13 @@ export interface DataOperationSettingsPanelProps {
   definition: DataOperation
   sources: Array<{ key: string; mode: 'test' | 'production'; writable: boolean }>
   onChange(next: DataOperation): void
+}
+
+/** Publish refuses another kind's settings on a plugin Operation, so choosing it drops them. */
+function withKind(definition: DataOperation, kind: DataOperationKind): DataOperation {
+  if (kind !== 'plugin') return { ...definition, kind }
+  const { sql: _sql, method: _method, path: _path, query: _query, to: _to, subject: _subject, body: _body, ...shared } = definition
+  return { ...shared, kind }
 }
 
 export function DataOperationSettingsPanel({ definition, sources, onChange }: DataOperationSettingsPanelProps) {
@@ -52,9 +60,9 @@ export function DataOperationSettingsPanel({ definition, sources, onChange }: Da
           aria-label={t('dataOperation.kind')}
           className="h-10 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] px-3 text-sm text-foreground"
           value={definition.kind}
-          onChange={(event) => onChange({ ...definition, kind: event.target.value as DataOperation['kind'] })}
+          onChange={(event) => onChange(withKind(definition, event.target.value as DataOperationKind))}
         >
-          {(['sql', 'oracle-sql', 'rest', 'sqlserver', 'smtp'] as const).map((kind) => (
+          {(['sql', 'oracle-sql', 'rest', 'sqlserver', 'smtp', 'plugin'] as const).map((kind) => (
             <option key={kind} value={kind}>{kind}</option>
           ))}
         </select>
@@ -102,25 +110,25 @@ export function DataOperationSettingsPanel({ definition, sources, onChange }: Da
         </>
       )}
       {selectsSql && (
-        <>
-          <label className="block space-y-1">
-            <span>{t('dataOperation.sql')}</span>
-            <textarea
-              aria-label={t('dataOperation.sql')}
-              className="min-h-28 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] p-3 font-mono text-sm text-foreground"
-              value={definition.sql}
-              onChange={(event) => onChange({ ...definition, sql: event.target.value })}
-            />
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={definition.readOnly}
-              onChange={(event) => onChange({ ...definition, readOnly: event.target.checked })}
-            />
-            <span>{t('dataOperation.readOnly')}</span>
-          </label>
-        </>
+        <label className="block space-y-1">
+          <span>{t('dataOperation.sql')}</span>
+          <textarea
+            aria-label={t('dataOperation.sql')}
+            className="min-h-28 w-full rounded-[var(--radius)] border border-input bg-[var(--input-bg)] p-3 font-mono text-sm text-foreground"
+            value={definition.sql ?? ''}
+            onChange={(event) => onChange({ ...definition, sql: event.target.value })}
+          />
+        </label>
+      )}
+      {(selectsSql || definition.kind === 'plugin') && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={definition.readOnly}
+            onChange={(event) => onChange({ ...definition, readOnly: event.target.checked })}
+          />
+          <span>{t('dataOperation.readOnly')}</span>
+        </label>
       )}
       {definition.kind === 'smtp' && (
         <>

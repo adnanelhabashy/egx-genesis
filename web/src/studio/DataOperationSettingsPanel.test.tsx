@@ -108,3 +108,28 @@ test('Panel_kind_smtp_renders_to_subject_body', () => {
   fireEvent.change(screen.getByRole('textbox', { name: 'Subject' }), { target: { value: 'Order {orderNo} rejected' } })
   expect(onChange).toHaveBeenLastCalledWith({ ...smtp, subject: 'Order {orderNo} rejected' })
 })
+
+test('Panel_kind_plugin_renders_only_the_shared_fields', () => {
+  const plugin: DataOperation = {
+    dataSource: 'orders-read', kind: 'plugin', inputs: definition.inputs, outputs: definition.outputs,
+    readOnly: true, idempotent: true, timeoutSeconds: 30, maxRows: 100,
+  }
+  const onChange = renderPanel(plugin)
+
+  expect((screen.getByRole('combobox', { name: 'Kind' }) as HTMLSelectElement).value).toBe('plugin')
+  expect(screen.queryAllByRole('textbox')).toEqual([])
+  expect(screen.getByRole('spinbutton', { name: 'Timeout (seconds)' })).toBeTruthy()
+  expect(screen.getByRole('spinbutton', { name: 'Max rows' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Read only' }))
+  expect(onChange).toHaveBeenLastCalledWith({ ...plugin, readOnly: false })
+})
+
+// Publish refuses SQL, REST and SMTP settings on a plugin Operation, so the switch drops them.
+test('Switching_to_plugin_drops_the_settings_of_other_kinds', () => {
+  const onChange = renderPanel({
+    ...definition, method: 'GET', path: '/x', query: {}, to: 'a@egx.test', subject: 's', body: 'b',
+  })
+  fireEvent.change(screen.getByRole('combobox', { name: 'Kind' }), { target: { value: 'plugin' } })
+  const { sql: _sql, ...shared } = definition
+  expect(onChange.mock.lastCall![0]).toStrictEqual({ ...shared, kind: 'plugin' })
+})

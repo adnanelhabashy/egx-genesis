@@ -94,7 +94,8 @@ const SELECT_CLASS = 'h-10 w-full rounded-lg border border-[var(--control-border
 const splitList = (text: string) => text.split(',').map(item => item.trim()).filter(Boolean)
 
 function readSettings(kind: string, data: FormData) {
-  return Object.fromEntries(KINDS[kind].fields.map(({ key }) => {
+  // A connector plugin kind (#468) has no settings fields.
+  return Object.fromEntries((KINDS[kind]?.fields ?? []).map(({ key }) => {
     const text = String(data.get(key) ?? '').trim()
     if (key === 'port') return [key, Number(text)]
     return [key, key === 'allowedRecipientDomains' ? splitList(text) : text]
@@ -152,6 +153,7 @@ const TEST_ERRORS: Record<string, StringKey> = {
 export function DataSourcesScreen({ applicationId, canManage }: DataSourcesScreenProps) {
   const { t } = useLocale()
   const [rows, setRows] = useState<DataSourceRow[] | null>(null)
+  const [pluginKinds, setPluginKinds] = useState<{ key: string; displayName: string }[]>([])
   const [error, setError] = useState<StringKey | null>(null)
   const [message, setMessage] = useState<StringKey | null>(null)
   const [form, setForm] = useState<CreateFields>(EMPTY)
@@ -159,13 +161,15 @@ export function DataSourcesScreen({ applicationId, canManage }: DataSourcesScree
 
   const load = async () => {
     try {
-      const response = await fetch(
-        `/api/admin/data-sources?applicationId=${encodeURIComponent(applicationId)}`,
-        { credentials: 'same-origin' })
-      if (!response.ok) { setError('admin.loadFailed'); return }
+      const [response, kinds] = await Promise.all(['', '/kinds'].map(path => fetch(
+        `/api/admin/data-sources${path}?applicationId=${encodeURIComponent(applicationId)}`,
+        { credentials: 'same-origin' })))
+      if (!response.ok || !kinds.ok) { setError('admin.loadFailed'); return }
       const body = await response.json() as { items: DataSourceRow[] }
+      const plugins = await kinds.json() as { items: { key: string; displayName: string }[] }
       setError(null)
       setRows(body.items)
+      setPluginKinds(plugins.items)
     } catch {
       setError('admin.loadFailed')
     }
@@ -200,7 +204,11 @@ export function DataSourcesScreen({ applicationId, canManage }: DataSourcesScree
     const secretInput = element.elements.namedItem('secret') as HTMLInputElement
     secretInput.value = ''
     if (response.status === 409) { setError('admin.dataSourceKeyTaken'); return }
-    if (response.status === 400) { setError('admin.dataSourceInvalid'); return }
+    if (response.status === 400) {
+      const refusal = await response.json().catch(() => ({})) as { error?: string }
+      setError(refusal.error === 'connector_kind_disabled' ? 'admin.dataSourceKindDisabled' : 'admin.dataSourceInvalid')
+      return
+    }
     if (!response.ok) { setError('admin.dataSourceWriteFailed'); return }
     element.reset()
     setForm(EMPTY)
@@ -285,6 +293,7 @@ export function DataSourcesScreen({ applicationId, canManage }: DataSourcesScree
               <select value={form.kind} onChange={event => setForm({ ...form, kind: event.target.value })}
                 className={SELECT_CLASS}>
                 {Object.entries(KINDS).map(([kind, { name }]) => <option key={kind} value={kind}>{name}</option>)}
+                {pluginKinds.map(({ key, displayName }) => <option key={key} value={key}>{displayName}</option>)}
               </select>
             </label>
             <label className="space-y-1.5 text-sm font-medium">
