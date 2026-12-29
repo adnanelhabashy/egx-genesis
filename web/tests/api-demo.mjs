@@ -1149,6 +1149,13 @@ test("demo_setup_creates_the_application_through_the_api", { timeout: 180_000 },
   assert.deepEqual(items.map((item) => item.key).sort(), ["faulty", "pg"]);
   assert.equal(sourcesText.includes(postgresSecret) || sourcesText.includes(faultySecret), false,
     "Data Source list exposed a secret");
+
+  // #485: Test reaches the target the Data Operation uses. The demo account can write and the
+  // source is read-only, so that is the answer it must give.
+  const tested = await sendJson(admin.context, "POST", `${platformOrigin}/api/admin/data-sources/pg/test`,
+    { applicationId }, await csrf(admin.context, platformOrigin));
+  assert.equal(tested.status(), 409);
+  assert.deepEqual(await tested.json(), { error: "writable_account" });
 });
 
 const tokenCache = new Map();
