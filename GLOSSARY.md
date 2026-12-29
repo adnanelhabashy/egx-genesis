@@ -298,7 +298,7 @@ A Lookup whose options are filtered by one or more parent Form values, passed as
 _Avoid_: cascading dropdown (in formal text)
 
 **Connector**:
-The developer-built adapter type that Data Sources are created from: REST, Oracle, SQL Server, PostgreSQL and SMTP in the MVP.
+The developer-built adapter type that Data Sources are created from: REST, Oracle, SQL Server, PostgreSQL and SMTP in the MVP, or a connector Code Plugin enabled for the Application.
 
 **Secret Reference**:
 A pointer to a credential held in the secret store; the only form in which credentials appear in Definitions.
