@@ -47,6 +47,10 @@ public static class AdminDataSources
             {
                 return Results.BadRequest(new { error = "invalid_data_source" });
             }
+            catch (ConnectorKindDisabledException)
+            {
+                return Results.BadRequest(new { error = "connector_kind_disabled" });
+            }
             catch (DataSourceKeyTakenException)
             {
                 return Results.Conflict(new { error = "data_source_key_taken" });
@@ -65,6 +69,15 @@ public static class AdminDataSources
                 return Results.BadRequest(new { error = "invalid_data_source" });
             var items = await dataSources.ListAsync(applicationId, context.RequestAborted);
             return Results.Ok(new { items = items.Select(Response) });
+        });
+
+        // #468: the connector plugin kinds this Application may use, beside the built-in ones.
+        admin.MapGet("/data-sources/kinds", async (Guid applicationId, HttpContext context,
+            IConnectorPlugins connectorPlugins) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId) return Results.Forbid();
+            var items = await connectorPlugins.ListAsync(applicationId, actorId, context.RequestAborted);
+            return Results.Ok(new { items });
         });
 
         admin.MapPatch("/data-sources/{key}", async (string key, UpdateBody body, HttpContext context,
@@ -91,6 +104,10 @@ public static class AdminDataSources
             catch (InvalidDataSourceSettingsException)
             {
                 return Results.BadRequest(new { error = "invalid_data_source" });
+            }
+            catch (ConnectorKindDisabledException)
+            {
+                return Results.BadRequest(new { error = "connector_kind_disabled" });
             }
             catch (SecretStoreUnavailableException)
             {
