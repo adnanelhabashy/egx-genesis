@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -10,8 +11,8 @@ namespace EgxGenesis.Api.Tests.Bff;
 
 /// <summary>
 /// Issue #483: the browser Runtime routes under /api/runtime are cookie-only. A Personal API
-/// Token alone is refused; a valid cookie plus a read-only token cannot write through them as
-/// the token's person in a way the cookie alone could not.
+/// Token alone is refused, and a bearer token never replaces the cookie principal on those
+/// routes.
 /// </summary>
 [Collection("Postgres")]
 public sealed class RuntimeCookieRouteTokenTests(BffLoginFixture fixture) : IClassFixture<BffLoginFixture>
@@ -59,68 +60,164 @@ public sealed class RuntimeCookieRouteTokenTests(BffLoginFixture fixture) : ICla
         }
     }
 
-    [Fact]
-    public async Task Cookie_plus_read_only_token_cannot_write_through_cookie_runtime_routes_as_the_token_person()
+    [Theory]
+    [InlineData("records:write")]
+    [InlineData("records:read", "records:write")]
+    public Task Cookie_person_stays_the_caller_when_a_token_is_added(params string[] scopes) =>
+        WithCookieAndTokenAsync(scopes, async session =>
+        {
+            using var response = await session.SendAsync(new Route(HttpMethod.Get, "/api/runtime/context"),
+                withToken: true);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode} {body}");
+            Assert.Equal(session.CookieUserId, JsonDocument.Parse(body).RootElement.GetProperty("userId").GetGuid());
+        });
+
+    [Theory]
+    [InlineData("records:write")]
+    [InlineData("records:read", "records:write")]
+    public Task Reads_only_the_token_person_may_do_stay_refused(params string[] scopes) =>
+        WithCookieAndTokenAsync(scopes, async session =>
+        {
+            await AssertSameAnswerAsync(session, new Route(HttpMethod.Get, "/api/runtime/pages/home"),
+                HttpStatusCode.NotFound, "page_not_found");
+            await AssertSameAnswerAsync(session, new Route(HttpMethod.Get, "/api/runtime/reports/amounts"),
+                HttpStatusCode.NotFound, "report_not_found");
+        });
+
+    [Theory]
+    [InlineData("records:write")]
+    [InlineData("records:read", "records:write")]
+    public Task Cookie_writes_answer_the_same_with_and_without_a_token(params string[] scopes) =>
+        WithCookieAndTokenAsync(scopes, async session =>
+        {
+            // Both people may start; the reserved row shows whose start it was.
+            await AssertSameAnswerAsync(session, new Route(HttpMethod.Post,
+                    "/api/runtime/entry-points/start-disclosure/start",
+                    new { startId = Guid.NewGuid(), data = new { amount = 1 } }),
+                HttpStatusCode.Accepted, null);
+            Assert.Equal([session.CookieUserId.ToString()], await AdminScalarAsync<string[]>(
+                "SELECT array_agg(DISTINCT requester_id::text) FROM workflows.workflow_starts WHERE application_id = $1",
+                session.ApplicationId));
+
+            // The token person started this run, so only they could withdraw it.
+            var recordId = Guid.NewGuid();
+            var instanceId = Guid.NewGuid().ToString("N");
+            await AdminExecuteAsync(
+                """
+                INSERT INTO workflows.workflow_instances
+                    (application_id, instance_id, definition_key, release_no, started_by, state, record_id, current_step)
+                VALUES ($1, $2, 'flow', 1, $3, 'Running', $4, 'review')
+                """, session.ApplicationId, instanceId, session.TokenUserId.ToString(), recordId);
+            await AssertSameAnswerAsync(session, new Route(HttpMethod.Post,
+                    $"/api/runtime/records/disclosures/{recordId}/withdraw", new { reason = "not mine" }),
+                HttpStatusCode.NotFound, "record_not_found");
+            Assert.Equal("Running", await AdminScalarAsync<string>(
+                "SELECT state FROM workflows.workflow_instances WHERE instance_id = $1", instanceId));
+
+            // The token person would pass the role check and get 400 report_parameter_invalid.
+            await AssertSameAnswerAsync(session, new Route(HttpMethod.Post, "/api/runtime/reports/amounts/run",
+                    new { format = "viewer" }),
+                HttpStatusCode.NotFound, "report_not_found");
+        });
+
+    private static async Task AssertSameAnswerAsync(Session session, Route route, HttpStatusCode status, string? code)
     {
-        var hrId = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
-        var tokenOwner = Guid.NewGuid();
-        var token = await CreateTokenAsync(hrId, tokenOwner, "records:read");
-        var recordId = Guid.NewGuid();
-        var instanceId = Guid.NewGuid().ToString("N");
+        foreach (var withToken in new[] { false, true })
+        {
+            using var response = await session.SendAsync(route, withToken);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode == status && ErrorCode(body) == code,
+                $"{route.Method} {route.Path} {(withToken ? "cookie+token" : "cookie alone")}: "
+                + $"expected {(int)status} {code}, got {(int)response.StatusCode} {body}");
+        }
+    }
+
+    private sealed record Session(HttpClient Browser, Uri Origin, string Csrf, string Token,
+        Guid ApplicationId, Guid CookieUserId, Guid TokenUserId)
+    {
+        public async Task<HttpResponseMessage> SendAsync(Route route, bool withToken)
+        {
+            using var request = new HttpRequestMessage(route.Method, new Uri(Origin, route.Path));
+            if (route.Body is not null) request.Content = JsonContent.Create(route.Body);
+            request.Headers.TryAddWithoutValidation("X-CSRF-Token", Csrf);
+            if (withToken) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+            return await Browser.SendAsync(request);
+        }
+    }
+
+    // Person A (cookie) may only start the Workflow; person B (token) may also read the page and the report.
+    private async Task WithCookieAndTokenAsync(string[] scopes, Func<Session, Task> test)
+    {
+        var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        var adminId = await fixture.Realm.GetUserIdAsync("sara.adel");
+        var cookieUserId = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+        var tokenUserId = Guid.NewGuid();
+        var slug = "cr" + Guid.NewGuid().ToString("N")[..10];
+        var app = await applications.CreateAsync(slug, "Cookie Route Token Test")
+            ?? throw new InvalidOperationException("Could not create the Cookie Route test Application.");
+        foreach (var (kind, key, content) in new[]
+                 {
+                     (DefinitionKind.DataModel, "disclosures", """{"fields":[{"name":"amount","type":"number"}]}"""),
+                     (DefinitionKind.Form, "disclosure-step",
+                         """{"title":"Step","name":"Step","entity":"disclosures","components":[{"type":"number","key":"amount","label":"Amount"}]}"""),
+                     (DefinitionKind.EntryPoint, "start-disclosure",
+                         """{"formKey":"disclosure-step","workflowKey":"disclosure-review","recordEntity":"disclosures"}"""),
+                     (DefinitionKind.RolePermissions, "starter",
+                         """{"permissions":[{"action":"start","entity":"Workflow","field":"disclosure-review"},{"action":"create","entity":"disclosures"},{"action":"write","entity":"disclosures","field":"amount"}]}"""),
+                     (DefinitionKind.RolePermissions, "viewer",
+                         """{"permissions":[{"action":"read","entity":"disclosures","field":"amount"}]}"""),
+                     (DefinitionKind.Page, "home",
+                         """{"root":{"component":"page","props":{"title":"Home"}},"components":{},"roles":["viewer"]}"""),
+                     (DefinitionKind.ReportingView, "amounts_view",
+                         """{"entity":"disclosures","role":"viewer","fields":["amount"]}"""),
+                     (DefinitionKind.Report, "amounts",
+                         """{"title":"Amounts","view":"amounts_view","parameters":[{"name":"from","type":"date","required":true}],"layout":"<Report />"}"""),
+                 })
+            await applications.SaveDraftAsync(app.Id, adminId, kind, key, content, 0);
+        var releaseNo = await applications.PublishAsync(app.Id, adminId, "cookie-route-test",
+            await applications.GetChangedDraftsAsync(app.Id), []);
+        // The worker creates the SQL view; the role check reads only this row.
         await AdminExecuteAsync(
             """
-            INSERT INTO workflows.workflow_instances
-                (application_id, instance_id, definition_key, release_no, started_by, state, record_id, current_step)
-            VALUES ($1, $2, 'flow', 1, $3, 'Running', $4, 'review')
-            """, hrId, instanceId, tokenOwner.ToString(), recordId);
-
-        using var browser = fixture.CreateBrowser();
-        var login = await KeycloakBrowser.TryLoginAsync(browser, new Uri(BffLoginFixture.HrOrigin, "/bff/login"),
-            KeycloakRealm.Username, KeycloakRealm.UserPassword);
-        Assert.True(login.LoggedIn, "login as the cookie user failed");
-        var csrf = await BffLoginFixture.CsrfTokenAsync(browser, BffLoginFixture.HrOrigin);
-
-        var writes = new[]
+            INSERT INTO records.reporting_views
+                (application_id, release_no, definition_key, entity, role_name, view_name, columns)
+            VALUES ($1, $2, 'amounts_view', 'disclosures', 'viewer', 'not_created', '{amount}')
+            """, app.Id, releaseNo!.Value);
+        foreach (var userId in new[] { cookieUserId, tokenUserId })
         {
-            new Route(HttpMethod.Post, "/api/runtime/entry-points/demo/start", new { startId = Guid.NewGuid() }),
-            new Route(HttpMethod.Post, $"/api/runtime/records/Disclosure/{recordId}/withdraw",
-                new { reason = "must not act as the token owner" }),
-            new Route(HttpMethod.Post, "/api/runtime/reports/demo/run", new { format = "viewer" }),
-        };
-
-        foreach (var write in writes)
-        {
-            var beforeStarts = await AdminScalarAsync<long>(
-                """
-                SELECT count(*) FROM workflows.workflow_starts
-                WHERE application_id = $1 AND requester_id = $2
-                """, hrId, tokenOwner);
-            using var request = new HttpRequestMessage(write.Method, new Uri(BffLoginFixture.HrOrigin, write.Path))
-            {
-                Content = JsonContent.Create(write.Body),
-            };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            request.Headers.TryAddWithoutValidation("X-CSRF-Token", csrf);
-            using var response = await browser.SendAsync(request);
-            var raw = await response.Content.ReadAsStringAsync();
-            Assert.False(response.IsSuccessStatusCode,
-                $"{write.Method} {write.Path} wrote as the read-only token owner: {(int)response.StatusCode} {raw}");
-
-            var afterStarts = await AdminScalarAsync<long>(
-                """
-                SELECT count(*) FROM workflows.workflow_starts
-                WHERE application_id = $1 AND requester_id = $2
-                """, hrId, tokenOwner);
-            Assert.Equal(beforeStarts, afterStarts);
+            await access.GrantMembershipAsync(app.Id, userId, creator: false, reviewer: false);
+            await access.GrantRoleToUserAsync(app.Id, "starter", userId);
         }
+        await access.GrantRoleToUserAsync(app.Id, "viewer", tokenUserId);
 
-        Assert.Equal("Running", await AdminScalarAsync<string>(
-            "SELECT state FROM workflows.workflow_instances WHERE instance_id = $1", instanceId));
-        Assert.Equal(0L, await AdminScalarAsync<long>(
-            """
-            SELECT count(*) FROM audit.audit_records
-            WHERE event_type = 'workflow.instance.withdrawn' AND details->>'recordId' = $1
-            """, recordId.ToString()));
+        var origin = new Uri($"https://{slug}.{BffLoginFixture.PlatformDomain}");
+        await fixture.Realm.AllowOriginAsync(origin);
+        try
+        {
+            using var browser = fixture.CreateBrowser();
+            var login = await KeycloakBrowser.TryLoginAsync(browser, new Uri(origin, "/bff/login"),
+                KeycloakRealm.Username, KeycloakRealm.UserPassword);
+            Assert.True(login.LoggedIn, "login as the cookie user failed");
+            await test(new Session(browser, origin, await BffLoginFixture.CsrfTokenAsync(browser, origin),
+                await CreateTokenAsync(app.Id, tokenUserId, scopes), app.Id, cookieUserId, tokenUserId));
+        }
+        finally
+        {
+            await fixture.Realm.RemoveRedirectUrisAsync(new Uri(origin, "/signin-oidc").ToString());
+        }
+    }
+
+    private static string? ErrorCode(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        foreach (var name in new[] { "code", "error" })
+            if (root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String)
+                return value.GetString();
+        return null;
     }
 
     private async Task<string> CreateTokenAsync(Guid applicationId, Guid userId, params string[] scopes)
