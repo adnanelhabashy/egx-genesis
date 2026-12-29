@@ -3,7 +3,7 @@ using Npgsql;
 
 namespace EgxGenesis.Modules.Integrations;
 
-public enum ProbeOutcome { Ok, WritesRefused, WritableAccount, Unreachable, Refused }
+public enum ProbeOutcome { Ok, WritesRefused, WritableAccount, Unreachable, Refused, InvalidSettings }
 public sealed record ProbeResult(ProbeOutcome Outcome);
 
 /// <summary>Proves a Data Source works before it is used (#246): reachable, and for a
@@ -13,30 +13,24 @@ public interface IDataSourceProbe
     Task<ProbeResult> TestAsync(DataSource source, string secret, CancellationToken cancellationToken = default);
 }
 
-internal sealed class PostgresDataSourceProbe : IDataSourceProbe
+internal sealed class PostgresDataSourceProbe(IEgressGuard egressGuard) : IDataSourceProbe
 {
     public async Task<ProbeResult> TestAsync(DataSource source, string secret,
         CancellationToken cancellationToken = default)
     {
-        NpgsqlConnectionStringBuilder builder;
-        try
-        {
-            builder = new NpgsqlConnectionStringBuilder(secret);
-        }
-        catch (ArgumentException)
-        {
-            return new ProbeResult(ProbeOutcome.Unreachable);
-        }
-
-        // The egress guard (#247) is out of scope: the Test run itself never dials a host the
-        // Admin did not list for this Data Source.
-        if (!source.AllowedHosts.Any(entry => string.Equals(entry.Trim(),
-                $"{builder.Host}:{builder.Port}", StringComparison.OrdinalIgnoreCase)))
-            return new ProbeResult(ProbeOutcome.Refused);
+        if (!SourceSettings.TryParse(source.Settings, out var settings, out _)
+            || SqlConnector.EgressUri(settings!.Host, settings.Port) is not { } egressUri)
+            return new ProbeResult(ProbeOutcome.InvalidSettings);
 
         try
         {
-            await using var connection = new NpgsqlConnection(secret);
+            var check = await egressGuard.CheckAsync(source, egressUri, cancellationToken);
+            if (!check.Allowed || check.Address is null) return new ProbeResult(ProbeOutcome.Refused);
+
+            var target = SqlConnector.ConnectionString(settings, check.Address, secret, timeoutSeconds: 15);
+            // A pooled session would hide a changed password or account from the Test run.
+            target.Pooling = false;
+            await using var connection = new NpgsqlConnection(target.ConnectionString);
             await connection.OpenAsync(cancellationToken);
             await using (var select = new NpgsqlCommand("SELECT 1", connection))
                 await select.ExecuteScalarAsync(cancellationToken);

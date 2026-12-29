@@ -17,7 +17,7 @@ public static class AdminDataSources
         string? SecretReference, string[]? AllowedHosts, string? Secret, JsonElement? Settings);
     public sealed record UpdateBody(
         Guid ApplicationId, string? Name, string? Mode, bool? IsProduction,
-        string? SecretReference, string[]? AllowedHosts, string? Secret);
+        string? SecretReference, string[]? AllowedHosts, string? Secret, JsonElement? Settings);
     public sealed record TestBody(Guid ApplicationId);
 
     public static IEndpointRouteBuilder MapDataSourcesEndpoints(this IEndpointRouteBuilder app)
@@ -32,8 +32,7 @@ public static class AdminDataSources
             if (body.ApplicationId == Guid.Empty || !ValidKey(body.Key) || string.IsNullOrWhiteSpace(body.Name)
                 || string.IsNullOrWhiteSpace(body.Kind) || body.Mode is not ("read_only" or "read_write")
                 || body.Secret is { Length: 0 }
-                || (body.Secret is null && string.IsNullOrWhiteSpace(body.SecretReference))
-                || !IsJsonObject(settings))
+                || (body.Secret is null && string.IsNullOrWhiteSpace(body.SecretReference)))
                 return Results.BadRequest(new { error = "invalid_data_source" });
 
             try
@@ -43,6 +42,10 @@ public static class AdminDataSources
                         body.IsProduction, body.SecretReference, body.AllowedHosts ?? [], body.Secret, settings),
                     context.RequestAborted);
                 return Results.Created($"/api/admin/data-sources/{created.Key}", Response(created));
+            }
+            catch (InvalidDataSourceSettingsException)
+            {
+                return Results.BadRequest(new { error = "invalid_data_source" });
             }
             catch (DataSourceKeyTakenException)
             {
@@ -79,10 +82,15 @@ public static class AdminDataSources
             {
                 var updated = await dataSources.UpdateAsync(body.ApplicationId, actorId, key,
                     new UpdateDataSourceRequest(body.Name?.Trim(), body.Mode, body.IsProduction,
-                        body.SecretReference, body.AllowedHosts, body.Secret), context.RequestAborted);
+                        body.SecretReference, body.AllowedHosts, body.Secret,
+                        body.Settings?.GetRawText()), context.RequestAborted);
                 return updated is null
                     ? Results.NotFound(new { error = "unknown_data_source" })
                     : Results.Ok(Response(updated));
+            }
+            catch (InvalidDataSourceSettingsException)
+            {
+                return Results.BadRequest(new { error = "invalid_data_source" });
             }
             catch (SecretStoreUnavailableException)
             {
@@ -99,6 +107,9 @@ public static class AdminDataSources
             var source = await dataSources.FindAsync(body.ApplicationId, key, context.RequestAborted);
             if (source is null) return Results.NotFound(new { error = "unknown_data_source" });
             if (source.IsProduction) return Results.Conflict(new { error = "production_source" });
+            // Only PostgreSQL has a probe (#485): the others say so before the secret is resolved.
+            if (source.Kind != DataSourceKinds.Postgres)
+                return Results.Conflict(new { error = "test_not_supported" });
 
             string secret;
             try
@@ -120,6 +131,7 @@ public static class AdminDataSources
                 ProbeOutcome.Ok => Results.Ok(new { result = "ok", writesRefused = false }),
                 ProbeOutcome.WritableAccount => Results.Conflict(new { error = "writable_account" }),
                 ProbeOutcome.Refused => Results.Conflict(new { error = "host_not_allowed" }),
+                ProbeOutcome.InvalidSettings => Results.Conflict(new { error = "invalid_settings" }),
                 _ => Results.Conflict(new { error = "unreachable" }),
             };
         });
@@ -137,19 +149,6 @@ public static class AdminDataSources
         key is { Length: > 0 and <= 100 }
         && key.All(character => char.IsAsciiLetterLower(character) || char.IsAsciiDigit(character)
             || character is '-' or '_');
-
-    private static bool IsJsonObject(string json)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            return document.RootElement.ValueKind == JsonValueKind.Object;
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-    }
 
     private static void LogUnavailable(ILoggerFactory loggers, Guid applicationId, string key) =>
         loggers.CreateLogger("EgxGenesis.Api.AdminDataSources").LogError(

@@ -90,7 +90,8 @@ public static class IntegrationsModuleRegistration
         services.AddSingleton<IDnsResolver, DnsResolver>();
         services.AddSingleton<IEgressGuard, EgressGuard>();
         if (secretStore is not null) services.AddSingleton(secretStore);
-        services.AddSingleton<IDataSourceProbe>(probe ?? (_ => new PostgresDataSourceProbe()));
+        services.AddSingleton<IDataSourceProbe>(probe ?? (sp =>
+            new PostgresDataSourceProbe(sp.GetRequiredService<IEgressGuard>())));
         services.AddSingleton<IDataSources>(sp => new DataSourceModule(
             () => (connectionString ?? throw new InvalidOperationException(
                 "Integrations:ConnectionString is required (Data Sources, #246)."))(sp),

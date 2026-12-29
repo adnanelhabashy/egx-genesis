@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -62,15 +63,8 @@ public sealed class SqlConnector(IEgressGuard egressGuard, IDataSources dataSour
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(operation.TimeoutSeconds));
         try
         {
-            var connectionString = new NpgsqlConnectionStringBuilder
-            {
-                Host = check.Address.ToString(),
-                Port = settings.Port,
-                Database = settings.Database,
-                Username = settings.Username,
-                Password = secret,
-                Timeout = operation.TimeoutSeconds,
-            }.ConnectionString;
+            var connectionString = ConnectionString(settings, check.Address, secret, operation.TimeoutSeconds)
+                .ConnectionString;
             await using var connection = new NpgsqlConnection(connectionString);
             await connection.OpenAsync(timeoutCts.Token);
             await using var transaction = await connection.BeginTransactionAsync(timeoutCts.Token);
@@ -170,6 +164,19 @@ public sealed class SqlConnector(IEgressGuard egressGuard, IDataSources dataSour
         return value is DBNull ? null : value;
     }
 
+    /// <summary>Shared with the Test run (#485): the address the egress guard returned, the
+    /// target from the settings, and the secret as the password.</summary>
+    internal static NpgsqlConnectionStringBuilder ConnectionString(SourceSettings settings, IPAddress address,
+        string password, int timeoutSeconds) => new()
+    {
+        Host = address.ToString(),
+        Port = settings.Port,
+        Database = settings.Database,
+        Username = settings.Username,
+        Password = password,
+        Timeout = timeoutSeconds,
+    };
+
     internal static Uri? EgressUri(string host, int port)
     {
         var formatted = host.Contains(':') && !host.StartsWith('[') ? $"[{host}]" : host;
@@ -204,7 +211,7 @@ internal sealed record SourceSettings(string Host, int Port, string Database, st
             if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(database)
                 || string.IsNullOrWhiteSpace(username)
                 || !root.TryGetProperty("port", out var portElement)
-                || !portElement.TryGetInt32(out var port) || port is < 1 or > 65535)
+                || portElement.ValueKind != JsonValueKind.Number || !portElement.TryGetInt32(out var port) || port is < 1 or > 65535)
             {
                 error = "Data Source settings must contain host, port, database and username.";
                 return false;

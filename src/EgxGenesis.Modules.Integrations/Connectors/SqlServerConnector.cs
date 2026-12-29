@@ -34,7 +34,7 @@ internal sealed record SqlServerSourceSettings(string Host, int Port, string Dat
             if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(database)
                 || string.IsNullOrWhiteSpace(username)
                 || !root.TryGetProperty("port", out var portElement)
-                || !portElement.TryGetInt32(out var port) || port is < 1 or > 65535)
+                || portElement.ValueKind != JsonValueKind.Number || !portElement.TryGetInt32(out var port) || port is < 1 or > 65535)
             {
                 error = "Data Source settings must contain server, port, database and username.";
                 return false;

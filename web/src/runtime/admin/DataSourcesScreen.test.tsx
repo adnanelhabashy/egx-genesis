@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { LocaleProvider } from '../../i18n/LocaleProvider'
 import { DataSourcesScreen } from './DataSourcesScreen'
@@ -20,7 +20,7 @@ const row = {
   isProduction: false,
   secretReference: `bao://secret/data/applications/${applicationId}/erp`,
   allowedHosts: ['db.internal:5432'],
-  settings: '{}',
+  settings: '{"host":"db.internal","port":5432,"database":"erp","username":"reader"}',
 }
 
 function json(body: unknown, status = 200) {
@@ -29,6 +29,24 @@ function json(body: unknown, status = 200) {
 
 function renderScreen(canManage: boolean) {
   render(<LocaleProvider initialLocale="en"><DataSourcesScreen applicationId={applicationId} canManage={canManage} /></LocaleProvider>)
+}
+
+function fill(values: Record<string, string>) {
+  for (const [label, value] of Object.entries(values))
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+}
+
+/** Answers the list and every write, and records the bodies the screen sends. */
+function stubApi(items: unknown[] = [], writeStatus = 201, writeBody: unknown = {}) {
+  const writes: { method: string; url: string; body: Record<string, unknown> }[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const target = String(url)
+    if (target === '/bff/csrf') return json({ token: 'test-token' })
+    if (!init?.method || init.method === 'GET') return json({ items })
+    writes.push({ method: init.method, url: target, body: JSON.parse(String(init.body)) })
+    return json(writeBody, writeStatus)
+  }))
+  return writes
 }
 
 test('DataSourcesScreen', async () => {
@@ -106,6 +124,7 @@ test('DataSourcesScreen', async () => {
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'CRM' } })
   fireEvent.change(screen.getByLabelText('Secret reference'), { target: { value: 'bao://secret/data/applications/x/crm' } })
   fireEvent.change(screen.getByLabelText('Allowed hosts (comma separated)'), { target: { value: 'crm.internal:5432' } })
+  fill({ Host: 'crm.internal', Port: '5432', Database: 'crm', Username: 'reader' })
   fireEvent.click(screen.getByRole('button', { name: 'Add Data Source' }))
   await waitFor(() => expect(calls.some(call => call.method === 'POST'
     && call.url === '/api/admin/data-sources'
@@ -120,4 +139,114 @@ test('DataSourcesScreen', async () => {
     && call.body?.secret === 'rotated-value')).toBe(true))
   expect(await screen.findByText('Secret rotated.')).toBeTruthy()
   expect(document.body.innerHTML).not.toContain('rotated-value')
+})
+
+const kinds: [string, Record<string, string>, Record<string, unknown>, string[]][] = [
+  ['postgres', { Host: 'db.internal', Port: '5432', Database: 'erp', Username: 'reader' },
+    { host: 'db.internal', port: 5432, database: 'erp', username: 'reader' }, ['Server', 'Base path', 'From address']],
+  ['oracle', { Host: 'db.internal', Port: '1521', 'Service name': 'ERP', Username: 'reader' },
+    { host: 'db.internal', port: 1521, database: 'ERP', username: 'reader' }, ['Server', 'Database']],
+  ['sqlserver', { Server: 'db.internal', Port: '1433', Database: 'erp', Username: 'reader' },
+    { server: 'db.internal', port: 1433, database: 'erp', username: 'reader' }, ['Host']],
+  // An empty scheme is a value of its own: the secret then travels alone in its header.
+  ['rest', { Host: 'api.internal', Scheme: 'http', Port: '8080', 'Base path': '/v1',
+    'Authentication header': 'X-Api-Key', 'Authentication scheme': '' },
+    { host: 'api.internal', scheme: 'http', port: 8080, basePath: '/v1', authHeader: 'X-Api-Key', authScheme: '' },
+    ['Database', 'Username']],
+  ['smtp', { Host: 'mail.internal', Port: '25', 'From address': 'noreply@egx.test', Username: 'relay',
+    'Allowed recipient domains (comma separated)': 'egx.test, partner.test' },
+    { host: 'mail.internal', port: 25, from: 'noreply@egx.test', username: 'relay',
+      allowedRecipientDomains: ['egx.test', 'partner.test'] }, ['Database', 'Scheme']],
+]
+
+test.each(kinds)('a %s source posts exactly the settings of its kind', async (kind, values, settings, absent) => {
+  const writes = stubApi()
+  renderScreen(true)
+  await screen.findByText('No Data Sources yet.')
+  fill({ Key: 'new', Name: 'New', Kind: kind })
+  for (const label of absent) expect(screen.queryByLabelText(label)).toBeNull()
+  fill({ ...values, 'Secret (password or token)': 'hunter2', 'Allowed hosts (comma separated)': '10.0.0.0/24' })
+  fireEvent.click(screen.getByRole('button', { name: 'Add Data Source' }))
+
+  await waitFor(() => expect(writes).toHaveLength(1))
+  expect(writes[0]).toEqual({ method: 'POST', url: '/api/admin/data-sources', body: {
+    applicationId, key: 'new', name: 'New', kind, mode: 'read_only', isProduction: false,
+    secretReference: null, secret: 'hunter2', allowedHosts: ['10.0.0.0/24'], settings,
+  } })
+  await waitFor(() => expect((screen.getByLabelText('Key') as HTMLInputElement).value).toBe(''))
+  expect((screen.getByLabelText('Host') as HTMLInputElement).value).toBe('')
+  expect((screen.getByLabelText('Secret (password or token)') as HTMLInputElement).value).toBe('')
+})
+
+test('the creation secret is needed, is never in the markup and is cleared after a refusal', async () => {
+  const writes = stubApi([], 400, { error: 'invalid_data_source' })
+  renderScreen(true)
+  await screen.findByText('No Data Sources yet.')
+  fill({ Key: 'new', Name: 'New', Host: 'db.internal', Port: '5432', Database: 'erp', Username: 'reader' })
+  fireEvent.click(screen.getByRole('button', { name: 'Add Data Source' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Enter a secret or a secret reference.')
+  expect(writes).toHaveLength(0)
+
+  const secret = screen.getByLabelText('Secret (password or token)') as HTMLInputElement
+  expect(secret.type).toBe('password')
+  fireEvent.change(secret, { target: { value: 'hunter2' } })
+  expect(document.body.innerHTML).not.toContain('hunter2')
+  fireEvent.click(screen.getByRole('button', { name: 'Add Data Source' }))
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Check the Data Source fields.'))
+  expect(writes[0].body.secret).toBe('hunter2')
+  expect(secret.value).toBe('')
+  // The other fields stay, so the Admin corrects them instead of typing them again.
+  expect((screen.getByLabelText('Host') as HTMLInputElement).value).toBe('db.internal')
+  expect(document.body.innerHTML).not.toContain('hunter2')
+})
+
+test('Edit changes the settings and allowed hosts of a row', async () => {
+  const writes = stubApi([row], 200, row)
+  renderScreen(true)
+  const edit = await screen.findByRole('button', { name: 'Edit erp' })
+  expect(edit.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(edit)
+  expect(edit.getAttribute('aria-expanded')).toBe('true')
+
+  const form = within(screen.getByRole('form', { name: 'Edit erp' }))
+  const host = form.getByLabelText('Host') as HTMLInputElement
+  expect(host.value).toBe('db.internal')
+  expect((form.getByLabelText('Port') as HTMLInputElement).value).toBe('5432')
+  const hosts = form.getByLabelText('Allowed hosts (comma separated)') as HTMLInputElement
+  expect(hosts.value).toBe('db.internal:5432')
+  // The hint about private addresses is announced with the field.
+  expect(document.getElementById(hosts.getAttribute('aria-describedby')!)!.textContent).toContain('10.0.0.0/24')
+  fireEvent.change(host, { target: { value: '10.0.0.5' } })
+  fireEvent.change(hosts, { target: { value: '10.0.0.0/24' } })
+  fireEvent.click(form.getByRole('button', { name: 'Save' }))
+
+  expect(await screen.findByText('Data Source saved.')).toBeTruthy()
+  expect(writes).toEqual([{ method: 'PATCH', url: '/api/admin/data-sources/erp', body: {
+    applicationId, allowedHosts: ['10.0.0.0/24'],
+    settings: { host: '10.0.0.5', port: 5432, database: 'erp', username: 'reader' },
+  } }])
+  expect(screen.queryByRole('form', { name: 'Edit erp' })).toBeNull()
+  expect(document.activeElement).toBe(edit)
+})
+
+test('Edit keeps the form open when the server refuses it, and leaves an unknown kind\'s settings alone', async () => {
+  const writes = stubApi([{ ...row, kind: 'legacy', settings: '{"any":1}' }], 400, { error: 'invalid_data_source' })
+  renderScreen(true)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit erp' }))
+  const form = within(screen.getByRole('form', { name: 'Edit erp' }))
+  expect(form.queryByLabelText('Host')).toBeNull()
+  fireEvent.click(form.getByRole('button', { name: 'Save' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Check the Data Source fields.')
+  expect(writes[0].body).toEqual({ applicationId, allowedHosts: ['db.internal:5432'] })
+  expect(screen.getByRole('form', { name: 'Edit erp' })).toBeTruthy()
+})
+
+test.each([
+  ['test_not_supported', 'Test is available for PostgreSQL sources only.'],
+  ['invalid_settings', 'The connection settings are missing or not valid. Press Edit to correct them.'],
+])('Test explains %s', async (code, text) => {
+  stubApi([row], 409, { error: code })
+  renderScreen(true)
+  fireEvent.click(await screen.findByRole('button', { name: 'Test' }))
+  expect((await screen.findByRole('alert')).textContent).toBe(text)
 })

@@ -34,7 +34,7 @@ internal sealed record RestSourceSettings(
             var scheme = String("scheme");
             if (string.IsNullOrWhiteSpace(host) || scheme is not ("http" or "https")
                 || !root.TryGetProperty("port", out var portElement)
-                || !portElement.TryGetInt32(out var port) || port is < 1 or > 65535)
+                || portElement.ValueKind != JsonValueKind.Number || !portElement.TryGetInt32(out var port) || port is < 1 or > 65535)
             {
                 error = "Data Source settings must contain host, scheme (http or https) and port.";
                 return false;

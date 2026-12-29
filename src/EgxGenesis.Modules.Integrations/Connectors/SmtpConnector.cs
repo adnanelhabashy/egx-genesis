@@ -46,7 +46,7 @@ internal sealed record SmtpSourceSettings(
             if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(from)
                 || string.IsNullOrWhiteSpace(username)
                 || !root.TryGetProperty("port", out var portElement)
-                || !portElement.TryGetInt32(out var port) || port is < 1 or > 65535
+                || portElement.ValueKind != JsonValueKind.Number || !portElement.TryGetInt32(out var port) || port is < 1 or > 65535
                 || !MailboxAddress.TryParse(from, out _))
             {
                 error = "Data Source settings must contain host, port, from and username.";
