@@ -36,7 +36,7 @@ public sealed class TokenScopeTests(BffLoginFixture fixture) : IClassFixture<Bff
     [
         "workflow-start", "start-disclosure.start", "step-accept",
         "records-get", "records-query", "records-list", "records-create", "records-update",
-        "async-records-create",
+        "records-get-create", "async-records-create",
     ];
 
     [Fact]
@@ -125,6 +125,42 @@ public sealed class TokenScopeTests(BffLoginFixture fixture) : IClassFixture<Bff
                 if (kind.Name == "records.update") Assert.Equal(1, after.RecordRevision);
             }
         }
+    }
+
+    [Fact]
+    public async Task Get_endpoint_targeting_create_needs_records_write_not_the_http_method()
+    {
+        var seeded = await SeedAppAsync();
+        var readToken = await CreateTokenAsync(seeded.ApplicationId, seeded.ActorId, "records:read");
+        var writeToken = await CreateTokenAsync(seeded.ApplicationId, seeded.ActorId, "records:write");
+        using var client = fixture.Factory.CreateClient();
+        var before = await SnapshotAsync(seeded, Guid.Empty, Guid.Empty);
+
+        using (var denied = await SendAsync(client, seeded, HttpMethod.Get, "/get-create", readToken))
+        {
+            var raw = await denied.Content.ReadAsStringAsync();
+            Assert.True(denied.StatusCode == HttpStatusCode.Forbidden,
+                $"GET create with read-only token: {(int)denied.StatusCode} {raw}");
+            var problem = JsonDocument.Parse(raw).RootElement;
+            Assert.Equal("insufficient_scope", problem.GetProperty("code").GetString());
+            Assert.Contains("records:write", problem.GetProperty("detail").GetString());
+            Assert.Equal("Bearer error=\"insufficient_scope\", scope=\"records:write\"",
+                string.Join(",", denied.Headers.WwwAuthenticate.Select(value => value.ToString())));
+        }
+        var afterDenied = await SnapshotAsync(seeded, Guid.Empty, Guid.Empty);
+        Assert.Equal(before.Records, afterDenied.Records);
+
+        // A write token passes the scope check; a GET request carries no body, so Records
+        // refuses it as body_invalid instead of insufficient_scope, and still writes nothing.
+        using (var wrongBody = await SendAsync(client, seeded, HttpMethod.Get, "/get-create", writeToken))
+        {
+            var raw = await wrongBody.Content.ReadAsStringAsync();
+            Assert.True(wrongBody.StatusCode == HttpStatusCode.UnprocessableEntity,
+                $"GET create with write token: {(int)wrongBody.StatusCode} {raw}");
+            Assert.Equal("body_invalid", JsonDocument.Parse(raw).RootElement.GetProperty("code").GetString());
+        }
+        var afterWrite = await SnapshotAsync(seeded, Guid.Empty, Guid.Empty);
+        Assert.Equal(before.Records, afterWrite.Records);
     }
 
     [Fact]
@@ -296,6 +332,8 @@ public sealed class TokenScopeTests(BffLoginFixture fixture) : IClassFixture<Bff
                 """{"method":"POST","path":"records","mode":"records","target":{"entity":"disclosures","operation":"create"},"async":false}""",
             ["records-update"] =
                 """{"method":"PUT","path":"records/{id:guid}","mode":"records","target":{"entity":"disclosures","operation":"update"},"async":false}""",
+            ["records-get-create"] =
+                """{"method":"GET","path":"get-create","mode":"records","target":{"entity":"disclosures","operation":"create"},"async":false}""",
             ["async-records-create"] =
                 """{"method":"POST","path":"async-records","mode":"records","target":{"entity":"disclosures","operation":"create"},"async":true}""",
             ["ungranted-create"] =
