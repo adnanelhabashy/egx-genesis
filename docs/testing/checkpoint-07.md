@@ -1,6 +1,6 @@
 # Checkpoint 7: after #97 (end of Phase 4)
 
-> **Ready to run; not passed yet.** On 2026-12-27 we tried the steps on `main` (f8fca39) with a scripted browser and corrected this guide. The steps marked † were not tried in this form. The owner's run is still due.
+> **Ready to run; not passed yet.** On 2026-12-27 we tried the steps on `main` (f8fca39) with a scripted browser and corrected this guide; on 2026-12-29 we updated it for #480 and #483. The steps marked † were not tried in this form. The owner's run is still due.
 
 About 45 minutes. It covers Endpoints and their docs page, Personal API Tokens, a Disclosure through the API, Data Sources, Incidents and Lookups.
 
@@ -28,7 +28,7 @@ About 45 minutes. It covers Endpoints and their docs page, Personal API Tokens, 
 
 The demo's last test disables the Preparer for a moment. If API calls answer 401 right after the demo, wait 5 minutes.
 
-## A. Personal API Tokens (#244, #245, #476)
+## A. Personal API Tokens (#244, #245, #476, #483)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
@@ -36,7 +36,8 @@ The demo's last test disables the Preparer for a moment. If API calls answer 401
 | A2 | Press **Create token**, enter a name, press **Create token** | "Multi-factor sign-in required."; no token. The login that sets up the app does not count | ☐ |
 | A3 | Close the private window, open a new one and log in again | You are asked for a code | ☐ |
 | A4 | Create a token named "ci", 90 days, with **both** scopes ticked | The token shows once, with a **Copy** button. Keep it for sections B and C | ☐ |
-| A5 | Reload the page | The token value is gone; the row shows the created and expiry dates | ☐ |
+| A5 | Create a second token named "reader" with only **records:read** ticked | The token shows once. Keep it for steps C9 and C10. Each scope has a line saying what it allows | ☐ |
+| A6 | Reload the page | The token values are gone; the rows show the created and expiry dates | ☐ |
 
 ## B. The API docs page (#86, #402)
 
@@ -49,13 +50,14 @@ The demo's last test disables the Preparer for a moment. If API calls answer 401
 
 Do not use the page for the `POST` Endpoints: they always answer 400 `missing_idempotency_key` (#484). Section C uses the terminal instead.
 
-## C. A Disclosure through the API (#87, #90)
+## C. A Disclosure through the API (#87, #90, #483)
 
 Set these once in a terminal, in the project folder:
 
 ```bash
 RUN=<run>
-export EGX_BASE_URL=https://apidemo-script-$RUN.dev.localhost:5235 EGX_TOKEN='<your token>'
+export EGX_BASE_URL=https://apidemo-script-$RUN.dev.localhost:5235 EGX_TOKEN='<your "ci" token>'
+READER='<your "reader" token>'
 API=$EGX_BASE_URL/api/runtime/apidemo-script-$RUN/v1
 call() { curl -s -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer $EGX_TOKEN" -H "Content-Type: application/json" "$@"; }
 ID=$(uuidgen | tr 'A-Z' 'a-z')
@@ -71,7 +73,9 @@ ID=$(uuidgen | tr 'A-Z' 'a-z')
 | C6 | C4 again, but change `"data":{}` to `"data":{"x":1}` | 422 `idempotency_key_reused` | ☐ |
 | C7 | `call -H "Idempotency-Key: n-$ID" -d '{"revision":1,"outcome":"Nope","data":{}}' $API/disclosures/$REC/approve` | 400 `disallowed_outcome`, with the allowed list | ☐ |
 | C8 | `call -H "Idempotency-Key: o-$ID" -d '{"revision":0,"outcome":"Accept","data":{}}' $API/disclosures/$REC/approve` | 409 `out_of_order` | ☐ |
-| C9 | On the tokens page press **Revoke**, then **Confirm revoke**; then `call $API/disclosures` | 401 | ☐ |
+| C9 | `EGX_TOKEN=$READER call $API/disclosures` | 200 with a list: the read-only token can read | ☐ |
+| C10 | `EGX_TOKEN=$READER call -H "Idempotency-Key: r-$ID" -d "{\"startId\":\"$ID\",\"data\":{\"title\":\"No\",\"amount\":1}}" $API/disclosures` | 403 `insufficient_scope`, naming `records:write` | ☐ |
+| C11 | On the tokens page press **Revoke** on "ci", then **Confirm revoke**; then `call $API/disclosures` | 401 | ☐ |
 
 ## D. Data Sources (#246)
 
@@ -89,7 +93,7 @@ As Sara, open https://dev.localhost:5235/admin, press **Manage** next to `apidem
 
 ## E. Incidents (#95)
 
-As Sara, open https://dev.localhost:5235/admin/applications/apidemo-`<run>`/incidents. The demo left one closed Incident. To make an open one, create a token as the Preparer on https://apidemo-`<run>`.dev.localhost:5235/account/tokens (tokens belong to one Application) and run:
+As Sara, open https://dev.localhost:5235/admin/applications/apidemo-`<run>`/incidents. The demo left one closed Incident. To make an open one, create a token as the Preparer on https://apidemo-`<run>`.dev.localhost:5235/account/tokens, with **records:write** ticked (tokens belong to one Application), and run:
 
 ```bash
 ID=$(uuidgen | tr 'A-Z' 'a-z'); EGX_TOKEN='<the new token>'
@@ -129,8 +133,6 @@ These have no screen, or the demo has nothing to show them with:
 
 ## Known problems: do not report these
 
-- #480: Partner Users created through the real invite are not asked for a code after the first login.
-- #483: a token's scopes are not enforced; a read-only token can write.
 - #484: the docs page cannot call start or step Endpoints.
 - #485: the Data Sources screen has no connection settings, and **Test** disagrees with Data Operations.
 
