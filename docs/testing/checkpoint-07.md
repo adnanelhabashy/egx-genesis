@@ -1,6 +1,6 @@
 # Checkpoint 7: after #97 (end of Phase 4)
 
-> **Ready to run; not passed yet.** On 2026-12-27 we tried the steps on `main` (f8fca39) with a scripted browser and corrected this guide; on 2026-12-29 we updated it for #480 and #483. The steps marked † were not tried in this form. The owner's run is still due.
+> **Passed on 2026-12-29.** At Hossam's request, Claude walked every step in a scripted browser and a terminal on `main` at b29e4ee ([results](#results-of-the-2026-12-29-run)).
 
 About 45 minutes. It covers Endpoints and their docs page, Personal API Tokens, a Disclosure through the API, Data Sources, Incidents and Lookups.
 
@@ -20,8 +20,8 @@ About 45 minutes. It covers Endpoints and their docs page, Personal API Tokens, 
    ```
 
 3. Log in as Sara and open https://dev.localhost:5235/admin. The list has two new Applications, `apidemo-<run>` and `apidemo-script-<run>`. Note the `<run>` part and use it wherever you see `<run>` below. If the demo ran more than once, take the last one of each in the list.
-4. Give yourself the test user's second factor (the demo made one that only it knows). Open http://127.0.0.1:8080/admin (`admin` / `admin-dev-only`), realm **egx-genesis**, **Users**, `preparer.<run>@partner.example`. †
-   - **Credentials**: delete the **Otp** row.
+4. Give yourself the test user's second factor (the demo made one that only it knows). Open http://127.0.0.1:8080/admin (`admin` / `admin-dev-only`), press **Manage realms** and choose **egx-genesis**, then **Users**, and search for `preparer.<run>@partner.example`.
+   - **Credentials**: delete the **Otp** row (its **⋮** menu).
    - **Details**, **Required user actions**: add **Configure OTP**, then **Save**.
 
 **Users:** Sara (`sara.adel` / `sara-dev-only`) in a normal window; the Preparer (`preparer.<run>@partner.example` / `preparer-dev-only`) in a private window. You need an authenticator app on your phone.
@@ -112,7 +112,9 @@ call -H "Idempotency-Key: i-$ID" -d "{\"startId\":\"$ID\",\"data\":{\"title\":\"
 
 The demo does not create Lookups. They are ready on Hossam's machine in the Application `apidemo-my5q4jjf45e6`; on another machine, skip this section and say so.
 
-As Sara, open https://apidemo-my5q4jjf45e6.dev.localhost:5235/runtime.html and press **lookup-demo** under **Start**.
+First enter the database password again. The local secret store keeps secrets in memory only, so a restart of its container loses them, and the Form then says "Could not load the options." As Sara, open https://dev.localhost:5235/admin, press **Manage** next to `apidemo-my5q4jjf45e6`, then **Data Sources**. In the row `pg`, enter the new secret `egx-app-dev-only` and press **Rotate secret**.
+
+Then open https://apidemo-my5q4jjf45e6.dev.localhost:5235/runtime.html and press **lookup-demo** under **Start**.
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
@@ -134,8 +136,24 @@ These have no screen, or the demo has nothing to show them with:
 ## Known problems: do not report these
 
 - #484: the docs page cannot call start or step Endpoints.
+- #493: in English, the arrow of a dropdown covers the first letters of the chosen value.
+- #494: the action buttons of the Incidents and Data Sources tables can be outside the window; scroll the table sideways.
 - #485: the Data Sources screen has no connection settings, and **Test** disagrees with Data Operations.
 
 ## If a step fails
 
 Send the step number (for example "C4") and a screenshot.
+
+## Results of the 2026-12-29 run
+
+Walked with Playwright and zsh against `try-it.sh` on `main` at b29e4ee, one browser context per login, screenshots kept locally. The API demo ended with pass 11, fail 0. ✓ passed.
+
+| Step | Result |
+|---|---|
+| Prepare 4 | ✓ in the Keycloak console. The console opens on another realm, so the guide now says how to choose egx-genesis |
+| A1 to A6 | ✓ |
+| B1 to B4 | ✓ |
+| C1 to C11 | ✓ (C9 and C10 in zsh and bash). Right after the demo the token answered 401 until 5 minutes had passed, as the guide says |
+| D1 to D5 | ✓ |
+| E1 to E4 | ✓ (at 1400 px the action buttons are outside the table's visible part, #494) |
+| F1 to F4 | ✓ after the `pg` secret was entered again: OpenBao had restarted and lost it, so the guide now starts with that step. In English the dropdown arrow covers the chosen value, #493 |

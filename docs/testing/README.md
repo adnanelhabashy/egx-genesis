@@ -15,7 +15,7 @@ You test the running system every few issues, so nothing waits until the end.
 | [4](checkpoint-04.md) | #75 | Phase 2 end: the Internal Disclosure flow end to end in the browser | Draft, not yet run |
 | [5](checkpoint-05.md) | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | Passed 2026-12-21 (run 2026-12-19; A4, A5, B4, E5 re-walked after their fixes) |
 | [6](checkpoint-06.md) | #85 | Phase 3 end: the Partner Disclosure flow | Draft, not yet run |
-| [7](checkpoint-07.md) | #97 | Phase 4 end: Endpoints, tokens, Data Operations, Incidents (API and integration demo) | Reached 2026-12-27; steps tried and corrected, owner's run due |
+| [7](checkpoint-07.md) | #97 | Phase 4 end: Endpoints, tokens, Data Operations, Incidents (API and integration demo) | Passed 2026-12-29 |
 | [8](checkpoint-08.md) | #107 | Phase 5 end: Managed Tables, Grids, Pages, Dashboards, Themes, reports (builders demo) | Draft, not yet run |
 | [9](checkpoint-09.md) | #248 | Phase 6 end: install and production from empty servers | Draft, not yet run |
 | [10](checkpoint-10.md) | #165, #236, #237, #238 | Phase 7: plugins | Draft, not yet run |
@@ -44,7 +44,7 @@ and `node --test scripts/tests/gateway-allowlist.test.mjs` proves its allowlist 
 
 ### API demo and secret store (checkpoint 7)
 
-`scripts/try-it.sh` does not start OpenBao, the secret store that Data Sources need. Start it first, then run the demo from a second terminal once the system is **Ready**. The demo creates two Applications with Endpoints, Data Sources and an Incident; each run adds new ones and keeps your data.
+`scripts/try-it.sh` does not start OpenBao, the secret store that Data Sources need. Start it first, then run the demo from a second terminal once the system is **Ready**. The demo creates two Applications with Endpoints, Data Sources and an Incident; each run adds new ones and keeps your data. This OpenBao keeps secrets in memory only: after its container restarts, enter the secrets of older Data Sources again with **Rotate secret**, or run the demo again.
 
 ```bash
 docker compose --profile openbao up -d --wait --no-recreate openbao
