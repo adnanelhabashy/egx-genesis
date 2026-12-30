@@ -80,11 +80,12 @@ docker compose exec -T postgres psql -U "${POSTGRES_USER:-egx}" -d "${POSTGRES_D
 
 if [[ "$mode" == "--all" ]]; then
   # Suite=Drill starts a three-node Patroni cluster; the nightly drill job runs it (#227).
-  dotnet test src/EgxGenesis.slnx --filter "Suite!=Drill"
+  # The normal console names every test, so the job log shows which slow proofs ran (#107).
+  dotnet test src/EgxGenesis.slnx --filter "Suite!=Drill" --logger "console;verbosity=normal"
 else
   # Spikes are frozen Phase 0 proofs kept for reference (docs/plan/parallel-lanes.md).
   # Suite=All holds the tests too slow for every pull request, e.g. the two-host crash proof (#151).
-  dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName!~.Spikes.&Suite!=All&Suite!=Drill"
+  dotnet test src/EgxGenesis.slnx --filter "FullyQualifiedName!~.Spikes.&Suite!=All&Suite!=Drill&FullyQualifiedName!~BuildersDemoTests"
 fi
 npm test --prefix web
 node --test web/tests/formio-offline.mjs web/tests/report-authoring.mjs
