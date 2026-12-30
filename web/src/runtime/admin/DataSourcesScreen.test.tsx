@@ -202,6 +202,19 @@ test('the creation secret is needed, is never in the markup and is cleared after
   expect(document.body.innerHTML).not.toContain('hunter2')
 })
 
+test.each([
+  ['en' as const, ['Name / Key', 'Kind', 'Mode', 'Production', 'Secret reference', 'Actions']],
+  ['ar' as const, ['الاسم / المفتاح', 'النوع', 'الوضع', 'إنتاج', 'مرجع السر', 'الإجراءات']],
+])('the table names every column, keeps the full reference and spans the Edit row in %s', async (locale, headers) => {
+  stubApi([row])
+  const { container } = render(
+    <LocaleProvider initialLocale={locale}><DataSourcesScreen applicationId={applicationId} canManage /></LocaleProvider>)
+  expect(await screen.findByText(row.secretReference)).toBeTruthy()
+  expect(screen.getAllByRole('columnheader').map(header => header.textContent)).toEqual(headers)
+  fireEvent.click(container.querySelector('button[aria-expanded]')!)
+  expect(container.querySelector('td[colspan]')!.getAttribute('colspan')).toBe(String(headers.length))
+})
+
 test('Edit changes the settings and allowed hosts of a row', async () => {
   const writes = stubApi([row], 200, row)
   renderScreen(true)

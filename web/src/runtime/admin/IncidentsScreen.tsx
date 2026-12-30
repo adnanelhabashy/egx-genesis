@@ -3,6 +3,7 @@
 // and errorCode from detail (never input, output, record values or credentials).
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangleIcon, ShieldAlertIcon } from 'lucide-react'
+import { formatDate } from '../../i18n/format'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
 import { Alert, AlertDescription } from '../../ui/components/alert'
@@ -44,7 +45,7 @@ export function IncidentsScreen({
   incidents,
   onAction,
 }: IncidentsScreenProps) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<StringKey | null>(null)
@@ -104,8 +105,7 @@ export function IncidentsScreen({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>{t('admin.incidentKind')}</TableHead>
-                  <TableHead>{t('admin.state')}</TableHead>
+                  <TableHead>{t('admin.incidentKind')} / {t('admin.state')}</TableHead>
                   <TableHead>{t('admin.incidentAttempt')}</TableHead>
                   <TableHead>{t('admin.incidentOperation')}</TableHead>
                   <TableHead>{t('admin.incidentDetail')}</TableHead>
@@ -116,28 +116,30 @@ export function IncidentsScreen({
               <TableBody>
                 {ordered.map(row => (
                   <TableRow key={row.id}>
-                    <TableCell className="font-medium">{row.kind}</TableCell>
                     <TableCell>
+                      <span className="mb-1 block font-medium">{row.kind}</span>
                       <StatusBadge tone={row.state === 'open' ? 'destructive' : 'success'}>
                         {row.state}
                       </StatusBadge>
                     </TableCell>
                     <TableCell className="egx-tabular">{row.attempt}</TableCell>
-                    <TableCell>
+                    <TableCell className="min-w-40 wrap-anywhere whitespace-normal">
                       <span className="block">{row.dataOperationKey ?? '—'}</span>
                       {row.workflowInstanceId && (
                         <span className="block font-mono text-xs text-muted-foreground">
-                          {row.workflowInstanceId}
+                          <bdi>{row.workflowInstanceId}</bdi>
                         </span>
                       )}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="min-w-52 wrap-anywhere whitespace-normal">
                       <span className="block">{row.detail.outcome ?? '—'}</span>
                       <span className="block font-mono text-xs text-muted-foreground">
                         {row.detail.errorCode ?? '—'}
                       </span>
                     </TableCell>
-                    <TableCell className="egx-tabular text-xs">{row.openedAt}</TableCell>
+                    <TableCell className="egx-tabular text-xs whitespace-normal">
+                      <time dateTime={row.openedAt}>{formatDate(locale, row.openedAt)}</time>
+                    </TableCell>
                     <TableCell>
                       {row.state === 'open' ? (
                         <div className="flex flex-wrap gap-1.5">

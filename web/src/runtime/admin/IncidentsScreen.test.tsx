@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { formatDate } from '../../i18n/format'
 import { LocaleProvider } from '../../i18n/LocaleProvider'
 import { IncidentsPage, IncidentsScreen, type IncidentRow } from './IncidentsScreen'
 
@@ -55,6 +56,20 @@ test('IncidentsScreen', async () => {
   fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Retry now' } })
   fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0])
   await waitFor(() => expect(onAction).toHaveBeenCalledWith('older', 'retry', 'Retry now'))
+})
+
+test.each(['ar', 'en'] as const)('IncidentsScreen shows a local date and the full instance id in %s', locale => {
+  const row = incident('one', '2026-12-29T12:20:05.821758+00:00')
+  const { container } = render(
+    <LocaleProvider initialLocale={locale}>
+      <IncidentsScreen applicationSlug="hr" canHandle incidents={[row]} nextAfter={null}
+        onAction={vi.fn(async () => {})} />
+    </LocaleProvider>,
+  )
+  const time = container.querySelector('time')!
+  expect(time.dateTime).toBe(row.openedAt)
+  expect(time.textContent).toBe(formatDate(locale, row.openedAt))
+  expect(screen.getByText(row.workflowInstanceId!)).toBeTruthy()
 })
 
 test('IncidentsScreen_empty_and_no_permission', async () => {

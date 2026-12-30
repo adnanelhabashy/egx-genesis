@@ -451,3 +451,97 @@ test("Privacy_page_renders", { timeout: 90_000 }, async () => {
     assert.deepEqual(failures, [], "a same-origin request failed");
   });
 });
+
+// #494: at 1280 px both Admin tables show every action without scrolling sideways; on a narrower
+// window the table may scroll but the page must not.
+test("Admin_tables_keep_row_actions_visible", { timeout: 90_000 }, async () => {
+  const instanceId = "9a4f2b7d-1e8c-4a51-8f1c-2a4e6c1f4c9e";
+  const incident = {
+    id: recordId, kind: "activity_faulted", state: "open", attempt: 3, workflowInstanceId: instanceId,
+    dataOperationKey: "supplier-invoices.create", openedAt: "2026-12-29T12:20:05.821758+00:00",
+    detail: { outcome: "outcome_uncertain", errorCode: "secret_store_unavailable" },
+  };
+  const source = (id, key, name, kind, settings) => ({
+    id, applicationId, key, name, kind, mode: "read_write", isProduction: true,
+    secretReference: `bao://secret/data/applications/${applicationId}/${key}`,
+    allowedHosts: ["10.0.0.0/24"], settings: JSON.stringify(settings),
+  });
+  const sources = [
+    source(taskId, "supplier-invoices", "Supplier invoices database", "postgres",
+      { host: "db.internal", port: 5432, database: "erp", username: "reader" }),
+    source(recordId, "market-announcements", "Market announcements", "sample-http", {}),
+  ];
+  const screens = [
+    { path: "/admin/applications/hr/incidents", rows: 1, actions: 3, texts: [instanceId] },
+    { path: `/admin/applications/${applicationId}/data-sources`, rows: 2, actions: 6,
+      texts: sources.flatMap((row) => [row.key, row.name, row.secretReference]) },
+  ];
+
+  await withDistServer(async (origin) => {
+    const offline = offlineReport();
+    await withOfflineBrowser(origin, offline, async (page) => {
+      let language;
+      page.route("**/bff/preferences", (route) => route.fulfill(json({ language })));
+      page.route("**/bff/user", (route) => route.fulfill(json({ groups: ["egx-admins"] })));
+      page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
+      page.route("**/api/runtime/context", (route) => route.fulfill(json({
+        applicationId, slug: "hr", name: "HR", partnerMode: "internal",
+      })));
+      page.route("**/api/runtime/pages", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/navigation", (route) => route.fulfill(json({ theme: null, menu: [], landingPage: null })));
+      page.route("**/api/admin/applications/hr/incidents**", (route) => route.fulfill(json({ items: [incident], nextAfter: null })));
+      page.route("**/api/admin/data-sources?**", (route) => route.fulfill(json({ items: sources })));
+      page.route("**/api/admin/data-sources/kinds?**", (route) => route.fulfill(json({
+        items: [{ key: "sample-http", displayName: "Sample HTTP" }],
+      })));
+
+      const container = page.locator("[data-slot='table-container']");
+      const expectTableFits = async (label) => {
+        const width = await container.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+        assert.ok(width[0] <= width[1], `${label}: the table is ${width[0]} px wide in ${width[1]} px`);
+      };
+
+      for (const locale of ["ar", "en"]) {
+        for (const colorScheme of ["light", "dark"]) {
+          language = locale;
+          await page.emulateMedia({ colorScheme });
+          for (const screen of screens) {
+            const label = `${screen.path} ${locale} ${colorScheme}`;
+            await page.setViewportSize({ width: 1280, height: 900 });
+            await page.goto(`${origin}${screen.path}`);
+            await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+            await expect(container.locator("tbody tr")).toHaveCount(screen.rows);
+            await page.evaluate(() => document.fonts.ready);
+
+            await expectTableFits(label);
+            const buttons = container.locator("tbody button");
+            await expect(buttons).toHaveCount(screen.actions);
+            for (const target of [...await buttons.all(),
+              ...screen.texts.map((text) => container.getByText(text, { exact: true }))]) {
+              const box = await target.boundingBox();
+              assert.ok(box.x >= 0 && box.x + box.width <= 1280, `${label}: outside the window ${JSON.stringify(box)}`);
+            }
+
+            // The open Edit row must not push the actions out again.
+            const edit = container.locator("button[aria-expanded]").first();
+            if (await edit.count()) {
+              await edit.click();
+              await expect(container.locator("tbody tr")).toHaveCount(screen.rows + 1);
+              await expectTableFits(`${label} editing`);
+            }
+
+            for (const width of [1024, 390]) {
+              await page.setViewportSize({ width, height: 900 });
+              const root = await page.evaluate(() =>
+                [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+              assert.ok(root[0] <= root[1], `${label}: the page scrolls sideways at ${width} px (${root})`);
+            }
+          }
+        }
+      }
+    });
+    assert.deepEqual(offline.externalRequests, [], "external network was attempted");
+    assert.deepEqual(offline.pageErrors, [], "a page error was thrown");
+  });
+});
