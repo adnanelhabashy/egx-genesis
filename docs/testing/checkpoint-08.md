@@ -6,12 +6,13 @@
 >
 > | Steps | Waiting for |
 > |---|---|
-> | C5, C7, F2 (Page part), F5 | #501: no screen sets which roles may open a Page |
 > | E1 to E3 | #503: no screen requests the storage switch |
 > | A2 to A4 | #183 references between Entities (open) |
 > | D4 to D6 | #106 custom domains (open) |
 > | G4 to G6 (record page, history, Endpoint) | #379 (open) |
 > | F1, F3, F4 and the Report in F2 | A machine with the Telerik mirror and licence. Automated tests never checked that a Report displays (AC-20) |
+>
+> #501 (who may open a Page) was fixed on 2026-12-30 (PR #507), so section B, C5, C7, F5 and the Page part of F2 can be walked now.
 >
 > #381 (Detail Lists in a Managed Table) is also open; section G uses the Record Store.
 
@@ -48,7 +49,7 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 | C2 | Move a Component with the keyboard only | It moves | ☐ |
 | C3 | Break heading order (for example an h3 under an h1) | Save is off and says why | ☐ |
 | C4 | Look for a way to add HTML, CSS or a script | None exists | ☐ |
-| C5 | Add a KPI and a chart, and fill **Entity**, **Aggregate**, **Value field** and **Group by**; **Columns**, **Sort** and **Filters** are typed as a JSON list, for example `[{"field":"status","op":"eq","value":"pending"}]`. Publish; open the Page in the Runtime from the menu | The card value; the chart in Arabic, axis on the right. A broken list shows a message and blocks **Save Draft** | ☐ |
+| C5 | Make a new Page. "No role is chosen. After Publish, nobody can open this Page." shows; under **Who can open this Page** tick the roles, and it goes away. Add a KPI and a chart, and fill **Entity**, **Aggregate**, **Value field** and **Group by**; **Columns**, **Sort** and **Filters** are typed as a JSON list, for example `[{"field":"status","op":"eq","value":"pending"}]`. Publish; open the Page in the Runtime from the menu (first add a **Menu** item for it with a label, #508) | The card value; the chart in Arabic, axis on the right. A broken list shows a message and blocks **Save Draft** | ☐ |
 | C6 | Press **Refresh** on the card | Only that card updates | ☐ |
 | C7 | As a user without the Page's role | No menu link; its address gives 404 | ☐ |
 
@@ -104,7 +105,7 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 - Production servers, backups and failover come in Phase 6 (checkpoint 9).
 - #504: a Page Grid ignores a filter whose value is a number or true/false. Type the value in quotes.
 - #505: the Theme editor shows no message after saving; the roles screen shows "Draft saved." twice.
-- A new Grid has page size 0 (#501); type 50.
+- #508: a Page has no title control, so without a Menu its link has no text.
 
 ## If a step fails
 

@@ -16,7 +16,7 @@ You test the running system every few issues, so nothing waits until the end.
 | [5](checkpoint-05.md) | #79, #82, #243 | Partner administration screens, Partner scoping, Attachments, Notifications | Passed 2026-12-21 (run 2026-12-19; A4, A5, B4, E5 re-walked after their fixes) |
 | [6](checkpoint-06.md) | #85 | Phase 3 end: the Partner Disclosure flow | Draft, not yet run |
 | [7](checkpoint-07.md) | #97 | Phase 4 end: Endpoints, tokens, Data Operations, Incidents (API and integration demo) | Passed 2026-12-29 |
-| [8](checkpoint-08.md) | #107 | Phase 5 end: Managed Tables, Grids, Pages, Dashboards, Themes, reports (builders demo) | Reached 2026-12-30, not yet run; some steps wait for #501, #503 and open issues |
+| [8](checkpoint-08.md) | #107 | Phase 5 end: Managed Tables, Grids, Pages, Dashboards, Themes, reports (builders demo) | Reached 2026-12-30, not yet run; some steps wait for #503, the Telerik mirror and open Lane A issues |
 | [9](checkpoint-09.md) | #248 | Phase 6 end: install and production from empty servers | Draft, not yet run |
 | [10](checkpoint-10.md) | #165, #236, #237, #238 | Phase 7: plugins | Draft, not yet run |
 
