@@ -131,7 +131,7 @@ async function saveDraft(page) {
     page.getByRole("button", { name: "Save Draft", exact: true }).click(),
   ]);
   assert.ok(response.ok(), `Save Draft failed: ${response.status()}`);
-  await expect(page.getByText("Draft saved.", { exact: true }).last()).toBeVisible();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible();
 }
 
 async function waitForMemberships(page) {

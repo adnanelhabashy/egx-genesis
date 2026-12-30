@@ -159,3 +159,40 @@ test('Menu_reorder_renumbers_order_and_preserves_unknown_target', async () => {
     ],
   })
 })
+
+test('Menu_shows_draft_saved_once_after_a_save_and_not_on_open', async () => {
+  stubFetch(JSON.stringify({
+    items: [{ key: 'home', label: { ar: 'الرئيسية', en: 'Home' }, kind: 'Page', target: 'home', order: 1 }],
+  }))
+  render(
+    <LocaleProvider initialLocale="en">
+      <MenuEditor application="claims" definitionKey="main" />
+    </LocaleProvider>,
+  )
+
+  await screen.findByDisplayValue('Home')
+  expect(screen.queryByText('Draft saved.')).toBeNull()
+  expect(screen.getByText('Draft r2')).toBeTruthy()
+
+  fireEvent.change(screen.getByDisplayValue('Home'), { target: { value: 'Start' } })
+  expect(screen.getByText('Draft differs from active Version').dataset.slot).toBe('badge')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  expect(await screen.findByText('Draft r3')).toBeTruthy()
+  expect(screen.getAllByText('Draft saved.')).toHaveLength(1)
+  expect(screen.getByText('Draft saved.').getAttribute('role')).toBe('status')
+  expect(screen.queryByText('Draft differs from active Version')).toBeNull()
+})
+
+test('Menu_shows_the_badge_for_a_new_draft', async () => {
+  stubFetch(null)
+  render(
+    <LocaleProvider initialLocale="en">
+      <MenuEditor application="claims" definitionKey="main" />
+    </LocaleProvider>,
+  )
+
+  await screen.findByRole('button', { name: 'Save Draft' })
+  expect(screen.getByText('Not published yet').dataset.slot).toBe('badge')
+  expect(screen.queryByText('Draft saved.')).toBeNull()
+})

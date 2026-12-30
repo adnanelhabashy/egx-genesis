@@ -123,6 +123,8 @@ export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEdito
   const [theme, setTheme] = useState<ResolvedThemeTokens>(() => resolveThemeTokens(initial))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The tokens of the last successful save: any later change makes `theme` a different object.
+  const [savedTheme, setSavedTheme] = useState<ResolvedThemeTokens | null>(null)
 
   const textRatio = contrastRatio(theme.text, theme.background)
   const surfaceTextRatio = contrastRatio(theme.text, theme.surface)
@@ -142,8 +144,9 @@ export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEdito
   const uploadLogo = (file: File | undefined) => {
     setError(null)
     if (!file) return
+    setSavedTheme(null)
     if ((file.type !== 'image/png' && file.type !== 'image/jpeg') || file.size > MAX_LOGO_BYTES) {
-      setError('theme.logoInvalid')
+      setError(t('theme.logoInvalid'))
       return
     }
     const reader = new FileReader()
@@ -159,8 +162,10 @@ export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEdito
     if (!contrastOk || saving) return
     setSaving(true)
     setError(null)
+    setSavedTheme(null)
     try {
       await onSave(theme)
+      setSavedTheme(theme)
     } catch (cause) {
       setError(cause instanceof Error && !cause.message.startsWith('save_failed_')
         ? cause.message
@@ -349,7 +354,12 @@ export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEdito
 
             {error && (
               <Alert variant="destructive">
-                <AlertDescription role="alert">{t(error as StringKey) || error}</AlertDescription>
+                <AlertDescription role="alert">{error}</AlertDescription>
+              </Alert>
+            )}
+            {!error && savedTheme === theme && (
+              <Alert variant="success">
+                <AlertDescription role="status" aria-live="polite">{t('studio.saved')}</AlertDescription>
               </Alert>
             )}
           </CardContent>

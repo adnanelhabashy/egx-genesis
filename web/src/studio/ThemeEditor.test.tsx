@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { defaultTheme, type ThemeTokens } from '../forms/themeTokens'
 import { LocaleProvider } from '../i18n/LocaleProvider'
 import StudioShell from './StudioShell'
-import { ThemeEditor } from './ThemeEditor'
+import { ThemeDefinitionEditor, ThemeEditor } from './ThemeEditor'
 
 afterEach(() => {
   cleanup()
@@ -117,4 +117,85 @@ test('Studio route /studio/{slug}/Theme/theme saves a new Theme draft', async ()
     elevation: 'soft',
     headerStyle: 'plain',
   })
+})
+
+test.each([
+  ['en', 'Draft saved.', 'Save Draft', 'Name in English'],
+  ['ar', 'تم حفظ المسودة.', 'حفظ المسودة', 'الاسم بالإنجليزية'],
+] as const)('Theme_editor_shows_draft_saved_until_the_next_change_or_save (%s)', async (locale, saved, saveDraft, name) => {
+  let finish = () => {}
+  const onSave = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))
+  render(
+    <LocaleProvider initialLocale={locale}>
+      <ThemeEditor initial={defaultTheme} bundledFonts={['Noto Sans Arabic']} onSave={onSave} />
+    </LocaleProvider>,
+  )
+  const save = async () => {
+    fireEvent.click(screen.getByRole('button', { name: saveDraft }))
+    expect(screen.queryByText(saved)).toBeNull()
+    finish()
+    const message = await screen.findByText(saved)
+    expect(message.getAttribute('role')).toBe('status')
+    expect(message.getAttribute('aria-live')).toBe('polite')
+  }
+
+  expect(screen.queryByText(saved)).toBeNull()
+  await save()
+  await save()
+  fireEvent.change(screen.getByLabelText(name), { target: { value: 'Claims Portal' } })
+  expect(screen.queryByText(saved)).toBeNull()
+
+  // A change made while the save is running is not in the saved Draft.
+  const button = screen.getByRole('button', { name: saveDraft }) as HTMLButtonElement
+  fireEvent.click(button)
+  fireEvent.change(screen.getByLabelText(name), { target: { value: 'Claims' } })
+  finish()
+  await waitFor(() => expect(button.disabled).toBe(false))
+  expect(screen.queryByText(saved)).toBeNull()
+})
+
+test('Theme_editor_removes_draft_saved_when_the_logo_changes', async () => {
+  render(
+    <LocaleProvider initialLocale="en">
+      <ThemeEditor initial={defaultTheme} bundledFonts={['Noto Sans Arabic']} onSave={async () => {}} />
+    </LocaleProvider>,
+  )
+  const pick = (type: string) => fireEvent.change(screen.getByLabelText(/Logo/),
+    { target: { files: [new File([new Uint8Array([0x89, 0x50])], 'logo', { type })] } })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await screen.findByText('Draft saved.')
+  pick('image/png')
+  await waitFor(() => expect(screen.queryByText('Draft saved.')).toBeNull())
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await screen.findByText('Draft saved.')
+  pick('image/gif')
+  expect(screen.getByText('Logo must be a PNG or JPEG up to 512 KB.')).toBeTruthy()
+  expect(screen.queryByText('Draft saved.')).toBeNull()
+})
+
+test('Theme_definition_editor_shows_only_the_error_after_a_failed_or_conflicting_save', async () => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  const answers = [json({ revision: 1 }), json({}, 500), json({ revision: 2 }), json({ currentRevision: 7 }, 409)]
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    if (String(input) === '/bff/csrf') return json({ token: 't' })
+    return options?.method === 'PUT' ? answers.shift()! : json({}, 404)
+  }))
+  render(
+    <LocaleProvider initialLocale="en">
+      <ThemeDefinitionEditor application="claims" definitionKey="theme" />
+    </LocaleProvider>,
+  )
+  const save = async () => fireEvent.click(await screen.findByRole('button', { name: 'Save Draft' }))
+
+  for (const error of ['Save failed', 'Someone else saved this Draft (revision 7). Reload.']) {
+    await save()
+    expect(await screen.findByText('Draft saved.')).toBeTruthy()
+    expect(screen.queryByText(error)).toBeNull()
+    await save()
+    expect(await screen.findByText(error)).toBeTruthy()
+    expect(screen.queryByText('Draft saved.')).toBeNull()
+  }
 })
