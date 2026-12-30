@@ -210,6 +210,80 @@ public sealed class DashboardTests(BffLoginFixture fixture) : IClassFixture<BffL
         }
     }
 
+    // #504: a filter means the same in a KPI, a chart and a Grid.
+    [Fact]
+    public async Task Number_and_boolean_filters_apply_and_others_are_refused()
+    {
+        (string Id, string Filter, decimal Sum)[] accepted =
+        [
+            ("number", """{"field":"amount","op":"gte","value":1000}""", 1000m),
+            ("fraction", """{"field":"amount","op":"lt","value":10.5}""", -5m),
+            ("negative", """{"field":"amount","op":"gt","value":-5}""", 1250m),
+            ("true", """{"field":"urgent","op":"eq","value":true}""", 1000m),
+            ("false", """{"field":"urgent","op":"eq","value":false}""", 245m),
+            ("text", """{"field":"reason","op":"eq","value":"fees"}""", 1000m),
+        ];
+        (string Id, string Filter)[] refused =
+        [
+            ("object", """{"field":"amount","op":"gte","value":{"min":1000}}"""),
+            ("list", """{"field":"amount","op":"gte","value":[1000]}"""),
+            ("null", """{"field":"amount","op":"gte","value":null}"""),
+            ("missing", """{"field":"amount","op":"gte"}"""),
+            ("bad-field", """{"field":1,"op":"gte","value":1000}"""),
+            ("bad-entry", "\"amount:gte:1000\""),
+        ];
+        var filters = accepted.Select(item => (item.Id, item.Filter)).Concat(refused).ToArray();
+        var seed = await SeedChartSeedAsync(fixture, filters,
+            new RoleSpec(Create: true, Read: ["amount", "reason", "urgent"], Write: ["amount", "reason", "urgent"]));
+        using var _admin = seed.Admin;
+        var (amira, amiraSub) = await MemberAsync(seed, PartnerUsername, PartnerPassword, seed.RoleNames[0]);
+        using var _amira = amira;
+        _ = await SeedPartnerAsync(amiraSub);
+        try
+        {
+            foreach (var row in new object[]
+                     {
+                         new { amount = 1000, reason = "fees", urgent = true },
+                         new { amount = 250, reason = "other", urgent = false },
+                         new { amount = -5, reason = "other", urgent = false },
+                     })
+            {
+                using var created = await SendAsync(amira, HttpMethod.Post,
+                    new Uri(BffLoginFixture.HrOrigin, $"/api/records/{seed.Entity}"), row);
+                Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            }
+
+            foreach (var (id, _, sum) in accepted)
+            {
+                var (kpiStatus, kpi) = await DataAsync("kpi-" + id);
+                Assert.True(kpiStatus == HttpStatusCode.OK, $"kpi {id}: {kpi}");
+                Assert.Equal(sum, kpi.GetProperty("value").GetDecimal());
+                var (chartStatus, chart) = await DataAsync("chart-" + id);
+                Assert.True(chartStatus == HttpStatusCode.OK, $"chart {id}: {chart}");
+                Assert.Equal(sum, Values(chart).Sum());
+            }
+            foreach (var (id, _) in refused)
+                foreach (var component in new[] { "kpi-", "chart-" })
+                {
+                    var (status, problem) = await DataAsync(component + id);
+                    Assert.True(status == HttpStatusCode.BadRequest, $"{component}{id}: {problem}");
+                    Assert.Equal("invalid_filter", problem.GetProperty("code").GetString());
+                }
+        }
+        finally
+        {
+            await DeletePartnerUsersAsync(amiraSub);
+        }
+
+        async Task<(HttpStatusCode Status, JsonElement Body)> DataAsync(string id)
+        {
+            using var response = await amira.GetAsync(new Uri(BffLoginFixture.HrOrigin,
+                $"/api/runtime/pages/{seed.PageKey}/components/{id}/data"));
+            return (response.StatusCode,
+                JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement);
+        }
+    }
+
     private async Task<(HttpClient Partner, string PageKey)> SeedChartAsync(
         BffLoginFixture fixture, string[] readable, string[] hidden)
     {
@@ -221,7 +295,12 @@ public sealed class DashboardTests(BffLoginFixture fixture) : IClassFixture<BffL
         return (partner, seed.PageKey);
     }
 
-    private async Task<ChartSeed> SeedChartSeedAsync(BffLoginFixture fixture, params RoleSpec[] roles)
+    private Task<ChartSeed> SeedChartSeedAsync(BffLoginFixture fixture, params RoleSpec[] roles) =>
+        SeedChartSeedAsync(fixture, [], roles);
+
+    // Each filter adds one KPI and one chart, "kpi-{Id}" and "chart-{Id}", beside "by-reason".
+    private async Task<ChartSeed> SeedChartSeedAsync(BffLoginFixture fixture,
+        (string Id, string Filter)[] filters, params RoleSpec[] roles)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var entity = "Disclosure" + suffix;
@@ -238,7 +317,8 @@ public sealed class DashboardTests(BffLoginFixture fixture) : IClassFixture<BffL
             """
             {"fields": [
               {"name": "amount", "type": "number"},
-              {"name": "reason", "type": "string"}
+              {"name": "reason", "type": "string"},
+              {"name": "urgent", "type": "boolean"}
             ]}
             """, 0);
 
@@ -258,12 +338,21 @@ public sealed class DashboardTests(BffLoginFixture fixture) : IClassFixture<BffL
                 JsonSerializer.Serialize(new { permissions }), 0);
         }
 
+        var filtered = string.Concat(filters.Select(item => $$$"""
+            ,"kpi-{{{item.Id}}}":{"component":"kpi","version":1,"props":{
+               "label":"{{{item.Id}}}","entity":"{{{entity}}}","valueField":"amount","aggregate":"sum",
+               "filters":[{{{item.Filter}}}]},"children":[]}
+            ,"chart-{{{item.Id}}}":{"component":"chart","version":1,"props":{
+               "label":"{{{item.Id}}}","entity":"{{{entity}}}","groupBy":"reason",
+               "valueField":"amount","aggregate":"sum","chartType":"bar",
+               "filters":[{{{item.Filter}}}]},"children":[]}
+            """));
         var page = $$$"""
             {"root":{"component":"page","props":{"title":"Operations"}},
              "components":{
                "by-reason":{"component":"chart","version":1,"props":{
                  "label":"Amount by reason","entity":"{{{entity}}}","groupBy":"reason",
-                 "valueField":"amount","aggregate":"sum","chartType":"bar","filters":[]},"children":[]}
+                 "valueField":"amount","aggregate":"sum","chartType":"bar","filters":[]},"children":[]}{{{filtered}}}
              },
              "roles": {{{JsonSerializer.Serialize(roleNames)}}} }
             """;

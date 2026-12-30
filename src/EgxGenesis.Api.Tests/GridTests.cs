@@ -282,6 +282,41 @@ public sealed class GridTests : IClassFixture<SharedTablesFixture>
         Assert.Single(visibleSearch.Records!);
     }
 
+    // #504: a Page sends a number or true/false filter value as text; the field type reads it.
+    [Theory]
+    [InlineData("amount", "gte", "1000", 1)]
+    [InlineData("amount", "gt", "-5", 2)]
+    [InlineData("price", "eq", "10.5", 1)]
+    [InlineData("quantity", "lte", "-5", 1)]
+    [InlineData("urgent", "eq", "true", 1)]
+    [InlineData("urgent", "eq", "false", 2)]
+    public async Task Number_and_boolean_filters_are_read_from_text(string field, string op, string value, int expected)
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1,
+            """
+            {"fields": [
+              {"name": "amount", "type": "number"},
+              {"name": "price", "type": "decimal", "precision": 12, "scale": 2},
+              {"name": "quantity", "type": "integer"},
+              {"name": "urgent", "type": "boolean"}
+            ]}
+            """);
+        await SeedPartnerAsync(AppA, PartnerA, readFields: ["amount", "price", "quantity", "urgent"]);
+        await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"amount": 1000, "price": "10.50", "quantity": 3, "urgent": true}""");
+        await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"amount": 250, "price": "9.00", "quantity": 0, "urgent": false}""");
+        await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"amount": -5, "price": "0.00", "quantity": -5, "urgent": false}""");
+
+        var result = await records.QueryAsync(AppA, PartnerA, NoGroups, "Disclosure", 1,
+            new RecordQuery(Filters: [new RecordFilter(field, op, value)]));
+
+        Assert.Equal(RecordOutcome.Ok, result.Outcome);
+        Assert.Equal(expected, result.Records!.Count);
+    }
+
     [Fact]
     public async Task Second_entity_queries()
     {
