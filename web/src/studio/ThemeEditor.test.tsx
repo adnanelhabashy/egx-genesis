@@ -166,7 +166,9 @@ test('Theme_editor_removes_draft_saved_when_the_logo_changes', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
   await screen.findByText('Draft saved.')
   pick('image/png')
-  await waitFor(() => expect(screen.queryByText('Draft saved.')).toBeNull())
+  expect(screen.queryByText('Draft saved.')).toBeNull()
+  // The file is read asynchronously; a save before that would not hold the new logo.
+  await waitFor(() => expect(document.querySelector('img[src="data:image/png;base64,iVA="]')).not.toBeNull())
 
   fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
   await screen.findByText('Draft saved.')
