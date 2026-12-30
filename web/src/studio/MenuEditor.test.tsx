@@ -180,8 +180,18 @@ test('Menu_shows_draft_saved_once_after_a_save_and_not_on_open', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
   expect(await screen.findByText('Draft r3')).toBeTruthy()
   expect(screen.getAllByText('Draft saved.')).toHaveLength(1)
-  expect(screen.getByText('Draft saved.').getAttribute('role')).toBe('status')
+  const message = screen.getByText('Draft saved.')
+  expect(message.getAttribute('role')).toBe('status')
+  expect(message.getAttribute('aria-live')).toBe('polite')
+  expect(screen.getByRole('button', { name: 'Save Draft' }).closest('.sticky')?.contains(message)).toBe(true)
   expect(screen.queryByText('Draft differs from active Version')).toBeNull()
+
+  // The next change replaces the message with the badge.
+  const button = screen.getByRole('button', { name: 'Save Draft' }) as HTMLButtonElement
+  await waitFor(() => expect(button.disabled).toBe(false))
+  fireEvent.change(screen.getByDisplayValue('Start'), { target: { value: 'Begin' } })
+  expect(screen.getByText('Draft differs from active Version')).toBeTruthy()
+  expect(screen.queryByText('Draft saved.')).toBeNull()
 })
 
 test('Menu_shows_the_badge_for_a_new_draft', async () => {
