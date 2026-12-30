@@ -210,6 +210,8 @@ async function build(page) {
 
   step("Page landing");
   await openPageEditor(page, "landing", ["operations"]);
+  await page.getByLabel("Arabic title", { exact: true }).fill("نظرة عامة على المشتريات");
+  await page.getByLabel("English title", { exact: true }).fill("Purchase overview");
   await addComponent(page, "grid", {
     Entity: "PurchaseRequest", Columns: columns, Sort: [{ field: "amount", descending: true }],
     Filters: [{ field: "amount", op: "gte", value: 1000 }], pageSize: 50, Label: "Purchase requests",
@@ -242,6 +244,9 @@ async function useAsCreator(page) {
   await page.waitForURL(`${runtime}/pages/landing`);
   await page.getByRole("button", { name: /^(Language|اللغة):/ }).waitFor();
   await switchLanguage(page, /العربية/, "rtl");
+  await expect(page.getByRole("link", { name: "نظرة عامة على المشتريات", exact: true })).toBeVisible();
+  // A Page without a title is listed by its key.
+  await expect(page.getByRole("link", { name: "requests", exact: true })).toBeVisible();
   const grid = page.getByRole("region", { name: "PurchaseRequest", exact: true });
   await expect(grid).toHaveAttribute("dir", "rtl");
   await expect(grid.locator("tbody tr")).toHaveCount(1);
@@ -266,6 +271,7 @@ async function useAsCreator(page) {
 
   step("Runtime in English");
   await switchLanguage(page, /English/, "ltr");
+  await expect(page.getByRole("link", { name: "Purchase overview", exact: true })).toBeVisible();
   await expect(grid).toHaveAttribute("dir", "ltr");
   await expect(grid.locator("tbody tr")).toHaveCount(1);
   assert.deepEqual(await gridColumns(page), ["amount", "reason", "status"]);

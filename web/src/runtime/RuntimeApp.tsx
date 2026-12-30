@@ -106,7 +106,8 @@ function isOutageNotice(value: unknown): value is OutageNotice {
 function isPageLink(value: unknown): value is PageLink {
   if (typeof value !== 'object' || value === null) return false
   const item = value as Partial<PageLink>
-  return typeof item.key === 'string' && typeof item.title === 'string' && typeof item.order === 'number'
+  return typeof item.key === 'string' && typeof item.order === 'number'
+    && typeof item.title?.ar === 'string' && typeof item.title.en === 'string'
 }
 
 function PageView({ pageKey }: { pageKey: string }) {

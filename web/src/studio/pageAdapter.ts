@@ -1,5 +1,5 @@
 import type { Content, Data } from '@puckeditor/core'
-import type { ComponentDefinition, PageComponent, PageDefinition } from '../runtime/pageSchema'
+import { isRecord, type ComponentDefinition, type PageComponent, type PageDefinition } from '../runtime/pageSchema'
 
 export const forbiddenProps = new Set([
   'html', 'innerHTML', 'dangerouslySetInnerHTML', 'css', 'style', 'js', 'script', 'className', 'template',
@@ -15,6 +15,18 @@ function pickProps(
     if (!allowed || key in allowed) picked[key] = value
   }
   return picked
+}
+
+export interface PageTitle {
+  ar: string
+  en: string
+}
+
+/** The stored title per language; an older text title counts for both, any other value is empty. */
+export function readPageTitle(title: unknown): PageTitle {
+  if (typeof title === 'string') return { ar: title, en: title }
+  const { ar, en } = isRecord(title) ? title : {}
+  return { ar: typeof ar === 'string' ? ar : '', en: typeof en === 'string' ? en : '' }
 }
 
 export function toPuck(page: PageDefinition): Data {

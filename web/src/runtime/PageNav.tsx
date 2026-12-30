@@ -3,7 +3,7 @@ import { useLocale } from '../i18n/LocaleProvider'
 
 export interface PageLink {
   key: string
-  title: string
+  title: { ar: string; en: string }
   order: number
   path?: string
 }
@@ -13,7 +13,7 @@ export interface PageNavProps {
 }
 
 export default function PageNav({ items }: PageNavProps) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   if (items.length === 0) return null
   return (
     <div className="mb-4 border-b border-border pb-3">
@@ -28,7 +28,7 @@ export default function PageNav({ items }: PageNavProps) {
               className="group flex min-h-10 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-sidebar-foreground transition-[background-color,color] duration-150 outline-none hover:bg-accent/70 hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-[var(--ring-soft)]"
             >
               <FileTextIcon className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-accent-foreground" aria-hidden="true" />
-              <span className="truncate">{item.title}</span>
+              <span className="truncate">{item.title[locale]}</span>
             </a>
           </li>
         ))}

@@ -90,7 +90,7 @@ export default function Shell({
   const isPage = (item: MenuItem) => item.path.startsWith('/runtime/pages/')
   const pageLinks = menu.filter(isPage).map((item, index) => ({
     key: item.key,
-    title: item.label[locale],
+    title: item.label,
     order: index,
     path: item.path,
   }))
