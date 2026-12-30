@@ -348,29 +348,32 @@ export function DataSourcesScreen({ applicationId, canManage }: DataSourcesScree
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>{t('admin.dataSourceKey')}</TableHead>
-              <TableHead>{t('admin.dataSourceName')}</TableHead>
+              <TableHead>{t('admin.dataSourceName')} / {t('admin.dataSourceKey')}</TableHead>
               <TableHead>{t('admin.dataSourceKind')}</TableHead>
               <TableHead>{t('admin.dataSourceMode')}</TableHead>
               <TableHead>{t('admin.dataSourceProduction')}</TableHead>
               <TableHead>{t('admin.dataSourceReference')}</TableHead>
-              <TableHead />
+              <TableHead>{t('admin.actions')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.map(row => (
               <Fragment key={row.id}>
               <TableRow>
-                <TableCell className="font-mono text-xs font-semibold">{row.key}</TableCell>
-                <TableCell className="font-medium">{row.name}</TableCell>
-                <TableCell>{row.kind}</TableCell>
+                <TableCell className="min-w-40 wrap-anywhere whitespace-normal">
+                  <span className="block font-medium">{row.name}</span>
+                  <span className="block font-mono text-xs text-muted-foreground"><bdi>{row.key}</bdi></span>
+                </TableCell>
+                <TableCell className="min-w-28 wrap-anywhere whitespace-normal">{row.kind}</TableCell>
                 <TableCell>
                   <StatusBadge tone={row.mode === 'read_only' ? 'info' : 'gold'}>
                     {row.mode === 'read_only' ? t('admin.dataSourceReadOnly') : t('admin.dataSourceReadWrite')}
                   </StatusBadge>
                 </TableCell>
                 <TableCell>{row.isProduction ? '✓' : '—'}</TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">{row.secretReference}</TableCell>
+                <TableCell className="min-w-40 font-mono text-xs break-all whitespace-normal text-muted-foreground">
+                  <bdi>{row.secretReference}</bdi>
+                </TableCell>
                 <TableCell>
                   <div className="space-y-2">
                     <Button size="sm" variant="outline" type="button" onClick={() => void runTest(row)}>
@@ -398,7 +401,7 @@ export function DataSourcesScreen({ applicationId, canManage }: DataSourcesScree
               </TableRow>
               {editing === row.id && (
                 <TableRow>
-                  <TableCell colSpan={7}>
+                  <TableCell colSpan={6}>
                     <form aria-label={`${t('admin.dataSourceEdit')} ${row.key}`}
                       onSubmit={event => void save(event, row)}
                       className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
