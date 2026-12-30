@@ -449,8 +449,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         var visibleSubs = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var field in fields)
         {
-            if (!await access.CanAsync(applicationId, actorId, groups, "read",
-                    $"{entity}.{field.Name}", cancellationToken))
+            if (!await access.CanReadFieldAsync(applicationId, actorId, groups, entity, field.Name, cancellationToken))
                 continue;
             visible.Add(field.Name);
             if (field.Fields is { } subs)
@@ -571,8 +570,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         var (_, fields, storage) = versionModel.Value;
         var visible = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in fields)
-            if (await access.CanAsync(applicationId, actorId, groups, "read",
-                    $"{entity}.{field.Name}", cancellationToken))
+            if (await access.CanReadFieldAsync(applicationId, actorId, groups, entity, field.Name, cancellationToken))
                 visible.Add(field.Name);
 
         string targetSql;
@@ -681,8 +679,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         var stripped = new JsonObject();
         foreach (var (key, value) in data.ToList())
         {
-            if (!await access.CanAsync(applicationId, actorId, groups, "read",
-                    $"{entity}.{key}", cancellationToken))
+            if (!await access.CanReadFieldAsync(applicationId, actorId, groups, entity, key, cancellationToken))
                 continue;
             var subs = fields?.FirstOrDefault(field => field.Name == key)?.Fields;
             stripped[key] = await StripSubsAsync(subs, value, applicationId, actorId, groups,
@@ -1239,7 +1236,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         }
         var stripped = new JsonObject();
         foreach (var (key, value) in data.ToList())
-            if (await access.CanAsync(applicationId, actorId, groups, "read", $"{entity}.{key}", cancellationToken))
+            if (await access.CanReadFieldAsync(applicationId, actorId, groups, entity, key, cancellationToken))
                 stripped[key] = value?.DeepClone();
         return new RecordReadResult(RecordOutcome.Ok,
             new BusinessRecord(id, storedVersion, stripped, storedRevision));

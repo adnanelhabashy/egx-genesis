@@ -1,6 +1,8 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Records;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 
@@ -25,8 +27,9 @@ public static class PageEndpoints
             if (readable.Failure is not null)
                 return readable.Failure;
 
-            using var document = JsonDocument.Parse(readable.Page!.Content);
-            return Results.Ok(new { key = readable.Page.Key, schema = document.RootElement.Clone() });
+            var schema = await ReadableSchemaAsync(readable, access, context.RequestAborted);
+            context.Response.Headers.CacheControl = "private, no-store"; // #107: the schema is per caller
+            return Results.Ok(new { key = readable.Page!.Key, schema });
         }).RequireAuthorization(sessionRequired);
 
         app.MapGet("/api/runtime/pages", async (HttpContext context, IApplications applications, IAccess access) =>
@@ -109,6 +112,55 @@ public static class PageEndpoints
         if (page is null)
             return new PageAccess(application, null, actorId, groups, PageNotFound());
         return new PageAccess(application, page, actorId, groups, null);
+    }
+
+    // #107: a copy of the Page without the fields the caller cannot read, by the check Records
+    // uses (ADR-0047). Columns, sorts and a chart's or KPI's fields are removed. An unreadable
+    // filter is blanked, not removed: without it the Grid would show more rows, while a blank one
+    // is refused by the Records routes (invalid_filter) and names nothing.
+    private static async Task<JsonNode> ReadableSchemaAsync(PageAccess readable, IAccess access,
+        CancellationToken cancellationToken)
+    {
+        var schema = JsonNode.Parse(readable.Page!.Content)!;
+        if (schema["components"] is not JsonObject components)
+            return schema;
+        var known = new Dictionary<(string Entity, string Field), bool>();
+        foreach (var (_, component) in components)
+        {
+            if (component?["props"] is not JsonObject props || Text(props["entity"]) is not { } entity)
+                continue;
+            foreach (var name in new[] { "columns", "sort", "filters" })
+            {
+                if (props[name] is not JsonArray entries)
+                    continue;
+                for (var index = entries.Count - 1; index >= 0; index--)
+                {
+                    if (entries[index] is not JsonObject entry || await CanReadAsync(entity, entry["field"]))
+                        continue;
+                    if (name == "filters")
+                        entries[index] = new JsonObject { ["field"] = "", ["op"] = "", ["value"] = "" };
+                    else
+                        entries.RemoveAt(index);
+                }
+            }
+            foreach (var name in new[] { "groupBy", "valueField" })
+                if (!await CanReadAsync(entity, props[name]))
+                    props.Remove(name);
+        }
+        return schema;
+
+        async Task<bool> CanReadAsync(string entity, JsonNode? field)
+        {
+            if (Text(field) is not { Length: > 0 } name)
+                return true; // names no field, so there is nothing to hide
+            if (!known.TryGetValue((entity, name), out var allowed))
+                known[(entity, name)] = allowed = await access.CanReadFieldAsync(readable.Application!.Id,
+                    readable.ActorId, readable.Groups, entity, name, cancellationToken);
+            return allowed;
+        }
+
+        static string? Text(JsonNode? node) =>
+            node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
     }
 
     private static IResult PageNotFound() => Results.NotFound(new { error = "page_not_found" });
