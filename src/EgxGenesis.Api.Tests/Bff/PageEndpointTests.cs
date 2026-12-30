@@ -132,6 +132,113 @@ public sealed class PageEndpointTests(BffLoginFixture fixture) : IClassFixture<B
             .RootElement.GetProperty("error").GetString());
     }
 
+    /// <summary>#107: the Page response is per caller. Columns and sorts the caller cannot read are
+    /// removed with the field check Records uses, a filter is never dropped (that would show more
+    /// rows), and the stored Definition stays whole.</summary>
+    [Fact]
+    public async Task Unreadable_fields_never_reach_the_browser()
+    {
+        const string page =
+            """
+            {"root":{"component":"page","props":{"title":"Requests"}},"components":{
+              "all":{"component":"grid","version":1,"props":{"entity":"PageRequest",
+                "columns":[{"field":"amount","header":"Amount"},{"field":"reason","header":"Reason"},{"field":"secret","header":"Hidden"}],
+                "sort":[{"field":"secret"},{"field":"amount","descending":true}],
+                "filters":[{"field":"amount","op":"gte","value":"0"}]},"children":[]},
+              "pending":{"component":"grid","version":1,"props":{"entity":"PageRequest",
+                "columns":[{"field":"secret","header":"Hidden"}],
+                "filters":[{"field":"secret","op":"eq","value":"classified"}]},"children":[]},
+              "chart":{"component":"chart","version":1,"props":{"entity":"PageRequest","groupBy":"secret",
+                "valueField":"amount","aggregate":"sum","chartType":"bar",
+                "filters":[{"field":"secret","op":"eq","value":"classified"}]},"children":[]}},
+             "roles":["viewer","operations"]}
+            """;
+        static string Grants(params string[] fields) => JsonSerializer.Serialize(new
+        {
+            permissions = new object[] { new { action = "read", entity = "PageRequest" }, new { action = "create", entity = "PageRequest" } }
+                .Concat(fields.SelectMany(field => new object[]
+                {
+                    new { action = "read", entity = "PageRequest", field },
+                    new { action = "write", entity = "PageRequest", field },
+                })),
+        });
+        var (applicationId, origin) = await PublishPagesAsync([("requests", page)],
+            [("viewer", Grants("amount", "reason")), ("operations", Grants("amount", "reason", "secret"))],
+            """{"fields":[{"name":"amount","type":"number"},{"name":"reason","type":"string"},{"name":"secret","type":"string"}]}""");
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+
+        // An Admin gets no bypass here, exactly as in Records: the role decides.
+        using var viewer = await MemberAsync(AdminUsername, AdminPassword, "viewer");
+        using var operations = await MemberAsync(KeycloakRealm.Username, KeycloakRealm.UserPassword, "operations");
+
+        // Zero rows: readable columns stay. Both orders: no response is shared between users.
+        await AssertViewerAsync();
+        await AssertOperationsAsync();
+        await AssertViewerAsync();
+
+        // A row whose readable field is empty does not lose that column.
+        using (var created = await SendAsync(operations, HttpMethod.Post,
+                   new Uri(origin, "/api/records/PageRequest"), new { amount = 5, secret = "classified" }))
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        await AssertOperationsAsync();
+        await AssertViewerAsync();
+
+        // The Page agrees with Records, and the masked filter fails closed instead of widening.
+        using var rows = await viewer.GetAsync(new Uri(origin, "/api/records/PageRequest"));
+        Assert.Equal(["amount"], JsonDocument.Parse(await rows.Content.ReadAsStringAsync()).RootElement[0]
+            .GetProperty("data").EnumerateObject().Select(property => property.Name));
+        foreach (var path in new[] { "", "/export" })
+        {
+            using var masked = await viewer.GetAsync(
+                new Uri(origin, $"/api/records/PageRequest{path}?format=csv&filter=%3A%3A"));
+            Assert.Equal(HttpStatusCode.BadRequest, masked.StatusCode);
+        }
+
+        async Task AssertViewerAsync()
+        {
+            var (body, components) = await ReadAsync(viewer);
+            Assert.DoesNotContain("secret", body);
+            Assert.DoesNotContain("classified", body);
+            Assert.Equal(["amount", "reason"], Fields(components, "all", "columns"));
+            Assert.Equal(["amount"], Fields(components, "all", "sort"));
+            Assert.Equal(["amount"], Fields(components, "all", "filters"));
+            Assert.Empty(Fields(components, "pending", "columns"));
+            Assert.Equal([""], Fields(components, "pending", "filters"));
+            Assert.Equal("amount", components.GetProperty("chart").GetProperty("props").GetProperty("valueField").GetString());
+        }
+
+        async Task AssertOperationsAsync()
+        {
+            var (_, components) = await ReadAsync(operations);
+            Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(
+                System.Text.Json.Nodes.JsonNode.Parse(page)!["components"],
+                System.Text.Json.Nodes.JsonNode.Parse(components.GetRawText())));
+        }
+
+        async Task<(string Body, JsonElement Components)> ReadAsync(HttpClient browser)
+        {
+            using var response = await browser.GetAsync(new Uri(origin, "/api/runtime/pages/requests"));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl is { NoStore: true, Private: true });
+            var body = await response.Content.ReadAsStringAsync();
+            return (body, JsonDocument.Parse(body).RootElement.GetProperty("schema").GetProperty("components"));
+        }
+
+        async Task<HttpClient> MemberAsync(string username, string password, string role)
+        {
+            var browser = fixture.CreateBrowser();
+            await LoginAsync(browser, origin, username, password);
+            var actorId = await SubOfAsync(username);
+            await access.GrantMembershipAsync(applicationId, actorId, creator: false, reviewer: false);
+            await access.GrantRoleToUserAsync(applicationId, role, actorId);
+            return browser;
+        }
+
+        static string?[] Fields(JsonElement components, string id, string prop) =>
+            components.GetProperty(id).GetProperty("props").GetProperty(prop).EnumerateArray()
+                .Select(entry => entry.GetProperty("field").GetString()).ToArray();
+    }
+
     private static string ExaminerPage(string title, int order) =>
         """{"root":{"component":"page","props":{"title":"__TITLE__","order":__ORDER__}},"components":{},"roles":["Examiner"]}"""
             .Replace("__TITLE__", title)
@@ -149,7 +256,7 @@ public sealed class PageEndpointTests(BffLoginFixture fixture) : IClassFixture<B
 
     private async Task<(Guid ApplicationId, Uri Origin)> PublishPagesAsync(
         IReadOnlyList<(string Key, string Schema)> pages,
-        IReadOnlyList<(string Role, string Content)> roles)
+        IReadOnlyList<(string Role, string Content)> roles, string? pageRequestModel = null)
     {
         using var admin = fixture.CreateBrowser();
         await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
@@ -162,6 +269,9 @@ public sealed class PageEndpointTests(BffLoginFixture fixture) : IClassFixture<B
 
         var applications = fixture.Factory.Services.GetRequiredService<IApplications>();
         var actor = await SubOfAsync(AdminUsername);
+        if (pageRequestModel is not null)
+            await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.DataModel, "PageRequest",
+                pageRequestModel, 0);
         foreach (var (role, content) in roles)
             await applications.SaveDraftAsync(applicationId, actor, DefinitionKind.RolePermissions, role, content, 0);
         foreach (var (key, schema) in pages)

@@ -1,6 +1,6 @@
 import '@puckeditor/core/no-external.css'
 import { ActionBar, createUsePuck, Drawer, Puck, type Config, type Data, type Fields } from '@puckeditor/core'
-import { createElement, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createElement, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -27,6 +27,7 @@ import {
 import { csrfToken } from '../csrf'
 import { defaultTheme, themeVariables, type ThemeTokens } from '../forms/themeTokens'
 import { useLocale } from '../i18n/LocaleProvider'
+import { dir as direction } from '../i18n/strings'
 import type { StringKey } from '../i18n/strings'
 import { builtInComponents, isPageDefinition, type ComponentDefinition, type PageDefinition } from '../runtime/pageSchema'
 import { Alert, AlertDescription } from '../ui/components/alert'
@@ -34,6 +35,7 @@ import { Badge } from '../ui/components/badge'
 import { Button } from '../ui/components/button'
 import { Input } from '../ui/components/input'
 import { Skeleton } from '../ui/components/skeleton'
+import { Textarea } from '../ui/components/textarea'
 import { cn } from '../ui/lib/utils'
 import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
 import { forbiddenProps, fromPuck, toPuck } from './pageAdapter'
@@ -78,6 +80,7 @@ const propLabelKeys: Record<string, StringKey> = {
   label: 'page.prop.label',
   entity: 'page.prop.entity',
   columns: 'page.prop.columns',
+  sort: 'page.prop.sort',
   filters: 'page.prop.filters',
   form: 'page.prop.form',
   aggregate: 'page.prop.aggregate',
@@ -271,7 +274,56 @@ function Palette({ components }: { components: ComponentDefinition[] }) {
   )
 }
 
-function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
+// The registry only knows these props as arrays, so they are edited as JSON; Publish validates
+// them again on the server. Invalid text never reaches the Draft and blocks Save.
+function ArrayPropField({ name, label, value, onChange, onInvalid }: {
+  name: string
+  label: string
+  value: unknown
+  onChange: (value: unknown[]) => void
+  onInvalid: (name: string, invalid: boolean) => void
+}) {
+  const { t } = useLocale()
+  const id = useId()
+  const [text, setText] = useState(() => JSON.stringify(Array.isArray(value) ? value : [], null, 2))
+  const [invalid, setInvalid] = useState(false)
+
+  function edit(next: string) {
+    setText(next)
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(next)
+    } catch {
+      parsed = undefined
+    }
+    setInvalid(!Array.isArray(parsed))
+    onInvalid(name, !Array.isArray(parsed))
+    if (Array.isArray(parsed)) onChange(parsed)
+  }
+
+  // Leaving the field drops its invalid text, so Save applies to the last valid value again.
+  useEffect(() => () => onInvalid(name, false), [name, onInvalid])
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className={sectionHeadingClass}>{label}</label>
+        <Badge variant="secondary" className="egx-tabular">
+          {t('page.arrayItems').replace('{count}', String(Array.isArray(value) ? value.length : 0))}
+        </Badge>
+      </div>
+      <Textarea id={id} name={name} dir={direction('en')} spellCheck={false} className="font-mono text-xs md:text-xs"
+        value={text} aria-invalid={invalid} aria-describedby={invalid ? `${id}-error` : undefined}
+        onChange={(event) => edit(event.target.value)} />
+      {invalid && <p id={`${id}-error`} role="alert" className="text-xs text-destructive">{t('page.arrayInvalid')}</p>}
+    </div>
+  )
+}
+
+function PropertyPanel({ components, onInvalid }: {
+  components: ComponentDefinition[]
+  onInvalid: (name: string, invalid: boolean) => void
+}) {
   const { t } = useLocale()
   const { selectedItem, selector, index, zoneLength, dispatch, move } = useSelectedItemPosition()
   const definition = components.find((entry) => entry.component === selectedItem?.type)
@@ -382,18 +434,13 @@ function PropertyPanel({ components }: { components: ComponentDefinition[] }) {
 
               {arrayEntries.length > 0 && (
                 <div className="egx-page-field-group egx-page-field-group--secondary">
-                  {arrayEntries.map(([name]) => {
-                    const value = selectedItem.props[name]
-                    const fieldLabel = propLabelKeys[name] ? t(propLabelKeys[name]) : name
-                    return (
-                      <div key={name} className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/35 px-3 py-2">
-                        <span className={sectionHeadingClass}>{fieldLabel}</span>
-                        <Badge variant="secondary" className="egx-tabular">
-                          {t('page.arrayItems').replace('{count}', String(Array.isArray(value) ? value.length : 0))}
-                        </Badge>
-                      </div>
-                    )
-                  })}
+                  {arrayEntries.map(([name]) => (
+                    <ArrayPropField key={`${String(selectedItem.props.id)}.${name}`} name={name}
+                      label={propLabelKeys[name] ? t(propLabelKeys[name]) : name}
+                      value={selectedItem.props[name]}
+                      onChange={(value) => update(name, value)}
+                      onInvalid={onInvalid} />
+                  ))}
                 </div>
               )}
             </div>
@@ -424,6 +471,11 @@ export function PageEditor({
   const [pendingAction, setPendingAction] = useState<DraftActionMode | null>(null)
   const actionButtonRef = useRef<HTMLButtonElement | null>(null)
   const latest = useRef(data)
+  const [invalidProps, setInvalidProps] = useState<readonly string[]>([])
+  const markInvalid = useCallback((name: string, invalid: boolean) => setInvalidProps((current) =>
+    current.includes(name) === invalid ? current
+      : invalid ? [...current, name] : current.filter((entry) => entry !== name)), [])
+  const blocked = invalidProps.length > 0
   const emptyLabel = t('page.emptyText')
   const activeBreakpoint = breakpoints.find((bp) => bp.width === width) ?? breakpoints[0]
   const puckOverrides = useMemo(() => ({ actionBar: CanvasActionBar }), [])
@@ -447,7 +499,7 @@ export function PageEditor({
   const issues = checkPage({ ...fromPuck(data, components), roles: page.roles }, theme, locale)
 
   async function save() {
-    if (issues.length > 0 || saving) return
+    if (issues.length > 0 || blocked || saving) return
     setSaving(true)
     setNotice('')
     try {
@@ -565,7 +617,7 @@ export function PageEditor({
               <div className="egx-page-device-home" aria-hidden="true" />
             </div>
           </div>
-          <PropertyPanel components={components} />
+          <PropertyPanel components={components} onInvalid={markInvalid} />
         </div>
       </Puck>
       <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 shadow-[var(--shadow-elevated)] backdrop-blur-md">
@@ -582,7 +634,7 @@ export function PageEditor({
               <span>{t('studio.deleteDraft')}</span>
             </Button>
           )}
-          <Button type="button" onClick={() => void save()} disabled={issues.length > 0 || saving} loading={saving}>
+          <Button type="button" onClick={() => void save()} disabled={issues.length > 0 || blocked || saving} loading={saving}>
             <SaveIcon className="size-4" aria-hidden="true" />
             <span>{t('studio.saveDraft')}</span>
           </Button>

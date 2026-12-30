@@ -56,11 +56,9 @@ public sealed class FakeAttachmentScanner : IAttachmentScanner
         CancellationToken cancellationToken = default)
     {
         TaskCompletionSource<AttachmentScanVerdict>? wait;
+        // Release and Reset clear `held`: cleared here, a release after the scan started was lost.
         lock (gate)
-        {
             wait = held;
-            held = null;
-        }
         Interlocked.Increment(ref active);
         try
         {

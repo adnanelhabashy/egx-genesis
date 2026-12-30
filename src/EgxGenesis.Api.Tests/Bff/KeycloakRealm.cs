@@ -46,6 +46,10 @@ public sealed class KeycloakRealm
     public const string ClientSecret = "bff-dev-only-secret";
     public const string Username = "amira.hassan";
     public const string UserPassword = "amira-dev-only";
+    /// <summary>#107: a user in no group, so no platform Admin rights; created by the tests that
+    /// need one, only in the disposable realm.</summary>
+    public const string ViewerUsername = "mona.said";
+    public const string ViewerPassword = "mona-dev-only";
     private bool created;
 
     private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
