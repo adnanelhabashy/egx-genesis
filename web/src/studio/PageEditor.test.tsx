@@ -174,6 +174,58 @@ test('Save_revision_and_discard', async () => {
   expect((screen.getByRole('button', { name: 'Save Draft' }) as HTMLButtonElement).disabled).toBe(false)
 })
 
+test('Array_props_are_edited_as_json', async () => {
+  const onSave = vi.fn(async (_page: PageDefinition, _expectedRevision: number) => ({ revision: 4 }))
+  const columns = [{ field: 'amount', header: 'Amount' }]
+  renderEditor({
+    onSave,
+    page: {
+      ...samplePage,
+      components: {
+        ...samplePage.components,
+        g1: { component: 'grid', version: 1, props: { entity: 'Claim', columns }, children: [] },
+      },
+    },
+  }, 'en')
+  const save = screen.getByRole('button', { name: 'Save Draft' }) as HTMLButtonElement
+  fireEvent.click(screen.getByTestId('canvas-g1'))
+  const field = screen.getByLabelText('Columns') as HTMLTextAreaElement
+  expect(field.dir).toBe('ltr')
+  expect(JSON.parse(field.value)).toEqual(columns)
+  expect(screen.getByLabelText('Sort')).toBeTruthy()
+
+  // Broken JSON and JSON the registry schema does not accept both block Save with a tied error.
+  for (const bad of ['[{"field":', '{"field":"amount"}']) {
+    fireEvent.change(field, { target: { value: bad } })
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    const error = document.getElementById(field.getAttribute('aria-describedby') ?? '')
+    expect(error?.textContent).toContain('JSON list')
+    expect(save.disabled).toBe(true)
+  }
+
+  // Leaving the field drops the invalid text: the Draft still holds the last valid value.
+  fireEvent.click(screen.getByTestId('canvas-t1'))
+  expect(save.disabled).toBe(false)
+  fireEvent.click(screen.getByTestId('canvas-g1'))
+  expect(JSON.parse((screen.getByLabelText('Columns') as HTMLTextAreaElement).value)).toEqual(columns)
+
+  const filters = [{ field: 'status', op: 'eq', value: 'pending' }]
+  fireEvent.change(screen.getByLabelText('Filters'), { target: { value: JSON.stringify(filters) } })
+  expect(screen.getByLabelText('Filters').getAttribute('aria-invalid')).toBe('false')
+  fireEvent.click(save)
+  await waitFor(() => expect(onSave).toHaveBeenCalled())
+  expect(onSave.mock.calls[0][0].components.g1.props).toEqual({ entity: 'Claim', columns, filters })
+})
+
+test('Array_prop_error_is_arabic_in_arabic', () => {
+  renderEditor({
+    page: { ...samplePage, components: { g1: { component: 'grid', version: 1, props: {}, children: [] } } },
+  })
+  fireEvent.click(screen.getByTestId('canvas-g1'))
+  fireEvent.change(screen.getByLabelText('الأعمدة'), { target: { value: 'x' } })
+  expect(screen.getByRole('alert').textContent).toContain('قائمة JSON')
+})
+
 test('Page_definition_editor_deletes_unpublished_draft', async () => {
   const onDeleted = vi.fn()
   const send = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
