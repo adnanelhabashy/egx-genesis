@@ -33,12 +33,14 @@ import { builtInComponents, isPageDefinition, type ComponentDefinition, type Pag
 import { Alert, AlertDescription } from '../ui/components/alert'
 import { Badge } from '../ui/components/badge'
 import { Button } from '../ui/components/button'
+import { Checkbox } from '../ui/components/checkbox'
 import { Input } from '../ui/components/input'
 import { Skeleton } from '../ui/components/skeleton'
 import { Textarea } from '../ui/components/textarea'
 import { cn } from '../ui/lib/utils'
+import { listAppDefinitions } from './definitionDraft'
 import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
-import { forbiddenProps, fromPuck, toPuck } from './pageAdapter'
+import { defaultPropsFor, forbiddenProps, fromPuck, toPuck } from './pageAdapter'
 import { checkPage } from './pageA11y'
 import './pageEditor.css'
 
@@ -92,6 +94,9 @@ const propLabelKeys: Record<string, StringKey> = {
 
 const emptyPage: PageDefinition = { root: { component: 'page', props: {} }, components: {}, roles: [] }
 
+/** The Application's role keys, or why they are not known yet. */
+type AppRoles = string[] | 'loading' | 'failed'
+
 export interface PageEditorProps {
   page: PageDefinition
   revision: number
@@ -99,23 +104,11 @@ export interface PageEditorProps {
   theme: ThemeTokens
   hasActive?: boolean
   definitionLabel?: string
+  appRoles?: AppRoles
   onSave: (page: PageDefinition, expectedRevision: number) =>
     Promise<{ revision: number } | { conflict: number }>
   onDiscard: () => void | Promise<void>
   onDelete?: () => Promise<string | null>
-}
-
-function defaultPropsFor(definition: ComponentDefinition): Record<string, unknown> {
-  const props: Record<string, unknown> = {}
-  for (const [name, schema] of Object.entries(definition.props.properties)) {
-    if (forbiddenProps.has(name)) continue
-    if (name === 'headingLevel') props[name] = 2
-    else if (schema.enum) props[name] = schema.enum[0]
-    else if (schema.type === 'number') props[name] = 0
-    else if (schema.type === 'array') props[name] = []
-    else props[name] = ''
-  }
-  return props
 }
 
 function toPuckFields(definition: ComponentDefinition): Fields {
@@ -451,6 +444,45 @@ function PropertyPanel({ components, onInvalid }: {
   )
 }
 
+// Publish gives exactly these roles `read` on the Page. A stored role that is not in the
+// Application stays on screen, so saving neither drops nor hides it.
+function PageRoles({ stored, roles, appRoles, disabled, onChange }: {
+  stored: string[]
+  roles: string[]
+  appRoles: AppRoles
+  disabled?: boolean
+  onChange?: (roles: string[]) => void
+}) {
+  const { t } = useLocale()
+  const known = Array.isArray(appRoles) ? appRoles : undefined
+  const choices = [...new Set([...(known ?? []), ...stored, ...roles])]
+  return (
+    <div className="space-y-3 rounded-xl border border-border bg-card px-4 py-3 shadow-[var(--shadow-xs)]">
+      <fieldset>
+        <legend className="mb-1 text-sm font-semibold">{t('page.roles')}</legend>
+        <div className="flex flex-wrap gap-x-6">
+          {choices.map((role) => (
+            <label key={role} className="flex min-h-8 max-md:min-h-11 flex-wrap items-center gap-2 text-sm">
+              <Checkbox checked={roles.includes(role)} disabled={disabled}
+                onCheckedChange={(checked) => onChange?.(checked === true
+                  ? [...roles, role] : roles.filter((entry) => entry !== role))} />
+              <bdi className="break-all">{role}</bdi>
+              {known && !known.includes(role) && <Badge variant="warning">{t('page.rolesUnknown')}</Badge>}
+            </label>
+          ))}
+        </div>
+        {known && choices.length === 0 && <p className="text-sm text-muted-foreground">{t('page.rolesEmpty')}</p>}
+      </fieldset>
+      {appRoles === 'failed' && (
+        <Alert variant="destructive"><AlertDescription>{t('page.rolesLoadFailed')}</AlertDescription></Alert>
+      )}
+      {roles.length === 0 && (
+        <Alert variant="warning"><AlertDescription>{t('page.noRoles')}</AlertDescription></Alert>
+      )}
+    </div>
+  )
+}
+
 export function PageEditor({
   page,
   revision,
@@ -458,12 +490,14 @@ export function PageEditor({
   theme,
   hasActive = true,
   definitionLabel,
+  appRoles = 'loading',
   onSave,
   onDiscard,
   onDelete,
 }: PageEditorProps) {
   const { t, locale, dir } = useLocale()
   const [data, setData] = useState<Data>(() => toPuck(page))
+  const [roles, setRoles] = useState(page.roles)
   const [currentRevision, setCurrentRevision] = useState(revision)
   const [width, setWidth] = useState<number>(1200)
   const [saving, setSaving] = useState(false)
@@ -496,14 +530,14 @@ export function PageEditor({
     ])),
   }) as Config, [components, emptyLabel])
 
-  const issues = checkPage({ ...fromPuck(data, components), roles: page.roles }, theme, locale)
+  const issues = checkPage({ ...fromPuck(data, components), roles }, theme, locale)
 
   async function save() {
     if (issues.length > 0 || blocked || saving) return
     setSaving(true)
     setNotice('')
     try {
-      const result = await onSave({ ...fromPuck(latest.current, components), roles: page.roles }, currentRevision)
+      const result = await onSave({ ...fromPuck(latest.current, components), roles }, currentRevision)
       if ('conflict' in result) {
         setNotice(t('page.conflict').replace('{revision}', String(result.conflict)))
         return
@@ -523,6 +557,7 @@ export function PageEditor({
       const restored = toPuck(page)
       latest.current = restored
       setData(restored)
+      setRoles(page.roles)
       setNotice('')
       await Promise.resolve(onDiscard())
     } finally {
@@ -596,6 +631,7 @@ export function PageEditor({
           </AlertDescription>
         </Alert>
       )}
+      <PageRoles stored={page.roles} roles={roles} appRoles={appRoles} onChange={setRoles} />
       <Puck config={config} data={data} overrides={puckOverrides} onChange={(next) => { latest.current = next; setData(next) }}
         iframe={{ enabled: false }} height="auto">
         <div className="egx-page-editor-body">
@@ -672,6 +708,16 @@ export function PageDefinitionEditor({ application, definitionKey, theme = defau
   const [loadError, setLoadError] = useState<{ key: StringKey; detail?: string } | null>(null)
   const [canEdit, setCanEdit] = useState(true)
   const [hasActive, setHasActive] = useState(false)
+  const [appRoles, setAppRoles] = useState<AppRoles>('loading')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void listAppDefinitions(application, controller.signal)
+      .then((definitions) => definitions.filter((item) => item.kind === 'RolePermissions').map((item) => item.key).sort())
+      .catch(() => 'failed' as const)
+      .then((result) => { if (!controller.signal.aborted) setAppRoles(result) })
+    return () => controller.abort()
+  }, [application])
 
   useEffect(() => {
     let active = true
@@ -776,10 +822,15 @@ export function PageDefinitionEditor({ application, definitionKey, theme = defau
 
   if (loadError) return <Alert variant="destructive"><AlertDescription>{t(loadError.key)}{loadError.detail ? ` (${loadError.detail})` : ''}</AlertDescription></Alert>
   if (!loaded) return <div role="status" aria-label={t('common.loading')} className="space-y-3"><p className="text-sm text-muted-foreground">{t('common.loading')}</p><Skeleton aria-hidden="true" className="h-64 w-full" /></div>
-  if (!canEdit) return <Alert variant="destructive"><AlertDescription>{t('forms.saveForbidden')}</AlertDescription></Alert>
+  if (!canEdit) return (
+    <div className="space-y-3">
+      <Alert variant="destructive"><AlertDescription>{t('forms.saveForbidden')}</AlertDescription></Alert>
+      <PageRoles stored={loaded.page.roles} roles={loaded.page.roles} appRoles={appRoles} disabled />
+    </div>
+  )
   return (
     <PageEditor key={loaded.generation} page={loaded.page} revision={loaded.revision}
-      components={builtInComponents} theme={theme} hasActive={hasActive} definitionLabel={`Page · ${definitionKey}`}
+      components={builtInComponents} theme={theme} hasActive={hasActive} definitionLabel={`Page · ${definitionKey}`} appRoles={appRoles}
       onSave={save} onDiscard={discard} onDelete={deleteDraft} />
   )
 }

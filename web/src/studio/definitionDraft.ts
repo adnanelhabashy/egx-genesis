@@ -62,10 +62,10 @@ export async function listAppDefinitions(
     `/api/design/applications/${encodeURIComponent(application)}/definitions`,
     { credentials: 'same-origin', signal },
   )
-  if (!response.ok) return []
-  const body: unknown = await response.json().catch(() => undefined)
+  if (!response.ok) throw new Error(`definitions_failed_${response.status}`)
+  const body: unknown = await response.json()
   if (typeof body !== 'object' || body === null || !('definitions' in body) || !Array.isArray(body.definitions))
-    return []
+    throw new Error('definitions_invalid')
   return body.definitions.filter((item): item is AppDefinitionSummary =>
     typeof item === 'object' && item !== null && typeof item.kind === 'string' && typeof item.key === 'string')
 }
