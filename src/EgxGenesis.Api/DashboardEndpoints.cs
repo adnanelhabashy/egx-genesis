@@ -127,10 +127,10 @@ public static class DashboardEndpoints
             if (item is not JsonObject filter
                 || ReadString(filter, "field") is not { } field
                 || ReadString(filter, "op") is not { } op
-                || filter["value"] is not JsonValue value
-                || value.GetValueKind() != JsonValueKind.String)
+                || filter["value"] is not JsonValue value)
                 return (null, InvalidAggregate("invalid_filter", null));
-            filters.Add(new RecordFilter(field, op, value.GetValue<string>()));
+            // A number or true/false goes on as its JSON text; Records reads it by the field's type.
+            filters.Add(new RecordFilter(field, op, value.ToString()));
         }
         return (filters.Count == 0 ? null : filters, null);
     }

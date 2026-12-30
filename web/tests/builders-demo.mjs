@@ -212,7 +212,7 @@ async function build(page) {
   await openPageEditor(page, "landing", ["operations"]);
   await addComponent(page, "grid", {
     Entity: "PurchaseRequest", Columns: columns, Sort: [{ field: "amount", descending: true }],
-    Filters: pending, pageSize: 50, Label: "Purchase requests",
+    Filters: [{ field: "amount", op: "gte", value: 1000 }], pageSize: 50, Label: "Purchase requests",
   });
   await addComponent(page, "kpi", {
     Entity: "PurchaseRequest", Aggregate: "sum", "Value field": "amount", Filters: pending, Label: "Total amount",
