@@ -1,16 +1,29 @@
 # Checkpoint 8: after #107 (end of Phase 5)
 
-> **Draft, not yet run.** Written from the issues before the screens exist. When #107 merges, we walk every step in a browser, correct the button names and messages, and remove this note.
+> **Reached on 2026-12-30 (#107 merged, PR #500), not yet run.** Steps A1, B4, B6, C5, F2, F3, F5 and F6 were corrected from the code and from the automated browser test. Nobody has walked this guide by hand, so other button names may still differ.
+>
+> **Cannot be done yet:**
+>
+> | Steps | Waiting for |
+> |---|---|
+> | C5, C7, F2 (Page part), F5 | #501: no screen sets which roles may open a Page |
+> | E1 to E3 | #503: no screen requests the storage switch |
+> | A2 to A4 | #183 references between Entities (open) |
+> | D4 to D6 | #106 custom domains (open) |
+> | G4 to G6 (record page, history, Endpoint) | #379 (open) |
+> | F1, F3, F4 and the Report in F2 | A machine with the Telerik mirror and licence. Automated tests never checked that a Report displays (AC-20) |
+>
+> #381 (Detail Lists in a Managed Table) is also open; section G uses the Record Store.
 
 About 60 minutes. First do "Start the system" in the [README](README.md). Section F needs the Telerik package mirror and licence configured (#118 says how; never in the repository). This checkpoint covers #98 to #106, #117, #118, #183, #203 to #205, and the master-detail work of #376 (#377 to #382). The point: a new Application with a table, a Grid, a Dashboard and a Report, built and published **in the browser, with no software release**.
 
-**Users:** Amira (Creator), Sara (Admin and Reviewer), a Reviewer, and Mona Said (a user with a smaller role).
+**Users:** Amira (Creator), Sara (Admin and Reviewer), a Reviewer, and Mona Said (a user with a smaller role; she is not in the dev realm; create her in the Keycloak console first, in no group).
 
 ## A. Data: Managed Tables and references (#98, #183, #99)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| A1 | As Amira, open the Builders demo Application in the Studio; make an Entity with Storage Mode **Managed Table** and fields; Save Draft; the Reviewer publishes | Published | ☐ |
+| A1 | As Amira, open your Application in the Studio. Under **New Definition** choose the kind **Data Model**, a key, **Create**. Set **Storage Mode** to **Managed Table**, use **Add field**, then **Save Draft**. The Reviewer opens **Review** and presses **Publish** | "Draft saved.", then "Release 1 published." | ☐ |
 | A2 | Make an Entity Examiner (name) and add to Disclosure a reference field "examiner" to Examiner.name; publish | Published | ☐ |
 | A3 | In the Runtime Form, type in the examiner picker, choose one and submit | Saved; reopening shows the name, not an id | ☐ |
 | A4 | As a Partner user, pick another Partner's Examiner | "not available"; no id shown | ☐ |
@@ -23,9 +36,9 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 | B1 | Open a Page with a Grid, in Arabic | Arabic headers, right-to-left columns, rows page by page | ☐ |
 | B2 | Sort by a column; search an Arabic name with a different alef | Sorted; the name matches | ☐ |
 | B3 | Group by a column | Group rows with totals for all rows, not only this page | ☐ |
-| B4 | Export CSV and XLSX | Files with only the fields your role may read; the XLSX is right to left | ☐ |
+| B4 | Press **CSV**, then **XLSX** | Files with only the fields your role may read; the XLSX is right to left in Arabic | ☐ |
 | B5 | Save a record whose note is `=HYPERLINK("https://evil.test")`; export; open the file | The note is plain text, not a link | ☐ |
-| B6 | Export with more than 10,000 rows and no filter | "Export is limited to 10 000 rows"; no file | ☐ |
+| B6 | Export with more than 10,000 rows and no filter | "Export is limited to 10 000 rows. Narrow the filters."; no file | ☐ |
 
 ## C. Pages and Dashboards (#203, #204, #205, #104)
 
@@ -35,7 +48,7 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 | C2 | Move a Component with the keyboard only | It moves | ☐ |
 | C3 | Break heading order (for example an h3 under an h1) | Save is off and says why | ☐ |
 | C4 | Look for a way to add HTML, CSS or a script | None exists | ☐ |
-| C5 | Add a KPI card and a chart; publish; open the Page in the Runtime from the menu | The card value; the chart in Arabic, axis on the right | ☐ |
+| C5 | Add a KPI and a chart, and fill **Entity**, **Aggregate**, **Value field** and **Group by**; **Columns**, **Sort** and **Filters** are typed as a JSON list, for example `[{"field":"status","op":"eq","value":"pending"}]`. Publish; open the Page in the Runtime from the menu | The card value; the chart in Arabic, axis on the right. A broken list shows a message and blocks **Save Draft** | ☐ |
 | C6 | Press **Refresh** on the card | Only that card updates | ☐ |
 | C7 | As a user without the Page's role | No menu link; its address gives 404 | ☐ |
 
@@ -65,11 +78,11 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
 | F1 | As Amira, open the Report designer | It loads with no outside request; the layout saves | ☐ |
-| F2 | Publish Release 1; open /pages/landing on the builders-demo host | Grid, KPI, chart and the Telerik Report | ☐ |
-| F3 | Export the Report as PDF and Excel; switch Arabic and English | Downloads; direction follows the language | ☐ |
+| F2 | Publish Release 1; open `/pages/landing` on the Application's own address. Reporting View and Report have no link yet (#502): type `/studio/<slug>/ReportingView/<key>` and `/studio/<slug>/Report/<key>` | Grid, KPI, chart and the Telerik Report | ☐ |
+| F3 | Press **Preview**, **Export PDF** and **Export Excel**; switch Arabic and English | Downloads; direction follows the language | ☐ |
 | F4 | Block the internet and reload | Still renders | ☐ |
-| F5 | As Mona, open the same Page | The Grid without the status column; a Report her role may not run gives 404 | ☐ |
-| F6 | As Amira, add an optional field, publish Release 2, then roll back to Release 1 | Old records still show; only Releases 1 and 2 exist | ☐ |
+| F5 | As Mona, open a Page her role may read whose Grid also defines `status`; then open `/pages/landing`, which filters on `status` and is not granted to her | The first Grid has no `status` column. `landing` is not found: a filter on a field she may not read is refused, so she gets her own Page | ☐ |
+| F6 | As Amira, add an optional field and publish Release 2. On **Releases** press **Rollback** at Release 1, enter a reason and press **Roll back** | Old records still show; only Releases 1 and 2 exist | ☐ |
 | F7 | As Sara (Admin) create Application `demo`; open the Studio on https://dev.localhost:5235, open a Workflow link for `demo` and log in to Elsa Studio (#363) | Elsa Studio opens on https://demo.dev.localhost:5237 after the Keycloak login; no "Invalid parameter: redirect_uri" | ☐ |
 
 ## G. Master-detail and Outcome Comments (#377 to #382)
@@ -89,6 +102,9 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 ## Known limits: do not report these
 
 - Production servers, backups and failover come in Phase 6 (checkpoint 9).
+- #504: a Page Grid ignores a filter whose value is a number or true/false. Type the value in quotes.
+- #505: the Theme editor shows no message after saving; the roles screen shows "Draft saved." twice.
+- A new Grid has page size 0 (#501); type 50.
 
 ## If a step fails
 

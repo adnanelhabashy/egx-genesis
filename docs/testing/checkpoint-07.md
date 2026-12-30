@@ -84,12 +84,12 @@ As Sara, open https://dev.localhost:5235/admin, press **Manage** next to `apidem
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
 | D1 | Look at the two sources `pg` and `faulty` | Secret references starting `bao://`; never a secret | ☐ |
-| D2 | Add a source: key `mine`, a name, kind `postgres`, **Read only**, secret reference `bao://secret/data/applications/mine/mine`, allowed hosts `127.0.0.1:5432` | A new row | ☐ |
-| D3 | In its row, enter the new secret `Host=127.0.0.1;Port=5432;Username=egx_app;Password=egx-app-dev-only;Database=egx_genesis_try` and press **Rotate secret** | "Secret rotated."; the value is not shown | ☐ |
+| D2 | Add a source: key `mine`, a name, kind `postgres`, **Read only**, allowed hosts `127.0.0.1/32`, **Host** `127.0.0.1`, **Port** `5432`, **Database** `egx_genesis_try`, **Username** `egx_app`, **Secret (password or token)** `egx-app-dev-only` | A new row; the secret is not shown | ☐ |
+| D3 | In its row, enter the new secret `egx-app-dev-only` and press **Rotate secret** | "Secret rotated."; the value is not shown | ☐ |
 | D4 | Press **Test** on that row | "The account can write but the source is read-only." This is correct: the test database account can write | ☐ |
 | D5 | Add another source with **Production** ticked, and press **Test** | "A production source is not tested." | ☐ |
 
-**Test** on `pg` says "The source is unreachable." although its Data Operation works. That is #485.
+Steps D2 and D3 changed on 2026-12-30 with #485: the connection details now have their own fields, and the secret is only the password. The run of 2026-12-29 used the old form, so the new D2 and D3 have not been walked yet. **Test** works for PostgreSQL sources only.
 
 ## E. Incidents (#95)
 
@@ -137,8 +137,6 @@ These have no screen, or the demo has nothing to show them with:
 
 - #484: the docs page cannot call start or step Endpoints.
 - #493: in English, the arrow of a dropdown covers the first letters of the chosen value.
-- #494: the action buttons of the Incidents and Data Sources tables can be outside the window; scroll the table sideways.
-- #485: the Data Sources screen has no connection settings, and **Test** disagrees with Data Operations.
 
 ## If a step fails
 
