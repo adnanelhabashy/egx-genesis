@@ -57,11 +57,17 @@ function isGridSort(value: unknown): value is GridSortSpec {
     && (!('descending' in value) || typeof value.descending === 'boolean')
 }
 
-function isGridFilter(value: unknown): value is GridFilterSpec {
+// #504: Records refuses a blank filter (invalid_filter), so the Grid shows its error. Dropping
+// a filter it cannot use would show more rows than the Page asks for.
+const refusedFilter: GridFilterSpec = { field: '', op: '', value: '' }
+
+function toGridFilter(value: unknown): GridFilterSpec {
   return typeof value === 'object' && value !== null
     && 'field' in value && typeof value.field === 'string'
     && 'op' in value && typeof value.op === 'string'
-    && 'value' in value && typeof value.value === 'string'
+    && 'value' in value && ['string', 'number', 'boolean'].includes(typeof value.value)
+    ? { field: value.field, op: value.op, value: String(value.value) }
+    : refusedFilter
 }
 
 function openRecord(entity: string, id: string) {
@@ -110,7 +116,8 @@ const grid: PageComponentRenderer = (props) => {
   const entity = typeof props.entity === 'string' ? props.entity : ''
   const columns = Array.isArray(props.columns) ? props.columns.filter(isGridColumn) : []
   const sort = Array.isArray(props.sort) ? props.sort.filter(isGridSort) : []
-  const filters = Array.isArray(props.filters) ? props.filters.filter(isGridFilter) : []
+  const filters = props.filters === undefined ? []
+    : Array.isArray(props.filters) ? props.filters.map(toGridFilter) : [refusedFilter]
   const pageSize = typeof props.pageSize === 'number' && Number.isInteger(props.pageSize)
     ? props.pageSize : undefined
   if (entity.length === 0) return <div role="note">grid</div>
