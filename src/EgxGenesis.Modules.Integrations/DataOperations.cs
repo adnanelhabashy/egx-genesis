@@ -2,11 +2,13 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Integrations.Connectors;
 
 namespace EgxGenesis.Modules.Integrations;
 
 /// <summary>The SQL dialect a Data Operation targets (#93, ADR-0024); #94 adds the REST,
-/// SQL Server and SMTP Connector kinds.</summary>
+/// SQL Server and SMTP Connector kinds. <c>Plugin</c> (#468) runs the connector plugin its Data
+/// Source names.</summary>
 public enum DataOperationKind
 {
     Sql,
@@ -14,6 +16,7 @@ public enum DataOperationKind
     Rest,
     SqlServer,
     Smtp,
+    Plugin,
 }
 
 public sealed record DataOperationInput(string Name, string Type);
@@ -78,6 +81,9 @@ public static class DataOperationKinds
             case "smtp":
                 kind = DataOperationKind.Smtp;
                 return true;
+            case "plugin":
+                kind = DataOperationKind.Plugin;
+                return true;
             default:
                 kind = default;
                 return false;
@@ -91,6 +97,7 @@ public static class DataOperationKinds
         DataOperationKind.Rest => "rest",
         DataOperationKind.SqlServer => "sqlserver",
         DataOperationKind.Smtp => "smtp",
+        DataOperationKind.Plugin => "plugin",
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 }
@@ -134,7 +141,7 @@ public static class DataOperationDefinition
         var kindName = String(root, "kind");
         if (!DataOperationKinds.TryParse(kindName, out var kind))
         {
-            error = """kind must be one of "sql", "oracle-sql", "rest", "sqlserver" or "smtp".""";
+            error = """kind must be one of "sql", "oracle-sql", "rest", "sqlserver", "smtp" or "plugin".""";
             return false;
         }
         var sql = String(root, "sql") ?? "";
@@ -287,6 +294,9 @@ public static class DataOperationValidator
     private static readonly HashSet<string> SmtpSettingsKeys = new(StringComparer.Ordinal)
     { "dataSource", "kind", "to", "subject", "body", "inputs", "outputs", "timeoutSeconds", "maxRows" };
 
+    private static readonly HashSet<string> PluginSettingsKeys = new(StringComparer.Ordinal)
+    { "dataSource", "kind", "inputs", "outputs", "readOnly", "idempotent", "timeoutSeconds", "maxRows" };
+
     private static readonly HashSet<string> HttpMethods = new(StringComparer.OrdinalIgnoreCase)
     { "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD" };
 
@@ -306,6 +316,12 @@ public static class DataOperationValidator
                 break;
             case DataOperationKind.Smtp:
                 errors.AddRange(ValidateSmtp(operation));
+                break;
+            case DataOperationKind.Plugin:
+                if (operation.Inputs.Any(input => string.Equals(input.Name, PluginConnector.CredentialInput,
+                        StringComparison.OrdinalIgnoreCase)))
+                    errors.Add(new DataOperationError("reserved_input", "inputs",
+                        $"input \"{PluginConnector.CredentialInput}\" is set by the platform."));
                 break;
             default:
                 errors.AddRange(ValidateSql(operation.Sql, operation.Inputs));
@@ -344,6 +360,7 @@ public static class DataOperationValidator
             DataOperationKind.Rest => RestSettingsKeys,
             DataOperationKind.SqlServer => SqlServerSettingsKeys,
             DataOperationKind.Smtp => SmtpSettingsKeys,
+            DataOperationKind.Plugin => PluginSettingsKeys,
             _ => null,
         };
         if (allowed is null || operation.SettingsKeys is null)
@@ -871,7 +888,8 @@ public interface IDataSourceConnector
 /// <summary>Validates a Data Operation Draft at Publish (#93): resolves its Data Source through
 /// <see cref="IDataSources"/> and applies the shared validator. Registered in DI by
 /// <c>AddIntegrationsModule</c> as the Applications seam.</summary>
-internal sealed class DataOperationPublishValidator(IDataSources dataSources) : IDataOperationValidator
+internal sealed class DataOperationPublishValidator(IDataSources dataSources, IConnectorPlugins connectorPlugins)
+    : IDataOperationValidator
 {
     public async Task<IReadOnlyList<string>> ValidateAsync(Guid applicationId, string content,
         CancellationToken cancellationToken = default)
@@ -881,8 +899,11 @@ internal sealed class DataOperationPublishValidator(IDataSources dataSources) : 
         var source = await dataSources.FindAsync(applicationId, operation!.DataSource, cancellationToken);
         if (source is null)
             return [$"""dataSource "{operation.DataSource}" does not exist."""];
-        return DataOperationValidator.Validate(operation, source.IsProduction ? "production" : "test",
-                source.Mode == "read_write")
+        var errors = DataOperationValidator.Validate(operation, source.IsProduction ? "production" : "test",
+            source.Mode == "read_write");
+        if (await connectorPlugins.CheckOperationAsync(source, operation, cancellationToken) is { } refused)
+            errors = [.. errors, refused];
+        return errors
             .Select(error => $"{error.Code}: {error.Message}")
             .ToArray();
     }

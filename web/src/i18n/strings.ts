@@ -493,6 +493,7 @@ export const strings = {
   'admin.dataSourceRotated': { ar: 'تم تدوير السر.', en: 'Secret rotated.' },
   'admin.dataSourceKeyTaken': { ar: 'هذا المفتاح مستخدم.', en: 'That key is already taken.' },
   'admin.dataSourceInvalid': { ar: 'تحقق من بيانات مصدر البيانات.', en: 'Check the Data Source fields.' },
+  'admin.dataSourceKindDisabled': { ar: 'هذا الموصل غير مفعّل لهذا التطبيق. فعّل الإضافة الخاصة به ثم أعد المحاولة.', en: 'This connector is not enabled for this Application. Enable its plugin, then try again.' },
   'admin.dataSourceWriteFailed': { ar: 'تعذّر حفظ مصدر البيانات.', en: 'Could not save the Data Source.' },
   'admin.dataSourceWritesRefused': { ar: 'نجح الاختبار: الحساب لا يستطيع الكتابة.', en: 'Test passed: the account cannot write.' },
   'admin.dataSourceWritesAllowed': { ar: 'نجح الاختبار: الحساب يستطيع الكتابة.', en: 'Test passed: the account can write.' },

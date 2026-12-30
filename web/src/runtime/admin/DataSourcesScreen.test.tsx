@@ -37,11 +37,12 @@ function fill(values: Record<string, string>) {
 }
 
 /** Answers the list and every write, and records the bodies the screen sends. */
-function stubApi(items: unknown[] = [], writeStatus = 201, writeBody: unknown = {}) {
+function stubApi(items: unknown[] = [], writeStatus = 201, writeBody: unknown = {}, kinds: unknown[] = []) {
   const writes: { method: string; url: string; body: Record<string, unknown> }[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const target = String(url)
     if (target === '/bff/csrf') return json({ token: 'test-token' })
+    if (target === `/api/admin/data-sources/kinds?applicationId=${applicationId}`) return json({ items: kinds })
     if (!init?.method || init.method === 'GET') return json({ items })
     writes.push({ method: init.method, url: target, body: JSON.parse(String(init.body)) })
     return json(writeBody, writeStatus)
@@ -91,6 +92,7 @@ test('DataSourcesScreen', async () => {
     calls.push({ method, url: target, body })
     if (target === '/bff/csrf') return json({ token: 'test-token' })
     if (target.startsWith('/api/admin/data-sources?')) return json({ items: rows })
+    if (target.startsWith('/api/admin/data-sources/kinds?')) return json({ items: [] })
     if (target === '/api/admin/data-sources' && method === 'POST') {
       const created = { ...row, id: '44444444-4444-4444-4444-444444444444', key: 'crm', name: 'CRM' }
       rows = [...rows, created]
@@ -249,4 +251,42 @@ test.each([
   renderScreen(true)
   fireEvent.click(await screen.findByRole('button', { name: 'Test' }))
   expect((await screen.findByRole('alert')).textContent).toBe(text)
+})
+
+const pluginKinds = [{ key: 'sample-http', displayName: 'Sample HTTP' }]
+
+test('an enabled connector plugin is offered, shows no settings fields and posts empty settings', async () => {
+  const writes = stubApi([], 201, {}, pluginKinds)
+  renderScreen(true)
+  const option = await screen.findByRole('option', { name: 'Sample HTTP' }) as HTMLOptionElement
+  expect(option.value).toBe('sample-http')
+  // The built-in kinds stay.
+  expect(screen.getAllByRole('option').map(item => (item as HTMLOptionElement).value))
+    .toEqual(expect.arrayContaining(['postgres', 'oracle', 'sqlserver', 'rest', 'smtp']))
+
+  fill({ Key: 'crm', Name: 'CRM', Kind: 'sample-http' })
+  for (const label of ['Host', 'Server', 'Port', 'Database', 'Username', 'Scheme', 'Base path', 'From address'])
+    expect(screen.queryByLabelText(label)).toBeNull()
+  fill({ 'Secret (password or token)': 'hunter2' })
+  fireEvent.click(screen.getByRole('button', { name: 'Add Data Source' }))
+
+  await waitFor(() => expect(writes).toHaveLength(1))
+  expect(writes[0].body).toEqual({
+    applicationId, key: 'crm', name: 'CRM', kind: 'sample-http', mode: 'read_only', isProduction: false,
+    secretReference: null, secret: 'hunter2', allowedHosts: [], settings: {},
+  })
+})
+
+test.each([
+  ['en' as const, 'This connector is not enabled for this Application. Enable its plugin, then try again.'],
+  ['ar' as const, 'هذا الموصل غير مفعّل لهذا التطبيق. فعّل الإضافة الخاصة به ثم أعد المحاولة.'],
+])('a connector disabled in the meantime is explained in %s', async (locale, text) => {
+  stubApi([], 400, { error: 'connector_kind_disabled' }, pluginKinds)
+  const { container } = render(
+    <LocaleProvider initialLocale={locale}><DataSourcesScreen applicationId={applicationId} canManage /></LocaleProvider>)
+  const option = await screen.findByRole('option', { name: 'Sample HTTP' })
+  fireEvent.change(option.closest('select')!, { target: { value: 'sample-http' } })
+  fireEvent.change(container.querySelector('input[name="secret"]')!, { target: { value: 'hunter2' } })
+  fireEvent.submit(container.querySelector('form')!)
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(text))
 })

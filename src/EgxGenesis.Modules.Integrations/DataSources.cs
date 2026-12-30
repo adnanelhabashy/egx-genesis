@@ -34,9 +34,15 @@ public sealed class DataSourceKeyTakenException(string key)
 public sealed class InvalidDataSourceSettingsException(string kind)
     : Exception($"The settings are not valid for a Data Source of kind '{kind}'.");
 
+/// <summary>The kind is neither built in nor a connector plugin enabled for the Application (#468);
+/// nothing was written.</summary>
+public sealed class ConnectorKindDisabledException(string kind)
+    : Exception($"The connector kind '{kind}' is not enabled for this Application.");
+
 // The row, its audit append and the secret write (#246): the row commits first, so a duplicate
 // key answers 409 before ISecretStore.WriteAsync could overwrite another source's credential.
-internal sealed class DataSourceModule(Func<string> connectionString, ISecretStore secretStore) : IDataSources
+internal sealed class DataSourceModule(Func<string> connectionString, ISecretStore secretStore,
+    IConnectorPlugins connectorPlugins) : IDataSources
 {
     private const string Columns =
         "id, application_id, key, name, kind, mode, is_production, secret_reference, allowed_hosts, settings::text";
@@ -44,8 +50,7 @@ internal sealed class DataSourceModule(Func<string> connectionString, ISecretSto
     public async Task<DataSource> CreateAsync(Guid applicationId, Guid actorId,
         CreateDataSourceRequest request, CancellationToken cancellationToken = default)
     {
-        if (!DataSourceKinds.Accepts(request.Kind, request.Settings ?? "{}"))
-            throw new InvalidDataSourceSettingsException(request.Kind);
+        await CheckKindAsync(applicationId, actorId, request.Kind, request.Settings ?? "{}", cancellationToken);
         var reference = request.Secret is not null
             ? OpenBaoSecretStore.ReferenceFor(applicationId, request.Key)
             : request.SecretReference;
@@ -96,6 +101,17 @@ internal sealed class DataSourceModule(Func<string> connectionString, ISecretSto
         return created;
     }
 
+    private async Task CheckKindAsync(Guid applicationId, Guid actorId, string kind, string settings,
+        CancellationToken cancellationToken)
+    {
+        if (!DataSourceKinds.IsBuiltIn(kind)
+            && (await connectorPlugins.CheckAsync(applicationId, actorId, kind, cancellationToken)).State
+                != ConnectorKindState.Enabled)
+            throw new ConnectorKindDisabledException(kind);
+        if (!DataSourceKinds.Accepts(kind, settings))
+            throw new InvalidDataSourceSettingsException(kind);
+    }
+
     public Task<DataSource?> FindAsync(Guid applicationId, string key,
         CancellationToken cancellationToken = default) =>
         ApplicationScope.RunAsync(connectionString(), applicationId, null, PartnerScope.Internal,
@@ -126,8 +142,8 @@ internal sealed class DataSourceModule(Func<string> connectionString, ISecretSto
             var existing = await FindAsync(scope.Connection, scope.Transaction, applicationId, key,
                 cancellationToken);
             if (existing is null) return null;
-            if (request.Settings is not null && !DataSourceKinds.Accepts(existing.Kind, request.Settings))
-                throw new InvalidDataSourceSettingsException(existing.Kind);
+            if (request.Settings is not null)
+                await CheckKindAsync(applicationId, actorId, existing.Kind, request.Settings, cancellationToken);
 
             var reference = request.Secret is not null
                 ? OpenBaoSecretStore.ReferenceFor(applicationId, key)

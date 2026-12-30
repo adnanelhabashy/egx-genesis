@@ -27,7 +27,7 @@ public static class DataOperationEndpoints
         app.MapPost("/api/admin/applications/{applicationId:guid}/data-operations/{key}/run",
             async (Guid applicationId, string key, RunRequest? body, HttpContext context,
                 IApplications applications, IAccess access, IDataSources dataSources, IAudit audit,
-                IServiceProvider services) =>
+                IConnectorPlugins connectorPlugins, IServiceProvider services) =>
             {
                 if (ActorAuthorization.ActorId(context) is not { } actorId)
                     return Results.Forbid();
@@ -66,9 +66,9 @@ public static class DataOperationEndpoints
 
                 var errors = DataOperationValidator.Validate(operation, "test",
                     source.Mode == "read_write");
-                if (errors.Count > 0)
+                if ((errors.Count > 0 ? errors[0] : await connectorPlugins.CheckOperationAsync(source, operation,
+                        context.RequestAborted)) is { } error)
                 {
-                    var error = errors[0];
                     return Results.BadRequest(new { code = error.Code, field = error.Field, message = error.Message });
                 }
 

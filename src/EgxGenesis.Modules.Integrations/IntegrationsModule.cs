@@ -50,6 +50,9 @@ internal sealed class IntegrationsModule(IServiceProvider services) : IIntegrati
             source.IsProduction ? "production" : "test", source.Mode == "read_write");
         if (errors.Count > 0)
             return OperationResult.Refused(errors[0].Code);
+        if (await services.GetRequiredService<IConnectorPlugins>()
+                .CheckOperationAsync(source, operation, cancellationToken) is { } refused)
+            return OperationResult.Refused(refused.Code);
 
         var connector = services.GetRequiredKeyedService<IDataSourceConnector>(operation.Kind);
         var result = incident is null
@@ -95,15 +98,16 @@ public static class IntegrationsModuleRegistration
         services.AddSingleton<IDataSources>(sp => new DataSourceModule(
             () => (connectionString ?? throw new InvalidOperationException(
                 "Integrations:ConnectionString is required (Data Sources, #246)."))(sp),
-            sp.GetRequiredService<ISecretStore>()));
+            sp.GetRequiredService<ISecretStore>(), sp.GetRequiredService<IConnectorPlugins>()));
         // #236: connector plugin kinds are enabled per Application in applications.enabled_plugins.
         services.TryAddSingleton(PluginRegistry.Discover(Path.Combine(AppContext.BaseDirectory, "plugins")));
         services.AddSingleton<IConnectorPlugins>(sp => new ConnectorPluginCatalog(
-            sp.GetRequiredService<PluginRegistry>(), sp.GetRequiredService<IPluginRegistry>()));
+            sp.GetRequiredService<PluginRegistry>(), sp.GetRequiredService<IPluginRegistry>));
         // #93: the Applications Publish seam; implemented here so Applications never references
         // Integrations.
         services.AddSingleton<IDataOperationValidator>(sp =>
-            new DataOperationPublishValidator(sp.GetRequiredService<IDataSources>()));
+            new DataOperationPublishValidator(sp.GetRequiredService<IDataSources>(),
+                sp.GetRequiredService<IConnectorPlugins>()));
         // #93 step 3b: register the oracle-sql driver row before the sql row. Connectors resolve
         // their dependencies lazily, so a host without a connector configured can still build.
         services.AddKeyedSingleton<IDataSourceConnector>(DataOperationKind.OracleSql, (sp, _) =>
@@ -124,6 +128,11 @@ public static class IntegrationsModuleRegistration
         services.AddKeyedSingleton<IDataSourceConnector>(DataOperationKind.Smtp, (sp, _) =>
             new SmtpConnector(sp.GetRequiredService<IEgressGuard>(),
                 sp.GetRequiredService<IDataSources>(), sp.GetRequiredService<ISecretStore>()));
+        // #468: the connector plugin the Data Source names.
+        services.AddKeyedSingleton<IDataSourceConnector>(DataOperationKind.Plugin, (sp, _) =>
+            new PluginConnector(sp.GetRequiredService<IDataSources>(),
+                sp.GetRequiredService<IConnectorPlugins>(), sp.GetRequiredService<PluginRegistry>(),
+                sp.GetRequiredService<ISecretStore>()));
         return services;
     }
 }
