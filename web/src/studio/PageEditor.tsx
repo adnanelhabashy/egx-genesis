@@ -27,7 +27,7 @@ import {
 import { csrfToken } from '../csrf'
 import { defaultTheme, themeVariables, type ThemeTokens } from '../forms/themeTokens'
 import { useLocale } from '../i18n/LocaleProvider'
-import { dir as direction } from '../i18n/strings'
+import { dir as direction, languageInfo } from '../i18n/strings'
 import type { StringKey } from '../i18n/strings'
 import { builtInComponents, isPageDefinition, type ComponentDefinition, type PageDefinition } from '../runtime/pageSchema'
 import { Alert, AlertDescription } from '../ui/components/alert'
@@ -40,7 +40,7 @@ import { Textarea } from '../ui/components/textarea'
 import { cn } from '../ui/lib/utils'
 import { listAppDefinitions } from './definitionDraft'
 import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
-import { defaultPropsFor, forbiddenProps, fromPuck, toPuck } from './pageAdapter'
+import { defaultPropsFor, forbiddenProps, fromPuck, readPageTitle, toPuck, type PageTitle } from './pageAdapter'
 import { checkPage } from './pageA11y'
 import './pageEditor.css'
 
@@ -444,6 +444,31 @@ function PropertyPanel({ components, onInvalid }: {
   )
 }
 
+// The text of the Runtime's links to this Page (#508); optional.
+function PageTitleInputs({ title, disabled, onChange }: {
+  title: PageTitle
+  disabled?: boolean
+  onChange?: (title: PageTitle) => void
+}) {
+  const { t } = useLocale()
+  const id = useId()
+  return (
+    <div className="space-y-2 rounded-xl border border-border bg-card px-4 py-3 shadow-[var(--shadow-xs)]">
+      <div className="grid gap-4 sm:grid-cols-2">
+        {([['ar', 'page.titleAr'], ['en', 'page.titleEn']] as const).map(([language, label]) => (
+          <div key={language} className="space-y-1.5">
+            <label htmlFor={`${id}-${language}`} className="text-sm font-medium">{t(label)}</label>
+            <Input id={`${id}-${language}`} dir={languageInfo[language].direction} lang={languageInfo[language].tag}
+              aria-describedby={`${id}-hint`} disabled={disabled} value={title[language]}
+              onChange={(event) => onChange?.({ ...title, [language]: event.target.value })} />
+          </div>
+        ))}
+      </div>
+      <p id={`${id}-hint`} className="text-xs text-muted-foreground">{t('page.titleHint')}</p>
+    </div>
+  )
+}
+
 // Publish gives exactly these roles `read` on the Page. A stored role that is not in the
 // Application stays on screen, so saving neither drops nor hides it.
 function PageRoles({ stored, roles, appRoles, disabled, onChange }: {
@@ -497,6 +522,7 @@ export function PageEditor({
 }: PageEditorProps) {
   const { t, locale, dir } = useLocale()
   const [data, setData] = useState<Data>(() => toPuck(page))
+  const [title, setTitle] = useState(() => readPageTitle(page.root.props.title))
   const [roles, setRoles] = useState(page.roles)
   const [currentRevision, setCurrentRevision] = useState(revision)
   const [width, setWidth] = useState<number>(1200)
@@ -537,7 +563,10 @@ export function PageEditor({
     setSaving(true)
     setNotice('')
     try {
-      const result = await onSave({ ...fromPuck(latest.current, components), roles }, currentRevision)
+      const next = { ...fromPuck(latest.current, components), roles }
+      if (title.ar.trim() || title.en.trim()) next.root.props.title = title
+      else delete next.root.props.title
+      const result = await onSave(next, currentRevision)
       if ('conflict' in result) {
         setNotice(t('page.conflict').replace('{revision}', String(result.conflict)))
         return
@@ -557,6 +586,7 @@ export function PageEditor({
       const restored = toPuck(page)
       latest.current = restored
       setData(restored)
+      setTitle(readPageTitle(page.root.props.title))
       setRoles(page.roles)
       setNotice('')
       await Promise.resolve(onDiscard())
@@ -631,6 +661,7 @@ export function PageEditor({
           </AlertDescription>
         </Alert>
       )}
+      <PageTitleInputs title={title} onChange={setTitle} />
       <PageRoles stored={page.roles} roles={roles} appRoles={appRoles} onChange={setRoles} />
       <Puck config={config} data={data} overrides={puckOverrides} onChange={(next) => { latest.current = next; setData(next) }}
         iframe={{ enabled: false }} height="auto">
@@ -824,7 +855,8 @@ export function PageDefinitionEditor({ application, definitionKey, theme = defau
   if (!loaded) return <div role="status" aria-label={t('common.loading')} className="space-y-3"><p className="text-sm text-muted-foreground">{t('common.loading')}</p><Skeleton aria-hidden="true" className="h-64 w-full" /></div>
   if (!canEdit) return (
     <div className="space-y-3">
-      <Alert variant="destructive"><AlertDescription>{t('forms.saveForbidden')}</AlertDescription></Alert>
+      <Alert variant="info"><AlertDescription>{t('studio.readOnly')}</AlertDescription></Alert>
+      <PageTitleInputs title={readPageTitle(loaded.page.root.props.title)} disabled />
       <PageRoles stored={loaded.page.roles} roles={loaded.page.roles} appRoles={appRoles} disabled />
     </div>
   )

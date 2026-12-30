@@ -19,14 +19,14 @@ const appDefinitions = [
   { kind: 'EntryPoint', key: 'submit-claim', draftRevision: 1, activeVersion: 1, differsFromActive: false },
 ]
 
-function stubFetch(draftContent: string | null) {
+function stubFetch(draftContent: string | null, homeTitle: unknown = 'Home Page') {
   const puts: Record<string, unknown>[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
     const url = String(input)
     if (url === '/bff/csrf') return json({ token: 't' })
     if (url === '/api/design/applications/claims/definitions') return json({ definitions: appDefinitions })
     if (url === '/api/design/applications/claims/definitions/Page/home') {
-      return json({ content: JSON.stringify({ root: { props: { title: 'Home Page' } } }), revision: 1, canEdit: true })
+      return json({ content: JSON.stringify({ root: { props: { title: homeTitle } } }), revision: 1, canEdit: true })
     }
     if (url === '/api/design/applications/claims/definitions/Page/claims') {
       return json({ content: JSON.stringify({ root: { props: { title: 'My Claims' } } }), revision: 1, canEdit: true })
@@ -71,6 +71,26 @@ test('Menu_loads_existing_draft_and_resaves_equivalent_json', async () => {
   await waitFor(() => expect(puts).toHaveLength(1))
 
   expect(JSON.parse(String(puts[0].content))).toEqual(initial)
+})
+
+test.each([
+  ['both languages', { ar: 'الرئيسية', en: 'Home' }, { ar: 'الرئيسية', en: 'Home' }],
+  ['a text title', ' Home Page ', { ar: 'Home Page', en: 'Home Page' }],
+  ['one language', { ar: 'الرئيسية', en: ' ' }, { ar: 'الرئيسية', en: 'الرئيسية' }],
+  ['a wrongly typed title', { ar: 5 }, { ar: 'home', en: 'home' }],
+])('Menu_from_pages_fills_both_labels from %s', async (_name, title, label) => {
+  const puts = stubFetch(null, title)
+  render(
+    <LocaleProvider initialLocale={languageInfo.en.tag}>
+      <MenuEditor application="claims" definitionKey="main" />
+    </LocaleProvider>,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: 'Populate from app pages' }))
+  await screen.findAllByDisplayValue('My Claims')
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(puts).toHaveLength(1))
+  const { items } = JSON.parse(String(puts[0].content)) as { items: { key: string; label: unknown }[] }
+  expect(items.find((item) => item.key === 'home')?.label).toEqual(label)
 })
 
 test('Menu_edits_landing_page_and_omits_when_set_to_none', async () => {

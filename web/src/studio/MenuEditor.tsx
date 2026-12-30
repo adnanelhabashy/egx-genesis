@@ -15,6 +15,7 @@ import { Skeleton } from '../ui/components/skeleton'
 import { StatusBadge } from '../ui/components/status-badge'
 import { cn } from '../ui/lib/utils'
 import { DeleteDraftDialog } from './DeleteDraftDialog'
+import { readPageTitle } from './pageAdapter'
 import { fetchDefinitionJson, findFieldError, listAppDefinitions, useDefinitionDraft } from './definitionDraft'
 
 export interface MenuEditorProps {
@@ -267,17 +268,18 @@ export function MenuEditor({
     setNoPagesNotice(false)
     const rows = await Promise.all(pages.map(async (pageKey, index): Promise<MenuItemRow> => {
       const json = await fetchDefinitionJson(application, 'Page', pageKey).catch(() => null)
-      let title = pageKey
+      let title = readPageTitle(undefined)
       if (typeof json === 'object' && json !== null && 'root' in json && typeof json.root === 'object' && json.root !== null) {
         const root = json.root as Record<string, unknown>
         if ('props' in root && typeof root.props === 'object' && root.props !== null) {
-          const props = root.props as Record<string, unknown>
-          if (typeof props.title === 'string' && props.title.trim() !== '') title = props.title.trim()
+          title = readPageTitle((root.props as Record<string, unknown>).title)
         }
       }
+      const ar = title.ar.trim()
+      const en = title.en.trim()
       return {
         uid: nextUid(), keyTouched: false,
-        item: { key: pageKey, label: { ar: title, en: title }, kind: 'Page', target: pageKey, order: index + 1 },
+        item: { key: pageKey, label: { ar: ar || en || pageKey, en: en || ar || pageKey }, kind: 'Page', target: pageKey, order: index + 1 },
       }
     }))
     setState((current) => ({ ...current, items: rows }))

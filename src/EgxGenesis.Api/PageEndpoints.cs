@@ -59,23 +59,24 @@ public static class PageEndpoints
                     : default;
                 var title = props.ValueKind == JsonValueKind.Object
                     && props.TryGetProperty("title", out var titleValue)
-                    && titleValue.ValueKind == JsonValueKind.String
-                    ? titleValue.GetString() ?? ""
-                    : "";
+                    ? titleValue
+                    : default;
+                var ar = TitleText(title, "ar");
+                var en = TitleText(title, "en");
                 var order = props.ValueKind == JsonValueKind.Object
                     && props.TryGetProperty("order", out var orderValue)
                     && orderValue.ValueKind == JsonValueKind.Number
                     && orderValue.TryGetInt32(out var orderNumber)
                     ? orderNumber
                     : 0;
-                items.Add(new PageLink(page.Key, title, order));
+                items.Add(new PageLink(page.Key, ar ?? en ?? page.Key, en ?? ar ?? page.Key, order));
             }
             return Results.Ok(new
             {
                 items = items
                     .OrderBy(item => item.Order)
-                    .ThenBy(item => item.Title, StringComparer.Ordinal)
-                    .Select(item => new { key = item.Key, title = item.Title, order = item.Order }),
+                    .ThenBy(item => item.En, StringComparer.Ordinal)
+                    .Select(item => new { key = item.Key, title = new { ar = item.Ar, en = item.En }, order = item.Order }),
             });
         }).RequireAuthorization(sessionRequired);
 
@@ -163,7 +164,15 @@ public static class PageEndpoints
             node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
     }
 
+    // #508: a title is { ar, en }; an older text title counts for both languages. Null when blank.
+    private static string? TitleText(JsonElement title, string language)
+    {
+        var value = title.ValueKind == JsonValueKind.Object && title.TryGetProperty(language, out var own) ? own : title;
+        return value.ValueKind == JsonValueKind.String && value.GetString() is { } text
+            && !string.IsNullOrWhiteSpace(text) ? text : null;
+    }
+
     private static IResult PageNotFound() => Results.NotFound(new { error = "page_not_found" });
 
-    private sealed record PageLink(string Key, string Title, int Order);
+    private sealed record PageLink(string Key, string Ar, string En, int Order);
 }

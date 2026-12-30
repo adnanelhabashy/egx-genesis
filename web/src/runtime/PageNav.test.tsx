@@ -8,7 +8,7 @@ afterEach(() => cleanup())
 test('PageNav_lists_permitted_pages', () => {
   render(
     <LocaleProvider initialLocale="en">
-      <PageNav items={[{ key: 'disclosures', title: 'Disclosures', order: 10 }]} />
+      <PageNav items={[{ key: 'disclosures', title: { ar: 'الإفصاحات', en: 'Disclosures' }, order: 10 }]} />
     </LocaleProvider>,
   )
 

@@ -106,8 +106,50 @@ public sealed class PageEndpointTests(BffLoginFixture fixture) : IClassFixture<B
         Assert.Equal(new[] { "dashboard", "disclosures" },
             items.Select(item => item.GetProperty("key").GetString()).ToArray());
         Assert.Equal(new[] { "Dashboard", "Disclosures" },
-            items.Select(item => item.GetProperty("title").GetString()).ToArray());
+            items.Select(item => item.GetProperty("title").GetProperty("en").GetString()).ToArray());
         Assert.Equal(new[] { 5, 10 }, items.Select(item => item.GetProperty("order").GetInt32()).ToArray());
+    }
+
+    /// <summary>#508: a link is never blank. Each language falls back to the other one, then to
+    /// the Page key; an older text title counts for both languages.</summary>
+    [Fact]
+    public async Task Nav_title_is_filled_in_both_languages()
+    {
+        (string Key, string Title, string Ar, string En)[] cases =
+        [
+            ("both", """{"ar":"الطلبات","en":"Requests"}""", "الطلبات", "Requests"),
+            ("text", "\"Old title\"", "Old title", "Old title"),
+            ("only-ar", """{"ar":"الطلبات"}""", "الطلبات", "الطلبات"),
+            ("only-en", """{"ar":"  ","en":"Requests"}""", "Requests", "Requests"),
+            ("blank", """{"ar":" ","en":""}""", "blank", "blank"),
+            ("blank-text", "\"  \"", "blank-text", "blank-text"),
+            ("number", "5", "number", "number"),
+            ("list", """["Requests"]""", "list", "list"),
+            ("null", "null", "null", "null"),
+            ("wrong-inside", """{"ar":5,"en":{"x":"y"}}""", "wrong-inside", "wrong-inside"),
+        ];
+        var pages = cases.Select(item => (item.Key,
+                $$$"""{"root":{"component":"page","props":{"title":{{{item.Title}}}}},"components":{},"roles":["Examiner"]}"""))
+            .Append(("untitled", """{"root":{"component":"page","props":{}},"components":{},"roles":["Examiner"]}"""))
+            .ToArray();
+        var (applicationId, origin) = await PublishPagesAsync(pages, [("Examiner", """{"permissions":[]}""")]);
+        using var browser = fixture.CreateBrowser();
+        await LoginAsync(browser, origin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        var actorId = await SubOfAsync(KeycloakRealm.Username);
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantMembershipAsync(applicationId, actorId, creator: false, reviewer: false);
+        await access.GrantRoleToUserAsync(applicationId, "Examiner", actorId);
+
+        using var response = await browser.GetAsync(new Uri(origin, "/api/runtime/pages"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var titles = JsonDocument.Parse(await response.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("items").EnumerateArray()
+            .Select(item => (item.GetProperty("key").GetString()!,
+                item.GetProperty("title").GetProperty("ar").GetString()!,
+                item.GetProperty("title").GetProperty("en").GetString()!))
+            .Order().ToArray();
+        Assert.Equal(cases.Select(item => (item.Key, item.Ar, item.En)).Append(("untitled", "untitled", "untitled"))
+            .Order().ToArray(), titles);
     }
 
     [Fact]

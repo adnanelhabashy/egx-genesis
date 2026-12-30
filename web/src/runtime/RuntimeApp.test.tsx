@@ -33,6 +33,29 @@ async function expectState(status: number, key: StringKey, path = '/runtime.html
   }
 }
 
+test('Page_link_text_follows_the_language_without_a_reload', async () => {
+  const pagesUrl = '/api/runtime/pages'
+  const fetched: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    fetched.push(url)
+    if (url === '/api/runtime/context') return new Response(JSON.stringify({
+      applicationId: 'a', userId: 'u', slug: 'hr', name: 'HR', partnerMode: 'internal',
+    }))
+    if (url === pagesUrl) return new Response(JSON.stringify({ items: [
+      { key: 'requests', title: { ar: 'الطلبات', en: 'Requests' }, order: 0 },
+    ] }))
+    return new Response('{}')
+  }))
+  render(<LocaleProvider initialLocale="en"><RuntimeApp /></LocaleProvider>)
+  expect((await screen.findByRole('link', { name: 'Requests' })).getAttribute('href')).toBe('/pages/requests')
+  fireEvent.keyDown(screen.getByRole('button', { name: /^Language/ }), { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: /العربية/ }))
+  expect(await screen.findByRole('link', { name: 'الطلبات' })).toBeTruthy()
+  expect(screen.queryByRole('link', { name: 'Requests' })).toBeNull()
+  expect(fetched.filter((url) => url === pagesUrl)).toHaveLength(1)
+})
+
 test('API_menu_item_shown_when_can_invoke', async () => {
   window.history.replaceState(null, '', '/runtime.html')
   for (const locale of ['en', 'ar'] as Locale[]) {

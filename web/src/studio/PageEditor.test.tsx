@@ -263,17 +263,17 @@ test('Page_definition_editor_deletes_unpublished_draft', async () => {
 const publishedPage: PageDefinition = { ...samplePage, roles: ['viewer'] }
 
 // The design API as the Page editor uses it; `definitions` answers the role list.
-function stubDesignApi({ page = samplePage, canEdit = true, noDraft = false, conflict = false,
+function stubDesignApi({ page = samplePage, published = publishedPage, canEdit = true, noDraft = false, conflict = false,
   definitions = () => json({ definitions: ['examiner', 'viewer'].map((key) => ({ kind: 'RolePermissions', key }))
     .concat({ kind: 'Form', key: 'case' }) }) }: {
-  page?: PageDefinition; canEdit?: boolean; noDraft?: boolean; conflict?: boolean; definitions?: () => Response
+  page?: PageDefinition; published?: PageDefinition; canEdit?: boolean; noDraft?: boolean; conflict?: boolean; definitions?: () => Response
 } = {}) {
   const saved: PageDefinition[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
     const url = String(input)
     if (url === '/bff/csrf') return json({ token: 't' })
     if (url.endsWith('/claims/definitions')) return definitions()
-    if (url.endsWith('/Page/home/active')) return json({ content: JSON.stringify(publishedPage), version: 1 })
+    if (url.endsWith('/Page/home/active')) return json({ content: JSON.stringify(published), version: 1 })
     if (url.endsWith('/Page/home') && options?.method === 'PUT') {
       if (conflict) return json({ error: 'stale_revision', currentRevision: 9 }, 409)
       saved.push(JSON.parse(JSON.parse(String(options.body)).content))
@@ -429,4 +429,93 @@ test('New_grid_starts_with_page_size_50', async () => {
   saveDraft()
   await waitFor(() => expect(onSave).toHaveBeenCalled())
   expect(onSave.mock.calls[0][0].components.g1.props).toEqual(existing.props)
+})
+
+const withRootProps = (props: Record<string, unknown>): PageDefinition =>
+  ({ ...samplePage, root: { component: 'page', props } })
+const titleInput = (name: string) => screen.getByLabelText(name, { exact: true }) as HTMLInputElement
+const titles = () => [titleInput('Arabic title').value, titleInput('English title').value]
+const typeTitle = (name: string, value: string) => fireEvent.change(titleInput(name), { target: { value } })
+
+test('Title_is_typed_saved_reloaded_and_discarded', async () => {
+  const saved = stubDesignApi({ page: withRootProps({ order: 7 }) })
+  const first = openHome()
+  await screen.findByLabelText('Arabic title')
+  expect(titles()).toEqual(['', ''])
+  expect([titleInput('Arabic title').dir, titleInput('Arabic title').lang]).toEqual(['rtl', 'ar'])
+  expect([titleInput('English title').dir, titleInput('English title').lang]).toEqual(['ltr', 'en'])
+  typeTitle('Arabic title', 'الطلبات')
+  typeTitle('English title', 'Requests')
+  // A change on the canvas goes through Puck and must not lose the title or `order`.
+  fireEvent.click(screen.getByTestId('canvas-t1'))
+  fireEvent.change(screen.getByLabelText('Text', { exact: true }), { target: { value: 'جديد' } })
+  saveDraft()
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(saved[0].root).toEqual({ component: 'page', props: { order: 7, title: { ar: 'الطلبات', en: 'Requests' } } })
+  expect(saved[0].components.t1.props.text).toBe('جديد')
+  first.unmount()
+
+  const reloaded = stubDesignApi({ page: saved[0], published: withRootProps({ title: { ar: 'منشور', en: 'Published' } }) })
+  openHome()
+  await screen.findByLabelText('Arabic title')
+  expect(titles()).toEqual(['الطلبات', 'Requests'])
+  typeTitle('English title', 'Not saved')
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
+  await waitFor(() => expect(titles()).toEqual(['منشور', 'Published']))
+  expect(reloaded).toEqual([withRootProps({ title: { ar: 'منشور', en: 'Published' } })])
+})
+
+test('Old_text_title_shows_in_both_inputs_and_changes_shape_on_save', async () => {
+  const saved = stubDesignApi({ page: withRootProps({ title: 'Requests', order: 2 }) })
+  openHome()
+  await screen.findByLabelText('Arabic title')
+  expect(titles()).toEqual(['Requests', 'Requests'])
+  expect(saved).toEqual([])
+  typeTitle('Arabic title', 'الطلبات')
+  saveDraft()
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(saved[0].root.props).toEqual({ order: 2, title: { ar: 'الطلبات', en: 'Requests' } })
+})
+
+test.each([
+  ['blank', { ar: ' ', en: '' }],
+  ['wrongly typed', 5],
+])('Title is optional: a %s one is not stored', async (_name, title) => {
+  const saved = stubDesignApi({ page: withRootProps({ title }) })
+  openHome()
+  await screen.findByLabelText('Arabic title')
+  expect(document.getElementById(titleInput('Arabic title').getAttribute('aria-describedby') ?? '')?.textContent)
+    .toBe('Shown in links to this Page. If one is empty, the other is used; if both are empty, the Page key is shown.')
+  saveDraft()
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(saved[0].root.props).toEqual({})
+})
+
+test('Save_conflict_keeps_the_typed_title', async () => {
+  stubDesignApi({ conflict: true })
+  openHome()
+  await screen.findByLabelText('Arabic title')
+  typeTitle('Arabic title', 'الطلبات')
+  typeTitle('English title', 'Requests')
+  saveDraft()
+  await screen.findByText('This page changed (current revision 9).')
+  expect(titles()).toEqual(['الطلبات', 'Requests'])
+})
+
+test('Reader_sees_the_title_and_a_message_that_fits_a_page', async () => {
+  stubDesignApi({ canEdit: false, page: withRootProps({ title: { ar: 'الطلبات', en: 'Requests' } }) })
+  openHome()
+  expect(await screen.findByText('Read-only: a Reviewer cannot save.')).toBeTruthy()
+  expect(screen.queryByText('You may not save this Form.')).toBeNull()
+  expect(titles()).toEqual(['الطلبات', 'Requests'])
+  expect(titleInput('Arabic title').disabled).toBe(true)
+  expect(titleInput('English title').disabled).toBe(true)
+})
+
+test('Title_labels_are_arabic_in_arabic', async () => {
+  stubDesignApi()
+  openHome('ar')
+  expect(await screen.findByLabelText('العنوان بالعربية')).toBeTruthy()
+  expect(screen.getByLabelText('العنوان بالإنجليزية')).toBeTruthy()
 })
