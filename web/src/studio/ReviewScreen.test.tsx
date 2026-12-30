@@ -100,3 +100,15 @@ test('Creator_has_no_publish_button', async () => {
   expect(screen.queryByRole('button', { name: 'Return to Creator' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Submit for review' })).toBeTruthy()
 })
+
+test('Page_without_roles_warns_before_publish', async () => {
+  const page = (roles: string[]) => JSON.stringify({ root: { component: 'page', props: {} }, components: {}, roles })
+  vi.stubGlobal('fetch', vi.fn(async () => review('reviewer', { definitions: [
+    { kind: 'Page', key: 'closed', active: null, draft: page([]) },
+    { kind: 'Page', key: 'open', active: null, draft: page(['clerk']) },
+  ] })))
+  render(<ReviewScreen application="hr" lang={lang} />)
+  const warning = 'No role is chosen. After Publish, nobody can open this Page.'
+  expect(within(await screen.findByRole('region', { name: 'Page · closed' })).getByText(warning)).toBeTruthy()
+  expect(within(screen.getByRole('region', { name: 'Page · open' })).queryByText(warning)).toBeNull()
+})

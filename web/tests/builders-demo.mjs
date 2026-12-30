@@ -130,10 +130,14 @@ async function addComponent(page, component, props) {
 }
 
 async function openPageEditor(page, key, roles) {
-  // The Page editor has no control for `roles`, and without a role nobody can read the Page.
-  await saveWithFetch(page, "Page", key, { root: { component: "page", props: {} }, components: {}, roles });
   await newDefinition(page, "Page", key);
-  await page.getByTestId("page-editor").waitFor();
+  // A new Page is open to nobody until the Creator chooses its roles.
+  const warning = page.getByText("No role is chosen. After Publish, nobody can open this Page.", { exact: true });
+  await expect(warning).toBeVisible();
+  const choice = page.getByRole("group", { name: "Who can open this Page", exact: true });
+  for (const role of roles) await choice.getByRole("checkbox", { name: role, exact: true }).check();
+  await expect(warning).toHaveCount(0);
+  await expect(choice.getByRole("checkbox", { checked: true })).toHaveCount(roles.length);
 }
 
 async function publish(page, release) {
@@ -224,7 +228,7 @@ async function build(page) {
   await openPageEditor(page, "requests", ["operations", "viewer"]);
   await addComponent(page, "grid", {
     Entity: "PurchaseRequest", Columns: columns, Sort: [{ field: "amount", descending: true }],
-    pageSize: 50, Label: "All purchase requests",
+    Label: "All purchase requests",
   });
   await saveDraft(page);
 

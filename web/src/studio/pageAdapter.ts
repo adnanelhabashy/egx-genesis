@@ -71,3 +71,17 @@ export function fromPuck(data: Data, components: ComponentDefinition[]): PageDef
     roles: [],
   }
 }
+
+export function defaultPropsFor(definition: ComponentDefinition): Record<string, unknown> {
+  const props: Record<string, unknown> = {}
+  for (const [name, schema] of Object.entries(definition.props.properties)) {
+    if (forbiddenProps.has(name)) continue
+    if (name === 'headingLevel') props[name] = 2
+    else if (schema.enum) props[name] = schema.enum[0]
+    else if (name === 'pageSize') props[name] = 50
+    else if (schema.type === 'number') props[name] = 0
+    else if (schema.type === 'array') props[name] = []
+    else props[name] = ''
+  }
+  return props
+}

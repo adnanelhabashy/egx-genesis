@@ -4,6 +4,7 @@ import { LocaleProvider } from '../i18n/LocaleProvider'
 import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { defaultTheme } from '../forms/themeTokens'
 import { builtInComponents, type PageDefinition } from '../runtime/pageSchema'
+import { defaultPropsFor } from './pageAdapter'
 import { PageEditor, PageDefinitionEditor } from './PageEditor'
 
 afterEach(() => {
@@ -257,4 +258,175 @@ test('Page_definition_editor_deletes_unpublished_draft', async () => {
     }),
   ))
   await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1))
+})
+
+const publishedPage: PageDefinition = { ...samplePage, roles: ['viewer'] }
+
+// The design API as the Page editor uses it; `definitions` answers the role list.
+function stubDesignApi({ page = samplePage, canEdit = true, noDraft = false, conflict = false,
+  definitions = () => json({ definitions: ['examiner', 'viewer'].map((key) => ({ kind: 'RolePermissions', key }))
+    .concat({ kind: 'Form', key: 'case' }) }) }: {
+  page?: PageDefinition; canEdit?: boolean; noDraft?: boolean; conflict?: boolean; definitions?: () => Response
+} = {}) {
+  const saved: PageDefinition[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    if (url.endsWith('/claims/definitions')) return definitions()
+    if (url.endsWith('/Page/home/active')) return json({ content: JSON.stringify(publishedPage), version: 1 })
+    if (url.endsWith('/Page/home') && options?.method === 'PUT') {
+      if (conflict) return json({ error: 'stale_revision', currentRevision: 9 }, 409)
+      saved.push(JSON.parse(JSON.parse(String(options.body)).content))
+      return json({ revision: 3 + saved.length })
+    }
+    if (url.endsWith('/Page/home')) return noDraft ? json({ error: 'no_draft' }, 404)
+      : json({ content: JSON.stringify(page), revision: 3, canEdit })
+    throw new Error(`unexpected ${url}`)
+  }))
+  return saved
+}
+
+const openHome = (locale: 'ar' | 'en' = 'en') => render(
+  <LocaleProvider initialLocale={locale}>
+    <PageDefinitionEditor application="claims" definitionKey="home" />
+  </LocaleProvider>,
+)
+
+const noRoleWarning = 'No role is chosen. After Publish, nobody can open this Page.'
+const roleBox = (name: string | RegExp) =>
+  within(screen.getByRole('group', { name: 'Who can open this Page' })).findByRole('checkbox', { name })
+const isChecked = async (name: string | RegExp) => (await roleBox(name)).getAttribute('aria-checked') === 'true'
+const saveDraft = () => fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+
+test('Roles_are_chosen_saved_reloaded_and_discarded', async () => {
+  const saved = stubDesignApi()
+  const first = openHome()
+  await screen.findByRole('group', { name: 'Who can open this Page' })
+  expect(await isChecked('viewer')).toBe(false)
+  expect(await isChecked('examiner')).toBe(true)
+  // Only roles are offered, not the Application's other Definitions.
+  expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+
+  fireEvent.click(await roleBox('viewer'))
+  fireEvent.click(await roleBox('examiner'))
+  saveDraft()
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(saved[0]).toEqual({ ...samplePage, roles: ['viewer'] })
+  first.unmount()
+
+  const reloaded = stubDesignApi({ page: { ...samplePage, roles: ['examiner', 'viewer'] } })
+  openHome()
+  await screen.findByRole('group', { name: 'Who can open this Page' })
+  expect(await isChecked('viewer')).toBe(true)
+  expect(await isChecked('examiner')).toBe(true)
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
+  await waitFor(() => expect(reloaded).toEqual([publishedPage]))
+  await waitFor(async () => expect(await isChecked('examiner')).toBe(false))
+  expect(await isChecked('viewer')).toBe(true)
+})
+
+test('New_page_preselects_no_role_warns_and_still_saves', async () => {
+  const saved = stubDesignApi({ noDraft: true })
+  openHome()
+  await screen.findByRole('group', { name: 'Who can open this Page' })
+  expect(await isChecked('viewer')).toBe(false)
+  expect(await isChecked('examiner')).toBe(false)
+  expect(screen.getByText(noRoleWarning)).toBeTruthy()
+
+  saveDraft()
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(saved[0].roles).toEqual([])
+
+  fireEvent.click(await roleBox('viewer'))
+  expect(screen.queryByText(noRoleWarning)).toBeNull()
+  fireEvent.click(await roleBox('viewer'))
+  expect(screen.getByText(noRoleWarning)).toBeTruthy()
+})
+
+test('Unknown_stored_role_stays_until_cleared', async () => {
+  const saved = stubDesignApi({ page: { ...samplePage, roles: ['ghost', 'viewer'] } })
+  openHome()
+  const ghost = /^ghost.*Unknown role: not in this Application$/
+  await screen.findByRole('group', { name: 'Who can open this Page' })
+  expect(await isChecked(ghost)).toBe(true)
+  expect(await isChecked('viewer')).toBe(true)
+
+  fireEvent.click(await roleBox('examiner'))
+  saveDraft()
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(saved[0].roles).toEqual(['ghost', 'viewer', 'examiner'])
+
+  // Clearing it keeps the row, so a slip can be undone before Save.
+  fireEvent.click(await roleBox(ghost))
+  expect(await isChecked(ghost)).toBe(false)
+  saveDraft()
+  await waitFor(() => expect(saved).toHaveLength(2))
+  expect(saved[1].roles).toEqual(['viewer', 'examiner'])
+})
+
+test.each([
+  ['an HTTP error', () => json({ error: 'server' }, 500)],
+  ['a body without definitions', () => json({})],
+])('Failed_role_list_keeps_stored_roles after %s', async (_name, definitions) => {
+  const saved = stubDesignApi({ definitions })
+  openHome()
+  expect(await screen.findByText('Could not load the roles of this Application. The roles already on this Page are kept.')).toBeTruthy()
+  // Not marked unknown: without the list nobody knows that.
+  expect(await isChecked('examiner')).toBe(true)
+  saveDraft()
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(saved[0].roles).toEqual(['examiner'])
+})
+
+test('Save_conflict_keeps_the_chosen_roles', async () => {
+  stubDesignApi({ conflict: true })
+  openHome()
+  await screen.findByRole('group', { name: 'Who can open this Page' })
+  fireEvent.click(await roleBox('viewer'))
+  fireEvent.click(await roleBox('examiner'))
+  saveDraft()
+  await screen.findByText('This page changed (current revision 9).')
+  expect(await isChecked('viewer')).toBe(true)
+  expect(await isChecked('examiner')).toBe(false)
+})
+
+test('Reader_sees_the_roles_but_cannot_change_them', async () => {
+  const saved = stubDesignApi({ canEdit: false })
+  openHome()
+  await screen.findByRole('group', { name: 'Who can open this Page' })
+  const viewer = await roleBox('viewer') as HTMLButtonElement
+  expect(viewer.disabled).toBe(true)
+  fireEvent.click(viewer)
+  expect(await isChecked('viewer')).toBe(false)
+  expect(await isChecked('examiner')).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Save Draft' })).toBeNull()
+  expect(saved).toEqual([])
+})
+
+test('Roles_are_arabic_in_arabic', async () => {
+  stubDesignApi({ page: { ...samplePage, roles: [] } })
+  openHome('ar')
+  const group = await screen.findByRole('group', { name: 'من يمكنه فتح هذه الصفحة' })
+  expect(await within(group).findByRole('checkbox', { name: 'viewer' })).toBeTruthy()
+  expect(screen.getByText('لم يتم اختيار أي دور. بعد النشر لن يتمكن أحد من فتح هذه الصفحة.')).toBeTruthy()
+})
+
+test('Application_without_roles_says_so', async () => {
+  stubDesignApi({ noDraft: true, definitions: () => json({ definitions: [] }) })
+  openHome()
+  expect(await screen.findByText('This Application has no roles yet. Create one under Roles and permissions.')).toBeTruthy()
+})
+
+test('New_grid_starts_with_page_size_50', async () => {
+  const grid = builtInComponents.find((entry) => entry.component === 'grid')!
+  expect(defaultPropsFor(grid).pageSize).toBe(50)
+
+  const existing = { component: 'grid', version: 1, props: { entity: 'Claim', pageSize: 0 }, children: [] }
+  const onSave = vi.fn(async (_page: PageDefinition, _expectedRevision: number) => ({ revision: 4 }))
+  renderEditor({ onSave, page: { ...samplePage, components: { g1: existing } } }, 'en')
+  saveDraft()
+  await waitFor(() => expect(onSave).toHaveBeenCalled())
+  expect(onSave.mock.calls[0][0].components.g1.props).toEqual(existing.props)
 })

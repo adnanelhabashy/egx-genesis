@@ -168,6 +168,11 @@ function changedPaths(definition: ReviewDefinition): string[] {
   }
 }
 
+function opensToNobody(definition: ReviewDefinition): boolean {
+  const draft = parse(definition.draft)
+  return definition.kind === 'Page' && isObject(draft) && !(Array.isArray(draft.roles) && draft.roles.length > 0)
+}
+
 function problemErrors(body: unknown): string[] {
   if (!isObject(body) || !Array.isArray(body.errors)) return []
   return body.errors.filter((error): error is string => typeof error === 'string')
@@ -348,6 +353,9 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
                         </li>
                       ))}
                     </ul>
+                    {opensToNobody(definition) && (
+                      <Alert variant="warning"><AlertDescription>{t(lang, 'page.noRoles')}</AlertDescription></Alert>
+                    )}
                     {returned && (
                       <Alert variant="warning">
                         <AlertDescription>{t(lang, 'review.noteFrom')} {returned.note}</AlertDescription>
