@@ -82,6 +82,13 @@ public sealed record EmailApprovalTicketContext(
 
 public sealed record TotpEnrollment(string Secret, string Uri, int Revision);
 
+/// <summary>The Admin-assisted handoff: the Admin receives only a one-time code to give to the
+/// approver, never the TOTP seed (ADR-0061).</summary>
+public sealed record AdminEnrollmentHandoff(string HandoffCode, int Revision, DateTimeOffset ExpiresAt);
+
+public sealed record AdminEnrollmentConfirmation(TotpConfirmStatus Status, Guid UserId = default,
+    Guid? AdminId = null, Guid ApplicationId = default, int Revision = 0);
+
 public enum TotpConfirmStatus { Confirmed, InvalidCode, NotPending }
 
 public enum TotpVerifyStatus
@@ -439,7 +446,8 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
     }
 
     public async Task<TotpEnrollment> StartEnrollmentAsync(Guid userId, Guid applicationId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<NpgsqlConnection, NpgsqlTransaction, Task>? audit = null)
     {
         var secret = Totp.NewSecret();
         var key = await KeyAsync(cancellationToken);
@@ -451,12 +459,15 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
             """
             INSERT INTO email.approver_totp_credentials
                 (user_id, secret_cipher, enrollment_revision, confirmed_at, last_timestep,
-                 failed_count, locked_until, updated_at)
-            VALUES ($1, $2, 1, NULL, NULL, 0, NULL, now())
+                 failed_count, locked_until, updated_at, handoff_hash, handoff_expires_at,
+                 handoff_admin_id, handoff_application_id)
+            VALUES ($1, $2, 1, NULL, NULL, 0, NULL, now(), NULL, NULL, NULL, NULL)
             ON CONFLICT (user_id) DO UPDATE
             SET secret_cipher = EXCLUDED.secret_cipher, confirmed_at = NULL,
                 enrollment_revision = email.approver_totp_credentials.enrollment_revision + 1,
-                last_timestep = NULL, failed_count = 0, locked_until = NULL, updated_at = now()
+                last_timestep = NULL, failed_count = 0, locked_until = NULL, updated_at = now(),
+                handoff_hash = NULL, handoff_expires_at = NULL, handoff_admin_id = NULL,
+                handoff_application_id = NULL
             RETURNING enrollment_revision
             """, connection, tx))
         {
@@ -465,6 +476,7 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
             revision = (int)(await upsert.ExecuteScalarAsync(cancellationToken))!;
         }
         await RevokeForApproverAsync(userId, "re_enrollment", connection, cancellationToken);
+        if (audit is not null) await audit(connection, tx);
         await tx.CommitAsync(cancellationToken);
         var issuer = Uri.EscapeDataString("EGX Genesis");
         var account = Uri.EscapeDataString(userId.ToString());
@@ -473,8 +485,145 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
         return new TotpEnrollment(secret, uri, revision);
     }
 
+    /// <summary>Admin-assisted enrollment, step 1: reset to a pending enrollment with NO seed and
+    /// return a one-time handoff code for the approver (ADR-0061).</summary>
+    public async Task<AdminEnrollmentHandoff> StartAdminEnrollmentAsync(Guid userId, Guid applicationId,
+        Guid adminId, CancellationToken cancellationToken = default,
+        Func<NpgsqlConnection, NpgsqlTransaction, Task>? audit = null)
+    {
+        var handoffCode = NewToken();
+        var handoffHash = Hash(handoffCode);
+        var expiresAt = DateTimeOffset.UtcNow.AddHours(24);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        int revision;
+        await using (var upsert = new NpgsqlCommand(
+            """
+            INSERT INTO email.approver_totp_credentials
+                (user_id, secret_cipher, enrollment_revision, confirmed_at, last_timestep,
+                 failed_count, locked_until, updated_at, handoff_hash, handoff_expires_at,
+                 handoff_admin_id, handoff_application_id)
+            VALUES ($1, NULL, 1, NULL, NULL, 0, NULL, now(), $2, $3, $4, $5)
+            ON CONFLICT (user_id) DO UPDATE
+            SET secret_cipher = NULL, confirmed_at = NULL,
+                enrollment_revision = email.approver_totp_credentials.enrollment_revision + 1,
+                last_timestep = NULL, failed_count = 0, locked_until = NULL, updated_at = now(),
+                handoff_hash = EXCLUDED.handoff_hash,
+                handoff_expires_at = EXCLUDED.handoff_expires_at,
+                handoff_admin_id = EXCLUDED.handoff_admin_id,
+                handoff_application_id = EXCLUDED.handoff_application_id
+            RETURNING enrollment_revision
+            """, connection, tx))
+        {
+            upsert.Parameters.AddWithValue(userId);
+            upsert.Parameters.AddWithValue(handoffHash);
+            upsert.Parameters.AddWithValue(expiresAt);
+            upsert.Parameters.AddWithValue(adminId);
+            upsert.Parameters.AddWithValue(applicationId);
+            revision = (int)(await upsert.ExecuteScalarAsync(cancellationToken))!;
+        }
+        await RevokeForApproverAsync(userId, "re_enrollment", connection, cancellationToken);
+        if (audit is not null) await audit(connection, tx);
+        await tx.CommitAsync(cancellationToken);
+        return new AdminEnrollmentHandoff(handoffCode, revision, expiresAt);
+    }
+
+    /// <summary>Admin-assisted enrollment, step 2: the approver supplies their own generated
+    /// TOTP seed and a current code, proving possession on their device; the server never
+    /// reveals the seed to the Admin and only confirms through this handoff.</summary>
+    public async Task<AdminEnrollmentConfirmation> ConfirmAdminEnrollmentAsync(string handoffCode,
+        string? approverSecret, string? code, Guid? expectedApplicationId,
+        CancellationToken cancellationToken = default,
+        Func<NpgsqlConnection, NpgsqlTransaction, Guid, Guid?, Task>? audit = null)
+    {
+        if (string.IsNullOrWhiteSpace(handoffCode) || handoffCode.Length > 128)
+            return new AdminEnrollmentConfirmation(TotpConfirmStatus.NotPending);
+        var handoffHash = Hash(handoffCode);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        Guid userId;
+        Guid? adminId;
+        Guid applicationId;
+        string storedHash;
+        int revision;
+        DateTimeOffset? expiresAt;
+        await using (var read = new NpgsqlCommand(
+            """
+            SELECT user_id, handoff_hash, handoff_expires_at, handoff_admin_id,
+                   handoff_application_id, enrollment_revision, secret_cipher, confirmed_at
+            FROM email.approver_totp_credentials
+            WHERE handoff_hash = $1
+            FOR UPDATE
+            """, connection, tx))
+        {
+            read.Parameters.AddWithValue(handoffHash);
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+                return new AdminEnrollmentConfirmation(TotpConfirmStatus.NotPending);
+            userId = reader.GetGuid(0);
+            storedHash = reader.GetString(1);
+            expiresAt = reader.IsDBNull(2) ? null : reader.GetFieldValue<DateTimeOffset>(2);
+            adminId = reader.IsDBNull(3) ? null : reader.GetGuid(3);
+            applicationId = reader.IsDBNull(4) ? Guid.Empty : reader.GetGuid(4);
+            revision = reader.GetInt32(5);
+            if (!reader.IsDBNull(6) || !reader.IsDBNull(7))
+                return new AdminEnrollmentConfirmation(TotpConfirmStatus.NotPending);
+        }
+        if (!FixedHashEquals(handoffCode, storedHash))
+            return new AdminEnrollmentConfirmation(TotpConfirmStatus.NotPending);
+        if (expiresAt is null || expiresAt <= DateTimeOffset.UtcNow)
+            return new AdminEnrollmentConfirmation(TotpConfirmStatus.NotPending);
+        if (expectedApplicationId is { } expected && expected != applicationId)
+            return new AdminEnrollmentConfirmation(TotpConfirmStatus.NotPending);
+        if (string.IsNullOrWhiteSpace(approverSecret) || approverSecret.Length > 128
+            || string.IsNullOrWhiteSpace(code))
+            return new AdminEnrollmentConfirmation(TotpConfirmStatus.InvalidCode, userId, adminId,
+                applicationId, revision);
+        byte[] secret;
+        try
+        {
+            secret = Totp.Base32Decode(approverSecret);
+        }
+        catch (FormatException)
+        {
+            return new AdminEnrollmentConfirmation(TotpConfirmStatus.InvalidCode, userId, adminId,
+                applicationId, revision);
+        }
+        if (secret.Length is < 16 or > 64)
+            return new AdminEnrollmentConfirmation(TotpConfirmStatus.InvalidCode, userId, adminId,
+                applicationId, revision);
+        var step = Totp.Verify(secret, code, DateTimeOffset.UtcNow);
+        if (step is null)
+            return new AdminEnrollmentConfirmation(TotpConfirmStatus.InvalidCode, userId, adminId,
+                applicationId, revision);
+        var key = await KeyAsync(cancellationToken);
+        await using (var confirmed = new NpgsqlCommand(
+            """
+            UPDATE email.approver_totp_credentials
+            SET secret_cipher = $2, confirmed_at = now(), last_timestep = $3,
+                failed_count = 0, locked_until = NULL, updated_at = now(),
+                handoff_hash = NULL, handoff_expires_at = NULL, handoff_admin_id = NULL,
+                handoff_application_id = NULL
+            WHERE user_id = $1 AND confirmed_at IS NULL AND secret_cipher IS NULL
+            """, connection, tx))
+        {
+            confirmed.Parameters.AddWithValue(userId);
+            confirmed.Parameters.AddWithValue(Sealed.Seal(key, approverSecret.Trim().ToUpperInvariant()));
+            confirmed.Parameters.AddWithValue(step.Value);
+            if (await confirmed.ExecuteNonQueryAsync(cancellationToken) != 1)
+                return new AdminEnrollmentConfirmation(TotpConfirmStatus.NotPending, userId, adminId,
+                    applicationId, revision);
+        }
+        await RevokeForApproverAsync(userId, "seed_rotated", connection, cancellationToken);
+        if (audit is not null) await audit(connection, tx, userId, adminId);
+        await tx.CommitAsync(cancellationToken);
+        return new AdminEnrollmentConfirmation(TotpConfirmStatus.Confirmed, userId, adminId,
+            applicationId, revision);
+    }
+
     public async Task<TotpConfirmStatus> ConfirmEnrollmentAsync(Guid userId, string? code,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<NpgsqlConnection, NpgsqlTransaction, Task>? audit = null)
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
@@ -529,11 +678,13 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
             await confirmed.ExecuteNonQueryAsync(cancellationToken);
         }
         await RevokeForApproverAsync(userId, "seed_rotated", connection, cancellationToken);
+        if (audit is not null) await audit(connection, tx);
         await tx.CommitAsync(cancellationToken);
         return TotpConfirmStatus.Confirmed;
     }
 
-    public async Task ResetAsync(Guid userId, CancellationToken cancellationToken = default)
+    public async Task ResetAsync(Guid userId, CancellationToken cancellationToken = default,
+        Func<NpgsqlConnection, NpgsqlTransaction, Task>? audit = null)
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
@@ -546,13 +697,16 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
             ON CONFLICT (user_id) DO UPDATE
             SET secret_cipher = NULL, confirmed_at = NULL,
                 enrollment_revision = email.approver_totp_credentials.enrollment_revision + 1,
-                last_timestep = NULL, failed_count = 0, locked_until = NULL, updated_at = now()
+                last_timestep = NULL, failed_count = 0, locked_until = NULL, updated_at = now(),
+                handoff_hash = NULL, handoff_expires_at = NULL, handoff_admin_id = NULL,
+                handoff_application_id = NULL
             """, connection, tx))
         {
             reset.Parameters.AddWithValue(userId);
             await reset.ExecuteNonQueryAsync(cancellationToken);
         }
         await RevokeForApproverAsync(userId, "totp_reset", connection, cancellationToken);
+        if (audit is not null) await audit(connection, tx);
         await tx.CommitAsync(cancellationToken);
     }
 

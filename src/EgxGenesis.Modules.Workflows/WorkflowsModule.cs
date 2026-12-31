@@ -51,7 +51,7 @@ public sealed record EmailApprovalReceipt(Guid ApplicationId, Guid HumanTaskId, 
 /// <summary>T9: the decision context passed into CompleteTask so the token is consumed and
 /// the ticket invalidated in the same transaction as the outcome and resume outbox.</summary>
 public sealed record EmailApprovalDecision(Guid TokenId, string TokenHash, Guid TicketId,
-    Guid ApproverId, int AssignmentRevision);
+    Guid ApproverId, int AssignmentRevision, EmailApprovalBinding Binding);
 
 /// <summary>T8: the Signature Step's readiness on the step read. A non-PDF Attachment is
 /// reported here so the approver sees no signature UI; the server refuses the completion too.</summary>
@@ -988,12 +988,16 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             }
 
             tx.SetRole("egx_workflows");
-            // T9: consume the Email Approval token in the same transaction as the outcome and
-            // resume outbox; a refusal rolls everything back. An in-app completion invalidates
-            // any outstanding email token/ticket for this task instead.
+            // T9: consume the Email Approval token/ticket in the same transaction as the outcome
+            // and resume outbox, after rechecking the token's immutable source and ticket
+            // lineage under the decision lock; a refusal rolls everything back. An in-app
+            // completion invalidates any outstanding email token/ticket for this task instead.
             if (emailApproval is not null)
             {
                 if (emailApproval.ApproverId != actorId
+                    || emailApproval.AssignmentRevision != revision
+                    || !await EmailApprovalSourceMatchesAsync(applicationId, actorId, groups, locked!,
+                        emailApproval, cancellationToken)
                     || !await ConsumeEmailApprovalAsync(tx.Connection, tx.Transaction, applicationId, taskId,
                         actorId, revision, outcome, emailApproval, cancellationToken))
                 {
@@ -2268,15 +2272,28 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         return await IssueEmailApprovalCoreAsync(applicationId, taskId, cancellationToken);
     }
 
+    // The approval link stays on the token's own Application host: {slug} in the configured
+    // base URL template is replaced with that Application's slug (T16 host boundary).
+    private async Task<string?> ApprovalBaseUrlForAsync(Guid applicationId, CancellationToken cancellationToken)
+    {
+        var template = approvalBaseUrl?.Invoke();
+        if (string.IsNullOrWhiteSpace(template)) return null;
+        if (!template.Contains("{slug}", StringComparison.Ordinal))
+            return template.Trim().TrimEnd('/');
+        var application = await Applications().GetAsync(applicationId, cancellationToken);
+        if (application is null) return null;
+        return template.Replace("{slug}", application.Slug, StringComparison.Ordinal).Trim().TrimEnd('/');
+    }
+
     private async Task<EmailApprovalIssueResult> IssueEmailApprovalCoreAsync(Guid applicationId, Guid taskId,
         CancellationToken cancellationToken)
     {
         var service = EmailService();
         if (service is null || approvalEmailSender is null)
             return new EmailApprovalIssueResult(false, "email_approval_unavailable");
-        var baseUrl = approvalBaseUrl?.Invoke();
+        var baseUrl = await ApprovalBaseUrlForAsync(applicationId, cancellationToken);
         if (string.IsNullOrWhiteSpace(baseUrl)
-            || !Uri.TryCreate(baseUrl.Trim().TrimEnd('/'), UriKind.Absolute, out var baseUri)
+            || !Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri)
             || baseUri.Scheme != Uri.UriSchemeHttps)
             return new EmailApprovalIssueResult(false, "email_approval_base_url");
         var result = await ApplicationScope.RunAsync(ConnectionString(), applicationId, null,
@@ -2502,17 +2519,76 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             record?.SignedDocumentId, record?.SignedFileId, reject ? $"human_task:{taskId}:comment" : null);
     }
 
+    // Under the locked task row: the link's bound source is still the authorized completion
+    // source for both Approve and Reject, before the token or outcome commits (T16).
+    private async Task<bool> EmailApprovalSourceMatchesAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, StepRow locked, EmailApprovalDecision decision,
+        CancellationToken cancellationToken)
+    {
+        var binding = decision.Binding;
+        if (!locked.EmailApproval.Enabled || !locked.Signature.Enabled
+            || locked.AssigneeId != actorId || locked.AssignmentRole is not null
+            || locked.Revision != decision.AssignmentRevision || locked.State != "Pending"
+            || locked.RecordId != binding.RecordId
+            || !string.Equals(locked.Signature.Field, binding.Field, StringComparison.Ordinal))
+            return false;
+        var form = await PinnedFormAsync(applicationId, locked, cancellationToken);
+        if (form is null) return false;
+        var formBinding = FormioSchema.Binding(form.Content);
+        if (formBinding.Entity is null) return false;
+        var hidden = locked.FieldAccess.Where(entry => entry.Value == StepFieldAccess.Hidden)
+            .Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
+        if (hidden.Contains(binding.Field)
+            || !await Access().CanAsync(applicationId, actorId, groups, "read",
+                $"{formBinding.Entity}.{binding.Field}", cancellationToken))
+            return false;
+        var current = await Records().GetAsync(applicationId, actorId, groups, formBinding.Entity,
+            binding.RecordId, cancellationToken);
+        if (current.Outcome != RecordOutcome.Ok || current.Record is null) return false;
+        if (!TryAttachmentId(current.Record.Data, binding.Field, out var attachmentId)
+            || attachmentId != binding.AttachmentId)
+            return false;
+        var pin = new TaskAttachmentPin(binding.RecordId, binding.Field, hidden);
+        var source = await Attachments().SourcePinAsync(applicationId, actorId, groups, attachmentId,
+            cancellationToken, pin);
+        return source.Outcome == AttachmentOutcome.Ok && source.Sha256 == binding.SourceSha256
+            && source.MayanDocumentId == binding.MayanDocumentId
+            && source.MayanFileId == binding.MayanFileId
+            && source.MayanVersionId == binding.MayanVersionId;
+    }
+
     private static async Task<bool> ConsumeEmailApprovalAsync(NpgsqlConnection conn, NpgsqlTransaction tx,
         Guid applicationId, Guid taskId, Guid actorId, int revision, string outcome,
         EmailApprovalDecision decision, CancellationToken cancellationToken)
     {
         if (decision.AssignmentRevision != revision) return false;
+        // The exact ticket must still exist for this token/task/approver, not be rotated or
+        // revoked, and not have passed its wall-clock expiry before the outcome commits.
+        await using (var ticket = new NpgsqlCommand(
+            """
+            SELECT id FROM email.approval_tickets
+            WHERE id = $1 AND token_id = $2 AND token_hash = $3
+              AND application_id = $4 AND human_task_id = $5 AND approver_id = $6
+              AND invalidated_at IS NULL AND expires_at > now()
+            FOR UPDATE
+            """, conn, tx))
+        {
+            ticket.Parameters.AddWithValue(decision.TicketId);
+            ticket.Parameters.AddWithValue(decision.TokenId);
+            ticket.Parameters.AddWithValue(decision.TokenHash);
+            ticket.Parameters.AddWithValue(applicationId);
+            ticket.Parameters.AddWithValue(taskId);
+            ticket.Parameters.AddWithValue(actorId);
+            if (await ticket.ExecuteScalarAsync(cancellationToken) is not Guid) return false;
+        }
         await using (var consume = new NpgsqlCommand(
             """
             UPDATE email.approval_tokens
             SET consumed_at = now(), consumed_outcome = $5, consumed_ticket_id = $6
             WHERE id = $1 AND application_id = $2 AND human_task_id = $3 AND approver_id = $4
               AND assignment_revision = $7 AND token_hash = $8
+              AND record_id = $9 AND field = $10 AND attachment_id = $11 AND source_sha256 = $12
+              AND mayan_document_id = $13 AND mayan_file_id = $14 AND mayan_version_id = $15
               AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > now()
             """, conn, tx))
         {
@@ -2524,6 +2600,13 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             consume.Parameters.AddWithValue(decision.TicketId);
             consume.Parameters.AddWithValue(decision.AssignmentRevision);
             consume.Parameters.AddWithValue(decision.TokenHash);
+            consume.Parameters.AddWithValue(decision.Binding.RecordId);
+            consume.Parameters.AddWithValue(decision.Binding.Field);
+            consume.Parameters.AddWithValue(decision.Binding.AttachmentId);
+            consume.Parameters.AddWithValue(decision.Binding.SourceSha256);
+            consume.Parameters.AddWithValue(decision.Binding.MayanDocumentId);
+            consume.Parameters.AddWithValue(decision.Binding.MayanFileId);
+            consume.Parameters.AddWithValue(decision.Binding.MayanVersionId);
             if (await consume.ExecuteNonQueryAsync(cancellationToken) != 1) return false;
         }
         await using (var tickets = new NpgsqlCommand(

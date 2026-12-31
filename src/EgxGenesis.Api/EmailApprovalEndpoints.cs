@@ -28,6 +28,10 @@ public static class EmailApprovalEndpoints
         // Public, anonymous confirm/sign/receipt API. Never uses the BFF session cookie.
         app.MapPost("/api/sign/{token}/verify", VerifyAsync).AllowAnonymous()
             .RequireRateLimiting(VerifyPolicy);
+        // Admin-assisted enrollment handoff: the approver supplies their own generated seed
+        // and a current code on their device; an Admin cannot confirm for them (ADR-0061).
+        app.MapPost("/api/sign/enroll/{handoffCode}/confirm", ConfirmAdminHandoffAsync).AllowAnonymous()
+            .RequireRateLimiting(VerifyPolicy);
         app.MapGet("/api/sign/session", SessionAsync).AllowAnonymous();
         app.MapGet("/api/sign/session/pages/{page:int}", PageAsync).AllowAnonymous();
         app.MapPost("/api/sign/session/decision", DecisionAsync).AllowAnonymous();
@@ -47,9 +51,11 @@ public static class EmailApprovalEndpoints
             if (ActorAuthorization.ActorId(context) is not { } actorId) return Results.Forbid();
             var applicationId = ApplicationHost.ApplicationOf(context)?.Id ?? Guid.Empty;
             var enrollment = await approvals.StartEnrollmentAsync(actorId, applicationId,
-                context.RequestAborted);
-            await audit.Record(new AuditEvent("email_approval.totp_enroll_started", actorId.ToString(),
-                Details(applicationId, null, actorId, "self", "enroll")));
+                context.RequestAborted,
+                (conn, tx) => audit.RecordAsync(conn, tx,
+                    new AuditEvent("email_approval.totp_enroll_started", actorId.ToString(),
+                        Details(applicationId, null, actorId, "self", "enroll")),
+                    context.RequestAborted));
             return Results.Ok(new { enrollment.Secret, enrollment.Uri, enrollment.Revision });
         });
         self.MapPost("/confirm", async (TotpCodeRequest body, HttpContext context, EmailApprovals approvals,
@@ -57,30 +63,35 @@ public static class EmailApprovalEndpoints
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId) return Results.Forbid();
             var applicationId = ApplicationHost.ApplicationOf(context)?.Id ?? Guid.Empty;
-            var status = await approvals.ConfirmEnrollmentAsync(actorId, body.Code, context.RequestAborted);
+            var status = await approvals.ConfirmEnrollmentAsync(actorId, body.Code, context.RequestAborted,
+                (conn, tx) => audit.RecordAsync(conn, tx,
+                    new AuditEvent("email_approval.totp_enrolled", actorId.ToString(),
+                        Details(applicationId, null, actorId, "self", "confirm")),
+                    context.RequestAborted));
             if (status != TotpConfirmStatus.Confirmed)
             {
                 await SafeAuditAsync(audit, new AuditEvent("email_approval.totp_failed", actorId.ToString(),
                     Details(applicationId, null, actorId, "self", "confirm")));
                 return Results.BadRequest(new { error = "invalid_code" });
             }
-            await audit.Record(new AuditEvent("email_approval.totp_enrolled", actorId.ToString(),
-                Details(applicationId, null, actorId, "self", "confirm")));
             return Results.NoContent();
         });
         self.MapPost("/reset", async (HttpContext context, EmailApprovals approvals, IAudit audit) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId) return Results.Forbid();
             var applicationId = ApplicationHost.ApplicationOf(context)?.Id ?? Guid.Empty;
-            await approvals.ResetAsync(actorId, context.RequestAborted);
-            await audit.Record(new AuditEvent("email_approval.totp_reset", actorId.ToString(),
-                Details(applicationId, null, actorId, "self", "reset")));
+            await approvals.ResetAsync(actorId, context.RequestAborted,
+                (conn, tx) => audit.RecordAsync(conn, tx,
+                    new AuditEvent("email_approval.totp_reset", actorId.ToString(),
+                        Details(applicationId, null, actorId, "self", "reset")),
+                    context.RequestAborted));
             return Results.NoContent();
         });
 
-        // Admin-assisted enrollment for an approver who will not log in: the Admin generates
-        // the pending secret once and submits the approver-entered code to confirm possession;
-        // the seed is never stored in clear text or written to audit.
+        // Admin-assisted enrollment for an approver who will not log in: the Admin initiates
+        // a pending enrollment and receives only a one-time handoff code, never the seed. The
+        // approver generates the TOTP seed on their own device and confirms possession through
+        // the handoff; the Admin has no confirmation route (ADR-0061).
         var admin = app.MapGroup("/api/admin/applications/{applicationId:guid}/users/{userId:guid}/totp")
             .RequireAuthorization(AdminEndpoints.PlatformAdminPolicy);
         admin.MapGet("", async (Guid applicationId, Guid userId, EmailApprovals approvals,
@@ -93,34 +104,28 @@ public static class EmailApprovalEndpoints
             IAudit audit, HttpContext context) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } adminId) return Results.Forbid();
-            var enrollment = await approvals.StartEnrollmentAsync(userId, applicationId,
-                context.RequestAborted);
-            await audit.Record(new AuditEvent("email_approval.totp_enroll_started", adminId.ToString(),
-                Details(applicationId, adminId, userId, "admin-assisted", "enroll")));
-            return Results.Ok(new { enrollment.Secret, enrollment.Uri, enrollment.Revision });
-        });
-        admin.MapPost("/confirm", async (Guid applicationId, Guid userId, TotpCodeRequest body,
-            EmailApprovals approvals, IAudit audit, HttpContext context) =>
-        {
-            if (ActorAuthorization.ActorId(context) is not { } adminId) return Results.Forbid();
-            var status = await approvals.ConfirmEnrollmentAsync(userId, body.Code, context.RequestAborted);
-            if (status != TotpConfirmStatus.Confirmed)
+            var enrollment = await approvals.StartAdminEnrollmentAsync(userId, applicationId, adminId,
+                context.RequestAborted,
+                (conn, tx) => audit.RecordAsync(conn, tx,
+                    new AuditEvent("email_approval.totp_enroll_started", adminId.ToString(),
+                        Details(applicationId, adminId, userId, "admin-assisted", "enroll")),
+                    context.RequestAborted));
+            return Results.Ok(new
             {
-                await SafeAuditAsync(audit, new AuditEvent("email_approval.totp_failed", adminId.ToString(),
-                    Details(applicationId, adminId, userId, "admin-assisted", "confirm")));
-                return Results.BadRequest(new { error = "invalid_code" });
-            }
-            await audit.Record(new AuditEvent("email_approval.totp_enrolled", adminId.ToString(),
-                Details(applicationId, adminId, userId, "admin-assisted", "confirm")));
-            return Results.NoContent();
+                enrollment.Revision,
+                handoffCode = enrollment.HandoffCode,
+                expiresAt = enrollment.ExpiresAt,
+            });
         });
         admin.MapPost("/reset", async (Guid applicationId, Guid userId, EmailApprovals approvals,
             IAudit audit, HttpContext context) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } adminId) return Results.Forbid();
-            await approvals.ResetAsync(userId, context.RequestAborted);
-            await audit.Record(new AuditEvent("email_approval.totp_reset", adminId.ToString(),
-                Details(applicationId, adminId, userId, "admin-assisted", "reset")));
+            await approvals.ResetAsync(userId, context.RequestAborted,
+                (conn, tx) => audit.RecordAsync(conn, tx,
+                    new AuditEvent("email_approval.totp_reset", adminId.ToString(),
+                        Details(applicationId, adminId, userId, "admin-assisted", "reset")),
+                    context.RequestAborted));
             return Results.NoContent();
         });
 
@@ -129,9 +134,29 @@ public static class EmailApprovalEndpoints
 
     public sealed record VerifyRequest(string? Code);
     public sealed record TotpCodeRequest(string? Code);
+    public sealed record HandoffConfirmRequest(string? Secret, string? Code);
     public sealed record RejectRequest(string? Outcome, string? Comment, SignSignature? Signature);
     public sealed record SignSignature(string? Method, string? ImageBase64, string? SavedImageId,
         int? Page, double? X, double? Y, string? IntentId);
+
+    private static async Task<IResult> ConfirmAdminHandoffAsync(string handoffCode, HandoffConfirmRequest body,
+        HttpContext context, EmailApprovals approvals, IAudit audit)
+    {
+        if (ApplicationHost.ApplicationOf(context) is not { } application)
+            return GenericFailure();
+        var result = await approvals.ConfirmAdminEnrollmentAsync(handoffCode, body.Secret, body.Code,
+            application.Id, context.RequestAborted,
+            (conn, tx, userId, adminId) => audit.RecordAsync(conn, tx,
+                new AuditEvent("email_approval.totp_enrolled", userId.ToString(),
+                    Details(application.Id, adminId, userId, "admin-assisted-handoff", "confirm")),
+                context.RequestAborted));
+        if (result.Status == TotpConfirmStatus.Confirmed) return Results.NoContent();
+        if (result.Status == TotpConfirmStatus.InvalidCode)
+            await SafeAuditAsync(audit, new AuditEvent("email_approval.totp_failed",
+                result.UserId == Guid.Empty ? "anonymous" : result.UserId.ToString(),
+                Details(application.Id, result.AdminId, result.UserId, "admin-assisted-handoff", "confirm")));
+        return GenericFailure();
+    }
 
     private static async Task<IResult> VerifyAsync(string token, VerifyRequest body, HttpContext context,
         EmailApprovals approvals, IWorkflows workflows, IAudit audit, IConfiguration configuration)
@@ -146,6 +171,13 @@ public static class EmailApprovalEndpoints
         if (found is null)
         {
             await SafeAuditAsync(audit, RefusalEvent("unknown", Guid.Empty, Guid.Empty, Guid.Empty));
+            return GenericFailure();
+        }
+        // T16: the confirmation link is only valid on the token's own Application host.
+        if (!HostMatches(context, found.ApplicationId))
+        {
+            await SafeAuditAsync(audit, RefusalEvent("wrong_host", found.ApplicationId,
+                found.HumanTaskId, found.ApproverId));
             return GenericFailure();
         }
         var pre = TokenRefusalReason(found, now);
@@ -284,6 +316,7 @@ public static class EmailApprovalEndpoints
         var rawTicket = context.Request.Cookies[CookieName];
         var ticket = await approvals.ResolveTicketAsync(rawTicket ?? "", context.RequestAborted);
         if (ticket is null) return Unauthorized();
+        if (!HostMatches(context, ticket.ApplicationId)) return Unauthorized();
         if (!CsrfMatches(context, ticket.CsrfToken)) return Forbidden("csrf_required");
         if (!OriginMatches(context)) return Forbidden("origin_mismatch");
         var now = DateTimeOffset.UtcNow;
@@ -340,7 +373,7 @@ public static class EmailApprovalEndpoints
         }
 
         var decisionContext = new EmailApprovalDecision(ticket.TokenId, ticket.Token.TokenHash, ticket.Id,
-            ticket.ApproverId, ticket.Token.AssignmentRevision);
+            ticket.ApproverId, ticket.Token.AssignmentRevision, ticket.Token.Binding);
         var completed = await workflows.CompleteTask(ticket.ApplicationId, ticket.HumanTaskId,
             ticket.ApproverId, [], ticket.Token.AssignmentRevision, outcome, data: null, comment,
             context.RequestAborted, transaction: null, signature, ticket.ApproverId.ToString(), decisionContext);
@@ -381,6 +414,7 @@ public static class EmailApprovalEndpoints
         var rawTicket = context.Request.Cookies[CookieName];
         var ticket = await approvals.ResolveTicketAsync(rawTicket ?? "", context.RequestAborted);
         if (ticket is null) return Unauthorized();
+        if (!HostMatches(context, ticket.ApplicationId)) return Unauthorized();
         var now = DateTimeOffset.UtcNow;
         if (ticket.ExpiresAt <= now) return Unauthorized();
         if (ticket.InvalidationReason != "decision" || ticket.Token.ConsumedTicketId != ticket.Id)
@@ -424,6 +458,12 @@ public static class EmailApprovalEndpoints
         var rawTicket = context.Request.Cookies[CookieName];
         var ticket = await approvals.ResolveTicketAsync(rawTicket ?? "", context.RequestAborted);
         if (ticket is null) return (null, Unauthorized());
+        if (!HostMatches(context, ticket.ApplicationId))
+        {
+            await SafeAuditAsync(audit, RefusalEvent("wrong_host", ticket.ApplicationId,
+                ticket.HumanTaskId, ticket.ApproverId));
+            return (null, Unauthorized());
+        }
         var now = DateTimeOffset.UtcNow;
         if (ticket.ExpiresAt <= now)
         {
@@ -494,6 +534,11 @@ public static class EmailApprovalEndpoints
         return allowed.FirstOrDefault(outcome =>
             outcome is not (HumanTaskOutcomes.Reject or HumanTaskOutcomes.Return));
     }
+
+    // T16: an approval token/ticket is only honoured on its own Application's host, never on
+    // another Application's host or the platform domain.
+    private static bool HostMatches(HttpContext context, Guid applicationId) =>
+        ApplicationHost.ApplicationOf(context)?.Id == applicationId;
 
     private static bool LooksLikeToken(string? token) =>
         token is { Length: 43 } && token.All(character =>
@@ -576,7 +621,7 @@ public static class EmailApprovalEndpoints
             .Split('/', StringSplitOptions.RemoveEmptyEntries);
         // /api/sign/{token}/verify -> the token is the segment before "verify"; never keep it
         // in the limiter key in clear text.
-        var token = segments.Length >= 2 && segments[^1] == "verify"
+        var token = segments.Length >= 2 && segments[^1] is "verify" or "confirm"
             ? segments[^2]
             : segments.LastOrDefault() ?? "";
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)))[..16];
