@@ -4,9 +4,15 @@ using EgxGenesis.Persistence;
 
 namespace EgxGenesis.Modules.Audit;
 
-/// <summary>One plain-text relay email: a short localised message and a relative link, never
-/// business content (ADR-0037).</summary>
-public sealed record RelayEmail(string To, string Subject, string Body);
+/// <summary>One embedded email image (T11): referenced by <c>cid:</c> from the HTML part and
+/// attached as a linked resource; never fetched remotely.</summary>
+public sealed record RelayImage(string ContentId, string ContentType, byte[] Bytes);
+
+/// <summary>One relay email: a short localised message and a relative link, never
+/// business content (ADR-0037). <see cref="HtmlBody"/> with <see cref="Images"/> is used only
+/// by the Admin-designed approval email (T11); the default is plain text.</summary>
+public sealed record RelayEmail(string To, string Subject, string Body,
+    string? HtmlBody = null, IReadOnlyList<RelayImage>? Images = null);
 
 /// <summary>The only email path (#82, ADR-0037). A failure leaves the caller's rows
 /// untouched: the relay worker owns retries and state.</summary>
@@ -27,10 +33,6 @@ public sealed class SmtpRelaySender(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
         ArgumentException.ThrowIfNullOrWhiteSpace(fromAddress);
-        using var message = new MailMessage(fromAddress, email.To, email.Subject, email.Body)
-        {
-            IsBodyHtml = false,
-        };
         using var client = new SmtpClient(host, port);
         if (!string.IsNullOrWhiteSpace(username))
         {
@@ -40,6 +42,42 @@ public sealed class SmtpRelaySender(
             client.Credentials = new NetworkCredential(
                 username, await secrets.ResolveAsync(passwordSecret, ct));
         }
-        await client.SendMailAsync(message, ct);
+
+        if (email.HtmlBody is null)
+        {
+            using var plain = new MailMessage(fromAddress, email.To, email.Subject, email.Body)
+            {
+                IsBodyHtml = false,
+            };
+            await client.SendMailAsync(plain, ct);
+            return;
+        }
+
+        // The designed approval email: multipart/alternative with embedded cid images.
+        var streams = new List<MemoryStream>();
+        try
+        {
+            using var message = new MailMessage(fromAddress, email.To, email.Subject, email.Body)
+            {
+                IsBodyHtml = false,
+            };
+            var htmlView = AlternateView.CreateAlternateViewFromString(
+                email.HtmlBody, null, "text/html");
+            foreach (var image in email.Images ?? [])
+            {
+                var stream = new MemoryStream(image.Bytes, writable: false);
+                streams.Add(stream);
+                htmlView.LinkedResources.Add(new LinkedResource(stream, image.ContentType)
+                {
+                    ContentId = image.ContentId,
+                });
+            }
+            message.AlternateViews.Add(htmlView);
+            await client.SendMailAsync(message, ct);
+        }
+        finally
+        {
+            foreach (var stream in streams) await stream.DisposeAsync();
+        }
     }
 }

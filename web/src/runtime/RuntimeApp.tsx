@@ -34,6 +34,7 @@ import { AdminStorageSwitch } from './admin/StorageSwitchScreen'
 import { DataSourcesScreen } from './admin/DataSourcesScreen'
 import { IncidentsPage } from './admin/IncidentsScreen'
 import AuditScreen from './admin/AuditScreen'
+import EmailDesigner from './admin/EmailDesigner'
 import { AdminOffboard } from './admin/OffboardScreen'
 import TokensScreen from './account/TokensScreen'
 import Delegation from './Delegation'
@@ -628,6 +629,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
     if (path === '/admin') return <AdminApp />
     if (path === '/admin/offboard') return <AdminOffboard />
     if (path === '/admin/audit') return <AuditScreen />
+    if (path === '/admin/email-designer') return <EmailDesigner />
     if (path === '/admin/partners') return <AdminPartners />
     const partner = PARTNER_PATH.exec(path)
     if (partner) return <AdminPartnerUsers partnerId={decodeURIComponent(partner[1])} />

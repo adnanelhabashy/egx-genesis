@@ -38,6 +38,10 @@ A step can let an approver who cannot use the system approve or reject a documen
 - Negative tests required (T9 review gates): reused, expired, forged and wrong-user tokens refused; GET/HEAD never approves or reveals content; wrong TOTP, replay across tasks/hosts, lockout under rotated links, re-enrollment/admin reset revocation; ticket not valid for another task; no document before TOTP; raw-token-only view refused; CSRF denial and cookie isolation; token/OTP/signature absent from sanitized logs; Mayan never sees the browser.
 - Legal weight remains an open EGX Legal sign-off (ADR-0060); TOTP enrollment for an approver who will not log in needs an audited Admin-assisted path.
 
+## Amendment (T11, 2026-12-31): Admin-designed layout
+
+The Email Approval notification may use a layout composed by a Platform Admin from the platform's fixed block set (logo, heading, text, button, divider, footer) in Arabic and English, rendered to email-safe HTML and a plain-text part by the server (T11). The email remains link-only: one Review-and-sign button, no document, no business content and no business variables; the approval URL is always injected by the platform at send time, cannot be edited, hidden or retargeted in the designer, and is never stored in clear text (the rendered delivery is sealed and wiped after sending). The ADR-0037 links-not-content rule is unchanged. Design: [email-designer](../design/email-designer.md).
+
 ## Research
 
 - [esignature-email-approval](../research/esignature-email-approval.md) — threat evidence (Safe Links/prefetch), token/TOTP analysis, legal summary.

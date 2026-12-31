@@ -1,0 +1,526 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using EgxGenesis.Persistence;
+using EgxGenesis.Themes;
+using Npgsql;
+
+namespace EgxGenesis.Modules.Audit;
+
+/// <summary>The Admin-designed Email Approval layout (T11, user decision 2026-12-31): fixed
+/// block types in Arabic and English, rendered to email-safe HTML plus a plain-text part by the
+/// server only — the browser edits JSON, never markup (platform invariant). No business data
+/// or variables reach the email (ADR-0037); the approval URL is injected by the platform at
+/// send time and cannot be edited in the design.</summary>
+public static class EmailDesigner
+{
+    public const string ApprovalKind = "email.approval";
+    public const int MaxBlocksPerLanguage = 12;
+    public const int MaxImageBytes = 256 * 1024;
+    public const int MaxImagesBytesPerLanguage = 1024 * 1024;
+
+    public const string ApprovalSubjectEn = "Document approval requested";
+    public const string ApprovalSubjectAr = "طلب موافقة على مستند";
+    public const string ApprovalNotificationEn = "You have an approval request waiting.";
+    public const string ApprovalNotificationAr = "لديك طلب موافقة بانتظارك.";
+    public const string TestApprovalUrl = "https://example.invalid/approval";
+
+    public static readonly string[] BlockTypes = ["logo", "heading", "text", "button", "divider", "footer"];
+
+    /// <summary>The design document stored in email.email_designs: block lists per language and
+    /// a five-colour palette (all text passes through the same contrast rule as ThemeTokens).</summary>
+    public sealed record EmailDesignDocument(
+        IReadOnlyDictionary<string, IReadOnlyList<EmailBlock>> Blocks,
+        EmailColours Colours);
+
+    public sealed record EmailBlock(string Type, string Text, EmailImage? Image);
+
+    public sealed record EmailImage(string ContentType, string Base64);
+
+    public sealed record EmailColours(
+        string Background, string Text, string ButtonBackground, string ButtonText);
+
+    /// <summary>Validates an Admin design. Every error names its block so the UI can point at
+    /// it; unknown JSON fields are ignored (a schema is a whitelist, not a copy contract).</summary>
+    public static IReadOnlyList<string> Validate(string documentJson)
+    {
+        var errors = new List<string>();
+        EmailDesignDocument? document;
+        try
+        {
+            document = Parse(documentJson);
+        }
+        catch (ArgumentException exception)
+        {
+            return [exception.Message];
+        }
+        if (document is null) return ["document is not a design JSON object."];
+
+        foreach (var language in new[] { "ar", "en" })
+        {
+            if (!document.Blocks.TryGetValue(language, out var blocks) || blocks.Count == 0)
+            {
+                errors.Add($"{language}: at least one block is required.");
+                continue;
+            }
+            if (blocks.Count > MaxBlocksPerLanguage)
+                errors.Add($"{language}: {blocks.Count} blocks exceeds the {MaxBlocksPerLanguage} block limit.");
+
+            var buttons = blocks.Where(block => block.Type == "button").ToList();
+            if (buttons.Count == 0)
+                errors.Add($"{language}: the approval-link button block is required.");
+            if (buttons.Count > 1)
+                errors.Add($"{language}: only one approval-link button block is allowed.");
+
+            var imagesBytes = 0;
+            foreach (var block in blocks)
+            {
+                if (!BlockTypes.Contains(block.Type, StringComparer.Ordinal))
+                {
+                    errors.Add($"{language}: unknown block type '{block.Type}'.");
+                    continue;
+                }
+                var cap = block.Type switch
+                {
+                    "heading" => 100, "text" => 200, "footer" => 250, "button" => 100, _ => 0,
+                };
+                if (cap > 0 && block.Text.Length > cap)
+                    errors.Add($"{language} {block.Type}: {block.Text.Length} characters exceeds the {cap} limit.");
+                if (block.Type == "button" && string.IsNullOrWhiteSpace(block.Text))
+                    errors.Add($"{language} button: the label is required.");
+
+                if (block.Image is { } image)
+                {
+                    var bytes = DecodeImage(image, errors, $"{language} {block.Type}");
+                    if (bytes is not null)
+                    {
+                        imagesBytes += bytes.Value;
+                        if (bytes.Value > MaxImageBytes)
+                            errors.Add($"{language} {block.Type}: image exceeds the {MaxImageBytes / 1024} KB limit.");
+                    }
+                }
+                else if (block.Type == "logo")
+                {
+                    errors.Add($"{language} logo: an image is required.");
+                }
+            }
+            if (imagesBytes > MaxImagesBytesPerLanguage)
+                errors.Add($"{language}: images exceed the {MaxImagesBytesPerLanguage / 1024} KB total limit.");
+        }
+
+        var colours = document.Colours;
+        foreach (var (foreground, background, label) in new[]
+        {
+            (colours.Text, colours.Background, "text/background"),
+            (colours.ButtonText, colours.ButtonBackground, "button text/button"),
+        })
+        {
+            if (!IsHex(foreground) || !IsHex(background))
+            {
+                errors.Add($"{label}: colours must be #RGB or #RRGGBB hex values.");
+                continue;
+            }
+            if (ThemeTokens.ContrastRatio(foreground, background) < 4.5)
+                errors.Add($"{label}: contrast is below WCAG 2.2 AA 4.5:1.");
+        }
+        return errors;
+    }
+
+    /// <summary>Renders one language. All Admin text is HTML-encoded here — the renderer is the
+    /// only HTML producer. The button anchor is the only place the approval URL appears.</summary>
+    public static (string Html, string Text, IReadOnlyList<RelayImage> Images) Render(
+        EmailDesignDocument document, string approvalUrl, string language)
+    {
+        var blocks = document.Blocks[language];
+        var rtl = language == "ar";
+        var images = new List<RelayImage>();
+        var html = new StringBuilder();
+        var text = new StringBuilder();
+        html.Append("<!doctype html><html lang=\"").Append(language).Append("\" dir=\"")
+            .Append(rtl ? "rtl" : "ltr").Append("\"><body><table role=\"presentation\" width=\"100%\"")
+            .Append(" cellpadding=\"0\" cellspacing=\"0\" style=\"background-color:")
+            .Append(WebUtility.HtmlEncode(document.Colours.Background)).Append("\"><tr><td align=\"center\">")
+            .Append("<table role=\"presentation\" width=\"600\" cellpadding=\"16\" cellspacing=\"0\">");
+
+        foreach (var block in blocks)
+        {
+            switch (block.Type)
+            {
+                case "logo":
+                    var image = block.Image!;
+                    var bytes = Convert.FromBase64String(image.Base64);
+                    var contentId = $"egx-block-{images.Count}";
+                    images.Add(new RelayImage(contentId, image.ContentType, bytes));
+                    html.Append("<tr><td align=\"center\"><img src=\"cid:").Append(contentId)
+                        .Append("\" alt=\"\" width=\"200\"/></td></tr>");
+                    text.Append("[image]\n\n");
+                    break;
+                case "heading":
+                    html.Append("<tr><td><h1 style=\"color:").Append(WebUtility.HtmlEncode(document.Colours.Text))
+                        .Append(";font-size:22px;margin:0 0 12px 0\">")
+                        .Append(EncodeWithBreaks(block.Text)).Append("</h1></td></tr>");
+                    text.Append(block.Text).Append("\n\n");
+                    break;
+                case "text":
+                    html.Append("<tr><td style=\"color:").Append(WebUtility.HtmlEncode(document.Colours.Text))
+                        .Append(";font-size:15px;line-height:1.6\">")
+                        .Append(EncodeWithBreaks(block.Text)).Append("</td></tr>");
+                    text.Append(block.Text).Append("\n\n");
+                    break;
+                case "button":
+                    html.Append("<tr><td align=\"center\" style=\"padding:20px 0\"><a href=\"")
+                        .Append(WebUtility.HtmlEncode(approvalUrl)).Append("\" style=\"background-color:")
+                        .Append(WebUtility.HtmlEncode(document.Colours.ButtonBackground)).Append(";color:")
+                        .Append(WebUtility.HtmlEncode(document.Colours.ButtonText))
+                        .Append(";padding:12px 28px;text-decoration:none;display:inline-block;font-size:16px\">")
+                        .Append(EncodeWithBreaks(block.Text)).Append("</a></td></tr>");
+                    text.Append(block.Text).Append("\n").Append(approvalUrl).Append("\n\n");
+                    break;
+                case "divider":
+                    html.Append("<tr><td style=\"padding:8px 0\"><hr style=\"border:none;border-top:1px solid #cccccc\"/></td></tr>");
+                    text.Append("---\n\n");
+                    break;
+                case "footer":
+                    html.Append("<tr><td style=\"color:").Append(WebUtility.HtmlEncode(document.Colours.Text))
+                        .Append(";font-size:12px\">").Append(EncodeWithBreaks(block.Text)).Append("</td></tr>");
+                    text.Append(block.Text).Append('\n');
+                    break;
+            }
+        }
+
+        html.Append("</table></td></tr></table></body></html>");
+        return (html.ToString(), text.ToString().TrimEnd(), images);
+    }
+
+    /// <summary>The layout used until an Admin publishes one, in both languages.</summary>
+    public static EmailDesignDocument DefaultDocument() => new(
+        new Dictionary<string, IReadOnlyList<EmailBlock>>(StringComparer.Ordinal)
+        {
+            ["en"] =
+            [
+                new EmailBlock("heading", "Document approval requested", null),
+                new EmailBlock("text",
+                    "A document is waiting for your review and signature. Open the secure page to review and sign.",
+                    null),
+                new EmailBlock("button", "Review and sign", null),
+                new EmailBlock("footer",
+                    "This message was sent by EGX Genesis. The link is personal and for one-time use.", null),
+            ],
+            ["ar"] =
+            [
+                new EmailBlock("heading", "طلب موافقة على مستند", null),
+                new EmailBlock("text",
+                    "يوجد مستند بانتظار مراجعتك وتوقيعك. افتح الصفحة الآمنة للمراجعة والتوقيع.", null),
+                new EmailBlock("button", "راجع ووقّع", null),
+                new EmailBlock("footer", "أرسلت هذه الرسالة منصة EGX Genesis. الرابط شخصي وللاستخدام مرة واحدة.", null),
+            ],
+        },
+        new EmailColours("#ffffff", "#1f2937", "#0f766e", "#ffffff"));
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    public static string Serialize(EmailDesignDocument document) => JsonSerializer.Serialize(document, JsonOptions);
+
+    public static EmailDesignDocument Parse(string json)
+    {
+        using var element = JsonDocument.Parse(json);
+        var root = element.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException("document is not a design JSON object.");
+        var coloursElement = Required(root, "colours");
+        var colours = new EmailColours(
+            RequiredString(coloursElement, "background"), RequiredString(coloursElement, "text"),
+            RequiredString(coloursElement, "buttonBackground"), RequiredString(coloursElement, "buttonText"));
+        var blocks = new Dictionary<string, IReadOnlyList<EmailBlock>>(StringComparer.Ordinal);
+        foreach (var language in new[] { "ar", "en" })
+        {
+            if (!root.TryGetProperty("blocks", out var byLanguage)
+                || byLanguage.ValueKind != JsonValueKind.Object
+                || !byLanguage.TryGetProperty(language, out var list)
+                || list.ValueKind != JsonValueKind.Array)
+            {
+                blocks[language] = [];
+                continue;
+            }
+            var parsed = new List<EmailBlock>();
+            foreach (var item in list.EnumerateArray())
+            {
+                var type = RequiredString(item, "type");
+                var text = item.TryGetProperty("text", out var textElement)
+                    && textElement.ValueKind == JsonValueKind.String
+                    ? textElement.GetString() ?? "" : "";
+                EmailImage? image = null;
+                if (item.TryGetProperty("image", out var imageElement)
+                    && imageElement.ValueKind == JsonValueKind.Object)
+                {
+                    image = new EmailImage(
+                        RequiredString(imageElement, "contentType"),
+                        RequiredString(imageElement, "base64"));
+                }
+                parsed.Add(new EmailBlock(type, text, image));
+            }
+            blocks[language] = parsed;
+        }
+        return new EmailDesignDocument(blocks, colours);
+
+        static JsonElement Required(JsonElement owner, string name) =>
+            owner.TryGetProperty(name, out var value) ? value
+                : throw new ArgumentException($"document is missing '{name}'.");
+        static string RequiredString(JsonElement owner, string name) =>
+            Required(owner, name).ValueKind == JsonValueKind.String
+                ? Required(owner, name).GetString() ?? ""
+                : throw new ArgumentException($"document field '{name}' must be a string.");
+    }
+
+    private static int? DecodeImage(EmailImage image, List<string> errors, string where)
+    {
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(image.Base64);
+        }
+        catch (FormatException)
+        {
+            errors.Add($"{where}: image is not valid base64.");
+            return null;
+        }
+        var png = image.ContentType == "image/png" && bytes.AsSpan().StartsWith(PngMagic);
+        var jpeg = image.ContentType == "image/jpeg" && bytes.AsSpan().StartsWith(JpegMagic);
+        if (!png && !jpeg)
+            errors.Add($"{where}: only PNG and JPEG images are allowed.");
+        return bytes.Length;
+    }
+
+    private static readonly byte[] PngMagic = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    private static readonly byte[] JpegMagic = [0xFF, 0xD8, 0xFF];
+
+    private static bool IsHex(string value) =>
+        value.Length is 4 or 7 && value[0] == '#'
+        && value.Skip(1).All(character => Uri.IsHexDigit(character));
+
+    private static string EncodeWithBreaks(string value) =>
+        string.Join("<br/>", WebUtility.HtmlEncode(value).Split('\n'));
+}
+
+/// <summary>Stores the Admin design: one Draft and one Published row (email.email_designs).
+/// Validation runs here too, so every write path enforces the caps and block rules.</summary>
+public sealed class EmailDesignStore(Func<string> connectionString)
+{
+    public sealed record DesignRow(string Status, string Document, DateTimeOffset UpdatedAt);
+
+    public async Task<IReadOnlyList<DesignRow>> GetAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = new NpgsqlConnection(connectionString());
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT status, document::text, updated_at FROM email.email_designs
+            WHERE status IN ('Draft', 'Published')
+            ORDER BY status
+            """, connection);
+        var rows = new List<DesignRow>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+            rows.Add(new DesignRow(reader.GetString(0), reader.GetString(1), reader.GetDateTime(2)));
+        return rows;
+    }
+
+    public async Task SaveDraftAsync(string documentJson, Guid actorId, CancellationToken cancellationToken) =>
+        await UpsertAsync("Draft", documentJson, actorId, cancellationToken);
+
+    public async Task PublishAsync(string documentJson, Guid actorId, CancellationToken cancellationToken) =>
+        await UpsertAsync("Published", documentJson, actorId, cancellationToken);
+
+    private async Task UpsertAsync(string status, string documentJson, Guid actorId,
+        CancellationToken cancellationToken)
+    {
+        var errors = EmailDesigner.Validate(documentJson);
+        if (errors.Count > 0)
+            throw new ArgumentException(string.Join(' ', errors), nameof(documentJson));
+        await using var connection = new NpgsqlConnection(connectionString());
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO email.email_designs (status, document, updated_by)
+            VALUES ($1, $2::jsonb, $3)
+            ON CONFLICT ((status)) DO UPDATE
+            SET document = EXCLUDED.document, updated_by = EXCLUDED.updated_by,
+                updated_at = now(), version = email.email_designs.version + 1
+            """, connection);
+        command.Parameters.AddWithValue(status);
+        command.Parameters.AddWithValue(documentJson);
+        command.Parameters.AddWithValue(actorId);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+}
+
+/// <summary>The render-and-send seam T9 calls for the approval email (docs/design/email-designer.md):
+/// renders the published design (or the default layout), seals the result for the outbox, and
+/// enqueues one durable delivery in the CALLER's Application transaction (ADR-0053). The
+/// single-use approval URL lives only inside the sealed delivery row (cleared when Sent) and
+/// in the SMTP exchange — never in audit rows or logs.</summary>
+public sealed class ApprovalEmailSender(
+    Func<string> connectionString, IOutbox outbox, ISecretStore secrets, string deliveryKeySecret)
+{
+    public async Task SendApprovalEmailAsync(Guid approverUserId, string approvalUrl, string language,
+        CancellationToken cancellationToken = default)
+    {
+        if (approverUserId == Guid.Empty)
+            throw new ArgumentException("An approver is required.", nameof(approverUserId));
+        if (!Uri.TryCreate(approvalUrl, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps)
+            throw new ArgumentException("An absolute https approval URL is required.", nameof(approvalUrl));
+        if (language is not ("ar" or "en"))
+            throw new ArgumentException("Language must be 'ar' or 'en'.", nameof(language));
+        var scope = ApplicationScope.Current ?? throw new InvalidOperationException(
+            "SendApprovalEmailAsync joins the caller's Application transaction (ADR-0053); " +
+            "there is no active ApplicationScope.");
+
+        var document = await LoadPublishedAsync(cancellationToken) ?? EmailDesigner.DefaultDocument();
+        var (html, text, images) = EmailDesigner.Render(document, approvalUrl, language);
+        var key = Convert.FromBase64String(
+            (await secrets.ResolveAsync(deliveryKeySecret, cancellationToken)).Trim());
+        if (key.Length != 32)
+            throw new InvalidOperationException("The email delivery key secret must be 32 bytes (base64).");
+        var deliveryId = Guid.NewGuid();
+        await using (var command = new NpgsqlCommand(
+            """
+            INSERT INTO email.email_deliveries
+                (id, user_id, language, html_cipher, text_cipher, url_cipher, images_cipher)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            """, scope.Connection, scope.Transaction))
+        {
+            command.Parameters.AddWithValue(deliveryId);
+            command.Parameters.AddWithValue(approverUserId);
+            command.Parameters.AddWithValue(language);
+            command.Parameters.AddWithValue(Sealed.Seal(key, html));
+            command.Parameters.AddWithValue(Sealed.Seal(key, text));
+            command.Parameters.AddWithValue(Sealed.Seal(key, approvalUrl));
+            command.Parameters.AddWithValue(Sealed.Seal(key, JsonSerializer.Serialize(images)));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await outbox.Enqueue(EmailDesigner.ApprovalKind, new { userId = approverUserId, deliveryId }, null);
+    }
+
+    private async Task<EmailDesigner.EmailDesignDocument?> LoadPublishedAsync(
+        CancellationToken cancellationToken)
+    {
+        await using var connection = new NpgsqlConnection(connectionString());
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT document::text FROM email.email_designs
+            WHERE status = 'Published'
+            ORDER BY updated_at DESC
+            LIMIT 1
+            """, connection);
+        var json = await command.ExecuteScalarAsync(cancellationToken) as string;
+        return json is null ? null : EmailDesigner.Parse(json);
+    }
+}
+
+/// <summary>The outbox-worker's half of the approval delivery: reads and unseals one pending
+/// delivery, and inside the acknowledge transaction marks it Sent and wipes the sealed
+/// material (lead condition: the token URL never persists in clear text).</summary>
+public sealed class ApprovalEmailDeliveries(
+    Func<string> connectionString, ISecretStore secrets, string deliveryKeySecret)
+{
+    public sealed record ApprovalMail(
+        Guid DeliveryId, string Language, string Html, string Text, string Url,
+        IReadOnlyList<RelayImage> Images);
+
+    public async Task<ApprovalMail?> ReadPendingAsync(Guid deliveryId, CancellationToken cancellationToken)
+    {
+        await using var connection = new NpgsqlConnection(connectionString());
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT language, html_cipher, text_cipher, url_cipher, images_cipher
+            FROM email.email_deliveries
+            WHERE id = $1 AND state = 'Pending'
+            """, connection);
+        command.Parameters.AddWithValue(deliveryId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        var key = Convert.FromBase64String((await secrets.ResolveAsync(deliveryKeySecret, cancellationToken)).Trim());
+        return new ApprovalMail(
+            deliveryId, reader.GetString(0),
+            Sealed.Open(key, reader.GetString(1)), Sealed.Open(key, reader.GetString(2)),
+            Sealed.Open(key, reader.GetString(3)),
+            JsonSerializer.Deserialize<IReadOnlyList<RelayImage>>(Sealed.Open(key, reader.GetString(4)))!);
+    }
+
+    /// <summary>Marks the outbox message and the delivery Sent in the caller's transaction and
+    /// clears every sealed field, so the token URL and rendered mail are gone once delivered.
+    /// The connection is the worker's scoped one; Npgsql enlists the commands on its current
+    /// transaction.</summary>
+    public async Task MarkSentAsync(Guid outboxMessageId, Guid applicationId, Guid userId, Guid deliveryId,
+        NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using (var wipe = new NpgsqlCommand(
+            """
+            UPDATE email.email_deliveries
+            SET state = 'Sent', sent_at = now(), html_cipher = NULL, text_cipher = NULL,
+                url_cipher = NULL, images_cipher = NULL
+            WHERE id = $1 AND state = 'Pending'
+            """, connection))
+        {
+            wipe.Parameters.AddWithValue(deliveryId);
+            if (await wipe.ExecuteNonQueryAsync(cancellationToken) == 0)
+                throw new InvalidOperationException($"Approval delivery {deliveryId} is not pending.");
+        }
+        await using (var notify = new NpgsqlCommand(
+            """
+            INSERT INTO audit.notifications
+                (application_id, user_id, outbox_message_id, kind, message_ar, message_en, link)
+            VALUES ($1, $2, $3, $4, $5, $6, '/')
+            """, connection))
+        {
+            notify.Parameters.AddWithValue(applicationId);
+            notify.Parameters.AddWithValue(userId);
+            notify.Parameters.AddWithValue(outboxMessageId);
+            notify.Parameters.AddWithValue(EmailDesigner.ApprovalKind);
+            notify.Parameters.AddWithValue(EmailDesigner.ApprovalNotificationAr);
+            notify.Parameters.AddWithValue(EmailDesigner.ApprovalNotificationEn);
+            await notify.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await using var sent = new NpgsqlCommand(
+            "UPDATE audit.outbox_messages SET state = 'Sent', sent_at = now(), claimed_at = NULL WHERE id = $1",
+            connection);
+        sent.Parameters.AddWithValue(outboxMessageId);
+        await sent.ExecuteNonQueryAsync(cancellationToken);
+    }
+}
+
+/// <summary>AES-256-GCM with a random 12-byte nonce prefixed to the ciphertext; one key
+/// (32 bytes) comes from the secret store by reference and never persists anywhere.</summary>
+public static class Sealed
+{
+    public static string Seal(byte[] key, string plaintext)
+    {
+        var nonce = RandomNumberGenerator.GetBytes(12);
+        var plain = Encoding.UTF8.GetBytes(plaintext);
+        var cipher = new byte[plain.Length];
+        var tag = new byte[16];
+        using (var aes = new AesGcm(key, tag.Length))
+            aes.Encrypt(nonce, plain, cipher, tag);
+        return Convert.ToBase64String([.. nonce, .. cipher, .. tag]);
+    }
+
+    public static string Open(byte[] key, string sealedValue)
+    {
+        var packed = Convert.FromBase64String(sealedValue);
+        if (packed.Length < 12 + 16)
+            throw new InvalidOperationException("Sealed value is truncated.");
+        var nonce = packed.AsSpan(0, 12);
+        var tag = packed.AsSpan(packed.Length - 16);
+        var cipher = packed.AsSpan(12, packed.Length - 12 - 16);
+        var plain = new byte[cipher.Length];
+        using var aes = new AesGcm(key, tag.Length);
+        aes.Decrypt(nonce, cipher, tag, plain);
+        return Encoding.UTF8.GetString(plain);
+    }
+}

@@ -1,0 +1,174 @@
+using System.Text.Json;
+using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Audit;
+using EgxGenesis.Persistence;
+using EgxGenesis.Worker;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace EgxGenesis.Api.Tests.EmailDesigner;
+/// <summary>T11 (lead condition 1): the approval email renders through the Admin design (or
+/// the default layout), the single-use URL travels sealed and reaches only the SMTP exchange,
+/// and the acknowledge transaction wipes the rendered mail so nothing persists in clear text.</summary>
+[Collection("Postgres")]
+public sealed class ApprovalEmailDeliveryTests(SharedTablesFixture db) : IClassFixture<SharedTablesFixture>
+{
+    private static readonly Guid App = Guid.Parse("82100000-0000-0000-0000-0000000000e9");
+    private static readonly Guid User = Guid.Parse("82100000-0000-0000-0000-0000000000e1");
+    private const string ApprovalUrl = "https://approve.egx.test/t/5ecret-token-9f2";
+
+    [Fact]
+    public async Task Approval_email_sends_once_and_is_wiped_after_delivery()
+    {
+        await db.ResetDataAsync();
+        var configuration = BuildConfiguration();
+        var sender = new ApprovalEmailSender(
+            () => SharedTablesFixture.ConnectionStringFor("audit"),
+            new Outbox(), new ConfigurationSecretStore(configuration), "EmailDesigner:DeliveryKey");
+        await using (var tx = await ApplicationScope.BeginAsync(
+            SharedTablesFixture.ConnectionStringFor("workflows"), "egx_workflows", App, User,
+            PartnerScope.Internal))
+        {
+            await sender.SendApprovalEmailAsync(User, ApprovalUrl, "en");
+            await tx.Transaction.CommitAsync();
+        }
+
+        var relay = new FakeRelaySender();
+        using var helper = new WorkerHelper(relay, configuration,
+            new FakeDirectory(new Dictionary<Guid, string> { [User] = "approver@egx.test" }));
+        Assert.Equal(1, await helper.Worker.RunOnceAsync(default));
+        var deliveryState = await db.AdminQuerySingleAsync<string>(
+            "SELECT state FROM email.email_deliveries");
+        Assert.True(deliveryState == "Sent",
+            $"delivery is {deliveryState}; worker log: {string.Join(" || ", helper.Logs)}");
+
+        var email = Assert.Single(relay.Emails);
+        Assert.Equal("approver@egx.test", email.To);
+        Assert.NotNull(email.HtmlBody);
+        Assert.Equal(1, CountOccurrences(email.HtmlBody!, ApprovalUrl));
+        Assert.Contains("Review and sign", email.HtmlBody);
+        Assert.Contains(ApprovalUrl, email.Body);
+
+        Assert.Equal("Sent", await db.AdminQuerySingleAsync<string>(
+            "SELECT state FROM email.email_deliveries"));
+        Assert.Equal(1L, await db.AdminQuerySingleAsync<long>(
+            """
+            SELECT count(*) FROM email.email_deliveries
+            WHERE state = 'Sent' AND html_cipher IS NULL AND text_cipher IS NULL
+              AND url_cipher IS NULL AND images_cipher IS NULL
+            """));
+        Assert.Equal("Sent", await db.AdminQuerySingleAsync<string>(
+            "SELECT state FROM audit.outbox_messages WHERE kind = 'email.approval'"));
+        Assert.Equal("/", await db.AdminQuerySingleAsync<string>(
+            "SELECT link FROM audit.notifications WHERE kind = 'email.approval'"));
+
+        // The URL appears nowhere persisted: not in the outbox payload, the notification row,
+        // or the audit trail.
+        var payloadLeaks = await db.AdminQueryAsync<long>(
+            "SELECT count(*) FROM audit.outbox_messages WHERE payload::text LIKE '%' || $1 || '%'",
+            reader => reader.GetInt64(0), ApprovalUrl);
+        Assert.Equal(0L, Assert.Single(payloadLeaks));
+        var auditLeaks = await db.AdminQueryAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE details::text LIKE '%' || $1 || '%'",
+            reader => reader.GetInt64(0), ApprovalUrl);
+        Assert.Equal(0L, Assert.Single(auditLeaks));
+    }
+
+    [Fact]
+    public async Task Send_rejects_non_https_urls_and_unknown_languages()
+    {
+        await db.ResetDataAsync();
+        var configuration = BuildConfiguration();
+        var sender = new ApprovalEmailSender(
+            () => SharedTablesFixture.ConnectionStringFor("audit"),
+            new Outbox(), new ConfigurationSecretStore(configuration), "EmailDesigner:DeliveryKey");
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => sender.SendApprovalEmailAsync(User, "http://insecure.egx.test/t", "en"));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => sender.SendApprovalEmailAsync(User, ApprovalUrl, "fr"));
+        Assert.Equal(0L, await db.AdminQuerySingleAsync<long>("SELECT count(*) FROM email.email_deliveries"));
+    }
+
+    private static IConfiguration BuildConfiguration() => new ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Audit:ConnectionString"] = SharedTablesFixture.ConnectionStringFor("audit"),
+            ["Outbox:RelayHost"] = "relay.egx.test",
+            ["Secrets:EmailDesigner:DeliveryKey"] = Convert.ToBase64String(
+                System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
+        })
+        .Build();
+
+    private static int CountOccurrences(string haystack, string needle) =>
+        needle.Length == 0 ? 0 : (haystack.Length - haystack.Replace(needle, "").Length) / needle.Length;
+
+    private sealed class WorkerHelper : IDisposable
+    {
+        private readonly ServiceProvider provider;
+
+        public WorkerHelper(FakeRelaySender sender, IConfiguration configuration, IDirectory directory)
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(directory);
+            services.AddSingleton<IRelaySender>(sender);
+            provider = services.BuildServiceProvider();
+            Logs = new List<string>();
+            var logger = new CapturingLogger(Logs);
+            Worker = new OutboxWorker(provider.GetRequiredService<IServiceScopeFactory>(),
+                configuration, logger);
+        }
+
+        public OutboxWorker Worker { get; }
+
+        public List<string> Logs { get; }
+
+        public void Dispose() => provider.Dispose();
+    }
+
+    private sealed class CapturingLogger(List<string> logs) : Microsoft.Extensions.Logging.ILogger<OutboxWorker>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            logs.Add(formatter(state, exception) + (exception is null ? "" : $" | {exception.GetType().Name}: {exception.Message}"));
+        }
+    }
+
+    private sealed class FakeRelaySender : IRelaySender
+    {
+        public List<RelayEmail> Emails { get; } = [];
+
+        public Task SendAsync(RelayEmail email, CancellationToken ct)
+        {
+            Emails.Add(email);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeDirectory(IReadOnlyDictionary<Guid, string> emails) : IDirectory
+    {
+        public Task<Guid?> FindByDistinguishedNameAsync(string distinguishedName,
+            CancellationToken cancellationToken = default) => Task.FromResult<Guid?>(null);
+
+        public Task<Guid?> FindByIdAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(emails.ContainsKey(userId) ? userId : (Guid?)null);
+
+        public Task<string?> FindEmailByIdAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(emails.GetValueOrDefault(userId));
+
+        public Task<string?> FindManagerDistinguishedNameAsync(Guid userId,
+            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+
+        public Task<IReadOnlyList<DirectoryUser>> SearchAsync(string query, int take,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DirectoryUser>>([]);
+
+        public Task<IReadOnlyList<DirectoryGroup>> SearchGroupsAsync(string query, int take,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DirectoryGroup>>([]);
+    }
+}
