@@ -37,7 +37,15 @@ public sealed record AssignableRoleHolders(string? TaskRole, string? Role, IRead
 public sealed record HumanTaskStepInfo(Guid Id, Guid ApplicationId, string Name, int Revision, string State,
     string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy,
     string FormKey, int FormVersion, Guid RecordId, IReadOnlyList<string> AllowedOutcomes,
-    IReadOnlyList<string> CommentRequiredOutcomes);
+    IReadOnlyList<string> CommentRequiredOutcomes, SignatureStepSnapshot? Signature = null);
+
+/// <summary>T8: the Signature Step's readiness on the step read. A non-PDF Attachment is
+/// reported here so the approver sees no signature UI; the server refuses the completion too.</summary>
+public sealed record SignatureStepState(Guid? AttachmentId, string State, int? PageCount = null,
+    string? Error = null, string? SignedSha256 = null, long? SignedDocumentId = null);
+
+public sealed record SignaturePageResult(AttachmentOutcome Outcome, byte[]? Bytes = null,
+    string? ContentType = null);
 
 /// <summary>Who completed a Human Task, with which outcome and when (#176): later steps read
 /// it, e.g. to assign the work back to the earlier actor.</summary>
@@ -52,7 +60,8 @@ public sealed record HumanTaskPreviousCompletion(string Outcome, string? Comment
 /// facts once the task is done.</summary>
 public sealed record HumanTaskStep(HumanTaskStepInfo Task, string FormSchema, BusinessRecord Record,
     string Entity, IReadOnlyList<string> WritableFields, HumanTaskCompletedFacts? CompletedFacts,
-    bool Processing, HumanTaskPreviousCompletion? PreviousCompletion = null);
+    bool Processing, HumanTaskPreviousCompletion? PreviousCompletion = null,
+    SignatureStepState? SignatureState = null);
 
 public enum TaskCompletionStatus
 {
@@ -71,11 +80,19 @@ public enum TaskCompletionStatus
     Invalid,
     /// <summary>The Business Record changed since the step read it; reload and retry.</summary>
     RecordConflict,
+    /// <summary>A Signature Step approval was submitted without a signature.</summary>
+    SignatureRequired,
+    /// <summary>The signature was refused (non-PDF, encrypted, active content, hidden field,
+    /// wrong method/image, changed source); the task stays open.</summary>
+    SignatureRefused,
+    /// <summary>The document store (Mayan) is unreachable; retry later, nothing was signed.</summary>
+    SignatureUnavailable,
 }
 
 public sealed record HumanTaskCompletion(TaskCompletionStatus Status, int Revision, string? Outcome = null,
     string? Field = null, IReadOnlyList<RecordError>? Errors = null, SubmissionReceipt? Receipt = null,
-    string[]? AllowedOutcomes = null, IReadOnlyDictionary<string, string[]>? FieldErrors = null);
+    string[]? AllowedOutcomes = null, IReadOnlyDictionary<string, string[]>? FieldErrors = null,
+    string? Error = null);
 
 public sealed record StepTaskMatch(Guid TaskId, int Revision, string ActivityId,
     string[] AllowedOutcomes, bool IsOpen, bool MatchesActivity, Guid? RecordId);
@@ -129,7 +146,8 @@ public interface IWorkflows
         string? escalationRole = null, bool isSubmissionPoint = false,
         IReadOnlyCollection<string>? commentRequiredOutcomes = null,
         IReadOnlyDictionary<string, string>? fieldAccess = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        SignatureStepSnapshot? signature = null);
 
     /// <summary>Stores a Human Task whose Assignment could not be resolved — no manager, an
     /// unknown DN, a manager without Membership, a failed directory call, a missing Requester
@@ -179,6 +197,16 @@ public interface IWorkflows
     Task<TaskAttachmentPin?> ResolveTaskScopeAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
 
+    /// <summary>T8: one server-authorized page image of the Signature Step's PDF, through the
+    /// same task pin and Mayan proxy as a preview; never a Mayan URL.</summary>
+    Task<SignaturePageResult> GetSignaturePageAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, int pageNumber, CancellationToken cancellationToken = default);
+
+    /// <summary>T8: the Signed Copy is reachable only after the task committed (never before),
+    /// and only to a person who may open the task; bytes are hash-verified on read.</summary>
+    Task<SignedCopyBytes> GetSignedCopyAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
+
     /// <summary>Whether the caller is a Member holding the Escalation Application Role of an
     /// Escalated task (#447); such a holder may open and reassign that task without the
     /// 'reassign' permission.</summary>
@@ -200,7 +228,8 @@ public interface IWorkflows
     Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
         string? comment = null, CancellationToken cancellationToken = default,
-        ApplicationTransaction? transaction = null);
+        ApplicationTransaction? transaction = null, SignatureSubmission? signature = null,
+        string? actorDisplayName = null);
 
     /// <summary>Looks up the task for a Business Record and activity inside the caller's Partner
     /// scope (#90), returning null when no visible task exists for that record.</summary>
@@ -281,7 +310,8 @@ public interface IWorkflows
 internal sealed partial class WorkflowsModule(Func<string> connectionString, IRecords? records = null,
     IApplications? applications = null, IAccess? access = null, Func<string?>? appConnectionString = null,
     IPartnerScope? partnerScope = null, TimeProvider? timeProvider = null, IOutbox? outbox = null,
-    IAudit? audit = null, ISubmissions? submissions = null, Func<IAttachments?>? attachments = null)
+    IAudit? audit = null, ISubmissions? submissions = null, Func<IAttachments?>? attachments = null,
+    Func<ISignatures?>? signatures = null)
     : IWorkflows
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -298,7 +328,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         string? escalationRole = null, bool isSubmissionPoint = false,
         IReadOnlyCollection<string>? commentRequiredOutcomes = null,
         IReadOnlyDictionary<string, string>? fieldAccess = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        SignatureStepSnapshot? signature = null)
     {
         assignmentRole = string.IsNullOrWhiteSpace(assignmentRole) ? null : assignmentRole;
         if ((assigneeId is null) == (assignmentRole is null))
@@ -326,6 +357,25 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             .Select(outcome => outcome.Trim())
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+
+        var signatureSnapshot = signature is { Enabled: true }
+            ? signature with
+            {
+                Field = signature.Field?.Trim(),
+                Methods = signature.Methods.Where(SignatureMethods.IsValid).Distinct(StringComparer.Ordinal).ToArray(),
+            }
+            : SignatureStepSnapshot.Disabled;
+        if (signatureSnapshot.Enabled && (string.IsNullOrWhiteSpace(signatureSnapshot.Field)
+            || signatureSnapshot.Methods.Length == 0
+            || !SignaturePlacements.IsValidMode(signatureSnapshot.PlacementMode)))
+            throw new ArgumentException("A Signature Step needs a field, allowed methods and a placement mode.",
+                nameof(signature));
+        // ADR-0060: a Signature Step's Reject always requires an Outcome Comment.
+        if (signatureSnapshot.Enabled)
+            commentRequired = commentRequired
+                .Append(HumanTaskOutcomes.Reject)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
 
         var distinctFrom = (distinctFromActivityIds ?? [])
             .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -386,9 +436,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                          excluded_actor_ids, escalation_role, form_key, form_version, record_id,
                          allowed_outcomes, partner_owner_id, on_behalf_of, due_at,
                          reminder_offsets_minutes, escalation_after_minutes, submission_point,
-                         comment_required_outcomes, field_access)
+                         comment_required_outcomes, field_access, signature)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-                            $19, $20, $21, $22, $23, $24)
+                            $19, $20, $21, $22, $23, $24, $25)
                     ON CONFLICT (application_id, workflow_instance_id, activity_id)
                         WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
                     DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id,
@@ -443,6 +493,11 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             cmd.Parameters.Add(new NpgsqlParameter
             {
                 Value = JsonSerializer.Serialize(fieldAccess ?? (IReadOnlyDictionary<string, string>)new Dictionary<string, string>()),
+                NpgsqlDbType = NpgsqlDbType.Jsonb,
+            });
+            cmd.Parameters.Add(new NpgsqlParameter
+            {
+                Value = JsonSerializer.Serialize(signatureSnapshot, SignatureJson.Options),
                 NpgsqlDbType = NpgsqlDbType.Jsonb,
             });
             var taskId = (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
@@ -705,7 +760,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     public async Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
         string? comment = null, CancellationToken cancellationToken = default,
-        ApplicationTransaction? transaction = null)
+        ApplicationTransaction? transaction = null, SignatureSubmission? signature = null,
+        string? actorDisplayName = null)
     {
         if (string.IsNullOrWhiteSpace(outcome))
             throw new ArgumentException("A completion outcome is required.", nameof(outcome));
@@ -739,14 +795,26 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return failure!;
         }
 
+        // ADR-0060: a Signature Step produces the Signed Copy (a new private Mayan document;
+        // the original is never edited) before the completion transaction, and the completion
+        // rechecks the source binding under the locked task row before committing.
+        PreparedSignature? prepared = null;
+        if (row.Signature.Enabled && SignsOn(row.Signature, outcome))
+        {
+            var prep = await PrepareSignatureAsync(applicationId, actorId, groups, row, outcome, data,
+                signature, actorDisplayName, cancellationToken);
+            if (prep.Failure is not null) return prep.Failure;
+            prepared = prep.Prepared;
+        }
+
         // No data: the task, its outbox row and its history commit in one statement. A
         // Submission Point needs the shared transaction to freeze its Submission with them.
         if (data is null)
         {
-            if (row.SubmissionPoint)
+            if (row.SubmissionPoint || prepared is not null)
                 return await CompleteLockedAsync(applicationId, actorId, groups, partner, taskId,
                     revision, outcome, updateRecord: null, comment: outcomeComment, cancellationToken,
-                    transaction);
+                    transaction, prepared, actorDisplayName);
             string? committed;
             if (transaction is not null)
             {
@@ -795,7 +863,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                     cancellationToken);
                 return written.Outcome == RecordOutcome.Ok ? null : MapRecordFailure(written, locked.Revision);
             },
-            comment: outcomeComment, cancellationToken, transaction);
+            comment: outcomeComment, cancellationToken, transaction, prepared, actorDisplayName);
     }
 
     // Locks the task row, runs an optional record write, records completion + outbox and freezes
@@ -803,7 +871,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     private async Task<HumanTaskCompletion> CompleteLockedAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, PartnerScope partner, Guid taskId, int revision, string outcome,
         Func<ApplicationTransaction, StepRow, Task<HumanTaskCompletion?>>? updateRecord,
-        string? comment, CancellationToken cancellationToken, ApplicationTransaction? transaction)
+        string? comment, CancellationToken cancellationToken, ApplicationTransaction? transaction,
+        PreparedSignature? prepared = null, string? actorDisplayName = null)
     {
         var ownsTx = transaction is null;
         var tx = transaction ?? await ApplicationScope.BeginAsync(AppConnectionString(), "egx_workflows",
@@ -830,6 +899,17 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                         Receipt = await Submissions().GetByTaskAsync(applicationId, taskId, cancellationToken),
                     };
                 return recheck;
+            }
+
+            if (prepared is not null && !await SignatureSourceMatchesAsync(applicationId, actorId, groups,
+                    locked!, prepared, cancellationToken))
+            {
+                if (ownsTx)
+                    await tx.Transaction.RollbackAsync(cancellationToken);
+                await AuditRefusalAsync(applicationId, taskId, actorId, outcome, "signature_source_changed",
+                    prepared.AttachmentId, locked!.Signature.Field, cancellationToken);
+                return new HumanTaskCompletion(TaskCompletionStatus.SignatureRefused, locked!.Revision,
+                    outcome, Error: "signature_source_changed");
             }
 
             if (updateRecord is not null && await updateRecord(tx, locked!) is { } recordFailure)
@@ -861,6 +941,41 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                         await tx.Transaction.RollbackAsync(cancellationToken);
                     return InvalidCompletion(locked.Revision, [new RecordError(error.Field, "invalid_attachment")]);
                 }
+            }
+            if (prepared is not null)
+            {
+                // ADR-0060: the Signature Record is the appended audit event and the final
+                // statement before commit; a failed append rolls the outcome and resume back.
+                var result = prepared.Result;
+                var auditDetails = new Dictionary<string, string?>
+                {
+                    ["applicationId"] = applicationId.ToString(),
+                    ["humanTaskId"] = taskId.ToString(),
+                    ["assignmentRevision"] = revision.ToString(),
+                    ["actor"] = actorId.ToString(),
+                    ["actorName"] = actorDisplayName ?? result.ActorName ?? "",
+                    ["channel"] = "in-app",
+                    ["method"] = result.Method,
+                    ["outcome"] = outcome,
+                    ["recordId"] = locked.RecordId?.ToString(),
+                    ["field"] = locked.Signature.Field,
+                    ["attachmentId"] = prepared.AttachmentId.ToString(),
+                    ["originalDocumentId"] = result.OriginalDocumentId?.ToString(),
+                    ["originalFileId"] = result.OriginalFileId?.ToString(),
+                    ["originalSha256"] = result.OriginalSha256,
+                    ["signedDocumentId"] = result.SignedDocumentId?.ToString(),
+                    ["signedFileId"] = result.SignedFileId?.ToString(),
+                    ["signedSha256"] = result.SignedSha256,
+                    ["placementMode"] = result.Placement?.Mode,
+                    ["placementPage"] = result.Placement?.Page.ToString(),
+                    ["placementX"] = result.Placement?.CentreX.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                    ["placementY"] = result.Placement?.CentreY.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                    ["time"] = clock.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                };
+                var signaturesAudit = audit ?? throw new InvalidOperationException(
+                    "The Audit module is required to append a Signature Record (ADR-0060).");
+                await signaturesAudit.RecordAsync(tx.Connection, tx.Transaction,
+                    new AuditEvent("signature.recorded", actorId.ToString(), auditDetails), cancellationToken);
             }
             if (ownsTx)
                 await tx.Transaction.CommitAsync(cancellationToken);
@@ -1023,12 +1138,17 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             && row.CompletedAt is { } completedAt && row.Outcome is { } completedOutcome
             ? new HumanTaskCompletedFacts(completedBy, completedOutcome, completedAt)
             : null;
+        var signatureState = row.Signature.Enabled
+            ? await SignatureStateAsync(applicationId, actorId, groups, row, binding.Entity, hidden,
+                read.Record.Data, cancellationToken)
+            : null;
         return new HumanTaskStep(
             new HumanTaskStepInfo(row.Id, row.ApplicationId, row.Name, row.Revision, row.State,
                 row.AssignmentRule, row.AssigneeId, row.AssignmentRole, row.ClaimedBy, row.FormKey!,
-                row.FormVersion!.Value, row.RecordId.Value, row.AllowedOutcomes, row.CommentRequiredOutcomes),
+                row.FormVersion!.Value, row.RecordId.Value, row.AllowedOutcomes, row.CommentRequiredOutcomes,
+                row.Signature.Enabled ? row.Signature : null),
             FormioSchema.WithoutFields(form.Content, hidden), read.Record, binding.Entity, writable, facts,
-            processing, previous);
+            processing, previous, signatureState);
     }
 
     public async Task<TaskAttachmentPin?> ResolveTaskAttachmentAsync(Guid applicationId, Guid taskId,
@@ -1264,8 +1384,10 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (!row.AllowedOutcomes.Contains(outcome, StringComparer.Ordinal))
             return new HumanTaskCompletion(TaskCompletionStatus.OutcomeNotAllowed, row.Revision, outcome,
                 AllowedOutcomes: row.AllowedOutcomes);
-        // #382: the Outcome Comment rule is enforced server-side before any write.
-        if (row.CommentRequiredOutcomes.Contains(outcome, StringComparer.Ordinal) && comment is null)
+        // #382: the Outcome Comment rule is enforced server-side before any write; a
+        // Signature Step's Reject always needs one (ADR-0060).
+        if ((row.CommentRequiredOutcomes.Contains(outcome, StringComparer.Ordinal)
+                || (row.Signature.Enabled && outcome == HumanTaskOutcomes.Reject)) && comment is null)
             return new HumanTaskCompletion(TaskCompletionStatus.CommentRequired, row.Revision, outcome);
         if (comment is not null && comment.EnumerateRunes().Count() > 2000)
             return new HumanTaskCompletion(TaskCompletionStatus.CommentTooLong, row.Revision, outcome);
@@ -1590,6 +1712,350 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return true;
         });
 
+    // --- T8 Signature Step (ADR-0060) ---
+
+    private sealed record PreparedSignature(SignaturePrepareResult Result, Guid AttachmentId,
+        Guid RecordId, string Entity, string Field, string Outcome);
+
+    private sealed record SignaturePrepOutcome(HumanTaskCompletion? Failure, PreparedSignature? Prepared);
+
+    private ISignatures? Signatures() => signatures?.Invoke();
+
+    private static bool SignsOn(SignatureStepSnapshot snapshot, string outcome) =>
+        snapshot.Enabled
+        && !string.Equals(outcome, HumanTaskOutcomes.Reject, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(outcome, HumanTaskOutcomes.Return, StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryAttachmentId(System.Text.Json.Nodes.JsonObject data, string field,
+        out Guid attachmentId)
+    {
+        attachmentId = Guid.Empty;
+        return data.TryGetPropertyValue(field, out var node)
+            && node is System.Text.Json.Nodes.JsonValue value
+            && value.TryGetValue<string>(out var text)
+            && Guid.TryParse(text, out attachmentId);
+    }
+
+    private static async Task<byte[]?> ReadBoundedAsync(Stream content, int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[64 * 1024];
+        int read;
+        while ((read = await content.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (buffer.Length + read > maxBytes) return null;
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
+
+    private async Task AuditRefusalAsync(Guid applicationId, Guid taskId, Guid actorId, string outcome,
+        string errorCode, Guid? attachmentId, string? field, CancellationToken cancellationToken)
+    {
+        if (audit is null) return;
+        try
+        {
+            await audit.Record(new AuditEvent("signature.refused", actorId.ToString(),
+                new Dictionary<string, string?>
+                {
+                    ["applicationId"] = applicationId.ToString(),
+                    ["humanTaskId"] = taskId.ToString(),
+                    ["outcome"] = outcome,
+                    ["error"] = errorCode,
+                    ["attachmentId"] = attachmentId?.ToString(),
+                    ["field"] = field,
+                }));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // A refusal audit failure must not turn a refusal into an acceptance.
+        }
+    }
+
+    private async Task<SignaturePrepOutcome> PrepareSignatureAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, StepRow row, string outcome, JsonElement? data,
+        SignatureSubmission? submission, string? actorDisplayName, CancellationToken cancellationToken)
+    {
+        var snapshot = row.Signature;
+        var signatures = Signatures();
+        if (signatures is null || !signatures.Enabled)
+            return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureUnavailable, row.Revision,
+                outcome, Error: "document_store_unavailable"), null);
+        if (submission is null || string.IsNullOrWhiteSpace(submission.Method))
+            return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureRequired, row.Revision, outcome,
+                Error: "signature_required"), null);
+        if (!SignatureMethods.IsValid(submission.Method) || !snapshot.Allows(submission.Method))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_method_not_allowed", null,
+                snapshot.Field, cancellationToken);
+        if (row.RecordId is not { } recordId || string.IsNullOrWhiteSpace(snapshot.Field))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_step_invalid", null,
+                snapshot.Field, cancellationToken);
+        var field = snapshot.Field;
+        var form = await PinnedFormAsync(applicationId, row, cancellationToken);
+        if (form is null)
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_step_invalid", null, field,
+                cancellationToken);
+        var binding = FormioSchema.Binding(form.Content);
+        if (binding.Entity is null)
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_step_invalid", null, field,
+                cancellationToken);
+        var hidden = row.FieldAccess
+            .Where(entry => entry.Value == StepFieldAccess.Hidden)
+            .Select(entry => entry.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        if (hidden.Contains(field)
+            || !await Access().CanAsync(applicationId, actorId, groups, "read",
+                $"{binding.Entity}.{field}", cancellationToken))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_field_hidden", null, field,
+                cancellationToken);
+        var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, recordId,
+            cancellationToken);
+        if (current.Outcome != RecordOutcome.Ok || current.Record is null)
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_source_unavailable", null,
+                field, cancellationToken);
+        if (!TryAttachmentId(current.Record.Data, field, out var attachmentId))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_field_missing", null, field,
+                cancellationToken);
+        if (data is not null && data.Value.TryGetProperty(field, out var submitted)
+            && (submitted.ValueKind != JsonValueKind.String
+                || !Guid.TryParse(submitted.GetString(), out var submittedId)
+                || submittedId != attachmentId))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_source_changed",
+                attachmentId, field, cancellationToken);
+
+        var pin = new TaskAttachmentPin(recordId, field, hidden);
+        var download = await Attachments().DownloadAsync(applicationId, actorId, groups, attachmentId,
+            cancellationToken, pin);
+        if (download.Outcome == AttachmentOutcome.Unavailable)
+            return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureUnavailable, row.Revision,
+                outcome, Error: "document_store_unavailable"), null);
+        if (download.Outcome != AttachmentOutcome.Ok || download.Content is null)
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_field_missing", attachmentId,
+                field, cancellationToken);
+        byte[]? bytes;
+        await using (download.Content)
+            bytes = await ReadBoundedAsync(download.Content, SignaturePdf.MaxBytes, cancellationToken);
+        if (bytes is null)
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_pdf_too_large",
+                attachmentId, field, cancellationToken);
+        var contentType = download.ContentType;
+        if (!string.Equals(contentType, "application/pdf", StringComparison.Ordinal))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_non_pdf", attachmentId,
+                field, cancellationToken);
+        var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        if (download.Sha256 is not null
+            && !string.Equals(download.Sha256, sha, StringComparison.Ordinal))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_source_changed",
+                attachmentId, field, cancellationToken);
+
+        byte[]? drawn = null;
+        Guid? savedImageId = null;
+        if (submission.Method == SignatureMethods.Draw)
+        {
+            var encoded = submission.ImageBase64;
+            if (string.IsNullOrWhiteSpace(encoded) || encoded.Length > 4 * 1024 * 1024)
+                return await SignatureRefusalAsync(row, actorId, outcome, "signature_image_invalid",
+                    attachmentId, field, cancellationToken);
+            try
+            {
+                drawn = Convert.FromBase64String(encoded);
+            }
+            catch (FormatException)
+            {
+                return await SignatureRefusalAsync(row, actorId, outcome, "signature_image_invalid",
+                    attachmentId, field, cancellationToken);
+            }
+            if (drawn.Length == 0 || drawn.Length > SignatureImages.MaxInputBytes)
+                return await SignatureRefusalAsync(row, actorId, outcome, "signature_image_invalid",
+                    attachmentId, field, cancellationToken);
+        }
+        else
+        {
+            if (submission.SavedImageId is not { } imageId)
+                return await SignatureRefusalAsync(row, actorId, outcome, "signature_image_not_found",
+                    attachmentId, field, cancellationToken);
+            savedImageId = imageId;
+        }
+
+        var request = new SignaturePrepareRequest(applicationId, row.Id, outcome, actorId,
+            string.IsNullOrWhiteSpace(actorDisplayName) ? actorId.ToString() : actorDisplayName,
+            submission.Method, attachmentId, field, recordId, snapshot, submission.Page, submission.X,
+            submission.Y, drawn, savedImageId, bytes, sha, download.FileName ?? "document.pdf", contentType,
+            download.MayanDocumentId, download.MayanFileId);
+        var prepared = await signatures.PrepareAsync(request, cancellationToken);
+        if (prepared.Status != SignaturePrepareStatus.Ok)
+        {
+            var error = prepared.ErrorCode ?? "signature_refused";
+            if (prepared.Status == SignaturePrepareStatus.Unavailable)
+                return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureUnavailable, row.Revision,
+                    outcome, Error: error), null);
+            await AuditRefusalAsync(applicationId, row.Id, actorId, outcome, error, attachmentId, field,
+                cancellationToken);
+            return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureRefused, row.Revision, outcome,
+                Error: error), null);
+        }
+        return new(null, new PreparedSignature(prepared, attachmentId, recordId, binding.Entity, field,
+            outcome));
+    }
+
+    private async Task<SignaturePrepOutcome> SignatureRefusalAsync(StepRow row, Guid actorId, string outcome,
+        string errorCode, Guid? attachmentId, string? field, CancellationToken cancellationToken)
+    {
+        await AuditRefusalAsync(row.ApplicationId, row.Id, actorId, outcome, errorCode, attachmentId, field,
+            cancellationToken);
+        return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureRefused, row.Revision, outcome,
+            Error: errorCode), null);
+    }
+
+    // Under the locked task row: the field still holds the exact Attachment the Signed Copy
+    // was produced from, or the intent is void and the task stays open (ADR-0060).
+    private async Task<bool> SignatureSourceMatchesAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, StepRow locked, PreparedSignature prepared,
+        CancellationToken cancellationToken)
+    {
+        if (!locked.Signature.Enabled || locked.RecordId != prepared.RecordId
+            || !string.Equals(locked.Signature.Field, prepared.Field, StringComparison.Ordinal))
+            return false;
+        var current = await Records().GetAsync(applicationId, actorId, groups, prepared.Entity,
+            prepared.RecordId, cancellationToken);
+        return current.Outcome == RecordOutcome.Ok && current.Record is not null
+            && TryAttachmentId(current.Record.Data, prepared.Field, out var attachmentId)
+            && attachmentId == prepared.AttachmentId;
+    }
+
+    private async Task<SignatureStepState> SignatureStateAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, StepRow row, string entity, IReadOnlySet<string> hidden,
+        System.Text.Json.Nodes.JsonObject data, CancellationToken cancellationToken)
+    {
+        if (row.State == "Completed" && Signatures() is { } completedSignatures)
+        {
+            var record = await completedSignatures.GetRecordAsync(applicationId, row.Id, row.Outcome,
+                cancellationToken);
+            if (record is not null)
+                return new SignatureStepState(record.AttachmentId, "signed", null, null, record.SignedSha256,
+                    record.SignedDocumentId);
+        }
+        var field = row.Signature.Field;
+        if (string.IsNullOrWhiteSpace(field) || hidden.Contains(field)
+            || !await Access().CanAsync(applicationId, actorId, groups, "read", $"{entity}.{field}",
+                cancellationToken))
+            return new SignatureStepState(null, "hidden", Error: "signature_field_hidden");
+        if (!TryAttachmentId(data, field, out var attachmentId))
+            return new SignatureStepState(null, "missing", Error: "signature_field_missing");
+        if (Signatures() is not { Enabled: true } signatures)
+            return new SignatureStepState(attachmentId, "unavailable", Error: "document_store_unavailable");
+        var pin = new TaskAttachmentPin(row.RecordId!.Value, field, hidden);
+        var download = await Attachments().DownloadAsync(applicationId, actorId, groups, attachmentId,
+            cancellationToken, pin);
+        if (download.Outcome == AttachmentOutcome.Unavailable)
+            return new SignatureStepState(attachmentId, "unavailable", Error: "document_store_unavailable");
+        if (download.Outcome != AttachmentOutcome.Ok || download.Content is null)
+            return new SignatureStepState(attachmentId, "missing", Error: "signature_field_missing");
+        byte[]? bytes;
+        await using (download.Content)
+            bytes = await ReadBoundedAsync(download.Content, SignaturePdf.MaxBytes, cancellationToken);
+        if (bytes is null)
+            return new SignatureStepState(attachmentId, "invalid", Error: "signature_pdf_too_large");
+        if (!string.Equals(download.ContentType, "application/pdf", StringComparison.Ordinal))
+            return new SignatureStepState(attachmentId, "non_pdf", Error: "signature_non_pdf");
+        var check = signatures.InspectPdf(bytes);
+        return check.Status switch
+        {
+            SignaturePdfStatus.Ok => new SignatureStepState(attachmentId, "ready", check.PageCount),
+            SignaturePdfStatus.NotPdf => new SignatureStepState(attachmentId, "non_pdf",
+                Error: "signature_non_pdf"),
+            SignaturePdfStatus.Encrypted => new SignatureStepState(attachmentId, "invalid",
+                Error: "signature_pdf_encrypted"),
+            SignaturePdfStatus.ActiveContent => new SignatureStepState(attachmentId, "invalid",
+                Error: "signature_pdf_active_content"),
+            SignaturePdfStatus.TooManyPages => new SignatureStepState(attachmentId, "invalid",
+                Error: "signature_pdf_too_many_pages"),
+            SignaturePdfStatus.TooLarge => new SignatureStepState(attachmentId, "invalid",
+                Error: "signature_pdf_too_large"),
+            _ => new SignatureStepState(attachmentId, "invalid", Error: "signature_pdf_corrupt"),
+        };
+    }
+
+    private async Task<StepRow?> ReadVisibleTaskRowAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken)
+    {
+        groups ??= [];
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
+        StepRow? row = null;
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
+        {
+            row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false,
+                cancellationToken);
+            return 0;
+        });
+        if (row is null || !row.Member
+            || (row.AssigneeId != actorId && row.ClaimedBy != actorId
+                && !(row.State == "Escalated" && row.EscalationRoleHolder)))
+            return null;
+        return row;
+    }
+
+    private async Task<(StepRow Row, string Entity, IReadOnlySet<string> Hidden, Guid AttachmentId)?>
+        ResolveSignatureSourceAsync(Guid applicationId, Guid taskId, Guid actorId,
+            IReadOnlyCollection<string> groups, CancellationToken cancellationToken)
+    {
+        var row = await ReadVisibleTaskRowAsync(applicationId, taskId, actorId, groups, cancellationToken);
+        if (row is null || !row.Signature.Enabled || row.RecordId is not { } recordId
+            || string.IsNullOrWhiteSpace(row.Signature.Field))
+            return null;
+        var field = row.Signature.Field;
+        var form = await PinnedFormAsync(applicationId, row, cancellationToken);
+        if (form is null) return null;
+        var binding = FormioSchema.Binding(form.Content);
+        if (binding.Entity is null) return null;
+        var hidden = row.FieldAccess
+            .Where(entry => entry.Value == StepFieldAccess.Hidden)
+            .Select(entry => entry.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        if (hidden.Contains(field)
+            || !await Access().CanAsync(applicationId, actorId, groups, "read", $"{binding.Entity}.{field}",
+                cancellationToken))
+            return null;
+        var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, recordId,
+            cancellationToken);
+        if (current.Outcome != RecordOutcome.Ok || current.Record is null)
+            return null;
+        if (!TryAttachmentId(current.Record.Data, field, out var attachmentId)) return null;
+        return (row, binding.Entity, hidden, attachmentId);
+    }
+
+    public async Task<SignaturePageResult> GetSignaturePageAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, int pageNumber,
+        CancellationToken cancellationToken = default)
+    {
+        if (pageNumber < 1) return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var source = await ResolveSignatureSourceAsync(applicationId, taskId, actorId, groups ?? [],
+            cancellationToken);
+        if (source is not { } resolved) return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var pin = new TaskAttachmentPin(resolved.Row.RecordId!.Value, resolved.Row.Signature.Field,
+            resolved.Hidden);
+        var preview = await Attachments().PreviewPageAsync(applicationId, actorId, groups ?? [],
+            resolved.AttachmentId, pageNumber, cancellationToken, pin);
+        if (preview.Outcome != AttachmentOutcome.Ok || preview.Content is null)
+            return new SignaturePageResult(preview.Outcome);
+        return new SignaturePageResult(AttachmentOutcome.Ok, preview.Content, preview.ContentType);
+    }
+
+    public async Task<SignedCopyBytes> GetSignedCopyAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
+    {
+        var row = await ReadVisibleTaskRowAsync(applicationId, taskId, actorId, groups ?? [],
+            cancellationToken);
+        // Before the completion transaction commits the Signed Copy stays unreachable (ADR-0060).
+        if (row is null || row.State != "Completed") return new SignedCopyBytes(AttachmentOutcome.NotFound);
+        var signatures = Signatures();
+        if (signatures is null || !signatures.Enabled)
+            return new SignedCopyBytes(AttachmentOutcome.Unavailable);
+        return await signatures.OpenSignedCopyAsync(applicationId, taskId, (int)SignaturePdf.MaxBytes,
+            row.Outcome, cancellationToken);
+    }
+
     private IRecords Records() => records ?? throw new InvalidOperationException(
         "The Records module is required to complete a Human Task step (ADR-0001).");
 
@@ -1616,7 +2082,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         Guid? CompletedBy, DateTimeOffset? CompletedAt, Guid[] Excluded, string? EscalationRole,
         string? FormKey, int? FormVersion, Guid? RecordId, string[] AllowedOutcomes, bool Member, bool RoleHolder,
         bool SubmissionPoint, string[] CommentRequiredOutcomes,
-        IReadOnlyDictionary<string, string> FieldAccess, bool EscalationRoleHolder);
+        IReadOnlyDictionary<string, string> FieldAccess, bool EscalationRoleHolder,
+        SignatureStepSnapshot Signature);
 
     private static async Task<StepRow?> ReadStepAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
         Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups, bool lockRow,
@@ -1640,7 +2107,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                            WHERE g.application_id = task.application_id
                              AND g.role_name = task.escalation_role
                              AND ((g.grantee_type = 'user' AND g.grantee = $2::text)
-                               OR (g.grantee_type = 'group' AND g.grantee = ANY($4))))
+                               OR (g.grantee_type = 'group' AND g.grantee = ANY($4)))),
+                   task.signature::text
             FROM workflows.human_tasks task
             WHERE task.application_id = $1 AND task.id = $3
             {(lockRow ? "FOR UPDATE" : "")}
@@ -1662,7 +2130,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             row.IsDBNull(14) ? null : row.GetString(14), row.IsDBNull(15) ? null : row.GetInt32(15),
             row.IsDBNull(16) ? null : row.GetGuid(16), (string[])row.GetValue(17),
             row.GetBoolean(18), row.GetBoolean(19), row.GetBoolean(20), (string[])row.GetValue(21),
-            JsonSerializer.Deserialize<Dictionary<string, string>>(row.GetString(22)) ?? [], row.GetBoolean(23));
+            JsonSerializer.Deserialize<Dictionary<string, string>>(row.GetString(22)) ?? [], row.GetBoolean(23),
+            SignatureJson.Parse(row.IsDBNull(24) ? null : row.GetString(24)));
     }
 
     // The cross-Application Task Inbox: the actor's Memberships are read through the
@@ -2114,6 +2583,62 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     private string ConnectionString() => resolved ??= connectionString();
 }
 
+internal static class SignatureJson
+{
+    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = true,
+    };
+
+    public static string Serialize(SignatureStepSnapshot snapshot) =>
+        JsonSerializer.Serialize(snapshot, Options);
+
+    public static SignatureStepSnapshot Parse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return SignatureStepSnapshot.Disabled;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("enabled", out var enabled)
+                || enabled.ValueKind != JsonValueKind.True)
+                return SignatureStepSnapshot.Disabled;
+            var field = root.TryGetProperty("field", out var fieldElement)
+                && fieldElement.ValueKind == JsonValueKind.String ? fieldElement.GetString() : null;
+            var methods = root.TryGetProperty("methods", out var methodsElement)
+                && methodsElement.ValueKind == JsonValueKind.Array
+                ? methodsElement.EnumerateArray()
+                    .Where(item => item.ValueKind == JsonValueKind.String)
+                    .Select(item => item.GetString()!)
+                    .Where(SignatureMethods.IsValid)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray()
+                : [];
+            if (methods.Length == 0) methods = [.. SignatureMethods.All];
+            var mode = root.TryGetProperty("placementMode", out var modeElement)
+                && modeElement.ValueKind == JsonValueKind.String
+                && SignaturePlacements.IsValidMode(modeElement.GetString())
+                ? modeElement.GetString()!
+                : SignaturePlacements.Tap;
+            int? page = root.TryGetProperty("page", out var pageElement)
+                && pageElement.ValueKind == JsonValueKind.Number && pageElement.TryGetInt32(out var p)
+                ? p : null;
+            double? x = root.TryGetProperty("x", out var xElement)
+                && xElement.ValueKind == JsonValueKind.Number && xElement.TryGetDouble(out var xv)
+                ? xv : null;
+            double? y = root.TryGetProperty("y", out var yElement)
+                && yElement.ValueKind == JsonValueKind.Number && yElement.TryGetDouble(out var yv)
+                ? yv : null;
+            return new SignatureStepSnapshot(true, field, methods, mode, page, x, y);
+        }
+        catch (JsonException)
+        {
+            return SignatureStepSnapshot.Disabled;
+        }
+    }
+}
+
 public static partial class WorkflowsModuleRegistration
 {
     public static IServiceCollection AddWorkflowsModule(
@@ -2124,7 +2649,8 @@ public static partial class WorkflowsModuleRegistration
             sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
             appConnectionString is null ? null : () => appConnectionString(sp),
             sp.GetService<IPartnerScope>(), sp.GetService<TimeProvider>(), sp.GetService<IOutbox>(),
-            sp.GetService<IAudit>(), sp.GetService<ISubmissions>(), () => sp.GetService<IAttachments>()));
+            sp.GetService<IAudit>(), sp.GetService<ISubmissions>(), () => sp.GetService<IAttachments>(),
+            () => sp.GetService<ISignatures>()));
         // #239: the Record page's history. The Partner scope resolves the caller per request.
         services.AddSingleton<IWorkflowHistory>(sp =>
             new WorkflowHistory(() => connectionString(sp), sp.GetRequiredService<IPartnerScope>()));

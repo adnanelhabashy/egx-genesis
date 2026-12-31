@@ -226,8 +226,8 @@ listed above before the plugin is added.
 | @progress/telerik-react-report-viewer / @progress/telerik-jquery-report-viewer | 32.26.1216 | Commercial — ADR-0051 exception (EGX-owned) | npmjs → bundled by Vite | Offline Runtime Report viewer (`ReportViewer.tsx`) |
 | jquery | 3.7.1 | MIT | npmjs; vendored in `src/EgxGenesis.StudioHost/wwwroot/vendor/` | Local jQuery for the Studio Telerik web report designer (never loaded from a CDN) |
 | Telerik.Licensing | 1.12.2 | Commercial — Telerik Reporting dependency (ADR-0051 exception) | nuget.org | Telerik Reporting licence validation (transitive) |
-| SkiaSharp | pinned at add | MIT | nuget.org | Image processing if needed (ADR-0050) |
-| PDFsharp + MigraDoc | pinned at add | MIT | nuget.org | PDF receipts if needed; Arabic text check first |
+| SkiaSharp | pinned at add | MIT | nuget.org | Image processing if needed (ADR-0050); not added in T8 (PDFsharp pages + signature image stamp only) |
+| PDFsharp | 6.2.4 | MIT | nuget.org | T8 Signature Step (ADR-0060): imports original PDF pages (Arabic text preserved) and stamps the signature PNG onto a server-produced Signed Copy; original unchanged. PDFsharp 6.5+ (AGPL), PdfKit/QuestPDF/iText excluded; PdfPig is not added to the product. Migration/upgrade check first |
 | Mapperly / Corvus.JsonSchema / YARP | pinned at add | Apache-2.0 / Apache-2.0 / MIT | nuget.org / npmjs | Mapping / JSON Schema / BFF proxy, only if needed (ADR-0050) |
 | IBM Plex Sans Arabic / Noto Sans Arabic | pinned at add | OFL-1.1 | google/fonts → bundled | Bilingual fonts, bundled locally (ADR-0010) |
 

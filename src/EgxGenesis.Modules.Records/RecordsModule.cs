@@ -2013,7 +2013,7 @@ internal static class RecordPartnerScope
     }
 }
 
-public static class RecordsModuleRegistration
+public static partial class RecordsModuleRegistration
 {
     public static IServiceCollection AddRecordsModule(
         this IServiceCollection services, Func<IServiceProvider, string> connectionString)
@@ -2064,6 +2064,8 @@ public static class RecordsModuleRegistration
             sp.GetRequiredService<EgxGenesis.Modules.Audit.IAudit>(),
             sp.GetService<IMayanIncidentSink>(),
             sp.GetRequiredService<MayanOptions>()));
+        // ADR-0060 (T8): the Signature Step service shares the store, Mayan client and settings.
+        services.AddSignatures(connectionString, setting);
         return services;
     }
 }

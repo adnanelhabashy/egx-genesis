@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Xml;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Records;
 using Elsa.Extensions;
 using Microsoft.Extensions.Logging;
 using Elsa.Workflows;
@@ -59,6 +60,45 @@ public sealed class HumanTaskActivity : Activity
         Description = "Field key to read, write or hidden. Fields not listed keep the role's rights.",
         UIHint = StepFieldAccess.Hint)]
     public Input<Dictionary<string, string>> FieldAccess { get; set; } = default!;
+
+    /// <summary>ADR-0060: whether approving this step requires an e-signature (T8). The
+    /// settings are snapshotted on the task at creation like FieldAccess.</summary>
+    [Input(DisplayName = "Require signature",
+        Description = "Approve requires an e-signature on the step's Attachment field (ADR-0060).")]
+    public Input<bool> RequireSignature { get; set; } = default!;
+
+    /// <summary>The Attachment field key on this step's Form whose PDF is signed.</summary>
+    [Input(DisplayName = "Signature field",
+        Description = "The Attachment field key (PDF only) whose document is signed.")]
+    public Input<string> SignatureField { get; set; } = default!;
+
+    /// <summary>Allowed signature capture methods: <c>draw</c> and/or <c>saved-image</c>.
+    /// Empty allows both.</summary>
+    [Input(DisplayName = "Signature methods",
+        Description = "Allowed methods: draw and/or saved-image. Empty allows both.")]
+    public Input<string[]> SignatureMethods { get; set; } = default!;
+
+    /// <summary>Signature placement (T8 lead decision): <c>tap</c> (mode 1 the approver taps
+    /// where it goes, default box bottom of the last page), <c>fixed</c> (mode 2 the Creator's
+    /// page and centre position) or <c>last-page</c> (mode 3 fixed default box last page).</summary>
+    [Input(DisplayName = "Signature placement",
+        Description = "tap (approver chooses; default last-page box), fixed (Creator page and position) or last-page.")]
+    public Input<string> SignaturePlacement { get; set; } = default!;
+
+    /// <summary>Fixed placement page (1-based), used when placement is <c>fixed</c>.</summary>
+    [Input(DisplayName = "Signature page",
+        Description = "Fixed placement page (1-based); used when placement is fixed.")]
+    public Input<int> SignaturePage { get; set; } = default!;
+
+    /// <summary>Fixed placement centre X as a fraction 0..1 of page width.</summary>
+    [Input(DisplayName = "Signature X",
+        Description = "Fixed placement centre X as a fraction 0..1 of page width.")]
+    public Input<double> SignatureX { get; set; } = default!;
+
+    /// <summary>Fixed placement centre Y as a fraction 0..1 of page height.</summary>
+    [Input(DisplayName = "Signature Y",
+        Description = "Fixed placement centre Y as a fraction 0..1 of page height.")]
+    public Input<double> SignatureY { get; set; } = default!;
 
     /// <summary>The Business Record the step reads and writes. Empty uses the instance's
     /// <c>RecordId</c> variable, so one Workflow can step through a record's life-cycle.</summary>
@@ -244,6 +284,10 @@ public sealed class HumanTaskActivity : Activity
 
         var isSubmissionPoint = IsSubmissionPoint is not null && context.Get(IsSubmissionPoint);
         var fieldAccess = FieldAccess is null ? null : context.Get(FieldAccess);
+        var signature = ParseSignature(context);
+        // ADR-0060: a Signature Step's Reject always needs an Outcome Comment.
+        if (signature.Enabled && !commentRequiredOutcomes.Contains(HumanTaskOutcomes.Reject, StringComparer.Ordinal))
+            commentRequiredOutcomes = [.. commentRequiredOutcomes, HumanTaskOutcomes.Reject];
         var workflows = context.GetRequiredService<IWorkflows>();
         if (requesterManager)
             resolvedAssignee = await RequesterManagerAsync(context, applicationId);
@@ -282,7 +326,8 @@ public sealed class HumanTaskActivity : Activity
                 dueAt, reminderOffsets, escalationAfter, distinctFrom, escalationRole, isSubmissionPoint,
                 commentRequiredOutcomes: commentRequiredOutcomes,
                 fieldAccess: fieldAccess,
-                cancellationToken: context.CancellationToken);
+                cancellationToken: context.CancellationToken,
+                signature: signature.Enabled ? signature : null);
         }
         // The Admin's instance list shows the step the instance waits on (#74).
         await workflows.MarkInstanceAsync(applicationId, context.WorkflowExecutionContext.Id,
@@ -413,6 +458,49 @@ public sealed class HumanTaskActivity : Activity
             out var parsed) => parsed,
         _ => null,
     };
+
+    // T8: read the Signature Step settings the Creator set on this Human Task. The same
+    // rules are enforced at Publish (DefinitionValidator); a hand-written Draft that slips
+    // through still fails closed here instead of opening an unusable step.
+    private SignatureStepSnapshot ParseSignature(ActivityExecutionContext context)
+    {
+        var required = RequireSignature is not null && context.Get(RequireSignature);
+        if (!required) return SignatureStepSnapshot.Disabled;
+        var field = string.IsNullOrWhiteSpace(SignatureField is null ? null : context.Get(SignatureField))
+            ? throw new InvalidOperationException("A Signature Step needs a Signature field.")
+            : context.Get(SignatureField).Trim();
+        var methods = (SignatureMethods is null ? [] : context.Get(SignatureMethods) ?? [])
+            .Where(method => !string.IsNullOrWhiteSpace(method))
+            .Select(method => method.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (methods.Length == 0) methods = [.. EgxGenesis.Modules.Records.SignatureMethods.All];
+        if (methods.Any(method => !EgxGenesis.Modules.Records.SignatureMethods.IsValid(method)))
+            throw new InvalidOperationException("A Signature Step allows only the draw and saved-image methods.");
+        var placement = (SignaturePlacement is null ? null : context.Get(SignaturePlacement))?.Trim();
+        if (string.IsNullOrWhiteSpace(placement)) placement = SignaturePlacements.Tap;
+        if (!SignaturePlacements.IsValidMode(placement))
+            throw new InvalidOperationException(
+                "Signature placement must be tap, fixed or last-page.");
+        int? page = SignaturePage is null ? null : context.Get(SignaturePage);
+        double? x = SignatureX is null ? null : context.Get(SignatureX);
+        double? y = SignatureY is null ? null : context.Get(SignatureY);
+        if (placement == SignaturePlacements.Fixed)
+        {
+            if (page is not > 0 || x is not { } fixedX || y is not { } fixedY
+                || double.IsNaN(fixedX) || fixedX is < 0 or > 1 || double.IsNaN(fixedY)
+                || fixedY is < 0 or > 1)
+                throw new InvalidOperationException(
+                    "A fixed Signature placement needs a page (1 or more) and X/Y fractions between 0 and 1.");
+        }
+        else
+        {
+            page = null;
+            x = null;
+            y = null;
+        }
+        return new SignatureStepSnapshot(true, field, methods, placement, page, x, y);
+    }
 
     // The worker resumes the bookmark with the outcome the person chose, plus who and when.
     // A missing or unknown outcome faults the Activity (#176): it never completes as Accept,

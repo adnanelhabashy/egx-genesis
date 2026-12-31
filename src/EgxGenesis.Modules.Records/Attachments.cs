@@ -27,7 +27,8 @@ public sealed record AttachmentUploadResult(AttachmentOutcome Outcome, Guid? Id 
     string? ErrorCode = null);
 
 public sealed record AttachmentDownloadResult(AttachmentOutcome Outcome, string? FileName = null,
-    string? ContentType = null, Stream? Content = null);
+    string? ContentType = null, Stream? Content = null, string? Sha256 = null,
+    long? MayanDocumentId = null, long? MayanFileId = null);
 
 /// <summary>The scan state the Form component polls while an upload is quarantined, plus the
 /// Mayan document readiness when the document store is enabled (ADR-0059).</summary>
@@ -92,6 +93,12 @@ public interface IAttachments
     /// authorization as a download before resolving the Attachment's Mayan ids server-side.</summary>
     Task<AttachmentPreviewResult> PreviewAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid attachmentId,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null);
+
+    /// <summary>One 1-based page image of a stored document, through the same Genesis
+    /// authorization as a preview (T8 signature placement preview).</summary>
+    Task<AttachmentPreviewResult> PreviewPageAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId, int pageNumber,
         CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null);
 
     Task<AttachmentVersionsResult> VersionsAsync(Guid applicationId, Guid actorId,
@@ -259,7 +266,8 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
                         return new AttachmentDownloadResult(AttachmentOutcome.Unavailable);
                     }
                     return new AttachmentDownloadResult(AttachmentOutcome.Ok, row.FileName,
-                        row.StoredContentType, new MemoryStream(bytes, writable: false));
+                        row.StoredContentType, new MemoryStream(bytes, writable: false), row.Sha256,
+                        documentId, fileId);
                 }
                 catch (MayanFileMissingException)
                 {
@@ -283,7 +291,7 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         return content is null
             ? new AttachmentDownloadResult(AttachmentOutcome.NotFound)
             : new AttachmentDownloadResult(AttachmentOutcome.Ok, row.FileName, row.StoredContentType,
-                content);
+                content, row.Sha256, row.MayanDocumentId, row.MayanFileId);
     }
 
     public async Task<AttachmentStateResult> GetStateAsync(Guid applicationId, Guid actorId,
@@ -317,6 +325,27 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
             return preview.Kind == MayanPreviewKind.NoPages || preview.Bytes is null
                 ? new AttachmentPreviewResult(AttachmentOutcome.NotFound)
                 : new AttachmentPreviewResult(AttachmentOutcome.Ok, preview.Bytes, preview.ContentType);
+        }
+        catch (MayanUnavailableException)
+        {
+            return new AttachmentPreviewResult(AttachmentOutcome.Unavailable);
+        }
+    }
+
+    public async Task<AttachmentPreviewResult> PreviewPageAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId, int pageNumber,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
+    {
+        if (pageNumber < 1 || pageNumber > 100) return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
+        var row = await LoadStoredAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
+        if (row is null) return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
+        try
+        {
+            var bytes = await mayan!.PagePreviewAsync(row.MayanDocumentId!.Value, pageNumber, 4 * 1024 * 1024,
+                cancellationToken);
+            return bytes is null
+                ? new AttachmentPreviewResult(AttachmentOutcome.NotFound)
+                : new AttachmentPreviewResult(AttachmentOutcome.Ok, bytes, "image/png");
         }
         catch (MayanUnavailableException)
         {

@@ -40,6 +40,8 @@ public interface IMayanAttachments
     Task<byte[]?> OpenFileAsync(long documentId, long fileId, int maxBytes,
         CancellationToken cancellationToken = default);
     Task<MayanPreviewResult> PreviewAsync(long documentId, CancellationToken cancellationToken = default);
+    Task<byte[]?> PagePreviewAsync(long documentId, int pageNumber, int maxBytes,
+        CancellationToken cancellationToken = default);
     Task<IReadOnlyList<MayanVersionInfo>> VersionsAsync(long documentId,
         CancellationToken cancellationToken = default);
     Task<string> OcrTextAsync(long documentId, CancellationToken cancellationToken = default);
@@ -990,6 +992,11 @@ internal sealed class MayanAttachments : IMayanAttachments
         CancellationToken cancellationToken = default) =>
         await client.PreviewAsync(documentId, await VersionIdAsync(documentId, cancellationToken),
             cancellationToken);
+
+    public async Task<byte[]?> PagePreviewAsync(long documentId, int pageNumber, int maxBytes,
+        CancellationToken cancellationToken = default) =>
+        await client.PagePreviewAsync(documentId, await VersionIdAsync(documentId, cancellationToken),
+            pageNumber, maxBytes, cancellationToken);
 
     public async Task<IReadOnlyList<MayanVersionInfo>> VersionsAsync(long documentId,
         CancellationToken cancellationToken = default) =>

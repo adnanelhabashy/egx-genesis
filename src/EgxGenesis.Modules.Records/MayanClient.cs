@@ -72,6 +72,9 @@ public interface IMayanClient
         CancellationToken cancellationToken = default);
     Task<MayanPreviewResult> PreviewAsync(long documentId, long versionId,
         CancellationToken cancellationToken = default);
+    /// <summary>The page image for one 1-based page of a pinned version (T8 signing preview).</summary>
+    Task<byte[]?> PagePreviewAsync(long documentId, long versionId, int pageNumber, int maxBytes,
+        CancellationToken cancellationToken = default);
     Task<IReadOnlyList<MayanVersionInfo>> VersionsAsync(long documentId,
         CancellationToken cancellationToken = default);
     Task<string> OcrTextAsync(long documentId, long versionId, CancellationToken cancellationToken = default);
@@ -433,6 +436,55 @@ public sealed class MayanClient : IMayanClient
             await CopyBoundedAsync(stream, buffer, maxBytes, token);
             return buffer.ToArray();
         }, cancellationToken);
+    }
+
+    public async Task<byte[]?> PagePreviewAsync(long documentId, long versionId, int pageNumber,
+        int maxBytes, CancellationToken cancellationToken = default)
+    {
+        if (pageNumber < 1) return null;
+        using var body = await GetJsonAsync(
+            $"documents/{documentId}/versions/{versionId}/pages/?page_size=100", cancellationToken);
+        if (body is null || !body.RootElement.TryGetProperty("results", out var results))
+            return null;
+        var pages = results.EnumerateArray().ToArray();
+        if (pages.Length == 0) return null;
+        JsonElement selected = default;
+        var found = false;
+        foreach (var page in pages)
+        {
+            if (page.ValueKind == JsonValueKind.Object
+                && page.TryGetProperty("number", out var number) && number.TryGetInt32(out var value)
+                && value == pageNumber)
+            {
+                selected = page;
+                found = true;
+                break;
+            }
+        }
+        if (!found && pageNumber <= pages.Length) selected = pages[pageNumber - 1];
+        if (!found && selected.ValueKind != JsonValueKind.Object) return null;
+        if (!selected.TryGetProperty("image_url", out var imageUrlElement)) return null;
+        var imageUrl = imageUrlElement.GetString();
+        if (!Uri.TryCreate(imageUrl, UriKind.Absolute, out var uri) || uri.Scheme != baseUri!.Scheme
+            || !string.Equals(uri.Authority, baseUri.Authority, StringComparison.OrdinalIgnoreCase))
+            throw new MayanUnavailableException("Mayan returned a preview URL outside its origin.");
+        using var response = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, uri),
+            cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw new MayanUnavailableException($"Mayan page preview failed ({(int)response.StatusCode}).");
+        return await ReadBodyAsync(async token =>
+        {
+            using var buffer = new MemoryStream();
+            await using var stream = await response.Content.ReadAsStreamAsync(token);
+            var chunk = new byte[64 * 1024];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, token)) > 0)
+            {
+                if (buffer.Length + read > maxBytes) return Array.Empty<byte>();
+                buffer.Write(chunk, 0, read);
+            }
+            return buffer.ToArray();
+        }, cancellationToken) is { Length: > 0 } bytes ? bytes : null;
     }
 
     public async Task<MayanPreviewResult> PreviewAsync(long documentId, long versionId,

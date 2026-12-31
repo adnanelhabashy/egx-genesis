@@ -666,7 +666,10 @@ public static class DefinitionValidator
                 else if (!forms.Contains(formKey))
                     errors.Add($"Human Task \"{id}\": Form \"{formKey}\" is not a Form Definition in this Release.");
                 else
+                {
                     ValidateStepFieldAccess(task, id, formKey, formContents[formKey], errors);
+                    ValidateSignatureStep(task, id, formKey, formContents[formKey], outcomes, errors);
+                }
 
                 var assignee = InputLiteral(task, "assigneeId");
                 var assignmentRole = InputLiteral(task, "assignmentRole");
@@ -748,6 +751,91 @@ public static class DefinitionValidator
             }
         }
     }
+
+    // T8 (ADR-0060): a Signature Step needs an Attachment field on its Form, at least one
+    // allowed method (draw/saved-image) and a valid placement (tap default, fixed page + X/Y
+    // fractions, or last-page). A hidden signature field or a non-attachment field is refused.
+    private static void ValidateSignatureStep(JsonElement task, string id, string formKey,
+        string formContent, string[] outcomes, List<string> errors)
+    {
+        if (!BoolValue(task, "requireSignature"))
+            return;
+        var field = InputLiteral(task, "signatureField")?.Trim();
+        if (string.IsNullOrWhiteSpace(field))
+        {
+            errors.Add($"Human Task \"{id}\": signature_field_required — a Signature Step needs a Signature field. / مهمة \"{id}\": خطوة التوقيع تحتاج حقلاً للتوقيع.");
+            return;
+        }
+        var formFields = FormioSchema.FieldPaths(formContent);
+        var formField = formFields.FirstOrDefault(candidate =>
+            string.Equals(candidate.Path, field, StringComparison.Ordinal));
+        if (formField is null)
+            errors.Add($"Human Task \"{id}\": signature_field_unknown — \"{field}\" is not a field on Form \"{formKey}\". / مهمة \"{id}\": الحقل \"{field}\" غير موجود في النموذج \"{formKey}\".");
+        else if (formField.Type != "attachment")
+            errors.Add($"Human Task \"{id}\": signature_field_not_attachment — \"{field}\" is not an Attachment field; only a PDF Attachment can be signed. / مهمة \"{id}\": الحقل \"{field}\" ليس حقل مرفق؛ لا يمكن توقيع إلا مرفق PDF.");
+        if (IsHiddenField(task, field))
+            errors.Add($"Human Task \"{id}\": signature_field_hidden — the Signature field \"{field}\" cannot be hidden on the step. / مهمة \"{id}\": لا يمكن إخفاء حقل التوقيع \"{field}\" في الخطوة.");
+
+        var methods = ArrayValue(task, "signatureMethods");
+        if (methods.Length > 0 && methods.Any(method => method is not ("draw" or "saved-image")))
+            errors.Add($"Human Task \"{id}\": signature_method_unknown — allowed methods are draw and saved-image. / مهمة \"{id}\": الطرق المسموحة هي draw و saved-image.");
+
+        var placement = InputLiteral(task, "signaturePlacement")?.Trim();
+        if (string.IsNullOrWhiteSpace(placement)) placement = "tap";
+        if (placement is not ("tap" or "fixed" or "last-page"))
+            errors.Add($"Human Task \"{id}\": signature_placement_invalid — placement is tap, fixed or last-page. / مهمة \"{id}\": موضع التوقيع يجب أن يكون tap أو fixed أو last-page.");
+        else if (placement == "fixed")
+        {
+            var page = NumberValue(task, "signaturePage");
+            var x = NumberValue(task, "signatureX");
+            var y = NumberValue(task, "signatureY");
+            if (page is not { } fixedPage || fixedPage < 1 || Math.Abs(fixedPage - Math.Round(fixedPage)) > 0.0001)
+                errors.Add($"Human Task \"{id}\": signature_placement_invalid — fixed placement needs a Signature page of 1 or more. / مهمة \"{id}\": الموضع الثابت يحتاج رقم صفحة 1 أو أكثر.");
+            if (x is not { } fixedX || fixedX is < 0 or > 1 || y is not { } fixedY || fixedY is < 0 or > 1)
+                errors.Add($"Human Task \"{id}\": signature_placement_invalid — fixed placement needs Signature X and Y fractions between 0 and 1. / مهمة \"{id}\": الموضع الثابت يحتاج قيمتي X و Y بين 0 و 1.");
+        }
+        if (outcomes.Length > 0 && outcomes.All(outcome =>
+                outcome.Equals("Reject", StringComparison.OrdinalIgnoreCase)
+                || outcome.Equals("Return", StringComparison.OrdinalIgnoreCase)))
+            errors.Add($"Human Task \"{id}\": signature_outcome_required — a Signature Step needs an approval outcome that signs. / مهمة \"{id}\": خطوة التوقيع تحتاج نتيجة موافقة تُوقّع.");
+    }
+
+    private static bool IsHiddenField(JsonElement task, string field)
+    {
+        if (InputJson(task, "fieldAccess") is not { } raw)
+            return false;
+        JsonDocument? parsed = null;
+        JsonElement map = raw;
+        if (raw.ValueKind == JsonValueKind.String)
+        {
+            try
+            {
+                parsed = JsonDocument.Parse(raw.GetString() ?? "");
+                map = parsed.RootElement;
+            }
+            catch (JsonException)
+            {
+                map = default;
+            }
+        }
+        using (parsed)
+        {
+            return map.ValueKind == JsonValueKind.Object
+                && map.TryGetProperty(field, out var access)
+                && access.ValueKind == JsonValueKind.String
+                && access.GetString() == "hidden";
+        }
+    }
+
+    private static double? NumberValue(JsonElement activity, string name) =>
+        InputJson(activity, name) switch
+        {
+            { ValueKind: JsonValueKind.Number } number when number.TryGetDouble(out var value) => value,
+            { ValueKind: JsonValueKind.String } text
+                when double.TryParse(text.GetString(), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var parsed) => parsed,
+            _ => null,
+        };
 
     private static FormModelField ToFormModelField(DataModelField field) =>
         new(field.Name, field.Type, field.Required, field.Min, field.Max, field.MinLength, field.MaxLength,
