@@ -50,6 +50,14 @@ public sealed class SignaturePdfTests
 
         var remote = SignatureTestData.PdfWithCatalog("/OpenAction << /S /GoToR /F (elsewhere.pdf) >>");
         Assert.Equal(SignaturePdfStatus.ActiveContent, SignaturePdf.Inspect(remote).Status);
+
+        var gotoR = SignatureTestData.PdfWithPageExtra(
+            "/Annots [<< /Type /Annot /Subtype /Link /A << /S /GoToR /F (elsewhere.pdf) >> >>]");
+        Assert.Equal(SignaturePdfStatus.ActiveContent, SignaturePdf.Inspect(gotoR).Status);
+
+        var launch = SignatureTestData.PdfWithPageExtra(
+            "/Annots [<< /Type /Annot /Subtype /Link /A << /S /Launch /F (other.exe) >> >>]");
+        Assert.Equal(SignaturePdfStatus.ActiveContent, SignaturePdf.Inspect(launch).Status);
     }
 
     [Fact]
