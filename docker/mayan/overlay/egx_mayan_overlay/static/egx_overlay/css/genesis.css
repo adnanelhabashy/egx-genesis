@@ -1,0 +1,448 @@
+/*
+ * EGX Genesis theme for Mayan EDMS 4.12.2 (ADR-0059 overlay, no Mayan source fork).
+ * Tokens mirror web/src/ui/tokens.css and the Genesis Keycloak login theme.
+ * Local assets only (no CDN, no remote fonts): system font stack + bundled SVG marks.
+ * Pairs are WCAG 2.2 AA: body/muted text >= 4.5:1, interactive borders/rings >= 3:1.
+ */
+
+:root {
+  --egx-font-sans: system-ui, "Segoe UI", "Noto Naskh Arabic", "Noto Sans Arabic", Tahoma, sans-serif;
+  --egx-bg: #f8fafc;
+  --egx-fg: #0f172a;
+  --egx-card: #ffffff;
+  --egx-muted: #f1f5f9;
+  --egx-muted-fg: #475569;
+  --egx-border: #e2e8f0;
+  --egx-control: #64748b;
+  --egx-primary: #0f766e;
+  --egx-primary-hover: #115e59;
+  --egx-primary-active: #134e4a;
+  --egx-primary-fg: #ffffff;
+  --egx-link: #0f766e;
+  --egx-ring: #0f766e;
+  --egx-danger: #b91c1c;
+  --egx-danger-fg: #ffffff;
+  --egx-warning: #b45309;
+  --egx-brand-bg: linear-gradient(155deg, #09131f 0%, #0d2b31 52%, #0f766e 100%);
+  --egx-brand-mark: #5eead4;
+  --egx-row-hover: #f1f5f9;
+  --egx-radius: 0.625rem;
+  --egx-card-radius: 1rem;
+  --egx-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -14px rgba(15, 23, 42, 0.12);
+}
+
+[data-bs-theme="dark"] {
+  --egx-bg: #0b1220;
+  --egx-fg: #f8fafc;
+  --egx-card: #111a2b;
+  --egx-muted: #182438;
+  --egx-muted-fg: #cbd5e1;
+  --egx-border: rgba(148, 163, 184, 0.24);
+  --egx-control: #94a3b8;
+  --egx-primary: #2dd4bf;
+  --egx-primary-hover: #5eead4;
+  --egx-primary-active: #14b8a6;
+  --egx-primary-fg: #0b1220;
+  --egx-link: #2dd4bf;
+  --egx-ring: #2dd4bf;
+  --egx-danger: #f87171;
+  --egx-danger-fg: #0b1220;
+  --egx-warning: #fbbf24;
+  --egx-brand-bg: linear-gradient(155deg, #060b14 0%, #0a2229 55%, #0e5a54 100%);
+  --egx-brand-mark: #5eead4;
+  --egx-row-hover: #182438;
+  --egx-shadow: 0 1px 2px rgba(2, 6, 23, 0.45), 0 24px 48px -18px rgba(2, 6, 23, 0.72);
+}
+
+/* Bootstrap 5 token bridge */
+:root,
+[data-bs-theme="light"] {
+  --bs-body-font-family: var(--egx-font-sans);
+  --bs-body-bg: var(--egx-bg);
+  --bs-body-color: var(--egx-fg);
+  --bs-emphasis-color: var(--egx-fg);
+  --bs-secondary-color: var(--egx-muted-fg);
+  --bs-border-color: var(--egx-border);
+  --bs-primary: var(--egx-primary);
+  --bs-primary-rgb: 15, 118, 110;
+  --bs-link-color: var(--egx-link);
+  --bs-link-color-rgb: 15, 118, 110;
+  --bs-link-hover-color: var(--egx-primary-hover);
+  --bs-border-radius: var(--egx-radius);
+  --bs-focus-ring-color: rgba(15, 118, 110, 0.3);
+  --bs-danger: var(--egx-danger);
+  --bs-danger-rgb: 185, 28, 28;
+}
+
+[data-bs-theme="dark"] {
+  --bs-body-bg: var(--egx-bg);
+  --bs-body-color: var(--egx-fg);
+  --bs-emphasis-color: var(--egx-fg);
+  --bs-secondary-color: var(--egx-muted-fg);
+  --bs-border-color: var(--egx-border);
+  --bs-primary: var(--egx-primary);
+  --bs-primary-rgb: 45, 212, 191;
+  --bs-link-color: var(--egx-link);
+  --bs-link-color-rgb: 45, 212, 191;
+  --bs-link-hover-color: var(--egx-primary-hover);
+  --bs-focus-ring-color: rgba(45, 212, 191, 0.35);
+  --bs-danger: var(--egx-danger);
+  --bs-danger-rgb: 248, 113, 113;
+}
+
+html,
+body {
+  font-family: var(--egx-font-sans);
+  color: var(--egx-fg);
+  background-color: var(--egx-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--egx-link);
+}
+
+a:hover,
+a:focus-visible {
+  color: var(--egx-primary-hover);
+}
+
+:focus-visible {
+  outline: 2px solid var(--egx-ring);
+  outline-offset: 2px;
+}
+
+/* Top bar: Genesis deep teal gradient with the Genesis mark */
+.navbar.bg-primary,
+.offcanvas.text-bg-primary {
+  background-color: #0d2b31 !important;
+  background-image: var(--egx-brand-bg);
+  color: #f8fafc;
+}
+
+.navbar-brand,
+.navbar-dark .navbar-brand,
+.navbar-dark .navbar-nav .nav-link {
+  color: #f8fafc !important;
+}
+
+.mayan-navbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.egx-navbar-mark {
+  display: inline-block;
+  inline-size: 2rem;
+  block-size: 2rem;
+  background-color: var(--egx-brand-mark);
+  -webkit-mask: url("../img/genesis-mark.svg") center / contain no-repeat;
+  mask: url("../img/genesis-mark.svg") center / contain no-repeat;
+  vertical-align: middle;
+}
+
+.appearance-navbar-brand-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.navbar-toggler {
+  border-color: rgba(248, 250, 252, 0.45);
+}
+
+/* Cards, surfaces */
+.card {
+  background-color: var(--egx-card);
+  color: var(--egx-fg);
+  border-color: var(--egx-border);
+  border-radius: var(--egx-card-radius);
+  box-shadow: var(--egx-shadow);
+}
+
+.card-header,
+.card-footer {
+  background-color: transparent;
+  border-color: var(--egx-border);
+}
+
+.list-group-item,
+.table,
+.modal-content,
+.dropdown-menu,
+.popover,
+.popover-header {
+  background-color: var(--egx-card);
+  color: var(--egx-fg);
+  border-color: var(--egx-border);
+}
+
+.table > :not(caption) > * > * {
+  color: var(--egx-fg);
+  border-color: var(--egx-border);
+}
+
+.table-hover > tbody > tr:hover > * {
+  --bs-table-bg-state: var(--egx-row-hover);
+}
+
+.text-muted,
+.form-text {
+  color: var(--egx-muted-fg) !important;
+}
+
+/* Buttons */
+.btn-primary {
+  --bs-btn-color: var(--egx-primary-fg);
+  --bs-btn-bg: var(--egx-primary);
+  --bs-btn-border-color: var(--egx-primary);
+  --bs-btn-hover-color: var(--egx-primary-fg);
+  --bs-btn-hover-bg: var(--egx-primary-hover);
+  --bs-btn-hover-border-color: var(--egx-primary-hover);
+  --bs-btn-active-color: var(--egx-primary-fg);
+  --bs-btn-active-bg: var(--egx-primary-active);
+  --bs-btn-active-border-color: var(--egx-primary-active);
+  --bs-btn-disabled-bg: var(--egx-primary);
+  --bs-btn-disabled-border-color: var(--egx-primary);
+  font-weight: 600;
+}
+
+.btn-secondary {
+  --bs-btn-bg: var(--egx-muted);
+  --bs-btn-color: var(--egx-fg);
+  --bs-btn-border-color: var(--egx-border);
+  --bs-btn-hover-bg: var(--egx-row-hover);
+  --bs-btn-hover-color: var(--egx-fg);
+  --bs-btn-hover-border-color: var(--egx-control);
+}
+
+.btn-outline-primary {
+  --bs-btn-color: var(--egx-primary);
+  --bs-btn-border-color: var(--egx-primary);
+  --bs-btn-hover-bg: var(--egx-primary);
+  --bs-btn-hover-border-color: var(--egx-primary);
+  --bs-btn-hover-color: var(--egx-primary-fg);
+}
+
+.btn-danger {
+  --bs-btn-color: var(--egx-danger-fg);
+  --bs-btn-bg: var(--egx-danger);
+  --bs-btn-border-color: var(--egx-danger);
+  --bs-btn-hover-color: var(--egx-danger-fg);
+  --bs-btn-hover-bg: var(--egx-danger);
+  --bs-btn-hover-border-color: var(--egx-danger);
+}
+
+/* Form controls */
+.form-control,
+.form-select {
+  color: var(--egx-fg);
+  background-color: var(--egx-card);
+  border-color: var(--egx-control);
+  border-radius: var(--egx-radius);
+}
+
+.form-control::placeholder {
+  color: var(--egx-muted-fg);
+  opacity: 1;
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: var(--egx-ring);
+  box-shadow: 0 0 0 0.2rem var(--bs-focus-ring-color);
+}
+
+.form-check-input:checked {
+  background-color: var(--egx-primary);
+  border-color: var(--egx-primary);
+}
+
+/* Sidebar / navigation */
+#menu-main,
+.offcanvas-body#menu-main-content {
+  background-color: var(--egx-card);
+}
+
+#menu-main .nav-link,
+#menu-main a {
+  color: var(--egx-fg);
+}
+
+#menu-main .nav-link.active,
+#menu-main .nav-link:hover {
+  color: var(--egx-primary);
+}
+
+.breadcrumb-item.active {
+  color: var(--egx-muted-fg);
+}
+
+.badge.bg-primary {
+  background-color: var(--egx-primary) !important;
+  color: var(--egx-primary-fg) !important;
+}
+
+.pagination {
+  --bs-pagination-color: var(--egx-link);
+  --bs-pagination-active-bg: var(--egx-primary);
+  --bs-pagination-active-border-color: var(--egx-primary);
+  --bs-pagination-active-color: var(--egx-primary-fg);
+  --bs-pagination-bg: var(--egx-card);
+  --bs-pagination-border-color: var(--egx-border);
+}
+
+/* ---- Login page (Genesis identity, two-pane >= 960px) ---- */
+body#body-plain {
+  min-block-size: 100dvh;
+  background-color: var(--egx-bg);
+  background-image: radial-gradient(circle at 12% 8%, rgba(15, 118, 110, 0.08), transparent 42%);
+}
+
+.egx-login-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-block-size: 100dvh;
+  align-items: stretch;
+}
+
+.egx-login-brand {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-block: 2rem 1.5rem;
+  padding-inline: 1.5rem;
+  color: #f8fafc;
+  background-color: #09131f;
+  background-image:
+    url("../img/genesis-pattern.svg"),
+    radial-gradient(circle at 85% 15%, rgba(94, 234, 212, 0.22), transparent 55%),
+    var(--egx-brand-bg);
+  background-size: cover, 100% 100%, 100% 100%;
+  background-position: center;
+  border-end-end-radius: var(--egx-card-radius);
+  border-end-start-radius: var(--egx-card-radius);
+}
+
+.egx-login-mark {
+  display: inline-block;
+  inline-size: 3rem;
+  block-size: 3rem;
+  background-color: var(--egx-brand-mark);
+  -webkit-mask: url("../img/genesis-mark.svg") center / contain no-repeat;
+  mask: url("../img/genesis-mark.svg") center / contain no-repeat;
+}
+
+.egx-login-brand-name {
+  margin: 0.25rem 0 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.egx-login-brand-tagline {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: #f8fafc;
+}
+
+.egx-login-brand-org {
+  margin: 0.75rem 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: #f8fafc;
+}
+
+.egx-login-panel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-block: 2rem;
+  padding-inline: 1.25rem;
+}
+
+.egx-login-card {
+  inline-size: 100%;
+  max-inline-size: 27.5rem;
+  margin: 0;
+}
+
+.egx-login-card > .card-body {
+  padding: 2rem 1.75rem;
+}
+
+.egx-login-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-block-end: 1.25rem;
+}
+
+.egx-login-wordmark {
+  display: inline-block;
+  inline-size: 8.5rem;
+  block-size: 2rem;
+  background-color: var(--egx-primary);
+  -webkit-mask: url("../img/genesis-wordmark.svg") center left / contain no-repeat;
+  mask: url("../img/genesis-wordmark.svg") center left / contain no-repeat;
+}
+
+html[dir="rtl"] .egx-login-wordmark {
+  -webkit-mask-position: center right;
+  mask-position: center right;
+}
+
+.egx-login-title {
+  margin: 0;
+  margin-inline-start: auto;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--egx-muted-fg);
+}
+
+.egx-login-card .form.login .form-group {
+  margin-block-end: 1rem;
+}
+
+.egx-login-card .form.login .btn {
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+}
+
+@media (min-width: 60rem) {
+  .egx-login-shell {
+    grid-template-columns: minmax(22rem, 44%) minmax(0, 1fr);
+  }
+
+  .egx-login-brand {
+    justify-content: space-between;
+    padding-block: 3.5rem;
+    padding-inline: clamp(2.25rem, 4.5vw, 4.5rem);
+    border-radius: 0;
+  }
+
+  .egx-login-brand-name {
+    margin-block-start: auto;
+    font-size: 2rem;
+  }
+
+  .egx-login-panel {
+    padding-block: 3rem;
+    padding-inline: 2.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

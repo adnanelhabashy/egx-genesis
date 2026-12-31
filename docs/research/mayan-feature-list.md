@@ -38,12 +38,13 @@ Companion to [mayan-edms](mayan-edms.md) (inventory from the 4.12.2 source) and 
 | Google credentials/storage (`credentials_google`) | Needs outside service | T7 checks | **Left off**: not needed; SeaweedFS is the storage. |
 | Sentry (`platforms_sentry`) | Needs outside service | T7 checks | **Left off**: no external service; platform observability is OpenTelemetry (ADR-0046). |
 | Elasticsearch search backend | Needs an extra service; not required | — | **Left off**: Whoosh is chosen (offline, pure Python); Elasticsearch not provisioned. |
-| Authentication: OIDC (`authentication_oidc`, Keycloak) | Works offline with internal Keycloak | T7 checks | T6: new Keycloak client and Mayan OIDC env; T6/T7: live login test (Keycloak OIDC login was injection-tested in T3, live login still to prove). Genesis-owned documents stay unreadable to Mayan users without a grant. |
+| Authentication: OIDC (`authentication_oidc`, Keycloak) | Works offline with internal Keycloak | Verified | T6: Keycloak client and Mayan OIDC env; T7: live OIDC login/logout against the pinned image and repository realm verified in ar/en (`mayan-t7-verification`). Genesis-owned documents stay unreadable to Mayan users without a grant. |
 | Authentication: LDAP | Needs internal service (available on premises) | — | **Left off**: Keycloak federates EGX's AD (ADR-0014) and is the single identity provider; Mayan authenticates through Keycloak OIDC, not a second LDAP bind. |
 | Authentication: TOTP OTP and lockout (`authentication_otp`, `authentication_attempts`/django-axes) | Works offline | T7 checks | T7: available in Mayan UI for Mayan users; Genesis Email Approval TOTP is separate (ADR-0061). |
 | Organizations (`organizations`) | Works offline | T7 checks | T7 check; grouping can mirror Genesis Applications later, not required by Genesis integration. |
 | Quotas (`quotas`) | Works offline | T7 checks | T7 check. |
 | Dashboards, statistics, events, announcements, MOTD, messaging | Works offline | T7 checks | T7: screens in ar/en. Mayan `events` is an internal log, never replaces Genesis audit (ADR-0023). |
+| Fundraisers promotional card (`fundraisers`) | Needs outside service (external promo links/images) | — | **Left off** by the T7 overlay: the login-page Knowledge Base card pulls remote images from the internet; the overlay template renders it empty so the desktop stays offline. |
 | Storage wrappers (`storage`: compressed, encrypted, sharded) | Works offline | T7 checks | T7 check; default S3 backend used, wrappers not combined with Genesis signing. |
 | Task and lock managers (`task_manager`, `lock_manager`, Redis) | Works offline with Redis | — | T6: Redis broker/results (T3 proved; no RabbitMQ). |
 | Sequences (`sequences`) | Works offline | T7 checks | T7 check. |
@@ -59,7 +60,14 @@ Evidence: [mayan-t6-verification](mayan-t6-verification.md) and the T6 tests (`M
 
 ## Switched on and tested in T7
 
-Genesis-look overlay in Arabic and English (RTL and LTR) including the login page; missing Arabic translation fill; screenshots of all main screens; live Keycloak login; every working feature checked in Arabic and English; Mayan mailer via the internal relay; GPG and signature-capture screens; metadata/tags mixed Arabic/English values; dates localized (Cairo timezone check); onboarding/feature list completion.
+Evidence: [mayan-t7-verification](mayan-t7-verification.md), `docker/mayan/overlay/` (no fork), screenshots and logs in `C:/Projects/egx-t7-check/shots` (16 English LTR + 16 Arabic RTL captures).
+
+- **Genesis look overlay:** local CSS + bundled SVG mark/wordmark/pattern (no CDN or remote font), Genesis palette in light/dark mapped onto Bootstrap 5, two-pane Genesis login, Genesis mark in the topbar; contrast check passes all 21 WCAG 2.2 AA pairs (`node docker/mayan/overlay/check_contrast.mjs`). The `fundraisers` promotional card is suppressed by the overlay (it loaded remote images); Mayan's install banner no longer prints the bootstrap admin password.
+- **Arabic coverage:** 648 missing gettext strings found across 60 apps (Python, templates, JS) before; 0 missing per app after the overlay catalog, with 10 product/technical names intentionally kept in Latin script. Rendered Arabic pages have localized titles/dates (Cairo timezone); remaining English is listed in the verification doc with reasons (Mayan product/copyright, acronyms, third-party JS strings `Page 1 of 1`/`Shift`, seeded mixed-language demo data). Full before/after per-app table is in the verification doc.
+- **Live Keycloak OIDC login:** Mayan login → Keycloak realm `egx-genesis` (Genesis login theme, browser LTR/RTL) → callback → Mayan home, proved in headless Chromium against the pinned image; 0 external network requests and 0 page errors across all screens.
+- **Feature screens checked in Arabic and English:** login, Keycloak login, home, documents, upload wizard, preview, versions, document types/retention, metadata, tags, GPG signatures, signature captures, OCR, document workflows, setup items, search results. Arabic search `البوصلة` returns the Arabic scan after the documented `search_reindex` repair; English `sextant` returns the English PDF.
+- **Mayan mailer:** SMTP relay configured to the internal relay (Mailpit in dev); a Mayan/Django mail send with an Arabic subject delivered to Mailpit. The Mailer UI profile send was not exercised (same SMTP configuration).
+- **Not changed:** Genesis code (T7 is compose overlay + setup/docs only).
 
 ## Left off (and why)
 

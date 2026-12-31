@@ -121,8 +121,19 @@ scan; Mayan is never the authorization point for a Business Record. The services
   disables the integration and keeps the original S3 behaviour. `deploy/.env.example` lists
   every key. Mayan's S3 credentials and OIDC client secret are separate Secret References;
   the service-token volume is rotated by re-running `mayan-setup`. Mayan's OIDC client in the
-  Keycloak realm redirects to `http://localhost:8001/oidc/callback/` in dev (T7 completes the
-  live Keycloak login and screens).
+  Keycloak realm redirects to `http://localhost:8001/oidc/callback/` in dev (T7 verified the
+  live Keycloak OIDC login and screens against the pinned image).
+- **Genesis look overlay (T7).** `docker/mayan/overlay/` is mounted read-only at
+  `/opt/egx-overlay-src`, copied to `/opt/egx-overlay` at container start and selected with
+  `MAYAN_COMMON_EXTRA_APPS_PRE=[egx_mayan_overlay]` + `PYTHONPATH=/opt/egx-overlay`. It carries
+  the Genesis login/topbar templates, local CSS/SVG assets (no CDN or remote font), and the
+  Arabic catalog `locale/ar/LC_MESSAGES/django.po` (compiled to `.mo` at boot by
+  `compile_mo.py`; 648 missing strings filled, 10 product/technical names kept in Latin).
+  `mayan-setup` also deletes Mayan's `AutoAdminSingleton` row so the install banner never
+  displays the bootstrap admin password, and password reset is disabled because OIDC is the
+  login. The `fundraisers` promotional card is rendered empty (it loaded remote images).
+  Contrast check: `node docker/mayan/overlay/check_contrast.mjs` (WCAG 2.2 AA). Evidence:
+  `docs/research/mayan-t7-verification.md`.
 - **Genesis endpoints.** `GET /api/attachments/{id}` serves the Mayan file once stored;
   `/preview`, `/versions`, `/ocr`, `/details` (metadata, tags, retention, GPG signature state)
   and `/api/attachments/search?q=` proxy through Genesis authorization; a task-scoped request

@@ -276,7 +276,11 @@ services:
       # backend list so the service identity's REST token and the setup job still work.
       MAYAN_AUTHENTICATION_BACKENDS: "['mayan.apps.authentication.authentication_backends.AuthenticationBackendModelDjangoDefault','mayan.apps.authentication_oidc.authentication_backends.AuthenticationBackendOIDC']"
       MAYAN_AUTHENTICATION_BACKEND: mayan.apps.authentication_oidc.authentication_backends.AuthenticationBackendOIDC
-      MAYAN_AUTHENTICATION_BACKEND_ARGUMENTS: "{'oidc_rp_client_id':'mayan','oidc_rp_client_secret':'${MAYAN_OIDC_CLIENT_SECRET:?MAYAN_OIDC_CLIENT_SECRET is required}','oidc_rp_sign_algo':'RS256','oidc_op_authorization_endpoint':'${AUTH_AUTHORITY}/protocol/openid-connect/auth','oidc_op_token_endpoint':'${AUTH_AUTHORITY}/protocol/openid-connect/token','oidc_op_user_endpoint':'${AUTH_AUTHORITY}/protocol/openid-connect/userinfo','oidc_op_jwks_endpoint':'${AUTH_AUTHORITY}/protocol/openid-connect/certs'}"
+      MAYAN_AUTHENTICATION_BACKEND_ARGUMENTS: "{'oidc_rp_client_id':'mayan','oidc_rp_client_secret':'${MAYAN_OIDC_CLIENT_SECRET:?MAYAN_OIDC_CLIENT_SECRET is required}','oidc_rp_sign_algo':'RS256','oidc_op_authorization_endpoint':'${AUTH_AUTHORITY}/protocol/openid-connect/auth','oidc_op_token_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-${AUTH_AUTHORITY}}/protocol/openid-connect/token','oidc_op_user_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-${AUTH_AUTHORITY}}/protocol/openid-connect/userinfo','oidc_op_jwks_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-${AUTH_AUTHORITY}}/protocol/openid-connect/certs'}"
+      MAYAN_AUTHENTICATION_DISABLE_PASSWORD_RESET: "True"
+      # T7 Genesis-look overlay: local templates, static assets and Arabic catalog (no fork).
+      PYTHONPATH: /opt/egx-overlay
+      MAYAN_COMMON_EXTRA_APPS_PRE: "[egx_mayan_overlay]"
     depends_on:
       mayan-postgres:
         condition: service_healthy
@@ -287,6 +291,8 @@ services:
     volumes:
       - mayan-media:/var/lib/mayan
       - ../docker/mayan/entrypoint.sh:/usr/local/bin/egx-entrypoint.sh:ro
+      # T7 Genesis-look overlay (templates, static, Arabic catalog); compiled at container start.
+      - ../docker/mayan/overlay:/opt/egx-overlay-src:ro
       # Staged by docker/mayan/fetch-models.sh (pinned tessdata_best, SHA-256 verified).
       - ../docker/mayan/models:/opt/egx-models:ro
     healthcheck:
@@ -306,11 +312,14 @@ services:
       MAYAN_SECRET_KEY: ${MAYAN_SECRET_KEY:?MAYAN_SECRET_KEY is required}
       MAYAN_SERVICE_USERNAME: ${MAYAN_SERVICE_USERNAME:-genesis-service}
       MAYAN_TOKEN_FILE: /run/egx/mayan/service-token
+      # The saved config.yml names the T7 overlay app, so the setup process must import it.
+      PYTHONPATH: /opt/egx-overlay-src
     depends_on:
       mayan:
         condition: service_healthy
     volumes:
       - ../docker/mayan/setup.py:/opt/egx/setup.py:ro
+      - ../docker/mayan/overlay:/opt/egx-overlay-src:ro
       - mayan-media:/var/lib/mayan
       - mayan-token:/run/egx/mayan
 

@@ -1,0 +1,2076 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: egx-mayan-overlay (Mayan EDMS 4.12.2)\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ar\n"
+"MIME-Version: 1.0\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=(n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5);\n"
+
+# app: acls
+msgid "Unable to find an object of the selected type with this ID; %(exception)s"
+msgstr "تعذّر العثور على كائن من النوع المحدد بهذا المعرّف؛ %(exception)s"
+
+
+# app: app_manager
+msgid "Apps are the pluggable components that provide the features of the system. If none are shown the installation is incomplete."
+msgstr "التطبيقات هي المكوّنات القابلة للتوصيل التي توفّر ميزات النظام. إذا لم يظهر أي منها فإن التثبيت غير مكتمل."
+
+msgid "Bootstrap data"
+msgstr "بيانات التمهيد"
+
+msgid "Core"
+msgstr "النواة"
+
+msgid "Maintenance"
+msgstr "الصيانة"
+
+msgid "No apps available"
+msgstr "لا توجد تطبيقات متاحة"
+
+msgid "Preparation"
+msgstr "التحضير"
+
+
+# app: appearance
+msgid "Allow users to select their own theme. Disable to enforce the system default theme for every user."
+msgstr "السماح للمستخدمين باختيار سمتهم الخاصة. عطّل هذا الخيار لفرض السمة الافتراضية للنظام على جميع المستخدمين."
+
+msgid "Axis or frontend that owns this setting."
+msgstr "المحور أو الواجهة الأمامية التي تملك هذا الإعداد."
+
+msgid "Close"
+msgstr "إغلاق"
+
+msgid "Collect static files"
+msgstr "جمع الملفات الثابتة"
+
+msgid "Copied!"
+msgstr "تم النسخ!"
+
+msgid "Copy content to clipboard"
+msgstr "نسخ المحتوى إلى الحافظة"
+
+msgid "Display date and time list columns as an amount of time relative to the present moment. The complete date and time is shown as a tooltip. Disable to display the complete date and time at all times."
+msgstr "عرض أعمدة التاريخ والوقت في القوائم كمدة زمنية نسبية إلى اللحظة الحالية. يظهر التاريخ والوقت الكاملان في تلميح. عطّل هذا الخيار لعرض التاريخ والوقت الكاملين في جميع الأوقات."
+
+msgid "Edit theme for user: %s"
+msgstr "تعديل سمة المستخدم: %s"
+
+msgid "Failed. Check clipboard permissions."
+msgstr "فشل. تحقق من أذونات الحافظة."
+
+msgid "Name of the theme (frontend stylesheet) used as the system default. When left unset the frontend's own default theme is used."
+msgstr "اسم السمة (ورقة أنماط الواجهة الأمامية) المستخدمة كافتراضية للنظام. عند تركه غير محدد تُستخدم السمة الافتراضية الخاصة بالواجهة الأمامية."
+
+msgid "Name of the theme (frontend stylesheet)."
+msgstr "اسم السمة (ورقة أنماط الواجهة الأمامية)."
+
+msgid "Page number must be a positive integer."
+msgstr "يجب أن يكون رقم الصفحة عددًا صحيحًا موجبًا."
+
+msgid "Reload content"
+msgstr "إعادة تحميل المحتوى"
+
+msgid "Render every app template served from the app template cache a second time and raise an error when the two results differ. Used to detect app templates whose output varies per request and that are therefore not safe to cache. Enable only for testing, it renders every app template twice."
+msgstr "إعادة عرض كل قالب تطبيق يقدَّم من ذاكرة القوالب المؤقتة للتطبيقات مرة ثانية وإثارة خطأ عند اختلاف النتيجتين. يُستخدم لاكتشاف قوالب التطبيقات التي يتغير ناتجها باختلاف كل طلب وبالتالي ليست آمنة للتخزين المؤقت. فعّله للاختبار فقط، فهو يعرض كل قالب تطبيق مرتين."
+
+msgid "Retry"
+msgstr "إعادة المحاولة"
+
+msgid "Service temporarily unavailable"
+msgstr "الخدمة غير متاحة مؤقتًا"
+
+msgid "Status code"
+msgstr "رمز الحالة"
+
+msgid "The server is busy, restarting, or unreachable and could not"
+msgstr "الخادم مشغول أو يعيد التشغيل أو لا يمكن الوصول إليه، ولم يتمكن من"
+
+msgid "Theme (stylesheet) used for the interface."
+msgstr "السمة (ورقة الأنماط) المستخدمة للواجهة."
+
+msgid "Theme selection is disabled."
+msgstr "اختيار السمة معطّل."
+
+msgid "Theme updated for user: %s"
+msgstr "تم تحديث السمة للمستخدم: %s"
+
+msgid "User setting"
+msgstr "إعداد المستخدم"
+
+msgid "User setting edited"
+msgstr "تم تعديل إعداد المستخدم"
+
+msgid "Your theme preference has been updated."
+msgstr "تم تحديث تفضيل السمة الخاص بك."
+
+
+# app: appearance_bootstrap
+msgid "Allow cookies for this site; the security token is stored in one."
+msgstr "السماح بملفات تعريف الارتباط لهذا الموقع؛ يتم تخزين رمز الأمان في أحدها."
+
+msgid "Allow users to select their own color mode. Disable to enforce the system default color mode for every user."
+msgstr "السماح للمستخدمين باختيار وضع الألوان الخاص بهم. عطّل الخيار لفرض وضع الألوان الافتراضي للنظام على جميع المستخدمين."
+
+msgid "And {{ counter }} more object.{% plural %}And {{ counter }} more objects."
+msgstr "وكائن آخر واحد {{ counter }}.{% plural %}و{{ counter }} كائنات أخرى."
+
+msgid "Bad request"
+msgstr "طلب غير صالح"
+
+msgid "Build number: {{ project_build_number }}"
+msgstr "رقم البناء: {{ project_build_number }}"
+
+msgid "Color mode"
+msgstr "وضع الألوان"
+
+msgid "Color mode selection is disabled."
+msgstr "اختيار وضع الألوان معطّل."
+
+msgid "Color mode updated for user: %s"
+msgstr "تم تحديث وضع الألوان للمستخدم: %s"
+
+msgid "Color mode used for the interface."
+msgstr "وضع الألوان المستخدم للواجهة."
+
+msgid "Color modes"
+msgstr "أوضاع الألوان"
+
+msgid "Dark"
+msgstr "داكن"
+
+msgid "Design mark: U.S. Reg. No. {{ registration }}"
+msgstr "علامة التصميم: U.S. Reg. No. {{ registration }}"
+
+msgid "Do not ask me again."
+msgstr "لا تسألني مرة أخرى."
+
+msgid "Edit color mode for user: %s"
+msgstr "تحرير وضع الألوان للمستخدم: %s"
+
+msgid "Flatly"
+msgstr "Flatly"
+
+msgid "For articles, tutorials, troubleshooting, subscribe to the Knowledge base ."
+msgstr "للحصول على المقالات والدروس واستكشاف الأخطاء وإصلاحها، اشترك في قاعدة المعرفة ."
+
+msgid "For discussions visit the Community forum ."
+msgstr "للمناقشات قم بزيارة منتدى المجتمع ."
+
+msgid "For questions check the Documentation ."
+msgstr "للأسئلة، راجع الوثائق ."
+
+msgid "If you found a bug or have a feature idea open a ticket in the Source code repository ."
+msgstr "إذا وجدت خطأً أو لديك فكرة ميزة، افتح تذكرة في مستودع الكود المصدري ."
+
+msgid "Jump to page"
+msgstr "الانتقال إلى الصفحة"
+
+msgid "Light"
+msgstr "فاتح"
+
+msgid "List actions"
+msgstr "إجراءات القائمة"
+
+msgid "Log in again if the session was closed in another tab."
+msgstr "سجّل الدخول مرة أخرى إذا أُغلقت الجلسة في علامة تبويب أخرى."
+
+msgid "Main menu"
+msgstr "القائمة الرئيسية"
+
+msgid "Maximum number of text lines the label of a list card is allowed to occupy. Labels longer than this are truncated and the complete label is shown as a tooltip. Use 0 to disable truncation and allow the label to occupy as many lines as needed."
+msgstr "الحد الأقصى لعدد أسطر النص التي يُسمح لتسمية بطاقة القائمة بشغلها. يتم اقتطاع التسميات الأطول من هذا وتُعرض التسمية الكاملة كتلميح. استخدم 0 لتعطيل الاقتطاع والسماح للتسمية بشغل أكبر عدد ممكن من الأسطر."
+
+msgid "More more details check the Website ."
+msgstr "لمزيد من التفاصيل، راجع الموقع ."
+
+msgid "Name of the color mode (e.g. `light` or `dark`) used as the system default. When left unset the frontend's own default color mode is used."
+msgstr "اسم وضع اللون (مثل `light` أو `dark`) المستخدم كافتراضي للنظام. عند تركه غير مضبوط، يُستخدم وضع اللون الافتراضي الخاص بالواجهة الأمامية."
+
+msgid "Name of the color mode (e.g. `light` or `dark`)."
+msgstr "اسم وضع اللون (مثل `light` أو `dark`)."
+
+msgid "Need professional help? Check out the Support offerings."
+msgstr "هل تحتاج إلى مساعدة احترافية؟ اطّلع على عروض الدعم."
+
+msgid "Open a ticket using the issue tracker ."
+msgstr "افتح تذكرة باستخدام متتبع المشكلات ."
+
+msgid "Open options menu"
+msgstr "فتح قائمة الخيارات"
+
+msgid "Options"
+msgstr "الخيارات"
+
+msgid "Pagination"
+msgstr "ترقيم الصفحات"
+
+msgid "Reload the page and submit the form again."
+msgstr "أعد تحميل الصفحة وأرسل النموذج مرة أخرى."
+
+msgid "Session expired"
+msgstr "انتهت صلاحية الجلسة"
+
+msgid "Software copyright: U.S. Reg. No. {{ registration }}"
+msgstr "حقوق النشر للبرنامج: رقم التسجيل الأمريكي {{ registration }}"
+
+msgid "The complete list of changes is available via the Release notes ."
+msgstr "القائمة الكاملة للتغييرات متاحة عبر ملاحظات الإصدار ."
+
+msgid "The form could not be submitted because its security token is no longer valid."
+msgstr "تعذر إرسال النموذج لأن رمز الأمان الخاص به لم يعد صالحًا."
+
+msgid "The request could not be processed."
+msgstr "تعذرت معالجة الطلب."
+
+msgid "To get the latest news subscribe to the Mailing list ."
+msgstr "للحصول على آخر الأخبار، اشترك في القائمة البريدية ."
+
+msgid "Total ({{ start }} - {{ end }} out of {{ total }}) (Page {{ page_number }} of {{ total_pages }})"
+msgstr "الإجمالي ({{ start }} - {{ end }} من {{ total }}) (الصفحة {{ page_number }} من {{ total_pages }})"
+
+msgid "Total: {{ total }}"
+msgstr "الإجمالي: {{ total }}"
+
+msgid "What the marks above permit is set out in the Trademark policy ."
+msgstr "ما تسمح به العلامات أعلاه مبيّن في سياسة العلامات التجارية ."
+
+msgid "Word mark: U.S. Reg. No. {{ registration }}"
+msgstr "العلامة اللفظية: رقم التسجيل الأمريكي {{ registration }}"
+
+msgid "Your color mode preference has been updated."
+msgstr "تم تحديث تفضيل وضع الألوان الخاص بك."
+
+msgid "{{ project_title }} is Free and Open Source software, which is provided as-is with no warranty."
+msgstr "{{ project_title }} برنامج حر ومفتوح المصدر، يُقدَّم كما هو دون أي ضمان."
+
+msgid "{{ project_title }}&reg; and the {{ project_title }} logo are registered trademarks of {{ project_author }}."
+msgstr "{{ project_title }}&reg; وشعار {{ project_title }} علامتان تجاريتان مسجلتان مملوكتان لـ {{ project_author }}."
+
+
+# app: authentication
+msgid "Account locked"
+msgstr "تم قفل الحساب"
+
+msgid "Account locked: too many failed login attempts."
+msgstr "تم قفل الحساب: محاولات تسجيل دخول فاشلة كثيرة جدًا."
+
+msgid "Account lockout reset for %(count)d user."
+msgstr "تمت إعادة تعيين قفل الحساب لـ %(count)d مستخدم."
+
+msgid "Account lockout reset for %(count)d users."
+msgstr "تمت إعادة تعيين قفل الحساب لـ %(count)d مستخدمين."
+
+msgid "Check your inbox for a message with a link to reset your password. If it does not arrive within a few minutes, check your spam folder."
+msgstr "تحقق من بريدك الوارد لرسالة تحتوي على رابط لإعادة تعيين كلمة المرور. إذا لم تصل خلال بضع دقائق، فتحقق من مجلد البريد العشوائي."
+
+msgid "Enable failed-login monitoring and account lockout. When disabled, no lockout is enforced."
+msgstr "تفعيل مراقبة محاولات تسجيل الدخول الفاشلة وقفل الحساب. عند التعطيل، لا يُفرض أي قفل."
+
+msgid "Enter a new password for your account."
+msgstr "أدخل كلمة مرور جديدة لحسابك."
+
+msgid "Enter the email address associated with your account and a link to reset your password will be sent to you."
+msgstr "أدخل عنوان البريد الإلكتروني المرتبط بحسابك وسيُرسل إليك رابط لإعادة تعيين كلمة المرور."
+
+msgid "Error resetting account lockout for user \"%(user)s\": %(error)s"
+msgstr "خطأ في إعادة تعيين قفل الحساب للمستخدم \"%(user)s\": %(error)s"
+
+msgid "For security reasons access has been suspended. Contact a system administrator to restore access to this account."
+msgstr "لأسباب أمنية، تم تعليق الوصول. تواصل مع مسؤول النظام لاستعادة الوصول إلى هذا الحساب."
+
+msgid "For security reasons access has been temporarily suspended. Try again in {{ cooloff_time }}."
+msgstr "لأسباب أمنية، تم تعليق الوصول مؤقتًا. حاول مرة أخرى بعد {{ cooloff_time }}."
+
+msgid "Hello {{ user_display }},"
+msgstr "مرحبًا {{ user_display }}،"
+
+msgid "Impersonating user \"{{ user }}\"."
+msgstr "انتحال شخصية المستخدم \"{{ user }}\"."
+
+msgid "Locked"
+msgstr "مقفل"
+
+msgid "Number of consecutive failed login attempts before the account is locked."
+msgstr "عدد محاولات تسجيل الدخول الفاشلة المتتالية قبل قفل الحساب."
+
+msgid "Number of hours a locked account remains locked before it is automatically unlocked. A value of None disables the automatic unlock, keeping accounts locked until an administrator resets them. A value of 0 disables the lockout entirely, causing accumulated failures to never lock an account."
+msgstr "عدد الساعات التي يظل خلالها الحساب المقفل مقفلًا قبل أن يُفتح تلقائيًا. قيمة None تعطّل الفتح التلقائي، فتبقى الحسابات مقفلة حتى يعيد المسؤول تعيينها. القيمة 0 تعطّل القفل بالكامل، فلا تؤدي الإخفاقات المتراكمة إلى قفل الحساب أبدًا."
+
+msgid "Parameters used to identify which entity to lock. A flat list such as [\"username\", \"ip_address\"] locks either the username or the IP address independently when its own failure count reaches the limit. A nested list such as [[\"username\", \"ip_address\"]] locks only the combination, requiring both to match before a request is blocked."
+msgstr "المعاملات المستخدمة لتحديد الكيان المراد قفله. القائمة المسطحة مثل [\"username\", \"ip_address\"] تقفل اسم المستخدم أو عنوان IP كلًا على حدة عندما يبلغ عدّاد إخفاقاته الحد المسموح. القائمة المتداخلة مثل [[\"username\", \"ip_address\"]] تقفل التوليفة فقط، وتشترط تطابق كليهما قبل حظر الطلب."
+
+msgid "Request a new password reset"
+msgstr "طلب إعادة تعيين كلمة مرور جديدة"
+
+msgid "Reset account lockout"
+msgstr "إعادة تعيين قفل الحساب"
+
+msgid "Reset account lockout for user: %s"
+msgstr "إعادة تعيين قفل الحساب للمستخدم: %s"
+
+msgid "Reset account lockout for users"
+msgstr "إعادة تعيين قفل الحساب للمستخدمين"
+
+msgid "Reset the accumulated failed-login counter for an account each time it logs in successfully."
+msgstr "إعادة تعيين عدّاد محاولات تسجيل الدخول الفاشلة المتراكمة للحساب في كل مرة يسجّل فيها الدخول بنجاح."
+
+msgid "Return to login"
+msgstr "العودة إلى تسجيل الدخول"
+
+msgid "Set a new password"
+msgstr "تعيين كلمة مرور جديدة"
+
+msgid "The password reset link is invalid, possibly because it has already been used. Please request a new password reset."
+msgstr "رابط إعادة تعيين كلمة المرور غير صالح، وربما يكون قد استُخدم بالفعل. يُرجى طلب إعادة تعيين كلمة مرور جديدة."
+
+msgid "User account lockout reset"
+msgstr "إعادة تعيين قفل حساب المستخدم"
+
+msgid "We received a request to reset your {{ project_title }} password. Click the link below to choose a new one:"
+msgstr "تلقّينا طلبًا لإعادة تعيين كلمة مرور {{ project_title }} الخاصة بك. انقر على الرابط أدناه لاختيار كلمة مرور جديدة:"
+
+msgid "Whether the user account is currently locked out due to repeated failed login attempts. Locked accounts cannot authenticate until the lockout is reset or the cool-off period elapses."
+msgstr "ما إذا كان حساب المستخدم مقفلًا حاليًا بسبب محاولات تسجيل الدخول الفاشلة المتكررة. لا يمكن للحسابات المقفلة المصادقة حتى يُعاد تعيين القفل أو تنقضي فترة التهدئة."
+
+msgid "Your password has been set. You may now sign in with your new password."
+msgstr "تم تعيين كلمة المرور الخاصة بك. يمكنك الآن تسجيل الدخول بكلمة المرور الجديدة."
+
+
+# app: authentication_attempts
+msgid "API"
+msgstr "API"
+
+msgid "Arguments to pass to `AUTHENTICATION_ATTEMPTS_RETENTION_BACKEND`."
+msgstr "الوسيطات التي تُمرر إلى `AUTHENTICATION_ATTEMPTS_RETENTION_BACKEND`."
+
+msgid "Authentication attempts"
+msgstr "محاولات المصادقة"
+
+msgid "Delete login attempts older than N days"
+msgstr "حذف محاولات تسجيل الدخول الأقدم من N يوم"
+
+msgid "Dictionary of toggles that control which login attempts are recorded. `%(log_success)s` records successful logins. `%(log_failure)s` records failed logins. `%(log_known_users_only)s` records an attempt only when the supplied username matches an existing user. Enabling `%(log_known_users_only)s` reduces the chance of incidentally storing a secret typed into the username field, but it also stops the recording of attempts against non-existent accounts, which hides username enumeration and credential-stuffing activity. Leave it disabled unless the privacy trade-off is understood and accepted."
+msgstr "قاموس من المفاتيح التي تتحكم في محاولات تسجيل الدخول التي تُسجَّل. يسجّل `%(log_success)s` عمليات تسجيل الدخول الناجحة. ويسجّل `%(log_failure)s` عمليات تسجيل الدخول الفاشلة. ويسجّل `%(log_known_users_only)s` المحاولة فقط عندما يطابق اسم المستخدم المُدخَل مستخدمًا موجودًا. يؤدي تفعيل `%(log_known_users_only)s` إلى تقليل احتمال تخزين سرّ كُتب في حقل اسم المستخدم بالخطأ، ولكنه يوقف أيضًا تسجيل المحاولات على الحسابات غير الموجودة، مما يخفي أنشطة تعداد أسماء المستخدمين وحشو بيانات الاعتماد. اتركه معطلًا ما لم يكن من المفهوم والمقبول مقايضة الخصوصية هذه."
+
+msgid "Failure"
+msgstr "فشل"
+
+msgid "IP address"
+msgstr "عنوان IP"
+
+msgid "Information about the web browser or application used to make the login attempt."
+msgstr "معلومات حول متصفح الويب أو التطبيق المستخدم في تنفيذ محاولة تسجيل الدخول."
+
+msgid "Keep the last N login attempts"
+msgstr "الاحتفاظ بآخر N محاولة تسجيل دخول"
+
+msgid "Keep the last N login attempts per username"
+msgstr "الاحتفاظ بآخر N محاولة تسجيل دخول لكل اسم مستخدم"
+
+msgid "Launch the login attempt retention backend"
+msgstr "تشغيل الواجهة الخلفية للاحتفاظ بمحاولات تسجيل الدخول"
+
+msgid "Login attempt"
+msgstr "محاولة تسجيل الدخول"
+
+msgid "Login attempts"
+msgstr "محاولات تسجيل الدخول"
+
+msgid "Login attempts (all users)"
+msgstr "محاولات تسجيل الدخول (كل المستخدمين)"
+
+msgid "Login attempts of user: %s"
+msgstr "محاولات تسجيل الدخول للمستخدم: %s"
+
+msgid "Login attempts track the successful and failed interactive authentication attempts performed against the system."
+msgstr "تتتبع محاولات تسجيل الدخول محاولات المصادقة التفاعلية الناجحة والفاشلة التي تُجرى على النظام."
+
+msgid "My login attempts"
+msgstr "محاولات تسجيل الدخول الخاصة بي"
+
+msgid "Path to the login attempt retention subclass that will be called periodically to prune the login attempt log."
+msgstr "مسار الفئة الفرعية للاحتفاظ بمحاولات تسجيل الدخول التي ستُستدعى دوريًا لتقليم سجل محاولات تسجيل الدخول."
+
+msgid "Session"
+msgstr "الجلسة"
+
+msgid "Success"
+msgstr "نجاح"
+
+msgid "The client address as resolved by the lockout layer. Behind a reverse proxy this is only meaningful when the proxy trust is configured; treat it as best effort."
+msgstr "عنوان العميل كما حُدِّد بواسطة طبقة القفل. خلف وكيل عكسي لا يكون هذا ذا معنى إلا عند تكوين الثقة بالوكيل؛ تعامل معه على أنه أفضل جهد ممكن."
+
+msgid "The existing account that the supplied username resolved to, if any."
+msgstr "الحساب الموجود الذي حُلَّ إليه اسم المستخدم المقدم، إن وُجد."
+
+msgid "The subsystem through which the authentication was attempted, such as the interactive session or the API."
+msgstr "النظام الفرعي الذي جرى من خلاله محاولة المصادقة، مثل الجلسة التفاعلية أو واجهة API."
+
+msgid "The username exactly as it was supplied for the authentication attempt. For failed attempts this may not match any existing account."
+msgstr "اسم المستخدم تمامًا كما قُدِّم لمحاولة المصادقة. في المحاولات الفاشلة قد لا يطابق أي حساب موجود."
+
+msgid "There are no login attempts"
+msgstr "لا توجد محاولات تسجيل دخول"
+
+msgid "Time interval in seconds, at which the login attempt retention task will execute. When several retention backends are used, set this to the smallest interval any of them requires."
+msgstr "الفاصل الزمني بالثواني الذي ستنفَّذ عنده مهمة الاحتفاظ بمحاولات تسجيل الدخول. عند استخدام عدة واجهات خلفية للاحتفاظ، اضبط هذه القيمة على أصغر فاصل تحتاجه أي منها."
+
+msgid "User agent"
+msgstr "وكيل المستخدم"
+
+msgid "User login failed"
+msgstr "فشل تسجيل دخول المستخدم"
+
+msgid "User login succeeded"
+msgstr "نجح تسجيل دخول المستخدم"
+
+msgid "View the login attempts of all users"
+msgstr "عرض محاولات تسجيل الدخول لجميع المستخدمين"
+
+msgid "Whether the authentication attempt succeeded or failed."
+msgstr "ما إذا كانت محاولة المصادقة ناجحة أم فاشلة."
+
+msgid "Your successful and failed login attempts will appear here."
+msgstr "ستظهر هنا محاولات تسجيل الدخول الناجحة والفاشلة الخاصة بك."
+
+
+# app: autoadmin
+msgid "Create the administrator account"
+msgstr "إنشاء حساب المسؤول"
+
+msgid "Email: {{ email }}"
+msgstr "البريد الإلكتروني: {{ email }}"
+
+msgid "Enables logging of the randomly generated super user credentials to the Python logging system at the ``INFO`` level under the logger `mayan.apps.autoadmin.managers`. This is intended for automated deployments and CI/CD pipelines that need to read the initial credentials from the application log. Has no effect when a fixed password is set via `AUTOADMIN_PASSWORD`."
+msgstr "يُفعّل تسجيل بيانات اعتماد المستخدم المتميز المولّدة عشوائيًا في نظام تسجيل Python عند المستوى ``INFO`` تحت المسجّل `mayan.apps.autoadmin.managers`. هذا مخصّص لعمليات النشر الآلي وخطوط CI/CD التي تحتاج إلى قراءة بيانات الاعتماد الأولية من سجل التطبيق. لا تأثير له عند تعيين كلمة مرور ثابتة عبر `AUTOADMIN_PASSWORD`."
+
+msgid "Password: {{ password }}"
+msgstr "كلمة المرور: {{ password }}"
+
+msgid "Username: {{ account }}"
+msgstr "اسم المستخدم: {{ account }}"
+
+msgid "You have just finished installing {{ project_title }} , congratulations!"
+msgstr "لقد أنهيت للتو تثبيت {{ project_title }}، تهانينا!"
+
+
+# app: backends
+msgid "Error: `%s`"
+msgstr "خطأ: `%s`"
+
+
+# app: common
+msgid "Apply database migrations"
+msgstr "تطبيق ترحيلات قاعدة البيانات"
+
+msgid "Create the media storage folder"
+msgstr "إنشاء مجلد تخزين الوسائط"
+
+msgid "Create the upload temporary folder"
+msgstr "إنشاء مجلد التحميل المؤقت"
+
+msgid "Create the user settings folder"
+msgstr "إنشاء مجلد إعدادات المستخدم"
+
+msgid "Enter a valid list of numbers. Separate the entries with commas and use a dash for a range of numbers. Example: 1,3,5-8"
+msgstr "أدخل قائمة أرقام صالحة. افصل بين الإدخالات بفواصل واستخدم شرطة لنطاق من الأرقام. مثال: 1,3,5-8"
+
+msgid "Initial setup"
+msgstr "الإعداد الأولي"
+
+msgid "No setup options available"
+msgstr "لا توجد خيارات إعداد متاحة"
+
+msgid "Trademark policy"
+msgstr "سياسة العلامات التجارية"
+
+msgid "Upgrade"
+msgstr "ترقية"
+
+msgid "Verify the secret key"
+msgstr "التحقق من المفتاح السري"
+
+
+# app: converter
+msgid "%(count)d transformation deleted successfully."
+msgstr "تم حذف %(count)d تحويل بنجاح."
+
+msgid "%(count)d transformations deleted successfully."
+msgstr "تم حذف %(count)d تحويلات بنجاح."
+
+msgid "A hash/checksum generated from the asset file. Used to invalidate cached images that use the asset when the asset file changes."
+msgstr "تجزئة/مجموع تحقق يتم إنشاؤه من ملف الأصل. يُستخدم لإبطال الصور المخزنة مؤقتًا التي تستخدم الأصل عند تغيّر ملف الأصل."
+
+msgid "Color used to draw the text."
+msgstr "اللون المستخدم لرسم النص."
+
+msgid "Configuration options for the graphics conversion backend. The `libreoffice_arguments` entry adds command-line arguments to every LibreOffice invocation. The `libreoffice_environment` entry is a mapping of environment variables passed to the LibreOffice subprocess."
+msgstr "خيارات التكوين لواجهة الخلفية لتحويل الرسومات. يُضيف المدخل `libreoffice_arguments` وسائط سطر الأوامر إلى كل استدعاء لـ LibreOffice. والمدخل `libreoffice_environment` هو تعيين لمتغيرات البيئة التي تُمرَّر إلى العملية الفرعية لـ LibreOffice."
+
+msgid "Delete the %(count)d selected transformation"
+msgstr "حذف التحويل المحدد البالغ %(count)d"
+
+msgid "Delete the %(count)d selected transformations"
+msgstr "حذف التحويلات المحددة البالغة %(count)d"
+
+msgid "Delete transformation: %(object)s"
+msgstr "حذف التحويل: %(object)s"
+
+msgid "Draw text (absolute coordinates)"
+msgstr "رسم نص (إحداثيات مطلقة)"
+
+msgid "Draw text (percent coordinates)"
+msgstr "رسم نص (إحداثيات نسبية)"
+
+msgid "Exception determining PDF page count; pdfinfo (poppler-utils) is not installed."
+msgstr "استثناء أثناء تحديد عدد صفحات PDF؛ pdfinfo (poppler-utils) غير مثبّت."
+
+msgid "Exception determining PDF page count; pdfinfo did not finish before the command timeout and was terminated."
+msgstr "استثناء أثناء تحديد عدد صفحات PDF؛ لم يُكمل pdfinfo قبل انتهاء مهلة الأمر وتم إنهاؤه."
+
+msgid "Exception determining PDF page count; pdfinfo did not report a page count."
+msgstr "استثناء أثناء تحديد عدد صفحات PDF؛ لم يُبلّغ pdfinfo عن عدد الصفحات."
+
+msgid "File hash"
+msgstr "تجزئة الملف"
+
+msgid "Font color"
+msgstr "لون الخط"
+
+msgid "Font size"
+msgstr "حجم الخط"
+
+msgid "Image preview"
+msgstr "معاينة الصورة"
+
+msgid "Initial time in milliseconds the browser waits before retrying a refused document page image request. The wait grows exponentially with each attempt. Used only when the API does not provide a `Retry-After` header."
+msgstr "الوقت الأولي بالمللي ثانية الذي ينتظره المتصفح قبل إعادة محاولة طلب صورة صفحة مستند مرفوض. يزداد الانتظار أُسِّيًّا مع كل محاولة. يُستخدم فقط عندما لا يوفّر API ترويسة `Retry-After`."
+
+msgid "LibreOffice"
+msgstr "LibreOffice"
+
+msgid "Maximum number of document page image requests per second the browser will send to the API while scrolling the document image carousel. A value of 0 derives the rate at runtime from 80% of the REST API authenticated user throttling rate, so the browser stays under the limit the API enforces. Any other value overrides that derived default."
+msgstr "الحد الأقصى لعدد طلبات صور صفحات المستندات في الثانية التي يرسلها المتصفح إلى API أثناء تمرير عارض صور المستند. القيمة 0 تستنتج المعدل وقت التشغيل من 80% من معدل تحديد طلبات المستخدم المصادَق في REST API، فيبقى المتصفح تحت الحد الذي يفرضه API. أي قيمة أخرى تتجاوز ذلك الافتراضي المستنتج."
+
+msgid "Maximum number of document page images the browser will request from the API at the same time while scrolling the document image carousel."
+msgstr "الحد الأقصى لعدد صور صفحات المستندات التي يطلبها المتصفح من API في الوقت نفسه أثناء تمرير عارض صور المستند."
+
+msgid "Maximum number of retries before giving up. A retry happens when the image is already being produced elsewhere, so this number multiplied by the retry delay is how long the task waits for that work to finish. A value of None means the task will retry forever."
+msgstr "الحد الأقصى لعدد المحاولات قبل التخلي. تحدث إعادة المحاولة عندما تكون الصورة قيد الإنتاج في مكان آخر، لذا فإن هذا الرقم مضروبًا في تأخير إعادة المحاولة هو المدة التي تنتظرها المهمة حتى انتهاء ذلك العمل. القيمة None تعني أن المهمة ستعيد المحاولة إلى ما لا نهاية."
+
+msgid "Maximum number of times the browser will retry a document page image request that the API refuses before showing the error image."
+msgstr "الحد الأقصى لعدد المرات التي يعيد فيها المتصفح محاولة طلب صورة صفحة مستند يرفضه API قبل عرض صورة الخطأ."
+
+msgid "Maximum time in milliseconds the browser will wait between retries of a refused document page image request."
+msgstr "الحد الأقصى للوقت بالمللي ثانية الذي ينتظره المتصفح بين محاولات إعادة طلب صورة صفحة مستند مرفوض."
+
+msgid "PDF Info"
+msgstr "معلومات PDF"
+
+msgid "PDF to PPM"
+msgstr "PDF إلى PPM"
+
+msgid "Size of the text in pixels."
+msgstr "حجم النص بالبكسل."
+
+msgid "Text to draw on the image."
+msgstr "النص المراد رسمه على الصورة."
+
+msgid "The \"%(name_start)s\" and \"%(name_end)s\" values leave no area to draw. Together they must be less than 100."
+msgstr "القيمتان \"%(name_start)s\" و\"%(name_end)s\" لا تتركان أي مساحة للرسم. يجب أن يكون مجموعهما أقل من 100."
+
+msgid "The image is already being produced. Request it again in a moment."
+msgstr "الصورة قيد الإنتاج بالفعل. اطلبها مجددًا بعد لحظة."
+
+msgid "The value must be an integer of 0 or greater."
+msgstr "يجب أن تكون القيمة عددًا صحيحًا يساوي 0 أو أكبر."
+
+msgid "The value must be an integer of 1 or greater."
+msgstr "يجب أن تكون القيمة عددًا صحيحًا يساوي 1 أو أكبر."
+
+msgid "The value must be an integer."
+msgstr "يجب أن تكون القيمة عددًا صحيحًا."
+
+msgid "Time in seconds between the attempts of the image generation task. The interval is constant because the wait ends when another process finishes producing the same image, and an interval that grew would leave a finished image unread."
+msgstr "الوقت بالثواني بين محاولات مهمة توليد الصورة. الفاصل ثابت لأن الانتظار ينتهي عندما يكمل عملية أخرى إنتاج الصورة نفسها، والفاصل الذي يزداد سيترك صورة منتهية دون قراءة."
+
+msgid "Transformation \"%(object)s\" deleted successfully."
+msgstr "تم حذف التحويل \"%(object)s\" بنجاح."
+
+
+# app: credentials_google
+msgid "Credentials Google"
+msgstr "بيانات اعتماد Google"
+
+
+# app: dashboards
+msgid "Dashboards group related widgets to show a quick summary of specific workflows or system activities."
+msgstr "تجمع لوحات المعلومات الأدوات المرتبطة لعرض ملخص سريع لسير عمل معين أو أنشطة النظام."
+
+msgid "No dashboards available"
+msgstr "لا توجد لوحات معلومات متاحة"
+
+msgid "Stored dashboard"
+msgstr "لوحة معلومات محفوظة"
+
+msgid "Stored dashboards"
+msgstr "لوحات المعلومات المحفوظة"
+
+msgid "There is no data to display."
+msgstr "لا توجد بيانات للعرض."
+
+msgid "View dashboards"
+msgstr "عرض لوحات المعلومات"
+
+
+# app: databases
+msgid "Complete unique name of the model."
+msgstr "الاسم الفريد الكامل للنموذج."
+
+msgid "Example usage of the property."
+msgstr "مثال على استخدام الخاصية."
+
+msgid "Human readable name of the model."
+msgstr "الاسم المقروء للنموذج."
+
+msgid "Models with registered properties"
+msgstr "النماذج ذات الخصائص المسجلة"
+
+msgid "Name of the app where the model is defined."
+msgstr "اسم التطبيق الذي يُعرَّف فيه النموذج."
+
+msgid "No models with registered properties"
+msgstr "لا توجد نماذج ذات خصائص مسجلة"
+
+msgid "No properties available"
+msgstr "لا توجد خصائص متاحة"
+
+msgid "Properties expose computed or descriptive attributes of a model for use in other parts of the system."
+msgstr "تُظهر الخصائص السمات المحسوبة أو الوصفية للنموذج لاستخدامها في أجزاء أخرى من النظام."
+
+msgid "Properties for model: %s"
+msgstr "خصائص النموذج: %s"
+
+msgid "Property models"
+msgstr "نماذج الخصائص"
+
+
+# app: dependencies
+msgid "Checking compares the requirement files against the declared dependencies and there are no files to compare without `--path`."
+msgstr "يقارن الفحص ملفات المتطلبات بالتبعيات المعلنة ولا توجد ملفات للمقارنة بدون `--path`."
+
+msgid "Dependencies are the individual external components, such as Python or JavaScript libraries, required by the system."
+msgstr "التبعيات هي المكونات الخارجية الفردية، مثل مكتبات Python أو JavaScript، التي يتطلبها النظام."
+
+msgid "Dependency groups organize the external components required by the system."
+msgstr "تنظّم مجموعات التبعيات المكونات الخارجية التي يتطلبها النظام."
+
+msgid "Directory the requirement files are written to. Each environment is written to a file named after it. The requirements are printed instead when this is omitted."
+msgstr "الدليل الذي تُكتب فيه ملفات المتطلبات. تُكتب كل بيئة في ملف يحمل اسمها. تُطبع المتطلبات بدلاً من ذلك عند حذف هذا الخيار."
+
+msgid "Do not write anything. Exit with an error when a requirement file does not match the dependencies declared for its environment."
+msgstr "لا تكتب أي شيء. اخرج بخطأ عندما لا يطابق ملف المتطلبات التبعيات المعلنة لبيئته."
+
+msgid "Downloading..."
+msgstr "جارٍ التنزيل..."
+
+msgid "Entries partition a dependency group into the individual sets of components it tracks."
+msgstr "تُقسّم الإدخالات مجموعة التبعيات إلى مجموعات المكونات الفردية التي تتابعها."
+
+msgid "Environment used for publishing redistributable packages of the software. End users can ignore missing dependencies under this environment."
+msgstr "البيئة المستخدمة لنشر حزم البرنامج القابلة لإعادة التوزيع. يمكن للمستخدمين النهائيين تجاهل التبعيات المفقودة ضمن هذه البيئة."
+
+msgid "Environment used for running code linters and style checkers to ensure code quality and formatting compliance. Dependencies in this environment are not needed for normal production usage."
+msgstr "البيئة المستخدمة لتشغيل أدوات فحص الشيفرة وأسلوب الكتابة لضمان جودة الشيفرة والالتزام بالتنسيق. لا تُحتاج التبعيات في هذه البيئة للاستخدام الإنتاجي العادي."
+
+msgid "Extracting..."
+msgstr "جارٍ الاستخراج..."
+
+msgid "Generating the requirements of every environment writes files and has no single stream to print to. Pass `--path` with the directory the requirement files are written to, or name a single environment to print it instead."
+msgstr "يؤدي توليد متطلبات كل بيئة إلى كتابة ملفات ولا يوجد تدفق واحد للطباعة إليه. مرّر `--path` مع الدليل الذي تُكتب فيه ملفات المتطلبات، أو سمِّ بيئة واحدة لطباعتها بدلاً من ذلك."
+
+msgid "Install dependencies"
+msgstr "تثبيت التبعيات"
+
+msgid "Installing package: %s..."
+msgstr "جارٍ تثبيت الحزمة: %s..."
+
+msgid "Linting"
+msgstr "فحص الشيفرة"
+
+msgid "Name of the environment to generate. Every declared environment is generated when this is omitted."
+msgstr "اسم البيئة المراد توليدها. تُولَّد كل بيئة معلنة عند حذف هذا الخيار."
+
+msgid "No dependencies available"
+msgstr "لا توجد تبعيات متاحة"
+
+msgid "No dependency groups available"
+msgstr "لا توجد مجموعات تبعيات متاحة"
+
+msgid "No entries available"
+msgstr "لا توجد إدخالات متاحة"
+
+msgid "Outdated requirement files: %(filename_list)s. Regenerate them with `make python-requirements-generate` and commit the result."
+msgstr "ملفات المتطلبات القديمة: %(filename_list)s. أعد إنشاءها باستخدام `make python-requirements-generate` ثم أودع النتيجة."
+
+msgid "Patching files..."
+msgstr "جارٍ ترقيع الملفات..."
+
+msgid "Publish"
+msgstr "نشر"
+
+msgid "The requirement file `%(filename)s` does not match the dependencies declared for the `%(environment)s` environment."
+msgstr "ملف المتطلبات `%(filename)s` لا يتطابق مع التبعيات المعلنة لبيئة `%(environment)s`."
+
+msgid "URL of the NPM registry used to obtain the JavaScript dependencies. Point this to a pull through mirror to avoid reaching the public registry on every installation. The mirror must rewrite the tarball URL of the package metadata to itself, which is the normal behavior of registry mirrors."
+msgstr "عنوان URL لسجل NPM المستخدم للحصول على تبعيات JavaScript. وجّهه إلى مرآة تمرير لتجنب الوصول إلى السجل العام في كل عملية تثبيت. يجب أن تعيد المرآة كتابة عنوان URL لملف tarball في بيانات وصفية للحزمة ليشير إلى نفسها، وهو السلوك الطبيعي لمرايا السجلات."
+
+msgid "URL of the service used to obtain the Google font dependencies. Point this to a Google Fonts mirror to avoid reaching the public service on every installation. The mirror must serve the same stylesheet path and rewrite the font file URL of the stylesheet to itself, which is the normal behavior of font mirrors."
+msgstr "عنوان URL للخدمة المستخدمة للحصول على تبعيات خطوط Google. وجّهه إلى مرآة لخطوط Google لتجنب الوصول إلى الخدمة العامة في كل عملية تثبيت. يجب أن تقدم المرآة نفس مسار ورقة الأنماط وأن تعيد كتابة عنوان URL لملف الخط في ورقة الأنماط ليشير إلى نفسها، وهو السلوك الطبيعي لمرايا الخطوط."
+
+msgid "Uninstalling package: %s..."
+msgstr "جارٍ إلغاء تثبيت الحزمة: %s..."
+
+msgid "Uninstalling..."
+msgstr "جارٍ إلغاء التثبيت..."
+
+msgid "Unknown dependency environment `%(environment)s`. The known environments are: %(environment_list)s."
+msgstr "بيئة التبعيات `%(environment)s` غير معروفة. البيئات المعروفة هي: %(environment_list)s."
+
+msgid "Verifying..."
+msgstr "جارٍ التحقق..."
+
+
+# app: django_gpg
+msgid "GNU privacy guard"
+msgstr "حارس خصوصية GNU"
+
+msgid "Keyword arguments to pass to the `SIGNATURES_BACKEND`."
+msgstr "وسائط الكلمات المفتاحية التي تُمرر إلى `SIGNATURES_BACKEND`."
+
+msgid "Private keys are used to sign documents. Private keys can only be uploaded by the user. The view to upload private and public keys is the same."
+msgstr "تُستخدم المفاتيح الخاصة لتوقيع المستندات. يمكن للمستخدم فقط رفع المفاتيح الخاصة. عرض رفع المفاتيح الخاصة والعامة هو نفسه."
+
+msgid "There are no private keys"
+msgstr "لا توجد مفاتيح خاصة"
+
+msgid "There are no public keys"
+msgstr "لا توجد مفاتيح عامة"
+
+
+# app: document_comments
+msgid "Actual text content of the comment."
+msgstr "محتوى النص الفعلي للتعليق."
+
+msgid "The user account that made the comment."
+msgstr "حساب المستخدم الذي كتب التعليق."
+
+
+# app: document_favorites
+msgid "Browse documents"
+msgstr "تصفح المستندات"
+
+msgid "Document favorites"
+msgstr "المستندات المفضلة"
+
+msgid "Favorited documents will be listed in this view. Up to %(count)d documents can be favorited per user."
+msgstr "ستُعرض المستندات المفضلة في هذا العرض. يمكن لكل مستخدم وضع ما يصل إلى %(count)d مستندًا في المفضلة."
+
+msgid "There are no favorited documents"
+msgstr "لا توجد مستندات مفضلة"
+
+msgid "You have not marked any documents as favorites yet."
+msgstr "لم تقم بوضع أي مستند في المفضلة بعد."
+
+
+# app: document_indexing
+msgid "Assign the document type of this document to an index to have it appear in the organization units of those indexes."
+msgstr "عيّن نوع مستند هذا المستند إلى فهرس ليظهر في الوحدات التنظيمية لتلك الفهارس."
+
+msgid "Indexes group documents automatically into levels. Indexes are defined using templates whose markers are replaced with direct properties of documents like label or description, or that of extended properties like metadata."
+msgstr "تجمع الفهارس المستندات تلقائيًا في مستويات. تُعرَّف الفهارس باستخدام قوالب تُستبدل علاماتها بخصائص مباشرة للمستندات مثل التسمية أو الوصف، أو بخصائص موسّعة مثل البيانات الوصفية."
+
+msgid "No template nodes available"
+msgstr "لا توجد عُقد قوالب متاحة"
+
+msgid "Rebuild"
+msgstr "إعادة بناء"
+
+msgid "Reset"
+msgstr "إعادة تعيين"
+
+msgid "Template nodes define how documents are grouped into the levels of an index."
+msgstr "تحدد عُقد القوالب كيفية تجميع المستندات في مستويات الفهرس."
+
+msgid "There are no index instances available"
+msgstr "لا توجد نسخ فهارس متاحة"
+
+msgid "There are no index templates"
+msgstr "لا توجد قوالب فهارس"
+
+
+# app: document_parsing
+msgid "Error attempting to parse text; %(exception)s"
+msgstr "خطأ أثناء محاولة تحليل النص؛ %(exception)s"
+
+msgid "Number of seconds a single pdftotext page extraction is allowed to run before the process is terminated and the page is reported as failed."
+msgstr "عدد الثواني المسموح بها لتشغيل استخراج صفحة واحدة بواسطة pdftotext قبل إنهاء العملية والإبلاغ عن فشل الصفحة."
+
+msgid "PDF to text"
+msgstr "PDF إلى نص"
+
+msgid "Parsing setup"
+msgstr "إعداد التحليل"
+
+msgid "pdftotext did not finish parsing page %(page_number)d after %(timeout)d seconds and was terminated."
+msgstr "لم يُكمل pdftotext تحليل الصفحة %(page_number)d بعد %(timeout)d ثانية وتم إنهاؤه."
+
+
+# app: document_signatures
+msgid "Arguments to pass to the `SIGNATURE_STORAGE_BACKEND`."
+msgstr "الوسائط التي سيتم تمريرها إلى `SIGNATURE_STORAGE_BACKEND`."
+
+msgid "Refresh"
+msgstr "تحديث"
+
+msgid "There are no signatures for this document file"
+msgstr "لا توجد توقيعات لملف المستند هذا"
+
+msgid "Upload"
+msgstr "رفع"
+
+msgid "Verify"
+msgstr "تحقق"
+
+
+# app: document_states
+msgid "%(count)d workflow instance deleted successfully."
+msgstr "تم حذف %(count)d مثيل سير عمل بنجاح."
+
+msgid "%(count)d workflow instances deleted successfully."
+msgstr "تم حذف %(count)d مثيلات سير عمل بنجاح."
+
+msgid "Arguments to pass to the `WORKFLOWS_IMAGE_CACHE_STORAGE_BACKEND`."
+msgstr "الوسائط التي يجب تمريرها إلى `WORKFLOWS_IMAGE_CACHE_STORAGE_BACKEND`."
+
+msgid "Assign workflows to the document type of this document to have this document execute those workflows."
+msgstr "قم بتعيين مسارات العمل إلى نوع المستند الخاص بهذا المستند لكي ينفذ هذا المستند تلك مسارات العمل."
+
+msgid "Cannot create a workflow instance. The workflow template \"%(workflow_template)s\" does not have an initial state."
+msgstr "لا يمكن إنشاء مثيل سير عمل. قالب سير العمل \"%(workflow_template)s\" ليس له حالة أولية."
+
+msgid "Delete the %(count)d selected workflow instance"
+msgstr "حذف %(count)d مثيل سير العمل المحدد"
+
+msgid "Delete the %(count)d selected workflow instances"
+msgstr "حذف %(count)d مثيلات سير العمل المحددة"
+
+msgid "Delete workflow instance: %(object)s"
+msgstr "حذف مثيل سير العمل: %(object)s"
+
+msgid "Delete workflow instances"
+msgstr "حذف مثيلات سير العمل"
+
+msgid "Error executing workflow action \"%(action)s\"; %(exception)s"
+msgstr "خطأ أثناء تنفيذ إجراء سير العمل \"%(action)s\"؛ %(exception)s"
+
+msgid "Execute"
+msgstr "تنفيذ"
+
+msgid "The threshold at which the `WORKFLOWS_IMAGE_CACHE_STORAGE_BACKEND` will start deleting the oldest workflow image cache files. Specify the size in bytes."
+msgstr "الحد الذي عند بلوغه سيبدأ `WORKFLOWS_IMAGE_CACHE_STORAGE_BACKEND` في حذف أقدم ملفات ذاكرة التخزين المؤقت لصور سير العمل. حدد الحجم بالبايت."
+
+msgid "Verify SSL Certificate"
+msgstr "التحقق من شهادة SSL"
+
+msgid "Verify or ignore the SSL certificate of the URL."
+msgstr "التحقق من شهادة SSL الخاصة بعنوان URL أو تجاهلها."
+
+msgid "Workflow instance \"%(object)s\" deleted successfully."
+msgstr "تم حذف مثيل سير العمل \"%(object)s\" بنجاح."
+
+
+# app: documents
+msgid "Behavior triggered when a document thumbnail is clicked. The `image_preview` behavior shows the enlarged image; the `route_to_document` behavior opens the document. Additional behaviors registered by other apps are also available."
+msgstr "السلوك الذي يتم تفعيله عند النقر على مصغّر صورة المستند. يعرض السلوك `image_preview` الصورة المكبّرة؛ ويفتح السلوك `route_to_document` المستند. تتوفر أيضًا سلوكيات إضافية مسجّلة بواسطة تطبيقات أخرى."
+
+msgid "Block size in bytes used when calculating a document file checksum. Use 0 to disable block reads and hash the entire file in a single pass (loads the file into memory)."
+msgstr "حجم الكتلة بالبايت المستخدم عند حساب المجموع الاختباري لملف المستند. استخدم 0 لتعطيل قراءة الكتل وتجزئة الملف بأكمله في تمريرة واحدة (يؤدي ذلك إلى تحميل الملف في الذاكرة)."
+
+msgid "Browse documents"
+msgstr "تصفح المستندات"
+
+msgid "Clone"
+msgstr "استنساخ"
+
+msgid "Create the default document type"
+msgstr "إنشاء نوع المستند الافتراضي"
+
+msgid "Document file filename"
+msgstr "اسم ملف المستند"
+
+msgid "Document print preview"
+msgstr "معاينة طباعة المستند"
+
+msgid "Dotted path to the storage subclass to used to store document files."
+msgstr "المسار المنقّط إلى الفئة الفرعية للتخزين المستخدمة لتخزين ملفات المستندات."
+
+msgid "Dotted path to the storage subclass used to store cached document version page images."
+msgstr "المسار المنقّط إلى الفئة الفرعية للتخزين المستخدمة لتخزين صور صفحات إصدارات المستندات المخزّنة مؤقتًا."
+
+msgid "Dotted path to the storage subclass used to store the cached document file page images."
+msgstr "المسار المنقّط إلى الفئة الفرعية للتخزين المستخدمة لتخزين صور صفحات ملفات المستندات المخزّنة مؤقتًا."
+
+msgid "Error applying transformation to page %(page_number)d; %(exception)s"
+msgstr "خطأ في تطبيق التحويل على الصفحة %(page_number)d؛ %(exception)s"
+
+msgid "Error deleting the document; %(exception)s"
+msgstr "خطأ في حذف المستند؛ %(exception)s"
+
+msgid "Error generating image for page %(page_number)d; %(exception)s"
+msgstr "خطأ في إنشاء صورة للصفحة %(page_number)d؛ %(exception)s"
+
+msgid "Error updating page count; %(exception)s"
+msgstr "خطأ في تحديث عدد الصفحات؛ %(exception)s"
+
+msgid "Export a document version to a download file"
+msgstr "تصدير إصدار مستند إلى ملف تنزيل"
+
+msgid "Interval in seconds between runs of the document stub prune task."
+msgstr "الفاصل الزمني بالثواني بين تشغيلات مهمة تقليم المستندات الجذرية."
+
+msgid "Interval in seconds between runs of the document trashing check task."
+msgstr "الفاصل الزمني بالثواني بين تشغيلات مهمة فحص المستندات المرسلة إلى سلة المهملات."
+
+msgid "Interval in seconds between runs of the trashed document deletion task."
+msgstr "الفاصل الزمني بالثواني بين تشغيلات مهمة حذف المستندات الموجودة في سلة المهملات."
+
+msgid "Keyword arguments to pass to `DOCUMENTS_FILE_PAGE_IMAGE_CACHE_STORAGE_BACKEND`."
+msgstr "الوسائط المفتاحية لتمريرها إلى `DOCUMENTS_FILE_PAGE_IMAGE_CACHE_STORAGE_BACKEND`."
+
+msgid "Keyword arguments to pass to `DOCUMENTS_FILE_STORAGE_BACKEND`."
+msgstr "الوسائط المفتاحية لتمريرها إلى `DOCUMENTS_FILE_STORAGE_BACKEND`."
+
+msgid "Keyword arguments to pass to `DOCUMENTS_VERSION_PAGE_IMAGE_CACHE_STORAGE_BACKEND`."
+msgstr "الوسائط المفتاحية لتمريرها إلى `DOCUMENTS_VERSION_PAGE_IMAGE_CACHE_STORAGE_BACKEND`."
+
+msgid "List of supported document languages (in ISO639-3 format)."
+msgstr "قائمة لغات المستندات المدعومة (بصيغة ISO639-3)."
+
+msgid "Maximum number of recently accessed documents to remember per user (viewed, created, or edited)."
+msgstr "الحد الأقصى لعدد المستندات التي تم الوصول إليها مؤخرًا والمطلوب تذكرها لكل مستخدم (المعروضة أو المنشأة أو المعدلة)."
+
+msgid "Maximum size in bytes of the `DOCUMENTS_FILE_PAGE_IMAGE_CACHE_STORAGE_BACKEND`. When this limit is exceeded, the storage backend will start deleting the oldest cached page images."
+msgstr "الحد الأقصى للحجم بالبايت لـ `DOCUMENTS_FILE_PAGE_IMAGE_CACHE_STORAGE_BACKEND`. عند تجاوز هذا الحد، ستبدأ خلفية التخزين بحذف أقدم صور الصفحات المخزنة مؤقتًا."
+
+msgid "Maximum size in bytes of the `DOCUMENTS_VERSION_PAGE_IMAGE_CACHE_STORAGE_BACKEND`. When this limit is exceeded, the storage backend will start deleting the oldest cached version page images."
+msgstr "الحد الأقصى للحجم بالبايت لـ `DOCUMENTS_VERSION_PAGE_IMAGE_CACHE_STORAGE_BACKEND`. عند تجاوز هذا الحد، ستبدأ خلفية التخزين بحذف أقدم صور صفحات الإصدارات المخزنة مؤقتًا."
+
+msgid "Maximum zoom level (percent) allowed when viewing a document page."
+msgstr "الحد الأقصى لمستوى التكبير (بالنسبة المئوية) المسموح به عند عرض صفحة مستند."
+
+msgid "Minimum zoom level (percent) allowed when viewing a document page."
+msgstr "الحد الأدنى لمستوى التكبير (بالنسبة المئوية) المسموح به عند عرض صفحة مستند."
+
+msgid "No documents have been created yet."
+msgstr "لم يتم إنشاء أي مستندات بعد."
+
+msgid "Optional height in pixels of the document page image generated for printing. Leave empty to calculate the height from `DOCUMENTS_PRINT_WIDTH` while preserving the aspect ratio."
+msgstr "ارتفاع اختياري بالبكسل لصورة صفحة المستند المُنشأة للطباعة. اتركه فارغًا لحساب الارتفاع من `DOCUMENTS_PRINT_WIDTH` مع الحفاظ على نسبة العرض إلى الارتفاع."
+
+msgid "Optional height in pixels of the document page image used for interactive display. Leave empty to calculate the height from `DOCUMENTS_DISPLAY_WIDTH` while preserving the aspect ratio."
+msgstr "ارتفاع اختياري بالبكسل لصورة صفحة المستند المستخدمة للعرض التفاعلي. اتركه فارغًا لحساب الارتفاع من `DOCUMENTS_DISPLAY_WIDTH` مع الحفاظ على نسبة العرض إلى الارتفاع."
+
+msgid "Optional height in pixels of the document preview image. Leave empty to calculate the height from `DOCUMENTS_PREVIEW_WIDTH` while preserving the aspect ratio."
+msgstr "ارتفاع صورة معاينة المستند بالبكسل (اختياري). اتركه فارغًا لحساب الارتفاع من `DOCUMENTS_PREVIEW_WIDTH` مع الحفاظ على نسبة الأبعاد."
+
+msgid "Optional height in pixels of the document thumbnail image. Leave empty to calculate the height from `DOCUMENTS_THUMBNAIL_WIDTH` while preserving the aspect ratio."
+msgstr "ارتفاع صورة مصغرة المستند بالبكسل (اختياري). اتركه فارغًا لحساب الارتفاع من `DOCUMENTS_THUMBNAIL_WIDTH` مع الحفاظ على نسبة الأبعاد."
+
+msgid "Page numbers or page ranges separated by commas. Example: 1,3,5-8"
+msgstr "أرقام الصفحات أو نطاقات الصفحات مفصولة بفواصل. مثال: 1,3,5-8"
+
+msgid "Page {{ page_number }} of {{ total_pages }}"
+msgstr "الصفحة {{ page_number }} من {{ total_pages }}"
+
+msgid "Remap"
+msgstr "إعادة تعيين"
+
+msgid "Rotation step in degrees applied each time the user rotates a page."
+msgstr "خطوة التدوير بالدرجات المطبقة في كل مرة يقوم فيها المستخدم بتدوير صفحة."
+
+msgid "Set active"
+msgstr "تعيين كنشط"
+
+msgid "The document file's file mimetype. MIME types are a standard way to describe the format of a file, in this case the file format of the document. Some examples: \"text/plain\" or \"image/jpeg\"."
+msgstr "نوع MIME لملف المستند. أنواع MIME هي طريقة قياسية لوصف تنسيق الملف، وفي هذه الحالة تنسيق ملف المستند. بعض الأمثلة: \"text/plain\" أو \"image/jpeg\"."
+
+msgid "There are no pages to print."
+msgstr "لا توجد صفحات للطباعة."
+
+msgid "This could mean that the document file is of a format that is not supported, that it is corrupted, or that the upload process was interrupted. Use the document file introspection link to attempt to detect the page count again."
+msgstr "قد يعني هذا أن ملف المستند بتنسيق غير مدعوم، أو أنه تالف، أو أن عملية الرفع قد انقطعت. استخدم رابط فحص ملف المستند لمحاولة اكتشاف عدد الصفحات مرة أخرى."
+
+msgid "Width in pixels of the document page image generated for printing. Larger values improve quality but increase processing time and cache storage."
+msgstr "عرض صورة صفحة المستند المُنشأة للطباعة بالبكسل. القيم الأكبر تحسّن الجودة لكنها تزيد من وقت المعالجة ومساحة التخزين المؤقت."
+
+msgid "Width in pixels of the document page image used for interactive display. Larger values improve quality but increase processing time and cache storage."
+msgstr "عرض صورة صفحة المستند المستخدمة للعرض التفاعلي بالبكسل. القيم الأكبر تحسّن الجودة لكنها تزيد من وقت المعالجة ومساحة التخزين المؤقت."
+
+msgid "Width in pixels of the document preview image. Larger values improve quality but increase processing time and cache storage."
+msgstr "عرض صورة معاينة المستند بالبكسل. القيم الأكبر تحسّن الجودة لكنها تزيد من وقت المعالجة ومساحة التخزين المؤقت."
+
+msgid "Width in pixels of the document thumbnail image when shown in list view mode."
+msgstr "عرض صورة مصغرة المستند بالبكسل عند عرضها في وضع عرض القائمة."
+
+msgid "Width in pixels of the document thumbnail image."
+msgstr "عرض صورة مصغرة المستند بالبكسل."
+
+msgid "You have not accessed any documents yet."
+msgstr "لم تصل إلى أي مستندات بعد."
+
+msgid "Zoom step (percent) applied each time the user zooms in or out."
+msgstr "خطوة التكبير (نسبة مئوية) المطبقة في كل مرة يقوم فيها المستخدم بالتكبير أو التصغير."
+
+
+# app: duplicates
+msgid "Document count"
+msgstr "عدد المستندات"
+
+msgid "Documents for duplicate backend: %s"
+msgstr "المستندات لنظام النسخ المطابقة الخلفي: %s"
+
+msgid "Documents that match the duplication logic of this backend, in relation to the selected document."
+msgstr "المستندات التي تطابق منطق التكرار لهذا النظام الخلفي، بالنسبة إلى المستند المحدد."
+
+msgid "Documents that match the duplication logic of this backend."
+msgstr "المستندات التي تطابق منطق التكرار لهذا النظام الخلفي."
+
+msgid "Duplicate backend entries list the documents that match the duplication logic of a backend, for this document."
+msgstr "تُدرج إدخالات النظام الخلفي للتكرار المستندات التي تطابق منطق التكرار لنظام خلفي، لهذا المستند."
+
+msgid "Duplicate backends"
+msgstr "أنظمة النسخ المطابقة الخلفية"
+
+msgid "Duplicate backends for document: %s"
+msgstr "أنظمة النسخ المطابقة الخلفية للمستند: %s"
+
+msgid "Duplicate backends scan documents using a specific duplication logic."
+msgstr "تفحص أنظمة النسخ المطابقة الخلفية المستندات باستخدام منطق تكرار محدد."
+
+msgid "Duplicates of document: %(document)s, using backend: %(backend)s"
+msgstr "نسخ المستند: %(document)s، باستخدام النظام الخلفي: %(backend)s"
+
+msgid "There are no duplicate backends"
+msgstr "لا توجد أنظمة خلفية للنسخ المطابق"
+
+msgid "There are no duplicate backends for this document"
+msgstr "لا توجد أنظمة خلفية للنسخ المطابق لهذا المستند"
+
+msgid "There are no duplicates for this backend"
+msgstr "لا توجد نسخ مطابقة لهذا النظام الخلفي"
+
+msgid "There are no duplicates for this backend and document combination"
+msgstr "لا توجد نسخ مطابقة لهذا المزيج من النظام الخلفي والمستند"
+
+
+# app: dynamic_search
+msgid "Django ORM"
+msgstr "Django ORM"
+
+msgid "Elasticsearch"
+msgstr "Elasticsearch"
+
+msgid "Initialize the search engine"
+msgstr "تهيئة محرك البحث"
+
+msgid "No search fields available"
+msgstr "لا توجد حقول بحث متاحة"
+
+msgid "No search models available"
+msgstr "لا توجد نماذج بحث متاحة"
+
+msgid "Raise an error when the number of search results exceed the value of `SEARCH_QUERY_RESULTS_LIMIT`."
+msgstr "إظهار خطأ عندما يتجاوز عدد نتائج البحث قيمة `SEARCH_QUERY_RESULTS_LIMIT`."
+
+msgid "Reindex"
+msgstr "إعادة الفهرسة"
+
+msgid "Search backend status: %(label)s"
+msgstr "حالة خلفية البحث: %(label)s"
+
+msgid "Search fields are the individual attributes of a search model that can be queried."
+msgstr "حقول البحث هي السمات الفردية لنموذج البحث التي يمكن الاستعلام عنها."
+
+msgid "Search model"
+msgstr "نموذج البحث"
+
+msgid "Search models expose the app data that can be searched."
+msgstr "تُظهر نماذج البحث بيانات التطبيق التي يمكن البحث فيها."
+
+msgid "Search results for: %(terms)s in %(search_model)s"
+msgstr "نتائج البحث عن: %(terms)s في %(search_model)s"
+
+msgid "The search service is temporarily too busy to process your search. Please try again in a few moments."
+msgstr "خدمة البحث مشغولة مؤقتًا لمعالجة بحثك. يرجى المحاولة مرة أخرى بعد لحظات."
+
+msgid "The search service is temporarily unavailable."
+msgstr "خدمة البحث غير متاحة مؤقتًا."
+
+msgid "Try again using different terms."
+msgstr "حاول مرة أخرى باستخدام مصطلحات مختلفة."
+
+msgid "Upgrade the search engine"
+msgstr "ترقية محرك البحث"
+
+msgid "Whoosh"
+msgstr "Whoosh"
+
+msgid "unavailable"
+msgstr "غير متاح"
+
+
+# app: events
+msgid "This action is not reversible. The process will be performed in the background."
+msgstr "لا يمكن التراجع عن هذا الإجراء. ستتم العملية في الخلفية."
+
+
+# app: file_caching
+msgid "File caches store generated content to speed up access and avoid repeated processing."
+msgstr "تخزّن ذاكرات الملفات المؤقتة المحتوى المُولّد لتسريع الوصول وتجنب المعالجة المتكررة."
+
+msgid "Hits"
+msgstr "مرات الإصابة"
+
+msgid "Last date and time this cache partition file was read. Used to evict the least recently used files first."
+msgstr "آخر تاريخ ووقت لقراءة ملف قسم الذاكرة المؤقتة هذا. يُستخدم لإخراج الملفات الأقل استخدامًا مؤخرًا أولًا."
+
+msgid "No file caches available"
+msgstr "لا توجد ذاكرات ملفات مؤقتة متاحة"
+
+msgid "Number of seconds during which a newly created cache file is protected from eviction, giving it time to be read at least once before it can be pruned to free up space. This keeps a freshly generated file from being deleted before its creator can use it, which would force a wasteful regeneration. The protection is skipped when every file in the cache is still within this window, so the cache can always be pruned below its maximum size. Set to 0 to disable."
+msgstr "عدد الثواني التي يُحمى خلالها ملف الذاكرة المؤقتة المُنشأ حديثًا من الإخراج، مما يمنحه وقتًا للقراءة مرة واحدة على الأقل قبل تقليمه لتحرير مساحة. يمنع ذلك حذف ملف مُولّد حديثًا قبل أن يتمكن مُنشئه من استخدامه، مما قد يفرض إعادة توليد مهدورة. يتم تخطي الحماية عندما تكون جميع الملفات في الذاكرة المؤقتة لا تزال ضمن هذه النافذة، بحيث يمكن دائمًا تقليم الذاكرة المؤقتة دون حجمها الأقصى. اضبط القيمة على 0 للتعطيل."
+
+msgid "Old maximum size"
+msgstr "الحجم الأقصى السابق"
+
+msgid "Previous maximum size of the cache in bytes."
+msgstr "الحجم الأقصى السابق للذاكرة المؤقتة بالبايت."
+
+msgid "Prune a file cache to a smaller size"
+msgstr "تقليم ذاكرة ملفات مؤقتة إلى حجم أصغر"
+
+msgid "Purge"
+msgstr "إفراغ"
+
+
+# app: file_metadata
+msgid "Cannot process driver \"%(driver)s\"; %(exception)s"
+msgstr "تعذّرت معالجة المشغّل \"%(driver)s\"؛ %(exception)s"
+
+msgid "Maximum number of characters to store for each file metadata entry value. Drivers processing big documents can emit very long values (embedded descriptions, keyword lists, AI generated text) that inflate the database and the search index without adding search value. Longer values are truncated to this limit. Leave empty to store values without a length limit."
+msgstr "الحد الأقصى لعدد الأحرف المخزنة لكل قيمة إدخال في البيانات الوصفية للملف. قد تُنتج المشغّلات التي تعالج مستندات كبيرة قيمًا طويلة جدًا (أوصافًا مضمّنة، وقوائم كلمات مفتاحية، ونصوصًا مولّدة بالذكاء الاصطناعي) تضخّم قاعدة البيانات وفهرس البحث دون إضافة قيمة بحثية. تُقتطع القيم الأطول إلى هذا الحد. اتركه فارغًا لتخزين القيم دون حد للطول."
+
+msgid "No file metadata drivers available"
+msgstr "لا توجد مشغّلات بيانات وصفية للملفات متاحة"
+
+msgid "No file metadata drivers available for this document type"
+msgstr "لا توجد مشغّلات بيانات وصفية للملفات متاحة لنوع المستند هذا"
+
+
+# app: file_metadata_clamav
+msgid "ClamScan (raw file)"
+msgstr "ClamScan (الملف الخام)"
+
+msgid "Command line anti-virus scanner. Scans a document file as it was submitted, before it is decoded. Meant to be enabled in addition to the ClamScan driver and not instead of it: an anti-virus scan of a wrapped document file, an OpenPGP container for example, does not match the content it carries, only the ClamScan driver detects that. Adds coverage only when a pre open hook transforms the document file, such as when using embedded signatures. Otherwise it scans the same bytes as the ClamScan driver."
+msgstr "ماسح فيروسات من سطر الأوامر. يفحص ملف المستند كما تم إرساله، قبل فك ترميزه. يُقصد به تمكينه بالإضافة إلى مشغّل ClamScan وليس بدلًا منه: الفحص المضاد للفيروسات لملف مستند مُغلّف، مثل حاوية OpenPGP، لا يطابق المحتوى الذي يحمله، ولا يكشف ذلك إلا مشغّل ClamScan. لا يضيف تغطية إلا عندما يحوّل خطاف ما قبل الفتح ملف المستند، كما هو الحال عند استخدام التوقيعات المضمّنة. وإلا فإنه يفحص نفس البايتات التي يفحصها مشغّل ClamScan."
+
+msgid "Command line anti-virus scanner. Scans the content of a document file, after it was decoded. This is the scan that detects malware carried inside a document file that was submitted wrapped, in an OpenPGP container for example."
+msgstr "ماسح فيروسات من سطر الأوامر. يفحص محتوى ملف المستند بعد فك ترميزه. هذا هو الفحص الذي يكشف البرمجيات الخبيثة المحمّلة داخل ملف مستند تم إرساله مُغلّفًا، مثل داخل حاوية OpenPGP."
+
+
+# app: file_metadata_openai
+msgid "API Key"
+msgstr "مفتاح API"
+
+msgid "API endpoint base URL. Change this only when using a compatible non-default endpoint or proxy. The document file object is available as {{ document_file }}."
+msgstr "عنوان URL الأساسي لنقطة نهاية API. غيّر هذا فقط عند استخدام نقطة نهاية متوافقة غير افتراضية أو وكيل. يتوفر كائن ملف المستند باسم {{ document_file }}."
+
+msgid "Analyze content using OpenAI's Response API."
+msgstr "تحليل المحتوى باستخدام API الاستجابة من OpenAI."
+
+msgid "Base URL"
+msgstr "عنوان URL الأساسي"
+
+msgid "Communication"
+msgstr "الاتصال"
+
+msgid "Control"
+msgstr "التحكم"
+
+msgid "File metadata OpenAI"
+msgstr "بيانات وصفية للملف OpenAI"
+
+msgid "Identifier of the OpenAI model to use (for example: gpt-5, gpt-5-nano). The document file object is available as {{ document_file }}."
+msgstr "معرّف نموذج OpenAI المطلوب استخدامه (مثل: gpt-5، gpt-5-nano). يتوفر كائن ملف المستند باسم {{ document_file }}."
+
+msgid "Input"
+msgstr "المدخل"
+
+msgid "Maximum time (in seconds) to wait for a response from the API before failing.  The document file object is available as {{ document_file }}."
+msgstr "أقصى مدة انتظار (بالثواني) للحصول على استجابة من API قبل الفشل.  يتوفر كائن ملف المستند باسم {{ document_file }}."
+
+msgid "OpenAI Response API driver"
+msgstr "مشغّل API الاستجابة من OpenAI"
+
+msgid "Optional OpenAI organization ID. Used when the API key is linked to multiple organizations. The document file object is available as {{ document_file }}."
+msgstr "معرّف مؤسسة OpenAI الاختياري. يُستخدم عندما يكون مفتاح API مرتبطًا بعدة مؤسسات. يتوفر كائن ملف المستند باسم {{ document_file }}."
+
+msgid "Optional OpenAI project ID. Allows scoping requests to a specific project.  The document file object is available as {{ document_file }}."
+msgstr "معرّف مشروع OpenAI الاختياري. يسمح بتحديد نطاق الطلبات لمشروع معيّن.  يتوفر كائن ملف المستند باسم {{ document_file }}."
+
+msgid "Organization"
+msgstr "المؤسسة"
+
+msgid "Prompt"
+msgstr "الموجّه"
+
+msgid "Text or file content to send to the OpenAI API for analysis. The document file object is available as {{ document_file }}."
+msgstr "نص أو محتوى ملف لإرساله إلى OpenAI API للتحليل. يتوفر كائن ملف المستند باسم {{ document_file }}."
+
+msgid "The API key used for authentication. The document file object is available as {{ document_file }}."
+msgstr "مفتاح API المستخدم للمصادقة. يتوفر كائن ملف المستند باسم {{ document_file }}."
+
+
+# app: forms
+msgid "Calculate the color of a color field from the text of another field of the same form, while that text is typed. Applies to the form of a new object and to the form of an object that already has a color; an object keeps its color until its text is edited. The calculated color is replaced by selecting a color, and the button of the color field turns the calculation on and off."
+msgstr "احسب لون حقل اللون من نص حقل آخر في النموذج نفسه أثناء كتابة ذلك النص. ينطبق على نموذج كائن جديد وعلى نموذج كائن يمتلك لونًا بالفعل؛ يحتفظ الكائن بلونه حتى يُحرَّر نصه. يُستبدل اللون المحسوب عند اختيار لون، وزر حقل اللون يشغّل الحساب ويوقفه."
+
+msgid "Number of files that will be uploaded at the same time by the dropzone widget."
+msgstr "عدد الملفات التي سيتم رفعها في الوقت نفسه بواسطة واجهة الإسقاط (dropzone)."
+
+
+# app: linking
+msgid "Inclusion"
+msgstr "التضمين"
+
+msgid "Operator"
+msgstr "المشغّل"
+
+
+# app: logging
+msgid "Maximum number of entries kept for this object type: %s"
+msgstr "الحد الأقصى لعدد الإدخالات المحفوظة لهذا النوع من الكائنات: %s"
+
+
+# app: mailer
+msgid "Attached to this email is the {{ object_name }}: {{ object }}\n\n --------\n This email has been sent from {{ project_title }} ({{ project_website }})"
+msgstr "مرفق بهذا البريد الإلكتروني {{ object_name }}: {{ object }}\n\n --------\n تم إرسال هذا البريد الإلكتروني من {{ project_title }} ({{ project_website }})"
+
+msgid "Email document file links"
+msgstr "روابط ملفات المستندات عبر البريد الإلكتروني"
+
+msgid "Email document file: %s"
+msgstr "ملف المستند عبر البريد الإلكتروني: %s"
+
+msgid "Email document files"
+msgstr "ملفات المستندات عبر البريد الإلكتروني"
+
+msgid "Email document links"
+msgstr "روابط المستندات عبر البريد الإلكتروني"
+
+msgid "Email document version links"
+msgstr "روابط إصدارات المستندات عبر البريد الإلكتروني"
+
+msgid "Email document version: %s"
+msgstr "إصدار المستند عبر البريد الإلكتروني: %s"
+
+msgid "Email documents version"
+msgstr "إصدار المستندات عبر البريد الإلكتروني"
+
+msgid "Email link for document file: %s"
+msgstr "رابط البريد الإلكتروني لملف المستند: %s"
+
+msgid "Email link for document version: %s"
+msgstr "رابط البريد الإلكتروني لإصدار المستند: %s"
+
+msgid "Email link for document: %s"
+msgstr "رابط البريد الإلكتروني للمستند: %s"
+
+msgid "Error during testing; %(exception)s"
+msgstr "حدث خطأ أثناء الاختبار؛ %(exception)s"
+
+msgid "Send test"
+msgstr "إرسال اختبار"
+
+msgid "To access this {{ object_name }} click on the following link: {{ link }}\n\n--------\n This email has been sent from {{ project_title }} ({{ project_website }})"
+msgstr "للوصول إلى {{ object_name }}، انقر على الرابط التالي: {{ link }}\n\n--------\n تم إرسال هذا البريد الإلكتروني من {{ project_title }} ({{ project_website }})"
+
+
+# app: mayan_statistics
+msgid "Last update: {{ datetime }}"
+msgstr "آخر تحديث: {{ datetime }}"
+
+msgid "Statistics namespaces group statistics into logical units."
+msgstr "تجمّع مساحات أسماء الإحصاءات الإحصاءات في وحدات منطقية."
+
+
+# app: messaging
+msgid "Role label list"
+msgstr "قائمة تسميات الأدوار"
+
+
+# app: metadata
+msgid "Invalid `{}` `%s`"
+msgstr "قيمة غير صالحة لـ `{}` `%s`"
+
+
+# app: mime_types
+msgid "File::MimeInfo"
+msgstr "File::MimeInfo"
+
+msgid "mimetype command not installed or not found."
+msgstr "الأمر mimetype غير مثبت أو غير موجود."
+
+
+# app: ocr
+msgid "Arguments to pass to `OCR_BACKEND`."
+msgstr "الوسائط التي يجب تمريرها إلى `OCR_BACKEND`."
+
+msgid "Error calling OCR backend for page: %(page_number)d; %(exception)s"
+msgstr "خطأ عند استدعاء خلفية OCR للصفحة: %(page_number)d؛ %(exception)s"
+
+msgid "OCR slow"
+msgstr "OCR بطيء"
+
+msgid "Tesseract"
+msgstr "Tesseract"
+
+
+# app: organizations
+msgid "The installation URL must include a scheme and a host. Example: https://www.example.com:8080"
+msgstr "يجب أن يتضمن عنوان URL للتثبيت مخططًا ومضيفًا. مثال: https://www.example.com:8080"
+
+msgid "The installation URL must not include a path, query string or fragment. Use the ORGANIZATIONS_URL_BASE_PATH setting to specify the path."
+msgstr "يجب ألا يتضمن عنوان URL للتثبيت مسارًا أو سلسلة استعلام أو جزءًا. استخدم الإعداد ORGANIZATIONS_URL_BASE_PATH لتحديد المسار."
+
+msgid "The path value is not a valid URL path. Use one or more path segments separated by single slashes. Example: mayan-installations/home"
+msgstr "قيمة المسار ليست مسار URL صالحًا. استخدم مقطع مسار واحدًا أو أكثر مفصولة بشرطات مائلة مفردة. مثال: mayan-installations/home"
+
+
+# app: permissions
+msgid "Purge obsolete permissions"
+msgstr "إزالة الأذونات القديمة"
+
+msgid "Roles are authorization units. They contain user groups which inherit the role permissions for the entire system. Roles can also be part of access control lists. Access control lists are permissions granted to a role for specific objects which its group members inherit."
+msgstr "الأدوار هي وحدات تفويض. تحتوي على مجموعات مستخدمين ترث أذونات الدور للنظام بأكمله. يمكن أن تكون الأدوار أيضًا جزءًا من قوائم التحكم بالوصول. قوائم التحكم بالوصول هي أذونات تُمنح لدور على كائنات محددة يرثها أعضاء مجموعته."
+
+
+# app: platforms
+msgid "Address and port to which Gunicorn will bind. Defaults to `0.0.0.0:8000` which listens on all interfaces."
+msgstr "العنوان والمنفذ اللذان سيرتبط بهما Gunicorn. القيمة الافتراضية هي `0.0.0.0:8000` التي تستمع على جميع الواجهات."
+
+msgid "Allows setting Gunicorn's `timeout` value. With an asynchronous worker class this is not a limit on the duration of a request, but the interval after which an unresponsive worker is killed. A worker performing an operation that never hands back control, such as copying a large file between filesystems or compressing or encrypting one, stops reporting that it is alive and is killed along with every connection it is serving, including those of other users. Raise this value above the duration of the longest such operation."
+msgstr "يتيح ضبط قيمة `timeout` الخاصة بـ Gunicorn. مع فئة عامل غير متزامنة، لا يمثل هذا حدًا لمدة الطلب، بل الفاصل الزمني الذي يُقتل بعده العامل غير المستجيب. العامل الذي ينفذ عملية لا يعيد التحكم أبدًا، مثل نسخ ملف كبير بين أنظمة الملفات أو ضغطه أو تشفيره، يتوقف عن الإبلاغ بأنه حي ويُقتل مع كل اتصال يخدمه، بما في ذلك اتصالات المستخدمين الآخرين. ارفع هذه القيمة فوق مدة أطول عملية من هذا النوع."
+
+msgid "Allows setting Gunicorn's `worker_class` value. Use an asynchronous worker class. A synchronous worker serves a single connection at a time and each open browser tab holds an event stream connection open, so idle tabs consume the available workers and the installation stops answering requests."
+msgstr "يتيح ضبط قيمة `worker_class` الخاصة بـ Gunicorn. استخدم فئة عامل غير متزامنة. يخدم العامل المتزامن اتصالًا واحدًا في كل مرة، وكل علامة تبويب متصفح مفتوحة تُبقي اتصال بث الأحداث مفتوحًا، لذا تستهلك علامات التبويب الخاملة العوامل المتاحة ويتوقف التثبيت عن الاستجابة للطلبات."
+
+msgid "Platforms"
+msgstr "المنصات"
+
+
+# app: platforms_sentry
+msgid "Platforms Sentry"
+msgstr "مراقب المنصات"
+
+
+# app: quotas
+msgid "Quotas restrict usage of system resources."
+msgstr "تقيّد الحصص استخدام موارد النظام."
+
+
+# app: rest_api
+msgid "API schema (JSON)"
+msgstr "مخطط API (JSON)"
+
+msgid "API schema (YAML)"
+msgstr "مخطط API (YAML)"
+
+msgid "API version root"
+msgstr "جذر إصدار API"
+
+msgid "Build revision"
+msgstr "مراجعة البناء"
+
+msgid "Enable rate limiting of the REST API requests. When disabled, no throttling is enforced regardless of the configured rates."
+msgstr "تفعيل تحديد معدل طلبات REST API. عند تعطيله، لا يتم فرض أي تقييد بغض النظر عن المعدلات المُعدَّة."
+
+msgid "Maximum number of REST API requests allowed for anonymous users, expressed as `<number>/<period>`. The period can be one of `second`, `minute`, `hour` or `day`. Example: 5/second. Leave blank to disable throttling of anonymous users."
+msgstr "الحد الأقصى لعدد طلبات REST API المسموح بها للمستخدمين المجهولين، معبَّر عنه بصيغة `<number>/<period>`. يمكن أن تكون الفترة واحدة من `second` أو `minute` أو `hour` أو `day`. مثال: 5/second. اتركه فارغًا لتعطيل تقييد المستخدمين المجهولين."
+
+msgid "Maximum number of REST API requests allowed for authenticated users, expressed as `<number>/<period>`. The period can be one of `second`, `minute`, `hour` or `day`. Example: 10/second. Leave blank to disable throttling of authenticated users."
+msgstr "الحد الأقصى لعدد طلبات REST API المسموح بها للمستخدمين المصادَق عليهم، معبَّر عنه بصيغة `<number>/<period>`. يمكن أن تكون الفترة واحدة من `second` أو `minute` أو `hour` أو `day`. مثال: 10/second. اتركه فارغًا لتعطيل تقييد المستخدمين المصادَق عليهم."
+
+msgid "ReDoc UI"
+msgstr "واجهة ReDoc"
+
+msgid "Swagger UI"
+msgstr "واجهة Swagger"
+
+msgid "The number of requests of the throttling rate must be an integer."
+msgstr "يجب أن يكون عدد الطلبات في معدل التقييد عددًا صحيحًا."
+
+msgid "The period of the throttling rate must start with one of the following: `s` (second), `m` (minute), `h` (hour), `d` (day)."
+msgstr "يجب أن تبدأ فترة معدل التقييد بأحد ما يلي: `s` (second) أو `m` (minute) أو `h` (hour) أو `d` (day)."
+
+msgid "The throttling rate must be expressed as `<number>/<period>`. Example: 10/second"
+msgstr "يجب التعبير عن معدل التقييد بصيغة `<number>/<period>`. مثال: 10/second"
+
+
+# app: sequences
+msgid "Amount added to the value for each position consumed. A single amount is a constant step: \"1\" counts up by one, \"5\" by five, and \"-1\" counts down."
+msgstr "المقدار المضاف إلى القيمة لكل موضع مستهلك. المقدار الواحد هو خطوة ثابتة: \"1\" يزيد بواحد، و\"5\" بخمسة، و\"-1\" ينقص."
+
+msgid "Arithmetic"
+msgstr "الحساب"
+
+msgid "Available sequences"
+msgstr "التسلسلات المتاحة"
+
+msgid "Create a \"%s\" sequence"
+msgstr "إنشاء تسلسل \"%s\""
+
+msgid "Create sequence"
+msgstr "إنشاء تسلسل"
+
+msgid "Create sequences"
+msgstr "إنشاء تسلسلات"
+
+msgid "Delete sequence: %s"
+msgstr "حذف التسلسل: %s"
+
+msgid "Delete sequences"
+msgstr "حذف التسلسلات"
+
+msgid "Document types allowed to use sequence: %s"
+msgstr "أنواع المستندات المسموح لها باستخدام التسلسل: %s"
+
+msgid "Document types that are allowed to use this sequence. Associating more than one document type is supported and means those document types draw from the same pool of values."
+msgstr "أنواع المستندات المسموح لها باستخدام هذا التسلسل. يُدعم ربط أكثر من نوع مستند واحد، وهذا يعني أن أنواع المستندات تلك تسحب من نفس مجموعة القيم."
+
+msgid "Edit sequence: %s"
+msgstr "تحرير التسلسل: %s"
+
+msgid "Edit sequences"
+msgstr "تحرير التسلسلات"
+
+msgid "Enter a valid name consisting of letters, numbers, and underscores, and starting with a letter."
+msgstr "أدخل اسمًا صالحًا يتكون من حروف وأرقام وشرطات سفلية، ويبدأ بحرف."
+
+msgid "Error: %s"
+msgstr "خطأ: %s"
+
+msgid "First value"
+msgstr "القيمة الأولى"
+
+msgid "Get the next sequence value"
+msgstr "الحصول على قيمة التسلسل التالية"
+
+msgid "How many times a symbol may be repeated before the sequence is considered exhausted. A value of 2 allows A to Z and then AA to ZZ. Leave blank for no limit."
+msgstr "عدد مرات تكرار الرمز قبل اعتبار التسلسل مستنفدًا. القيمة 2 تسمح بـ A إلى Z ثم AA إلى ZZ. اتركه فارغًا لعدم وجود حد."
+
+msgid "How many values to consume in one call. The block is reserved atomically."
+msgstr "عدد القيم التي يجب استهلاكها في استدعاء واحد. يتم حجز الكتلة بشكل ذري."
+
+msgid "Increments"
+msgstr "الزيادات"
+
+msgid "Maximum repeat"
+msgstr "الحد الأقصى للتكرار"
+
+msgid "Name of the entry that will hold the value in the workflow instance context. Later actions and any template that receives the workflow instance read it as `{{ workflow_instance_context.sequences.<name> }}`. Leave this blank to use the internal name of the sequence."
+msgstr "اسم الإدخال الذي سيحتفظ بالقيمة في سياق نسخة سير العمل. تقرأه الإجراءات اللاحقة وأي قالب يتلقى نسخة سير العمل بصيغة `{{ workflow_instance_context.sequences.<name> }}`. اتركه فارغًا لاستخدام الاسم الداخلي للتسلسل."
+
+msgid "New sequence backend selection"
+msgstr "اختيار الواجهة الخلفية الجديدة للتسلسل"
+
+msgid "Next value"
+msgstr "القيمة التالية"
+
+msgid "No sequences available"
+msgstr "لا توجد تسلسلات متاحة"
+
+msgid "On limit"
+msgstr "عند الحد"
+
+msgid "Optional last value the sequence is allowed to return. The direction is taken from the increments, so this is a maximum for a sequence that climbs and a minimum for one that descends. The sequence is exhausted at the first value that passes it. Leave blank for an unbounded sequence."
+msgstr "آخر قيمة اختيارية يُسمح للتسلسل بإرجاعها. يُستمد الاتجاه من الزيادات، لذا فهذه قيمة قصوى للتسلسل الصاعد وقيمة دنيا للتسلسل الهابط. يُستنفد التسلسل عند أول قيمة تتجاوزها. اتركه فارغًا لتسلسل غير محدود."
+
+msgid "Ordered list of symbols to use, written one after another with nothing between them. A symbol that is not in this list can never be produced. Letters, digits, or any mix of them are equally valid."
+msgstr "قائمة مرتبة بالرموز المستخدمة، مكتوبة واحدًا تلو الآخر دون أي شيء بينها. لا يمكن إنتاج أي رمز غير موجود في هذه القائمة. الحروف والأرقام أو أي مزيج منها صالحة على حد سواء."
+
+msgid "Pad the value with leading zeros up to this many digits. A negative sign is not counted as a digit. Use 0 to disable padding."
+msgstr "رتّب القيمة بأصفار بادئة حتى هذا العدد من الأرقام. لا تُحسب الإشارة السالبة رقمًا. استخدم 0 لتعطيل الحشو."
+
+msgid "Position"
+msgstr "الموضع"
+
+msgid "Positions left before the sequence is exhausted. Null when the backend is unbounded."
+msgstr "المواضع المتبقية قبل استنفاد التسلسل. فارغ عندما تكون الواجهة الخلفية غير محدودة."
+
+msgid "Positions remaining"
+msgstr "المواضع المتبقية"
+
+msgid "Raise an error and consume nothing"
+msgstr "إطلاق خطأ وعدم استهلاك أي شيء"
+
+msgid "Repeating"
+msgstr "متكرر"
+
+msgid "Reset"
+msgstr "إعادة تعيين"
+
+msgid "Reset sequence: %s"
+msgstr "إعادة تعيين التسلسل: %s"
+
+msgid "Reset sequences"
+msgstr "إعادة تعيين التسلسلات"
+
+msgid "Sequence"
+msgstr "تسلسل"
+
+msgid "Sequence created"
+msgstr "تم إنشاء التسلسل"
+
+msgid "Sequence edited"
+msgstr "تم تعديل التسلسل"
+
+msgid "Sequence error: %s"
+msgstr "خطأ في التسلسل: %s"
+
+msgid "Sequence exhausted"
+msgstr "نفد التسلسل"
+
+msgid "Sequence from which the value will be consumed. Only sequences enabled for the document types of this workflow are shown."
+msgstr "التسلسل الذي سيتم استهلاك القيمة منه. يتم عرض التسلسلات الممكّنة لأنواع المستندات الخاصة بسير العمل هذا فقط."
+
+msgid "Sequence list"
+msgstr "قائمة التسلسلات"
+
+msgid "Sequence reset"
+msgstr "تمت إعادة تعيين التسلسل"
+
+msgid "Sequence used"
+msgstr "تم استخدام التسلسل"
+
+msgid "Sequences"
+msgstr "التسلسلات"
+
+msgid "Sequences enabled"
+msgstr "التسلسلات الممكّنة"
+
+msgid "Sequences produce the next value of a numbering scheme. The scheme itself is provided by a backend, which means increments, symbols, and limits are expressed in code rather than in template markup."
+msgstr "تنتج التسلسلات القيمة التالية لمخطط ترقيم. يتم توفير المخطط نفسه بواسطة خلفية، مما يعني أن الزيادات والرموز والحدود تُعبَّر عنها في الشيفرة بدلاً من علامات القوالب."
+
+msgid "Sequences to enable for document type: %s"
+msgstr "التسلسلات الممكّنة لنوع المستند: %s"
+
+msgid "Setting the position of a sequence that is already in use can produce values that were issued before. Use this to seed a sequence from the system it replaces."
+msgstr "قد يؤدي تعيين موضع تسلسل قيد الاستخدام بالفعل إلى إنتاج قيم صادرة سابقًا. استخدم هذا لتهيئة تسلسل من النظام الذي يستبدله."
+
+msgid "Short description of this sequence."
+msgstr "وصف قصير لهذا التسلسل."
+
+msgid "Symbol"
+msgstr "رمز"
+
+msgid "Symbols"
+msgstr "رموز"
+
+msgid "The backend that will turn the position of the sequence into a value."
+msgstr "الخلفية التي ستحوّل موضع التسلسل إلى قيمة."
+
+msgid "The internal name of sequence \"%(sequence)s\" cannot be used as a workflow context entry. Enter a value store name."
+msgstr "لا يمكن استخدام الاسم الداخلي للتسلسل \"%(sequence)s\" كمدخل في سياق سير العمل. أدخل اسم مخزن قيمة."
+
+msgid "The number of requested values cannot be greater than %(value_count_maximum)s."
+msgstr "لا يمكن أن يتجاوز عدد القيم المطلوبة %(value_count_maximum)s."
+
+msgid "The workflow action \"%(action)s\" already stores a value under the name \"%(name)s\". Two actions of a workflow cannot share a name; the second value would replace the first."
+msgstr "إن إجراء سير العمل \"%(action)s\" يخزّن بالفعل قيمة تحت الاسم \"%(name)s\". لا يمكن لإجراءين في سير عمل أن يتشاركا الاسم؛ إذ ستستبدل القيمة الثانية القيمة الأولى."
+
+msgid "This value will be used by other apps to reference this sequence. Can only contain letters, numbers, and underscores."
+msgstr "ستُستخدم هذه القيمة بواسطة التطبيقات الأخرى للإشارة إلى هذا التسلسل. يمكن أن تحتوي على أحرف وأرقام وشرطات سفلية فقط."
+
+msgid "Unique"
+msgstr "فريد"
+
+msgid "Unlimited"
+msgstr "غير محدود"
+
+msgid "Upper bound for the number of values a single call may reserve from a sequence. One value is produced for each reserved position, so this is what bounds the memory of a call. The size of the position itself has no bearing on the cost, therefore this limits neither how far a sequence may advance nor how many values it may issue in total."
+msgstr "الحد الأعلى لعدد القيم التي يمكن لنداء واحد حجزها من تسلسل. تُنتج قيمة واحدة لكل موضع محجوز، لذا فهذا هو ما يحدّ من ذاكرة النداء. لا يؤثر حجم الموضع نفسه على التكلفة، وبالتالي لا يحدّ هذا من مدى تقدّم التسلسل ولا من إجمالي عدد القيم التي يمكنه إصدارها."
+
+msgid "Use sequences"
+msgstr "استخدام التسلسلات"
+
+msgid "Value limit"
+msgstr "حد القيم"
+
+msgid "Value returned for the first position of the sequence."
+msgstr "القيمة المُعادة للموضع الأول من التسلسل."
+
+msgid "Value store name"
+msgstr "اسم مخزن القيم"
+
+msgid "Value that the next use of this sequence will return. Reading this field does not consume the value."
+msgstr "القيمة التي سيعيدها الاستخدام التالي لهذا التسلسل. قراءة هذا الحقل لا تستهلك القيمة."
+
+msgid "Value that will be returned by the next use of this sequence. Shown without consuming it."
+msgstr "القيمة التي سيعيدها الاستخدام التالي لهذا التسلسل. تُعرض دون استهلاكها."
+
+msgid "Values are unique"
+msgstr "القيم فريدة"
+
+msgid "View sequences"
+msgstr "عرض التسلسلات"
+
+msgid "What to do when the sequence reaches the last position its backend is able to represent."
+msgstr "ما يجب فعله عندما يصل التسلسل إلى آخر موضع قادر على تمثيله الواجهة الخلفية."
+
+msgid "Whether a value of this sequence identifies a single position. A sequence whose values repeat cannot serve as an identifier, though it is a valid generator of a repeating pattern."
+msgstr "ما إذا كانت قيمة هذا التسلسل تحدد موضعًا واحدًا. التسلسل الذي تتكرر قيمه لا يمكن أن يكون معرّفًا، وإن كان مولّدًا صالحًا لنمط متكرر."
+
+msgid "Whether a value of this sequence identifies a single position. Recorded when the sequence is saved and not entered by hand."
+msgstr "ما إذا كانت قيمة هذا التسلسل تحدد موضعًا واحدًا. يُسجَّل عند حفظ التسلسل ولا يُدخَل يدويًا."
+
+msgid "Wrap around to the first position"
+msgstr "الرجوع إلى الموضع الأول"
+
+msgid "Zero based counter of how many values have been consumed. Set this to continue the numbering of a system being replaced."
+msgstr "عدّاد يبدأ من الصفر لعدد القيم التي استُهلكت. اضبطه لمتابعة ترقيم نظام يتم استبداله."
+
+msgid "Zero based counter of how many values have been consumed. To continue the numbering of a system being replaced, enter the number of values that system has already issued."
+msgstr "عدّاد يبدأ من الصفر لعدد القيم التي استُهلكت. لمتابعة ترقيم نظام يتم استبداله، أدخل عدد القيم التي أصدرها ذلك النظام بالفعل."
+
+
+# app: server_side_events
+msgid "Arguments to pass to the server side events backend."
+msgstr "الوسائط التي تمرر إلى الواجهة الخلفية لأحداث جانب الخادم."
+
+msgid "Delete stale stream events"
+msgstr "حذف أحداث البث القديمة"
+
+msgid "Full path to the backend used to store and retrieve the events pushed to the browsers via the server side event stream."
+msgstr "المسار الكامل للواجهة الخلفية المستخدمة لتخزين واسترجاع الأحداث المرسلة إلى المتصفحات عبر بث أحداث جانب الخادم."
+
+msgid "Maximum number of seconds a single event stream connection is held open before it is closed so the client reconnects."
+msgstr "الحد الأقصى لعدد الثواني التي يبقى خلالها اتصال بث الأحداث مفتوحًا قبل إغلاقه ليعيد العميل الاتصال."
+
+msgid "Number of seconds a stored event is kept before it is deleted by the periodic clean up task. Used only by backends that store events, like the database backend."
+msgstr "عدد الثواني التي يُحتفظ فيها بالحدث المخزن قبل حذفه بواسطة مهمة التنظيف الدورية. يُستخدم فقط مع الواجهات الخلفية التي تخزن الأحداث، مثل الواجهة الخلفية لقاعدة البيانات."
+
+msgid "Number of seconds between keep alive messages sent to hold the event stream connection open through intermediary proxies."
+msgstr "عدد الثواني بين رسائل الإبقاء على الاتصال المرسلة للإبقاء على اتصال بث الأحداث مفتوحًا عبر الوكلاء الوسيطين."
+
+msgid "Number of seconds the event stream waits between checks for new events. Used only by backends that do not support blocking reads."
+msgstr "عدد الثواني التي ينتظرها بث الأحداث بين عمليات فحص الأحداث الجديدة. يُستخدم فقط مع الواجهات الخلفية التي لا تدعم القراءة الحاجبة."
+
+msgid "Redis"
+msgstr "Redis"
+
+msgid "Server side events"
+msgstr "أحداث جانب الخادم"
+
+msgid "Server side events periodic"
+msgstr "الأحداث الدورية لجانب الخادم"
+
+msgid "Stream event"
+msgstr "حدث البث"
+
+msgid "Stream events"
+msgstr "أحداث البث"
+
+
+# app: service_workers
+msgid "Check your network connection and try again in a few moments."
+msgstr "تحقق من اتصالك بالشبكة وحاول مرة أخرى بعد بضع لحظات."
+
+msgid "Minimum number of seconds between the service worker refreshing its cached copy of the fallback page and its stylesheets while the user browses. Larger values reduce background requests; smaller values reflect theme or language changes sooner."
+msgstr "الحد الأدنى لعدد الثواني بين قيام عامل الخدمة بتحديث نسخته المخزنة مؤقتًا من صفحة الاحتياط وأوراق أنماطها أثناء تصفح المستخدم. القيم الأكبر تقلل طلبات الخلفية؛ والقيم الأصغر تعكس تغييرات السمة أو اللغة بشكل أسرع."
+
+msgid "Number of seconds the \"Service temporarily unavailable\" page and panel wait before retrying the failed navigation automatically. Set to zero to disable the automatic retry and only offer the manual retry button."
+msgstr "عدد الثواني التي تنتظرها صفحة \"الخدمة غير متاحة مؤقتًا\" واللوحة قبل إعادة محاولة التنقل الفاشل تلقائيًا. اضبطها على صفر لتعطيل إعادة المحاولة التلقائية وعرض زر إعادة المحاولة اليدوية فقط."
+
+msgid "Register a client-side service worker that intercepts browser navigations and displays a branded, translated fallback page when the reverse proxy returns a gateway error (HTTP 502, 503, or 504) or the server is unreachable. Disabling this setting causes the service worker to unregister itself from browsers on their next visit."
+msgstr "سجّل عامل خدمة من جانب العميل يعترض تنقلات المتصفح ويعرض صفحة احتياط مترجمة ذات هوية خاصة عندما يُرجع الوكيل العكسي خطأ بوابة (HTTP 502 أو 503 أو 504) أو يكون الخادم غير قابل للوصول. يؤدي تعطيل هذا الإعداد إلى إلغاء تسجيل عامل الخدمة نفسه من المتصفحات عند زيارتها التالية."
+
+msgid "Retry"
+msgstr "إعادة المحاولة"
+
+msgid "Retry now"
+msgstr "إعادة المحاولة الآن"
+
+msgid "Retrying automatically in %(seconds)s seconds…"
+msgstr "تتم إعادة المحاولة تلقائيًا خلال %(seconds)s ثانية…"
+
+msgid "Service temporarily unavailable"
+msgstr "الخدمة غير متاحة مؤقتًا"
+
+msgid "Service workers"
+msgstr "عوامل الخدمة"
+
+msgid "The page will retry automatically, or you can retry now."
+msgstr "ستُعاد محاولة تحميل الصفحة تلقائيًا، أو يمكنك إعادة المحاولة الآن."
+
+msgid "The server is busy or restarting and could not respond in time. This is usually temporary."
+msgstr "الخادم مشغول أو يعيد التشغيل ولم يتمكن من الاستجابة في الوقت المحدد. هذا عادةً أمر مؤقت."
+
+msgid "The server is busy, restarting, or unreachable and could not respond. This is usually temporary."
+msgstr "الخادم مشغول أو يعيد التشغيل أو غير قابل للوصول ولم يتمكن من الاستجابة. هذا عادةً أمر مؤقت."
+
+
+# app: signature_captures
+msgid "Arguments to pass to the `SIGNATURE_CAPTURES_SIGNATURE_CAPTURE_CACHE_STORAGE_BACKEND`."
+msgstr "الوسائط التي تُمرَّر إلى `SIGNATURE_CAPTURES_SIGNATURE_CAPTURE_CACHE_STORAGE_BACKEND`."
+
+msgid "The threshold at which the `SIGNATURE_CAPTURES_SIGNATURE_CAPTURE_CACHE_STORAGE_BACKEND` will start deleting the oldest signature capture cache files. Specify the size in bytes."
+msgstr "الحد الذي سيبدأ عنده `SIGNATURE_CAPTURES_SIGNATURE_CAPTURE_CACHE_STORAGE_BACKEND` في حذف أقدم ملفات ذاكرة التخزين المؤقت لالتقاط التوقيعات. حدد الحجم بالبايت."
+
+
+# app: smart_settings
+msgid "A dictionary containing the settings for all caches to be used with Django. It is a nested dictionary whose contents maps cache aliases to a dictionary containing the options for an individual cache."
+msgstr "قاموس يحتوي على إعدادات جميع ذاكرات التخزين المؤقت المستخدمة مع Django. وهو قاموس متداخل تُطابق محتوياته أسماء ذاكرات التخزين المؤقت المستعارة بقاموس يحتوي على خيارات كل ذاكرة تخزين مؤقت على حدة."
+
+msgid "A list of all available languages. The list is a list of two-tuples in the format (language code, language name) for example, ('ja', 'Japanese'). This specifies which languages are available for language selection. Generally, the default value should suffice. Only set this setting if you want to restrict language selection to a subset of the Django-provided languages."
+msgstr "قائمة بجميع اللغات المتاحة. القائمة هي قائمة من الأزواج الثنائية بالصيغة (رمز اللغة، اسم اللغة) على سبيل المثال، ('ja', 'Japanese'). يحدد هذا اللغات المتاحة لاختيار اللغة. عادةً ما تكون القيمة الافتراضية كافية. عيّن هذا الإعداد فقط إذا أردت تقييد اختيار اللغة لمجموعة فرعية من اللغات التي يوفرها Django."
+
+msgid "A unique identifier."
+msgstr "معرّف فريد."
+
+msgid "Default value"
+msgstr "القيمة الافتراضية"
+
+msgid "Default: 'root@localhost' The email address that error messages come from, such as those sent to ADMINS and MANAGERS. This is separate from the address used for regular automated correspondence from the site manager(s); for that, see DEFAULT_FROM_EMAIL."
+msgstr "الافتراضي: 'root@localhost' عنوان البريد الإلكتروني الذي تُرسل منه رسائل الخطأ، مثل تلك المرسلة إلى ADMINS وMANAGERS. وهذا منفصل عن العنوان المستخدم للمراسلات الآلية العادية من مدير (مديري) الموقع؛ لذلك، انظر DEFAULT_FROM_EMAIL."
+
+msgid "Default: 'sessionid'. The name of the cookie to use for sessions. This can be whatever you want (as long as it's different from the other cookie names in your application)."
+msgstr "الافتراضي: 'sessionid'. اسم ملف تعريف الارتباط المستخدم للجلسات. يمكن أن يكون أي شيء تريده (طالما أنه مختلف عن أسماء ملفات تعريف الارتباط الأخرى في تطبيقك)."
+
+msgid "Error"
+msgstr "خطأ"
+
+msgid "Error interpreting environment variable: %s with value: %s; %s"
+msgstr "خطأ في تفسير متغير البيئة: %s بقيمة: %s؛ %s"
+
+msgid "Error loading value for key `%(key)s` from domain `%(domain_name)s`; %(exception)s"
+msgstr "خطأ في تحميل قيمة المفتاح `%(key)s` من النطاق `%(domain_name)s`؛ %(exception)s"
+
+msgid "Error updating setting; %s"
+msgstr "خطأ في تحديث الإعداد؛ %s"
+
+msgid "Error validating value `%(value)s` for setting `%(global_name)s`; %(exception)s"
+msgstr "خطأ في التحقق من صحة القيمة `%(value)s` للإعداد `%(global_name)s`؛ %(exception)s"
+
+msgid "No setting namespaces available"
+msgstr "لا توجد مساحات أسماء للإعدادات متاحة"
+
+msgid "No settings available"
+msgstr "لا توجد إعدادات متاحة"
+
+msgid "Save the settings configuration"
+msgstr "حفظ تكوين الإعدادات"
+
+msgid "Setting namespaces group the configuration options of each app."
+msgstr "تجمّع مساحات أسماء الإعدادات خيارات التكوين لكل تطبيق."
+
+msgid "Settings control the configurable behavior of the app that owns this namespace."
+msgstr "تتحكم الإعدادات في السلوك القابل للتكوين للتطبيق المالك لهذه المساحة الاسمية."
+
+msgid "Settings inherited from an environment variable take precedence and cannot be changed in this view."
+msgstr "للإعدادات الموروثة من متغير بيئة الأولوية ولا يمكن تغييرها في هذا العرض."
+
+msgid "The value of the setting is being overridden from its default. If the source of the change is an environment variable, changing its value via the user interface will not have any effect."
+msgstr "يتم تجاوز قيمة الإعداد عن قيمتها الافتراضية. إذا كان مصدر التغيير متغير بيئة، فلن يكون لتغيير قيمته عبر واجهة المستخدم أي تأثير."
+
+msgid "The value of this setting has been modified since the last restart."
+msgstr "تم تعديل قيمة هذا الإعداد منذ آخر إعادة تشغيل."
+
+msgid "The value the setting reverts to when nothing overrides it."
+msgstr "القيمة التي يعود إليها الإعداد عندما لا يتجاوزه أي شيء."
+
+msgid "Updated stored setting"
+msgstr "تم تحديث الإعداد المخزّن"
+
+msgid "Updated stored settings"
+msgstr "تم تحديث الإعدادات المخزّنة"
+
+
+# app: source_compressed
+msgid "Always (and also keep the original file)"
+msgstr "دائمًا (مع الاحتفاظ بالملف الأصلي أيضًا)"
+
+msgid "Always (or keep the file if it expands to nothing)"
+msgstr "دائمًا (أو الاحتفاظ بالملف إذا لم يُنتج فكّه شيئًا)"
+
+msgid "Deprecated in favor of `expand_mode`. When true the uploaded file is expanded and its contained files are processed as individual documents; a file that expands to nothing is rejected. Ignored when `expand_mode` is also provided."
+msgstr "مهمَل لصالح `expand_mode`. عند تعيينه على true، يُفكّ ضغط الملف المرفوع وتُعالج الملفات التي يحتويها كمستندات فردية؛ ويُرفض الملف الذي لا يُنتج فكّه شيئًا. يُتجاهل عند توفير `expand_mode` أيضًا."
+
+msgid "Do not expand"
+msgstr "عدم التوسيع"
+
+msgid "Expand"
+msgstr "توسيع"
+
+msgid "How to expand a compressed or container file into individual documents. When provided, this overrides the `expand` boolean. See `choices` for the accepted values."
+msgstr "كيفية توسيع ملف مضغوط أو حاوية إلى مستندات فردية. عند توفيره، يتجاوز هذا القيمة المنطقية `expand`. راجع `choices` للقيم المقبولة."
+
+msgid "Internal resolved decompression mode."
+msgstr "وضع فك الضغط المُحدَّد داخليًا."
+
+msgid "Whether and how to expand a compressed or container file into individual documents."
+msgstr "ما إذا كان سيتم توسيع ملف مضغوط أو حاوية إلى مستندات فردية وكيفية ذلك."
+
+msgid "Whether to expand or not compressed archives. Some file types such as PDF, email, and Outlook messages can also act as containers for other files. When expansion is enabled and one of these files holds no attachments, \"Always\" rejects the upload so it is not silently discarded, \"Always, or keep the file if it expands to nothing\" stores the file unchanged, and \"Always, and also keep the original file\" always stores the original file in addition to any files extracted from it."
+msgstr "ما إذا كان سيتم توسيع الأرشيفات المضغوطة أم لا. بعض أنواع الملفات مثل PDF والبريد الإلكتروني ورسائل Outlook يمكن أن تعمل أيضًا كحاويات لملفات أخرى. عند تمكين التوسيع ولا يحتوي أحد هذه الملفات على مرفقات، فإن \"دائمًا\" يرفض الرفع حتى لا يُتجاهل بصمت، و\"دائمًا، أو الاحتفاظ بالملف إذا لم يُنتج فكّه شيئًا\" يخزّن الملف دون تغيير، و\"دائمًا، مع الاحتفاظ بالملف الأصلي أيضًا\" يخزّن الملف الأصلي دائمًا بالإضافة إلى أي ملفات مستخرجة منه."
+
+
+# app: source_sane_scanners
+msgid "SANE scanimage"
+msgstr "SANE scanimage"
+
+
+# app: source_web_forms
+msgid "Create the default document source"
+msgstr "إنشاء مصدر المستندات الافتراضي"
+
+
+# app: sources
+msgid "Arguments to pass to the `SOURCES_SOURCE_CACHE_STORAGE_BACKEND`."
+msgstr "الوسيطات المطلوب تمريرها إلى `SOURCES_SOURCE_CACHE_STORAGE_BACKEND`."
+
+msgid "Initialize source periodic tasks"
+msgstr "تهيئة المهام الدورية للمصدر"
+
+msgid "No source metadata available for this document file"
+msgstr "لا تتوفر بيانات وصفية للمصدر لهذا الملف المستند"
+
+msgid "Test connection"
+msgstr "اختبار الاتصال"
+
+msgid "Unexpected error: %(exception_class)s"
+msgstr "خطأ غير متوقع: %(exception_class)s"
+
+msgid "Upload"
+msgstr "رفع"
+
+
+# app: storage
+msgid "Keyword arguments to pass to the `STORAGE_DOWNLOAD_FILE_STORAGE` backend."
+msgstr "وسائط الكلمات المفتاحية لتمريرها إلى خلفية `STORAGE_DOWNLOAD_FILE_STORAGE`."
+
+msgid "Keyword arguments to pass to the `STORAGE_SHARED_STORAGE` backend."
+msgstr "وسائط الكلمات المفتاحية لتمريرها إلى خلفية `STORAGE_SHARED_STORAGE`."
+
+msgid "Maximum ratio of uncompressed size to compressed size permitted for a compressed archive. Ratios above this value are characteristic of zip-bomb / tar-bomb payloads and are rejected. For formats that store a compressed size per member (ZIP), the ratio is applied to each member. For formats that compress the whole archive as a single unit (TAR, and its gzip and bzip2 variants), no per member compressed size exists, so the ratio is applied to the archive as a whole: the declared size of all members combined against the size of the archive file. Raise this value if legitimate archives of highly compressible content are being rejected. Set to 0 to disable."
+msgstr "الحد الأقصى لنسبة الحجم غير المضغوط إلى الحجم المضغوط المسموح بها للأرشيف المضغوط. النسب الأعلى من هذه القيمة مميزة لحِزَم zip-bomb / tar-bomb وتُرفض. بالنسبة للتنسيقات التي تخزن حجمًا مضغوطًا لكل عضو (ZIP)، تُطبَّق النسبة على كل عضو. بالنسبة للتنسيقات التي تضغط الأرشيف كله كوحدة واحدة (TAR ومتغيراته gzip وbzip2)، لا يوجد حجم مضغوط لكل عضو، لذا تُطبَّق النسبة على الأرشيف ككل: الحجم المعلن لجميع الأعضاء مجتمعةً مقابل حجم ملف الأرشيف. ارفع هذه القيمة إذا كانت الأرشيفات المشروعة ذات المحتوى القابل للضغط بدرجة عالية تُرفض. اضبطها على 0 للتعطيل."
+
+msgid "Maximum size in bytes of a compressed-archive input file (EML, MSG, PDF, TAR, ZIP, and friends) that will be attempted to parse. Files larger than this are rejected before being read into memory, to prevent memory-exhaustion attacks. Set to 0 to disable."
+msgstr "الحد الأقصى لحجم ملف إدخال الأرشيف المضغوط بالبايت (EML، MSG، PDF، TAR، ZIP وما شابهها) الذي ستُجرَّب محاولة تحليله. تُرفض الملفات الأكبر من ذلك قبل قراءتها في الذاكرة، لمنع هجمات استنفاد الذاكرة. اضبطها على 0 للتعطيل."
+
+msgid "Maximum size in bytes of a single member inside a compressed archive. Members whose declared (uncompressed) size exceeds this value are rejected before being decompressed. Set to 0 to disable."
+msgstr "الحد الأقصى لحجم عضو واحد داخل الأرشيف المضغوط بالبايت. تُرفض الأعضاء التي يتجاوز حجمها المعلن (غير المضغوط) هذه القيمة قبل فك ضغطها. اضبطها على 0 للتعطيل."
+
+msgid "There are no files to download"
+msgstr "لا توجد ملفات للتنزيل"
+
+msgid "Unable to import storage class: %(name)s. Check the storage backend dotted path."
+msgstr "تعذّر استيراد فئة التخزين: %(name)s. تحقق من المسار المنقّط لخلفية التخزين."
+
+
+# app: task_manager
+msgid "A new request for the same unit of work arrived after the task began performing it, therefore too late for the task to take it into account. The work is dispatched once more when the task completes."
+msgstr "وصل طلب جديد لنفس وحدة العمل بعد أن بدأت المهمة تنفيذها، لذا كان متأخرًا جدًا بحيث لا تستطيع المهمة أخذه بعين الاعتبار. تُرسل المهمة للتنفيذ مرة أخرى عند اكتمال المهمة."
+
+msgid "Date and time a worker began performing the work. Until it is set, the task the marker stands for is still waiting in the queue and has not read the object it will act on, so a request arriving in that period asks for work the queued task is already going to perform."
+msgstr "التاريخ والوقت الذي بدأ فيه العامل تنفيذ العمل. إلى أن يُضبط هذا الحقل، تظل المهمة التي تمثلها العلامة في الانتظار في قائمة الانتظار ولم تقرأ الكائن الذي ستعمل عليه، لذا فإن أي طلب يصل خلال تلك الفترة يطلب عملًا ستؤديه المهمة الموجودة في قائمة الانتظار بالفعل."
+
+msgid "Date and time the work was requested or last re-dispatched. A marker whose work has not begun stops suppressing requests once this is older than the queued interval, which is what allows a worker that ended before publishing its task to recover without intervention."
+msgstr "التاريخ والوقت الذي طُلب فيه العمل أو أُعيد إرساله للتنفيذ آخر مرة. تتوقف العلامة التي لم يبدأ عملها عن كبح الطلبات عندما يصبح هذا التاريخ أقدم من الفاصل الزمني للانتظار في قائمة الانتظار، وهذا ما يتيح لعامل انتهى قبل نشر مهمته أن يتعافى دون تدخل."
+
+msgid "Deduplication"
+msgstr "إزالة التكرار"
+
+msgid "Deduplication strategy to use for a task type, overriding the one the app owning the task declared. A mapping of the dotted path of a task type to the dotted path of a strategy class. A task type that is not named keeps the strategy it declares. Use it to turn deduplication off for a task type that misbehaves, by mapping it to `TaskDeduplicationBackendNull`, and to compare the strategies on one installation without rebuilding it."
+msgstr "استراتيجية إزالة التكرار المستخدمة لنوع مهمة، والتي تحل محل الاستراتيجية التي أعلنها التطبيق المالك للمهمة. تعيين المسار المنقّط لنوع مهمة إلى المسار المنقّط لفئة استراتيجية. النوع غير المذكور يحتفظ بالاستراتيجية التي يعلنها. استخدمه لإيقاف إزالة التكرار لنوع مهمة يسيء التصرف عن طريق تعيينه إلى `TaskDeduplicationBackendNull`، ولمقارنة الاستراتيجيات على نفس التثبيت دون إعادة بنائه."
+
+msgid "Default worker?"
+msgstr "العامل الافتراضي؟"
+
+msgid "Delete stale task deduplication markers"
+msgstr "حذف علامات إزالة التكرار القديمة للمهام"
+
+msgid "Hash of the key. The unique constraint is applied to this field and not to the key itself because the length of a key is decided by the task requesting the work, and an index over an unbounded column exceeds the size limit of some database managers."
+msgstr "تجزئة المفتاح. يُطبَّق القيد الفريد على هذا الحقل وليس على المفتاح نفسه لأن طول المفتاح تحدده المهمة الطالبة للعمل، والفهرس على عمود غير محدود الطول يتجاوز حد الحجم لدى بعض مديري قواعد البيانات."
+
+msgid "Interactive document, indexing, metadata and event tasks."
+msgstr "المهام التفاعلية الخاصة بالمستندات والفهرسة والبيانات الوصفية والأحداث."
+
+msgid "Is dirty?"
+msgstr "هل هو معدَّل؟"
+
+msgid "Key hash"
+msgstr "تجزئة المفتاح"
+
+msgid "Latency-sensitive interactive tasks such as image generation."
+msgstr "المهام التفاعلية الحساسة لزمن الاستجابة مثل توليد الصور."
+
+msgid "Low-priority background, long-running and periodic tasks."
+msgstr "المهام الخلفية منخفضة الأولوية والطويلة الأمد والدورية."
+
+msgid "Manual release"
+msgstr "إطلاق يدوي"
+
+msgid "No deduplication"
+msgstr "بدون إزالة التكرار"
+
+msgid "No queues available"
+msgstr "لا توجد طوابير متاحة"
+
+msgid "No task types available"
+msgstr "لا توجد أنواع مهام متاحة"
+
+msgid "No workers available"
+msgstr "لا يوجد عمال متاحون"
+
+msgid "Page content processing. Each task is long and their number grows with the page count of the documents stored."
+msgstr "معالجة محتوى الصفحة. كل مهمة طويلة ويزداد عددها مع عدد صفحات المستندات المخزنة."
+
+msgid "Per file analysis such as file metadata extraction, malware scanning and signature verification."
+msgstr "تحليل لكل ملف مثل استخراج البيانات الوصفية للملف وفحص البرمجيات الخبيثة والتحقق من التوقيع."
+
+msgid "Purge obsolete background tasks"
+msgstr "تطهير المهام الخلفية المتقادمة"
+
+msgid "Python path of the task type the marker suppresses."
+msgstr "مسار Python لنوع المهمة الذي تكبحه العلامة."
+
+msgid "Queues group the task types processed by a worker."
+msgstr "تجمّع الطوابير أنواع المهام التي يعالجها العامل."
+
+msgid "Release on completion"
+msgstr "التحرير عند الإكمال"
+
+msgid "Release on dispatch"
+msgstr "التحرير عند الإرسال"
+
+msgid "Release on start"
+msgstr "التحرير عند البدء"
+
+msgid "Search index maintenance and periodic housekeeping tasks."
+msgstr "صيانة فهرس البحث ومهام التنظيف الدورية."
+
+msgid "Serialized keyword arguments identifying the unit of work requested."
+msgstr "وسائط keyword متسلسلة تحدد وحدة العمل المطلوبة."
+
+msgid "Started"
+msgstr "بدأت"
+
+msgid "Strategy deciding whether a request to perform this task is dispatched or collapsed into a request already outstanding."
+msgstr "استراتيجية تحدد ما إذا كان طلب تنفيذ هذه المهمة يُرسل أم يُدمج في طلب قائم بالفعل."
+
+msgid "Task deduplication entries"
+msgstr "إدخالات إزالة تكرار المهام"
+
+msgid "Task deduplication entry"
+msgstr "إدخال إزالة تكرار المهام"
+
+msgid "Task manager periodic"
+msgstr "مدير المهام الدوري"
+
+msgid "Task types are the background operations the system can perform asynchronously."
+msgstr "أنواع المهام هي العمليات الخلفية التي يمكن للنظام تنفيذها بشكل غير متزامن."
+
+msgid "The class used to instantiate the main Celery app."
+msgstr "الفئة المستخدمة لإنشاء تطبيق Celery الرئيسي."
+
+msgid "Time in seconds after which the marker of a deduplicated task whose work has begun stops suppressing new requests for that work. It covers the execution alone, so it can be sized to how long the work itself takes. This is what allows work to resume without intervention when a worker ends in the middle of it."
+msgstr "الوقت بالثواني الذي تتوقف بعده علامة مهمة أُزيل تكرارها وبدأ تنفيذ عملها عن منع الطلبات الجديدة لذلك العمل. وهو يغطي التنفيذ وحده، لذا يمكن ضبطه وفقًا للمدة التي يستغرقها العمل نفسه. وهذا ما يسمح باستئناف العمل دون تدخل عندما ينتهي عامل في منتصفه."
+
+msgid "Time in seconds after which the marker of a deduplicated task whose work has not begun stops suppressing new requests for that work. It covers the wait in the queue, so a value below the longest wait a deployment produces makes a task that is merely queued be dispatched a second time, which is most likely exactly when the installation is already behind. It is also what allows work to resume without intervention when a worker ends between the moment the marker is stored and the moment the task is published, so the value is an upper bound on how long that work can remain undone."
+msgstr "الوقت بالثواني الذي تتوقف بعده علامة مهمة أُزيل تكرارها ولم يبدأ عملها عن منع الطلبات الجديدة لذلك العمل. وهو يغطي الانتظار في قائمة الانتظار، لذا فإن قيمة أقل من أطول انتظار ينتجه النشر تجعل مهمة ما زالت في قائمة الانتظار تُرسل مرة ثانية، وهو على الأرجح بالضبط عندما يكون التثبيت متأخرًا بالفعل. وهو أيضًا ما يسمح باستئناف العمل دون تدخل عندما ينتهي عامل بين لحظة تخزين العلامة ولحظة نشر المهمة، لذا فإن القيمة هي حد أعلى لمدة بقاء ذلك العمل دون إنجاز."
+
+msgid "Worker A"
+msgstr "عامل أ"
+
+msgid "Worker B"
+msgstr "عامل ب"
+
+msgid "Worker C"
+msgstr "عامل ج"
+
+msgid "Worker D"
+msgstr "عامل د"
+
+msgid "Worker E"
+msgstr "عامل هـ"
+
+msgid "Worker F"
+msgstr "عامل و"
+
+msgid "Workers are the background processes that execute queued tasks."
+msgstr "العاملون هم العمليات الخلفية التي تنفذ المهام المصطفة."
+
+
+# app: templating
+msgid "A comma separated list of dangerous templating tags and filters that are allowed."
+msgstr "قائمة مفصولة بفواصل من وسوم ومرشحات القوالب الخطرة المسموح بها."
+
+msgid "Copied!"
+msgstr "تم النسخ!"
+
+msgid "Filter or tag \"%(name)s\" is considered dangerous and not allowed. Reason: %(reason)s Change setting `%(setting)s` to allow it."
+msgstr "يُعتبر المرشح أو الوسم \"%(name)s\" خطيرًا وغير مسموح به. السبب: %(reason)s غيّر الإعداد `%(setting)s` للسماح به."
+
+msgid "None provided."
+msgstr "لم يتم تقديم أي شيء."
+
+msgid "Render"
+msgstr "عرض"
+
+msgid "Tag can bypass access controls and create permanent changes."
+msgstr "يمكن للوسم تجاوز ضوابط الوصول وإجراء تغييرات دائمة."
+
+msgid "Use Django's default templating language."
+msgstr "استخدم لغة القوالب الافتراضية في Django."
+
+
+# app: user_management
+msgid "Changing the password of staff or super user accounts through this endpoint is not allowed. Use administration tools to perform this operation."
+msgstr "تغيير كلمة مرور حسابات الموظفين أو المستخدمين المتميزين عبر هذه النقطة غير مسموح. استخدم أدوات الإدارة لتنفيذ هذه العملية."
+
+msgid "User accounts can be created from this view. After creating a user account you will be prompted to set a password for it."
+msgstr "يمكن إنشاء حسابات المستخدمين من هذا العرض. بعد إنشاء حساب مستخدم، سيُطلب منك تعيين كلمة مرور له."
+
+
+# app: views
+msgid "Create and add another"
+msgstr "إنشاء وإضافة آخر"
+
+msgid "The maximum number of objects that will be named in the confirmation of an action performed over multiple objects. Use 0 to disable naming the objects."
+msgstr "الحد الأقصى لعدد الكائنات التي سيتم تسميتها في تأكيد إجراء يتم تنفيذه على عدة كائنات. استخدم 0 لتعطيل تسمية الكائنات."
+
+
+# app: web_links
+msgid "Web links allow generating HTTP links from documents to external resources. The link URLs can contain document property values."
+msgstr "تتيح روابط الويب إنشاء روابط HTTP من المستندات إلى موارد خارجية. ويمكن أن تحتوي عناوين URL للروابط على قيم خصائص المستند."
+
+
+msgid "Document management"
+msgstr "إدارة المستندات"
+
+msgid "Egyptian Exchange"
+msgstr "البورصة المصرية"

@@ -82,8 +82,14 @@ def main():
     django.setup()
 
     from django.contrib.auth.models import Group, User
+    from mayan.apps.autoadmin.models import AutoAdminSingleton
     from mayan.apps.permissions.models import Role, StoredPermission
     from rest_framework.authtoken.models import Token
+
+    # Mayan's install banner shows the bootstrap admin password in plaintext on the login
+    # page while this singleton row exists (and stores it in the database). The operator's
+    # account stays; the banner row is removed so no password is displayed or stored there.
+    AutoAdminSingleton.objects.all().delete()
 
     role, _ = Role.objects.get_or_create(label=SERVICE_ROLE)
     wanted = []
