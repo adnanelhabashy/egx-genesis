@@ -95,6 +95,13 @@ services:
       Mayan__TokenFile: /run/egx/mayan/service-token
       Mayan__SourceId: ${MAYAN_SOURCE_ID:-1}
       Mayan__OcrLanguage: ${MAYAN_OCR_LANGUAGE:-ara+eng}
+      # ADR-0060: Saved Signature Images are AES-256-GCM encrypted with a key held by
+      # reference (Secrets:<SignatureImageKey>); never a value in the host file.
+      Signatures__ImageKeyReference: ${SIGNATURE_IMAGE_KEY_REFERENCE:-SignatureImageKey}
+      Secrets__SignatureImageKey: ${SIGNATURE_IMAGE_KEY:?SIGNATURE_IMAGE_KEY is required}
+      # ADR-0061: the rendered Email Approval delivery is sealed with a key by reference.
+      EmailDesigner__DeliveryKeySecret: ${EMAIL_DESIGNER_DELIVERY_KEY_SECRET:-EmailDesigner:DeliveryKey}
+      Secrets__EmailDesigner__DeliveryKey: ${EMAIL_DESIGNER_DELIVERY_KEY:?EMAIL_DESIGNER_DELIVERY_KEY is required}
       # Data Source secrets (#246). Dev-mode custody only until #230 supplies a real endpoint
       # and a least-privilege token; an empty token fails resolution closed.
       Integrations__OpenBao__Url: ${OPENBAO_URL:-http://openbao:8200}
@@ -175,6 +182,9 @@ services:
       Mayan__SourceId: ${MAYAN_SOURCE_ID:-1}
       Mayan__OcrLanguage: ${MAYAN_OCR_LANGUAGE:-ara+eng}
       Mayan__PushPollMilliseconds: ${MAYAN_PUSH_POLL_MILLISECONDS:-2000}
+      # ADR-0061: the outbox worker unseals the Email Approval delivery with this key by reference.
+      EmailDesigner__DeliveryKeySecret: ${EMAIL_DESIGNER_DELIVERY_KEY_SECRET:-EmailDesigner:DeliveryKey}
+      Secrets__EmailDesigner__DeliveryKey: ${EMAIL_DESIGNER_DELIVERY_KEY:?EMAIL_DESIGNER_DELIVERY_KEY is required}
     volumes:
       - mayan-token:/run/egx/mayan:ro
     healthcheck:
