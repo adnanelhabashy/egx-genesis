@@ -114,7 +114,7 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 - Production servers, backups and failover come in Phase 6 (checkpoint 9).
 - #513: the Report designer says "Draft saved." as soon as you press Save, even if the save then fails. Reload to check.
 - #518 and #522: known gaps in the storage switch.
-- #526: after a save in Elsa Studio, a Workflow with send-back loops may start at the wrong step.
+- A Workflow where every step has an incoming arrow (send-back loops) needs a **Start** activity, connected to its first step. Without it Publish is refused and says so (#526).
 - #527: Review does not list a change made only in Elsa Studio.
 - #528: an attachment left empty stops a Workflow start. Choose a file.
 - #529 and #530: missing Studio features, and small display problems found in the walk.

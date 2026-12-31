@@ -630,6 +630,7 @@ export const strings = {
   'review.waiting': { ar: 'بانتظار المراجعة', en: 'Waiting for review' },
   'review.publish': { ar: 'نشر', en: 'Publish' },
   'review.switchStarted': { ar: 'بدأ تحويل وضع التخزين للكيان «{entity}»، لذلك لا يمكن تغيير نموذج بياناته في الوقت الحالي. تجاهل تغييرات نموذج البيانات ثم انشر مرة أخرى.', en: 'The Storage Mode switch of Entity “{entity}” has started, so its Data Model cannot be changed for now. Discard the changes to its Data Model, then publish again.' },
+  'review.startStepUnclear': { ar: 'لم يتم النشر: الخطوة الأولى في سير العمل «{workflow}» غير واضحة. افتحه في Elsa Studio وأضف نشاط Start وصِله بالخطوة الأولى، ثم انشر مرة أخرى.', en: 'Not published: the first step of Workflow “{workflow}” is not clear. Open it in Elsa Studio, add a Start activity and connect it to the first step, then publish again.' },
   'review.publishFailed': { ar: 'فشل النشر', en: 'Publish failed' },
   'review.published': { ar: 'تم نشر الإصدار {release}.', en: 'Release {release} published.' },
   // Record page and history (#239).

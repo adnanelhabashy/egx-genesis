@@ -430,7 +430,7 @@ public static class ReleaseEndpoints
             }
             catch (WorkflowReleaseClient.InvalidWorkflowException exception)
             {
-                return Results.BadRequest(new { error = exception.Error, errors = exception.Errors });
+                return Results.BadRequest(new { error = exception.Error, workflow = exception.Workflow, errors = exception.Errors });
             }
             catch (DefinitionValidationException exception)
             {

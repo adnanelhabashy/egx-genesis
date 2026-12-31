@@ -275,6 +275,11 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
       setRowErrors((previous) => ({ ...previous, [`${body.kind}/${body.key}`]: shown }))
       return
     }
+    if (isObject(body) && body.error === 'workflow_start_step_unclear' && typeof body.workflow === 'string') {
+      // The Workflow has no row here when it changed only in Elsa Studio (#527), so say it in the status.
+      setStatus(t(lang, 'review.startStepUnclear').replace('{workflow}', body.workflow))
+      return
+    }
     setStatus([t(lang, 'review.publishFailed'), refusalReasons(body).join(' ')].filter(Boolean).join(': '))
   }
 
