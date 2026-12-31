@@ -78,7 +78,8 @@ CREATE SCHEMA IF NOT EXISTS platform AUTHORIZATION egx_migrator;
 CREATE SCHEMA IF NOT EXISTS reports AUTHORIZATION egx_ddl;
 CREATE SCHEMA IF NOT EXISTS audit AUTHORIZATION egx_migrator;
 ALTER SCHEMA audit OWNER TO egx_migrator;
-CREATE SCHEMA IF NOT EXISTS email AUTHORIZATION egx_audit;
+CREATE SCHEMA IF NOT EXISTS email AUTHORIZATION egx_ddl;
+GRANT ALL ON SCHEMA email TO egx_migrator;
 
 GRANT USAGE ON SCHEMA audit TO egx_audit, egx_audit_reader, egx_applications,
     egx_access, egx_records, egx_workflows, egx_rules, egx_integrations, egx_endpoints;

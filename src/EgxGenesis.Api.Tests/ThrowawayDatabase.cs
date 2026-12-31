@@ -17,12 +17,17 @@ internal sealed class ThrowawayDatabase : IAsyncDisposable
         {
             Database = name,
         }.ConnectionString;
+        DdlConnectionString = new NpgsqlConnectionStringBuilder(PostgresTestSettings.DdlConnectionString)
+        {
+            Database = name,
+        }.ConnectionString;
     }
 
     public string AdminConnectionString { get; }
     public string DeployConnectionString { get; }
+    public string DdlConnectionString { get; }
 
-    public static async Task<ThrowawayDatabase> CreateAsync()
+    public static async Task<ThrowawayDatabase> CreateAsync(string? bootstrapSql = null)
     {
         var db = new ThrowawayDatabase($"egx_migration_{Guid.NewGuid():N}");
         await using (var admin = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString))
@@ -34,7 +39,7 @@ internal sealed class ThrowawayDatabase : IAsyncDisposable
 
         try
         {
-            await PostgresBootstrap.ApplyAsync(db.name);
+            await PostgresBootstrap.ApplyAsync(db.name, bootstrapSql);
             return db;
         }
         catch

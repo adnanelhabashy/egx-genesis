@@ -10,6 +10,7 @@ using EgxGenesis.Observability;
 using EgxGenesis.Pages;
 using EgxGenesis.Persistence;
 using EgxGenesis.Plugins;
+using Npgsql;
 using PersistenceSecretStore = EgxGenesis.Persistence.ISecretStore;
 
 namespace EgxGenesis.Worker;
@@ -19,6 +20,11 @@ public static class WorkerHost
     public static async Task MigrateDatabaseAsync(string[] args)
     {
         await using var app = Build(args);
+        // Module schemas must exist before the runner reaches the migrations that use them.
+        // Only the Platform DDL login can create a schema on an existing database (the deploy
+        // path runs `worker migrate`; bootstrap.sql runs only at initdb), so the ensure step
+        // lives here, ahead of MigrationRunner.
+        await EnsureModuleSchemasAsync(app.Configuration);
         var connectionString = app.Configuration["Migrations:ConnectionString"]
             ?? throw new InvalidOperationException("Migrations:ConnectionString is required for migrations.");
         await MigrationRunner.ApplyAsync(
@@ -28,6 +34,30 @@ public static class WorkerHost
         await MigrateWorkflowsAsync(string.IsNullOrWhiteSpace(workflowConnection)
             ? args
             : [.. args, $"--Workflows:ConnectionString={workflowConnection}"]);
+    }
+
+    /// <summary>The schema for the email designer (T11): created by the DDL login because the
+    /// migration runner's egx_deploy/egx_migrator roles cannot create schemas on an existing
+    /// database (CREATE ON DATABASE is deliberately limited to egx_ddl). Idempotent; bootstrap
+    /// does the same at initdb so fresh databases take the same path.</summary>
+    public static async Task EnsureModuleSchemasAsync(Microsoft.Extensions.Configuration.IConfiguration configuration)
+    {
+        var ddlConnection = configuration["Platform:DdlConnectionString"];
+        if (string.IsNullOrWhiteSpace(ddlConnection))
+        {
+            await Console.Error.WriteLineAsync(
+                "Platform:DdlConnectionString is not configured; skipping the module-schema " +
+                "ensure step (bootstrap.sql must have created the email schema).");
+            return;
+        }
+        await using var conn = new NpgsqlConnection(ddlConnection);
+        await conn.OpenAsync();
+        await using var ensure = new NpgsqlCommand(
+            """
+            CREATE SCHEMA IF NOT EXISTS email AUTHORIZATION egx_ddl;
+            GRANT ALL ON SCHEMA email TO egx_migrator;
+            """, conn);
+        await ensure.ExecuteNonQueryAsync();
     }
 
     public static async Task MigrateWorkflowsAsync(string[] args)
