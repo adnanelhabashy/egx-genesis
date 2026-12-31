@@ -1,31 +1,34 @@
 using System.IO.Compression;
 using System.Text;
+using PdfSharpDocument = PdfSharp.Pdf.PdfDocument;
 
 namespace EgxGenesis.Api.Tests.Signatures;
 
-/// <summary>Small deterministic PDF/PNG/JPEG fixtures for the Signature Step tests: a valid
-/// multi-page PDF with an uncompressed content stream (so Arabic bytes survive and can be
-/// asserted through PDFsharp's page import without another PDF parser in the product).</summary>
+/// <summary>Small deterministic PDF/PNG/JPEG fixtures for the Signature Step tests plus the
+/// real Chromium-rendered Arabic PDF fixture (embedded font and ToUnicode mapping).</summary>
 internal static class SignatureTestData
 {
-    public static string ArabicHex(string text)
-    {
-        var bytes = Encoding.BigEndianUnicode.GetBytes(text);
-        return "FEFF" + Convert.ToHexString(bytes);
-    }
+    public static byte[] Pdf(int pages, params string[] contentStreams) =>
+        BuildPdf(pages, "", "", contentStreams);
 
-    public static byte[] Pdf(int pages, params string[] contentStreams)
+    public static byte[] PdfWithCatalog(string catalogExtra, params string[] contentStreams) =>
+        BuildPdf(1, catalogExtra, "", contentStreams);
+
+    public static byte[] PdfWithPageExtra(string pageExtra, params string[] contentStreams) =>
+        BuildPdf(1, "", pageExtra, contentStreams);
+
+    private static byte[] BuildPdf(int pages, string catalogExtra, string pageExtra, string[] contentStreams)
     {
         var objects = new List<byte[]>();
         // 1 Catalog, 2 Pages, 3 Font; page i at 4+2i, content i at 5+2i.
-        objects.Add(Ascii("<< /Type /Catalog /Pages 2 0 R >>"));
+        objects.Add(Ascii($"<< /Type /Catalog /Pages 2 0 R {catalogExtra} >>"));
         var kids = string.Join(" ", Enumerable.Range(0, pages).Select(i => $"{3 + 2 * i} 0 R"));
         objects.Add(Ascii($"<< /Type /Pages /Kids [{kids}] /Count {pages} >>"));
         var fontId = 3 + 2 * pages;
         for (var i = 0; i < pages; i++)
         {
             objects.Add(Ascii($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] " +
-                $"/Resources << /Font << /F1 {fontId} 0 R >> >> /Contents {4 + 2 * i} 0 R >>"));
+                $"/Resources << /Font << /F1 {fontId} 0 R >> >> /Contents {4 + 2 * i} 0 R {pageExtra} >>"));
             var content = contentStreams.Length > i ? contentStreams[i]
                 : $"BT /F1 12 Tf 72 {720 - i * 20} Td (Page {i + 1}) Tj ET";
             var contentBytes = Encoding.ASCII.GetBytes(content);
@@ -52,6 +55,119 @@ internal static class SignatureTestData
         foreach (var offset in offsets)
             output.Write(Ascii($"{offset:D10} 00000 n \n"));
         output.Write(Ascii($"trailer\n<< /Size {objects.Count + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"));
+        return output.ToArray();
+    }
+
+    public static byte[] RealArabicPdf() =>
+        File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "text-ar.pdf"));
+
+    public static byte[] EncryptedPdf()
+    {
+        using var document = new PdfSharpDocument();
+        document.AddPage();
+        document.SecuritySettings.UserPassword = "secret";
+        document.SecuritySettings.OwnerPassword = "owner";
+        using var buffer = new MemoryStream();
+        document.Save(buffer, false);
+        return buffer.ToArray();
+    }
+
+    /// <summary>All decoded PDF streams as Latin-1 text (FlateDecode applied via PDFsharp) for
+    /// assertions on the rendered Arabic text, embedded font and ToUnicode map.</summary>
+    public static IReadOnlyList<string> DecodedStreams(byte[] pdf)
+    {
+        var streams = new List<string>();
+        using var input = new MemoryStream(pdf, writable: false);
+        using var document = PdfSharp.Pdf.IO.PdfReader.Open(input, PdfSharp.Pdf.IO.PdfDocumentOpenMode.Import);
+        foreach (var item in document.Internals.AllObjects)
+        {
+            if (item is not PdfSharp.Pdf.PdfDictionary dictionary || dictionary.Stream is null) continue;
+            byte[]? bytes;
+            try { bytes = dictionary.Stream.UnfilteredValue; }
+            catch (Exception) { bytes = dictionary.Stream.Value; }
+            if (bytes is { Length: > 0 }) streams.Add(Encoding.Latin1.GetString(bytes));
+        }
+        return streams;
+    }
+
+    /// <summary>The Arabic text Chromium emitted as /ActualText markers in the real fixture.</summary>
+    public static string RenderedArabicText(byte[] pdf)
+    {
+        var text = new StringBuilder();
+        foreach (var stream in DecodedStreams(pdf))
+        {
+            foreach (System.Text.RegularExpressions.Match match in
+                System.Text.RegularExpressions.Regex.Matches(stream, @"/ActualText\s*<FEFF([0-9A-Fa-f]+)>"))
+            {
+                var hex = match.Groups[1].Value;
+                for (var i = 0; i + 3 < hex.Length; i += 4)
+                    text.Append((char)Convert.ToUInt16(hex.Substring(i, 4), 16));
+            }
+        }
+        return text.ToString();
+    }
+
+    /// <summary>A PDF 1.5 object stream (compressed) holding a JavaScript action referenced by
+    /// a page annotation, so a raw byte search cannot see the action (T15).</summary>
+    public static byte[] CompressedObjectStreamActionPdf()
+    {
+        var output = new MemoryStream();
+        output.Write(Ascii("%PDF-1.5\n%\xE2\xE3\xCF\xD3\n"));
+        var offsets = new long[8];
+        void WriteObject(int number, byte[] body)
+        {
+            offsets[number] = output.Position;
+            output.Write(Ascii($"{number} 0 obj\n"));
+            output.Write(body);
+            output.Write(Ascii("\nendobj\n"));
+        }
+        WriteObject(1, Ascii("<< /Type /Catalog /Pages 2 0 R >>"));
+        WriteObject(2, Ascii("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"));
+        WriteObject(3, Ascii("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] " +
+            "/Resources << >> /Contents 4 0 R /Annots [5 0 R] >>"));
+        var content = Ascii("BT ET");
+        var contentStream = new MemoryStream();
+        contentStream.Write(Ascii($"<< /Length {content.Length} >>\nstream\n"));
+        contentStream.Write(content);
+        contentStream.Write(Ascii("\nendstream"));
+        WriteObject(4, contentStream.ToArray());
+        var compressedBody = Ascii("<< /S /JavaScript /JS (app.alert(1)) >>");
+        var header = Ascii("5 0 ");
+        var objectStream = new MemoryStream();
+        using (var zlib = new ZLibStream(objectStream, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            zlib.Write(header);
+            zlib.Write(compressedBody);
+        }
+        var compressed = objectStream.ToArray();
+        var wrapped = new MemoryStream();
+        wrapped.Write(Ascii($"<< /Type /ObjStm /N 1 /First {header.Length} /Filter /FlateDecode " +
+            $"/Length {compressed.Length} >>\nstream\n"));
+        wrapped.Write(compressed);
+        wrapped.Write(Ascii("\nendstream"));
+        WriteObject(6, wrapped.ToArray());
+        var xrefOffset = output.Position;
+        var entries = new MemoryStream();
+        void Entry(byte type, long field2, int field3)
+        {
+            entries.WriteByte(type);
+            entries.WriteByte((byte)(field2 >> 24));
+            entries.WriteByte((byte)(field2 >> 16));
+            entries.WriteByte((byte)(field2 >> 8));
+            entries.WriteByte((byte)field2);
+            entries.WriteByte((byte)(field3 >> 8));
+            entries.WriteByte((byte)field3);
+        }
+        Entry(0, 0, 65535);
+        for (var i = 1; i <= 4; i++) Entry(1, offsets[i], 0);
+        Entry(2, 6, 0); // object 5 is compressed inside object stream 6, index 0
+        Entry(1, offsets[6], 0);
+        Entry(1, xrefOffset, 0);
+        var table = entries.ToArray();
+        output.Write(Ascii($"7 0 obj\n<< /Type /XRef /Size 8 /W [1 4 2] /Root 1 0 R /Length {table.Length} >>\nstream\n"));
+        output.Write(table);
+        output.Write(Ascii("\nendstream\nendobj\n"));
+        output.Write(Ascii($"startxref\n{xrefOffset}\n%%EOF\n"));
         return output.ToArray();
     }
 
@@ -153,58 +269,4 @@ internal static class SignatureTestData
     }
 
     public static byte[] Ascii(string text) => Encoding.ASCII.GetBytes(text);
-
-    /// <summary>All PDF stream bodies (decoded when FlateDecode) for content assertions.</summary>
-    public static IReadOnlyList<byte[]> PdfStreams(byte[] pdf)
-    {
-        var streams = new List<byte[]>();
-        var start = 0;
-        while (true)
-        {
-            var marker = IndexOf(pdf, "stream"u8.ToArray(), start);
-            if (marker < 0) break;
-            var bodyStart = marker + 6;
-            if (bodyStart < pdf.Length && pdf[bodyStart] == (byte)'\r') bodyStart++;
-            if (bodyStart < pdf.Length && pdf[bodyStart] == (byte)'\n') bodyStart++;
-            var end = IndexOf(pdf, "endstream"u8.ToArray(), bodyStart);
-            if (end < 0) break;
-            var length = end - bodyStart;
-            if (length > 0 && length < 4 * 1024 * 1024)
-            {
-                var body = pdf.AsSpan(bodyStart, length).ToArray();
-                var dictStart = Math.Max(0, marker - 200);
-                var dict = Encoding.ASCII.GetString(pdf, dictStart, marker - dictStart);
-                if (dict.Contains("/FlateDecode", StringComparison.Ordinal))
-                {
-                    try
-                    {
-                        using var input = new MemoryStream(body);
-                        using var zlib = new ZLibStream(input, CompressionMode.Decompress);
-                        using var decoded = new MemoryStream();
-                        zlib.CopyTo(decoded);
-                        streams.Add(decoded.ToArray());
-                    }
-                    catch (InvalidDataException)
-                    {
-                        streams.Add(body);
-                    }
-                }
-                else streams.Add(body);
-            }
-            start = end + 9;
-        }
-        return streams;
-    }
-
-    private static int IndexOf(byte[] haystack, byte[] needle, int start)
-    {
-        for (var i = start; i <= haystack.Length - needle.Length; i++)
-        {
-            var match = true;
-            for (var j = 0; j < needle.Length; j++)
-                if (haystack[i + j] != needle[j]) { match = false; break; }
-            if (match) return i;
-        }
-        return -1;
-    }
 }

@@ -1043,11 +1043,14 @@ internal sealed class FakeMayanClient : IMayanClient
 {
     private readonly object gate = new();
     private readonly Dictionary<long, Doc> documents = new();
+    private readonly Dictionary<(long DocumentId, long FileId), byte[]> files = new();
     private readonly Dictionary<long, DocType> types = new();
     private readonly Dictionary<long, string> metadata = new();
     private readonly Dictionary<string, long> metadataTypeIds = new(StringComparer.Ordinal);
     private readonly HashSet<(long DocumentId, long TypeId)> attached = [];
     private long nextDoc = 100;
+    private long nextFile = 100000;
+    private long nextVersion = 200000;
     private long nextType = 1;
     private long nextMetadataType = 1;
     private int ocrCalls;
@@ -1067,6 +1070,8 @@ internal sealed class FakeMayanClient : IMayanClient
     public TaskCompletionSource? OcrGate { get; set; }
     public IReadOnlyList<MayanSearchHit> LeadingSearchHits { get; set; } = [];
     public int UploadCalls { get; private set; }
+    public int DownloadCalls { get; private set; }
+    public List<(long DocumentId, long VersionId)> PagePreviewCalls { get; } = [];
     public int StoredDocuments { get { lock (gate) return documents.Count; } }
     public const string OcrText = "البوصلة compass sextant";
 
@@ -1140,6 +1145,7 @@ internal sealed class FakeMayanClient : IMayanClient
         {
             id = nextDoc++;
             documents[id] = new Doc(id, label, bytes.ToArray(), documentTypeId, id + 1000, id + 2000);
+            files[(id, id + 1000)] = bytes.ToArray();
             UploadCalls++;
         }
         if (LoseFirstUploadReply)
@@ -1196,7 +1202,23 @@ internal sealed class FakeMayanClient : IMayanClient
         {
             var id = nextDoc++;
             documents[id] = new Doc(id, label, bytes.ToArray(), documentTypeId, id + 1000, id + 2000);
+            files[(id, id + 1000)] = bytes.ToArray();
             return id;
+        }
+    }
+
+    // T15: simulate a remote version change; the previously recorded file stays downloadable
+    // under its own file id (as Mayan keeps old versions) while the active pointers move.
+    public void ChangeActiveVersion(long documentId, byte[] bytes)
+    {
+        lock (gate)
+        {
+            if (!documents.TryGetValue(documentId, out var doc))
+                throw new InvalidOperationException("Unknown document.");
+            var fileId = nextFile++;
+            var versionId = nextVersion++;
+            files[(documentId, fileId)] = bytes.ToArray();
+            documents[documentId] = doc with { Bytes = bytes.ToArray(), FileId = fileId, VersionId = versionId };
         }
     }
 
@@ -1207,10 +1229,11 @@ internal sealed class FakeMayanClient : IMayanClient
         DownloadEntered.TrySetResult();
         lock (gate)
         {
+            DownloadCalls++;
             if (MissingFile || MissingFileIds.Contains(documentId)
-                || !documents.TryGetValue(documentId, out var doc) || doc.FileId != fileId)
+                || !documents.ContainsKey(documentId) || !files.TryGetValue((documentId, fileId), out var stored))
                 throw new MayanFileMissingException("Mayan file not found.");
-            var bytes = doc.Bytes.ToArray();
+            var bytes = stored.ToArray();
             if (CorruptDownload) bytes[^1] ^= 0xFF;
             return Task.FromResult(bytes);
         }
@@ -1228,6 +1251,7 @@ internal sealed class FakeMayanClient : IMayanClient
         CancellationToken cancellationToken = default)
     {
         Check();
+        lock (gate) PagePreviewCalls.Add((documentId, versionId));
         if (pageNumber < 1 || !documents.ContainsKey(documentId)) return Task.FromResult<byte[]?>(null);
         return Task.FromResult<byte[]?>([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
     }

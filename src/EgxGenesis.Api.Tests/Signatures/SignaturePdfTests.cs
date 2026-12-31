@@ -1,12 +1,14 @@
 using System.Text;
 using EgxGenesis.Modules.Records;
+using PdfSharpDocument = PdfSharp.Pdf.PdfDocument;
 
 namespace EgxGenesis.Api.Tests.Signatures;
 
-/// <summary>T8 unit gates on the untrusted PDF/image pipeline: only a valid, unencrypted,
-/// active-content-free PDF is stamped; page structure and Arabic bytes are preserved; the
-/// signature image is validated and stripped of metadata; the 3 placement modes behave as
-/// specified and modes 2/3 ignore client coordinates.</summary>
+/// <summary>T8/T15 unit gates on the untrusted PDF/image pipeline: only a valid, unencrypted,
+/// active-content-free PDF is stamped; active content is found through parsed objects
+/// (including compressed object streams) rather than a raw byte search; the real rendered
+/// Arabic fixture keeps its pages and Arabic text when signed; the signature image is
+/// validated and stripped of metadata; the 3 placement modes behave as specified.</summary>
 public sealed class SignaturePdfTests
 {
     private static readonly byte[] Signature = SignatureTestData.ValidPng();
@@ -22,20 +24,49 @@ public sealed class SignaturePdfTests
     [Fact]
     public void Encrypted_pdf_is_refused()
     {
-        var pdf = SignatureTestData.Pdf(1,
-            "BT /F1 12 Tf 72 720 Td (x) Tj ET % /Encrypt 5 0 R");
-        Assert.Equal(SignaturePdfStatus.Encrypted, SignaturePdf.Inspect(pdf).Status);
+        using var document = new PdfSharpDocument();
+        document.AddPage();
+        document.SecuritySettings.UserPassword = "secret";
+        document.SecuritySettings.OwnerPassword = "owner";
+        using var buffer = new MemoryStream();
+        document.Save(buffer, false);
+        Assert.Equal(SignaturePdfStatus.Encrypted, SignaturePdf.Inspect(buffer.ToArray()).Status);
     }
 
     [Fact]
-    public void Javascript_and_embedded_files_are_refused()
+    public void Parsed_action_and_embedded_file_objects_are_refused()
     {
-        var javascript = SignatureTestData.Pdf(1,
-            "BT /F1 12 Tf 72 720 Td (x) Tj ET % <</JavaScript /AA 1>>");
+        var javascript = SignatureTestData.PdfWithCatalog(
+            "/OpenAction << /S /JavaScript /JS (app.alert(1)) >>");
         Assert.Equal(SignaturePdfStatus.ActiveContent, SignaturePdf.Inspect(javascript).Status);
-        var embedded = SignatureTestData.Pdf(1,
-            "BT /F1 12 Tf 72 720 Td (x) Tj ET % /EmbeddedFile");
+
+        var embedded = SignatureTestData.PdfWithCatalog(
+            "/Names << /EmbeddedFiles << /Names [(x) 1 0 R] >> >>");
         Assert.Equal(SignaturePdfStatus.ActiveContent, SignaturePdf.Inspect(embedded).Status);
+
+        var pageAction = SignatureTestData.PdfWithPageExtra(
+            "/AA << /O << /S /JavaScript /JS (app.alert(1)) >> >>");
+        Assert.Equal(SignaturePdfStatus.ActiveContent, SignaturePdf.Inspect(pageAction).Status);
+
+        var remote = SignatureTestData.PdfWithCatalog("/OpenAction << /S /GoToR /F (elsewhere.pdf) >>");
+        Assert.Equal(SignaturePdfStatus.ActiveContent, SignaturePdf.Inspect(remote).Status);
+    }
+
+    [Fact]
+    public void Benign_text_mentioning_javascript_is_not_active_content()
+    {
+        // T15: the gate reads parsed objects, not raw characters inside page content.
+        var benign = SignatureTestData.Pdf(1,
+            "BT /F1 12 Tf 72 720 Td (mention /JavaScript /AA in text) Tj ET");
+        Assert.Equal(SignaturePdfStatus.Ok, SignaturePdf.Inspect(benign).Status);
+    }
+
+    [Fact]
+    public void Compressed_object_stream_action_is_rejected()
+    {
+        var pdf = SignatureTestData.CompressedObjectStreamActionPdf();
+        Assert.DoesNotContain("/JavaScript"u8.ToArray(), pdf);
+        Assert.Equal(SignaturePdfStatus.ActiveContent, SignaturePdf.Inspect(pdf).Status);
     }
 
     [Fact]
@@ -47,31 +78,56 @@ public sealed class SignaturePdfTests
     }
 
     [Fact]
-    public void Stamp_preserves_pages_and_arabic_content_and_leaves_original_unchanged()
+    public void Real_rendered_arabic_pdf_keeps_pages_and_rendered_text_when_signed()
     {
-        var arabic = "التوقيع الداخلي للموافقة";
-        var content = $"BT /F1 12 Tf 72 720 Td <{SignatureTestData.ArabicHex(arabic)}> Tj ET";
-        var original = SignatureTestData.Pdf(2, content, "BT /F1 12 Tf 72 700 Td (Second page) Tj ET");
+        var original = SignatureTestData.RealArabicPdf();
         var originalHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(original));
         var check = SignaturePdf.Inspect(original);
         Assert.Equal(SignaturePdfStatus.Ok, check.Status);
-        Assert.Equal(2, check.PageCount);
+        Assert.True(check.PageCount >= 1);
+
+        var arabicBefore = SignatureTestData.RenderedArabicText(original);
+        Assert.NotEmpty(arabicBefore);
+        Assert.Contains(arabicBefore, character => character is >= '\u0600' and <= '\u06FF'
+            or >= '\uFE70' and <= '\uFEFF');
+        var streamsBefore = SignatureTestData.DecodedStreams(original);
+        Assert.Contains(streamsBefore, stream => stream.Contains("begincmap", StringComparison.Ordinal));
+        Assert.Contains(streamsBefore, stream => stream.Contains("ActualText", StringComparison.Ordinal));
 
         var placement = SignaturePdf.ResolvePlacement(
-            new SignatureStepSnapshot(true, "doc", ["draw"], SignaturePlacements.Tap), check.PageCount, 2, 0.3, 0.8);
+            new SignatureStepSnapshot(true, "doc", ["draw"], SignaturePlacements.Tap), check.PageCount,
+            1, 0.5, 0.9);
         var sanitized = SignatureImages.Sanitize(Signature, pngOnly: true)!;
         var stamped = SignaturePdf.Stamp(original, sanitized, placement);
         var outputCheck = SignaturePdf.Inspect(stamped);
         Assert.Equal(SignaturePdfStatus.Ok, outputCheck.Status);
-        Assert.Equal(2, outputCheck.PageCount);
-        Assert.NotEqual(originalHash, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stamped)));
+        Assert.Equal(check.PageCount, outputCheck.PageCount);
         Assert.Equal(originalHash, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(original)));
-
-        var expected = Encoding.ASCII.GetBytes(SignatureTestData.ArabicHex(arabic));
         Assert.NotEqual(originalHash, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stamped)));
-        var streams = SignatureTestData.PdfStreams(stamped);
-        Assert.Contains(streams, stream => Contains(stream, expected));
-        Assert.True(streams.Any(stream => Encoding.ASCII.GetString(stream).Contains("Second page", StringComparison.Ordinal)));
+
+        // The rendered Arabic text and its mapping survive byte-for-byte, and no signer/date
+        // annotation text is drawn on the document (the Signature Record holds those details).
+        Assert.Equal(arabicBefore, SignatureTestData.RenderedArabicText(stamped));
+        var streamsAfter = SignatureTestData.DecodedStreams(stamped);
+        Assert.Contains(streamsAfter, stream => stream.Contains("begincmap", StringComparison.Ordinal));
+        Assert.Contains(streamsAfter, stream => stream.Contains("ActualText", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Output_gate_is_repeated_on_the_stamped_document()
+    {
+        var original = SignatureTestData.Pdf(1);
+        var placement = SignaturePdf.ResolvePlacement(
+            new SignatureStepSnapshot(true, "doc", ["draw"], SignaturePlacements.Tap), 1, 1, 0.5, 0.8);
+        var stamped = SignaturePdf.Stamp(original, SignatureImages.Sanitize(Signature, pngOnly: true)!,
+            placement);
+        Assert.Equal(SignaturePdfStatus.Ok, SignaturePdf.Inspect(stamped).Status);
+        Assert.Equal(SignaturePdfStatus.Ok, SignaturePdf.Inspect(SignaturePdf.Stamp(stamped,
+            SignatureImages.Sanitize(Signature, pngOnly: true)!, placement)).Status);
+
+        // A compact active document is rejected by the same gate wherever it is produced.
+        Assert.Equal(SignaturePdfStatus.ActiveContent,
+            SignaturePdf.Inspect(SignatureTestData.CompressedObjectStreamActionPdf()).Status);
     }
 
     [Fact]
@@ -129,17 +185,5 @@ public sealed class SignaturePdfTests
         Assert.DoesNotContain("secret-location"u8.ToArray(), jpeg.Bytes);
         Assert.Null(SignatureImages.Sanitize(exif, pngOnly: true));
         Assert.Null(SignatureImages.Sanitize("not an image"u8.ToArray(), pngOnly: false));
-    }
-
-    private static bool Contains(byte[] haystack, byte[] needle)
-    {
-        for (var i = 0; i <= haystack.Length - needle.Length; i++)
-        {
-            var match = true;
-            for (var j = 0; j < needle.Length; j++)
-                if (haystack[i + j] != needle[j]) { match = false; break; }
-            if (match) return true;
-        }
-        return false;
     }
 }
