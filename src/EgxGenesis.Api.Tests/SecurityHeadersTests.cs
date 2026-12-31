@@ -90,6 +90,35 @@ public class SecurityHeadersTests
         Assert.DoesNotContain("super-secret-token", written);
         Assert.DoesNotContain("alert(1)", written);
 
+        // T23: enrollment handoff credentials and token segments anywhere in the URI are
+        // redacted, while the non-credential session path stays readable.
+        const string handoffShell = "SYNTHETIC-HANDOFF-SHELL-73";
+        const string handoffApi = "SYNTHETIC-HANDOFF-API-74";
+        const string nestedToken = "SYNTHETIC-NESTED-TOKEN-75";
+        var second = $$$"""
+            {"csp-report":{"document-uri":"https://dev.localhost/prefix/sign/enroll/{{{handoffShell}}}?x=1","blocked-uri":"https://dev.localhost/static/api/sign/enroll/{{{handoffApi}}}/confirm","violated-directive":"img-src","effective-directive":"img-src"}}
+            """;
+        using (var content2 = new StringContent(second, Encoding.UTF8, "application/csp-report"))
+        using (var response2 = await client.PostAsync("/api/csp-report", content2))
+            Assert.Equal(HttpStatusCode.NoContent, response2.StatusCode);
+        var third = $$$"""
+            {"csp-report":{"document-uri":"https://dev.localhost/x/sign/{{{nestedToken}}}/extra","blocked-uri":"https://dev.localhost/sign/session/pages/1","violated-directive":"img-src","effective-directive":"img-src"}}
+            """;
+        using (var content3 = new StringContent(third, Encoding.UTF8, "application/csp-report"))
+        using (var response3 = await client.PostAsync("/api/csp-report", content3))
+            Assert.Equal(HttpStatusCode.NoContent, response3.StatusCode);
+        written = string.Join("\n", logs);
+        Assert.Contains("https://dev.localhost/prefix/sign/enroll/[redacted]", written);
+        Assert.Contains("https://dev.localhost/static/api/sign/enroll/[redacted]/confirm", written);
+        Assert.Contains("https://dev.localhost/x/sign/[redacted]/extra", written);
+        Assert.Contains("https://dev.localhost/sign/session/pages/1", written);
+        Assert.DoesNotContain(handoffShell, written);
+        Assert.DoesNotContain(handoffApi, written);
+        Assert.DoesNotContain(nestedToken, written);
+        // The shield policy must keep allowing the data: preview path and never require blob:.
+        Assert.Contains("img-src 'self' data:", SecurityHeaders.ContentSecurityPolicy);
+        Assert.DoesNotContain("blob:", SecurityHeaders.ContentSecurityPolicy);
+
         using var https = factory.CreateClient();
         https.BaseAddress = new Uri("https://localhost");
         https.DefaultRequestHeaders.Host = "dev.localhost";

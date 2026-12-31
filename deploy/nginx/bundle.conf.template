@@ -1,8 +1,33 @@
+# T23: the approval token and enrollment setup token travel in the path on this bundle too;
+# never write either credential, or the Referer carrying it, to the bundle's logs.
+map $request_uri $egx_bundle_log_uri {
+    default $request_uri;
+    ~^/api/sign/enroll/[^/?]+(?<egx_bundle_enroll_api>.*)$ /api/sign/enroll/[redacted]$egx_bundle_enroll_api;
+    ~^/sign/enroll/[^/?]+(?<egx_bundle_enroll_shell>.*)$ /sign/enroll/[redacted]$egx_bundle_enroll_shell;
+    ~^/api/sign/[^/?]+(?<egx_bundle_api>.*)$ /api/sign/[redacted]$egx_bundle_api;
+    ~^/sign/[^/?]+(?<egx_bundle_shell>.*)$ /sign/[redacted]$egx_bundle_shell;
+}
+
+map $http_referer $egx_bundle_log_referer {
+    default $http_referer;
+    ~^(?<egx_bundle_ref_origin4>https?://[^/?#]+)?/api/sign/enroll/[^/?#]+(?<egx_bundle_ref_rest4>[^?#]*)(?<egx_bundle_ref_query4>.*)$ $egx_bundle_ref_origin4/api/sign/enroll/[redacted]$egx_bundle_ref_rest4$egx_bundle_ref_query4;
+    ~^(?<egx_bundle_ref_origin3>https?://[^/?#]+)?/sign/enroll/[^/?#]+(?<egx_bundle_ref_rest3>[^?#]*)(?<egx_bundle_ref_query3>.*)$ $egx_bundle_ref_origin3/sign/enroll/[redacted]$egx_bundle_ref_rest3$egx_bundle_ref_query3;
+    ~^(?<egx_bundle_ref_origin>https?://[^/?#]+)?/api/sign/[^/?#]+(?<egx_bundle_ref_rest>[^?#]*)(?<egx_bundle_ref_query>.*)$ $egx_bundle_ref_origin/api/sign/[redacted]$egx_bundle_ref_rest$egx_bundle_ref_query;
+    ~^(?<egx_bundle_ref_origin2>https?://[^/?#]+)?/sign/[^/?#]+(?<egx_bundle_ref_rest2>[^?#]*)(?<egx_bundle_ref_query2>.*)$ $egx_bundle_ref_origin2/sign/[redacted]$egx_bundle_ref_rest2$egx_bundle_ref_query2;
+}
+
+log_format egx_bundle_redacted '$remote_addr - $remote_user [$time_local] "$request_method $egx_bundle_log_uri $server_protocol" '
+                              '$status $body_bytes_sent "$egx_bundle_log_referer" "$http_user_agent"';
+
 server {
     listen 8080;
     server_name _;
     root /usr/share/nginx/html;
     index ${EGX_BUNDLE_ENTRY};
+    access_log /dev/stdout egx_bundle_redacted;
+    # nginx's error log prints the request line; keep it at crit so a credential URL never
+    # reaches stderr through an upstream/static error.
+    error_log /dev/stderr crit;
 
     # Probe target for Compose and the load balancer. It answers even while the API is down,
     # so a host is only marked unhealthy when the bundle itself cannot be served.

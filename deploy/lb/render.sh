@@ -119,6 +119,11 @@ frontend egx
     bind *:8080
     acl is_internal path,url_dec -m reg -i ^/internal(/|\$)
     http-request deny deny_status 404 if is_internal
+    # T23: /sign/{token}, /sign/enroll/{code} and /api/sign/{token}/... carry credentials in
+    # the path; suppress those transactions so the LB access/error logs never record them.
+    acl is_secret_sign path_beg /sign/
+    acl is_secret_sign_api path_beg /api/sign/
+    http-request set-log-level silent if is_secret_sign or is_secret_sign_api
 $forwarding
 $partner_forwarding
     # Which host answered, for operators and for the two-host proof.

@@ -150,11 +150,18 @@ test("Email_approval_confirm_page_is_the_only_public_route", async () => {
   const shellMarker = `SYNTHETIC-SHELL-${id}`;
   const apiMarker = `SYNTHETIC-API-${id}`;
   const refererMarker = `SYNTHETIC-REFERER-${id}`;
+  const enrollShellMarker = `SYNTHETIC-ENROLL-SHELL-${id}`;
+  const enrollApiMarker = `SYNTHETIC-ENROLL-API-${id}`;
+  const enrollRefererMarker = `SYNTHETIC-ENROLL-REFERER-${id}`;
   const referer = `https://${externalHost}/api/sign/${refererMarker}/verify`;
+  const enrollReferer = `https://${externalHost}/sign/enroll/${enrollRefererMarker}`;
   // T9/ADR-0061: the confirm shell and its narrow API reach the API on the External host;
   // the platform domain stays unrouted and both token path forms and the Referer are redacted.
   for (const path of ["/sign", `/sign/${shellMarker}`, `/api/sign/${apiMarker}/verify`, "/api/sign/session"]) {
     assert.equal((await request(path, externalHost, { Referer: referer })).status, 200, path);
+  }
+  for (const path of [`/sign/enroll/${enrollShellMarker}`, `/api/sign/enroll/${enrollApiMarker}/confirm`]) {
+    assert.equal((await request(path, externalHost, { Referer: enrollReferer })).status, 200, path);
   }
   assert.equal((await request(`/sign/${shellMarker}`, platformHost)).status, 404, "platform /sign");
   // The API still never sees the token as a sign-in: only the dedicated /sign routes are added.
@@ -164,9 +171,14 @@ test("Email_approval_confirm_page_is_the_only_public_route", async () => {
   const written = `${logs.stdout}\n${logs.stderr}`;
   assert.ok(written.includes("/sign/[redacted]"), "access log did not redact the shell token");
   assert.ok(written.includes("/api/sign/[redacted]/verify"), "access log did not redact the API token");
+  assert.ok(written.includes("/sign/enroll/[redacted]"), "access log did not redact the enroll shell token");
+  assert.ok(written.includes("/api/sign/enroll/[redacted]/confirm"), "access log did not redact the enroll API token");
   assert.ok(!written.includes(shellMarker), "shell token reached the gateway log");
   assert.ok(!written.includes(apiMarker), "API token reached the gateway log");
   assert.ok(!written.includes(refererMarker), "Referer token reached the gateway log");
+  assert.ok(!written.includes(enrollShellMarker), "enroll shell token reached the gateway log");
+  assert.ok(!written.includes(enrollApiMarker), "enroll API token reached the gateway log");
+  assert.ok(!written.includes(enrollRefererMarker), "enroll Referer token reached the gateway log");
 });
 
 test("Internet_gateway_refuses_endpoints", async () => {

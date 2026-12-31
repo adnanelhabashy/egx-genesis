@@ -66,10 +66,13 @@ public static partial class CspReportEndpoints
         var cut = cleaned.IndexOfAny(['?', '#']);
         if (cut >= 0)
             cleaned = cleaned[..cut];
-        cleaned = TokenPath().Replace(cleaned, "$1$2/[redacted]");
+        cleaned = TokenPath().Replace(cleaned, "$1$2/$3[redacted]");
         return cleaned.Length <= 300 ? cleaned : cleaned[..300];
     }
 
-    [GeneratedRegex(@"(^|/)(api/sign|sign)/(?!session(?:/|$))(?:enroll/)?[^/]+", RegexOptions.CultureInvariant)]
+    // Redacts /sign/{token}, /api/sign/{token}, /sign/enroll/{handoff} and
+    // /api/sign/enroll/{handoff} wherever the path appears in the reported URI.
+    [GeneratedRegex(@"(^|/)(api/sign|sign)/(?:(enroll/))?(?!session(?:/|$)|enroll(?:/|$))[^/?#]+",
+        RegexOptions.CultureInvariant)]
     private static partial Regex TokenPath();
 }
