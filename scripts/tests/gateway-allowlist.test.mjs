@@ -147,14 +147,26 @@ test("Gateway_allowlist", async () => {
 
 test("Email_approval_confirm_page_is_the_only_public_route", async () => {
   state.apiHits.length = 0;
+  const shellMarker = `SYNTHETIC-SHELL-${id}`;
+  const apiMarker = `SYNTHETIC-API-${id}`;
+  const refererMarker = `SYNTHETIC-REFERER-${id}`;
+  const referer = `https://${externalHost}/api/sign/${refererMarker}/verify`;
   // T9/ADR-0061: the confirm shell and its narrow API reach the API on the External host;
-  // the platform domain stays unrouted and the token URL is redacted in the access log.
-  for (const path of ["/sign", "/sign/abc123token", "/api/sign/abc123token/verify", "/api/sign/session"]) {
-    assert.equal((await request(path, externalHost)).status, 200, path);
+  // the platform domain stays unrouted and both token path forms and the Referer are redacted.
+  for (const path of ["/sign", `/sign/${shellMarker}`, `/api/sign/${apiMarker}/verify`, "/api/sign/session"]) {
+    assert.equal((await request(path, externalHost, { Referer: referer })).status, 200, path);
   }
-  assert.equal((await request("/sign/abc123token", platformHost)).status, 404, "platform /sign");
+  assert.equal((await request(`/sign/${shellMarker}`, platformHost)).status, 404, "platform /sign");
   // The API still never sees the token as a sign-in: only the dedicated /sign routes are added.
   assert.equal((await request("/api/recordings", externalHost)).status, 404, "/api/recordings");
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  const logs = spawnSync("docker", ["logs", `egx-gateway-${id}`], { encoding: "utf8" });
+  const written = `${logs.stdout}\n${logs.stderr}`;
+  assert.ok(written.includes("/sign/[redacted]"), "access log did not redact the shell token");
+  assert.ok(written.includes("/api/sign/[redacted]/verify"), "access log did not redact the API token");
+  assert.ok(!written.includes(shellMarker), "shell token reached the gateway log");
+  assert.ok(!written.includes(apiMarker), "API token reached the gateway log");
+  assert.ok(!written.includes(refererMarker), "Referer token reached the gateway log");
 });
 
 test("Internet_gateway_refuses_endpoints", async () => {

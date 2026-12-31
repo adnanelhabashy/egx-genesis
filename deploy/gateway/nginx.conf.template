@@ -11,15 +11,26 @@ map $http_upgrade $connection_upgrade {
     '' close;
 }
 
+# The approval link token is confidential: both the /sign/{token} shell URL and the
+# /api/sign/{token}/... API URL are redacted in the access log, including the raw Referer.
 map $request_uri $egx_log_uri {
     default $request_uri;
-    ~^(/sign/)[^/?]+(.*)$ $1[redacted]$2;
+    ~^/api/sign/[^/?]+(?<egx_api_rest>.*)$ /api/sign/[redacted]$egx_api_rest;
+    ~^/sign/[^/?]+(?<egx_shell_rest>.*)$ /sign/[redacted]$egx_shell_rest;
 }
 
-# The approval link token is confidential: the access log never carries it.
+map $http_referer $egx_log_referer {
+    default $http_referer;
+    ~^(?<egx_ref_origin>https?://[^/?#]+)?/api/sign/[^/?#]+(?<egx_ref_rest>[^?#]*)(?<egx_ref_query>.*)$ $egx_ref_origin/api/sign/[redacted]$egx_ref_rest$egx_ref_query;
+    ~^(?<egx_ref_origin2>https?://[^/?#]+)?/sign/[^/?#]+(?<egx_ref_rest2>[^?#]*)(?<egx_ref_query2>.*)$ $egx_ref_origin2/sign/[redacted]$egx_ref_rest2$egx_ref_query2;
+}
+
 log_format egx_redacted '$remote_addr - $remote_user [$time_local] "$request_method $egx_log_uri $server_protocol" '
-                        '$status $body_bytes_sent "$http_referer" "$http_user_agent"';
+                        '$status $body_bytes_sent "$egx_log_referer" "$http_user_agent"';
 access_log /dev/stdout egx_redacted;
+# nginx's error log prints the raw Referer on upstream/connection failures and has
+# no redaction format; keep it at crit so a token-bearing URL never reaches stderr.
+error_log /dev/stderr crit;
 
 # T9: abuse protection in front of the public confirm/verify endpoints.
 limit_req_zone $binary_remote_addr zone=egx_sign_api:10m rate=30r/m;
@@ -30,6 +41,9 @@ server {
     listen 443 ssl default_server;
     server_name _;
     include /etc/egx/gateway/tls.conf;
+    # Our redacted format and error level override the image's raw default logs at server level.
+    access_log /dev/stdout egx_redacted;
+    error_log /dev/stderr crit;
 
     location / {
         return 404;
@@ -41,6 +55,8 @@ server {
     listen 443 ssl;
     server_name @EXTERNAL_HOSTS@;
     include /etc/egx/gateway/tls.conf;
+    access_log /dev/stdout egx_redacted;
+    error_log /dev/stderr crit;
 
     client_max_body_size 10m;
     proxy_http_version 1.1;
@@ -125,6 +141,8 @@ server {
     listen 443 ssl;
     server_name @KEYCLOAK_HOST@;
     include /etc/egx/gateway/tls.conf;
+    access_log /dev/stdout egx_redacted;
+    error_log /dev/stderr crit;
 
     proxy_http_version 1.1;
     proxy_set_header Host $host;

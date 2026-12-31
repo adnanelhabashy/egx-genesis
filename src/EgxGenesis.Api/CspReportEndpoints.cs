@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace EgxGenesis.Api;
 
@@ -11,7 +12,7 @@ public sealed record CspReportBody(
     [property: JsonPropertyName("violated-directive")] string? ViolatedDirective,
     [property: JsonPropertyName("effective-directive")] string? EffectiveDirective);
 
-public static class CspReportEndpoints
+public static partial class CspReportEndpoints
 {
     public const int MaxReportBytes = 8 * 1024;
 
@@ -55,7 +56,8 @@ public static class CspReportEndpoints
         return app;
     }
 
-    // Query strings and fragments can carry tokens; never log them or the raw body.
+    // Query strings, fragments and the approval token path segment can carry tokens; never
+    // log them or the raw body.
     private static string? LogToken(string? value)
     {
         if (string.IsNullOrEmpty(value))
@@ -64,6 +66,10 @@ public static class CspReportEndpoints
         var cut = cleaned.IndexOfAny(['?', '#']);
         if (cut >= 0)
             cleaned = cleaned[..cut];
+        cleaned = TokenPath().Replace(cleaned, "$1$2/[redacted]");
         return cleaned.Length <= 300 ? cleaned : cleaned[..300];
     }
+
+    [GeneratedRegex(@"(^|/)(api/sign|sign)/(?!session(?:/|$))[^/]+", RegexOptions.CultureInvariant)]
+    private static partial Regex TokenPath();
 }

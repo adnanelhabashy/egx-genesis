@@ -125,7 +125,11 @@ $partner_forwarding
     http-response set-header X-Egx-Served-By %s
     acl is_runtime path /runtime
     acl is_runtime path_beg /runtime/
+    # T9 Email Approval: the confirm/sign shell and its assets live in the Runtime bundle.
+    acl is_sign path /sign
+    acl is_sign path_beg /sign/
     use_backend runtime if is_runtime
+    use_backend runtime if is_sign
 $studio_frontend
     default_backend api
 

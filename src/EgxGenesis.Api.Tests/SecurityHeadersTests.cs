@@ -72,8 +72,10 @@ public class SecurityHeadersTests
         client.DefaultRequestHeaders.Host = "dev.localhost";
         client.DefaultRequestHeaders.Add("Origin", "http://dev.localhost");
 
-        var report = """
-            {"csp-report":{"document-uri":"https://dev.localhost/records?token=super-secret-token","blocked-uri":"inline","violated-directive":"script-src-elem","effective-directive":"script-src-elem","script-sample":"alert(1) super-secret-token"}}
+        const string shellToken = "SYNTHETIC-SHELL-TOKEN-71";
+        const string apiToken = "SYNTHETIC-API-TOKEN-72";
+        var report = $$$"""
+            {"csp-report":{"document-uri":"https://dev.localhost/sign/{{{shellToken}}}?token=super-secret-token","blocked-uri":"https://dev.localhost/api/sign/{{{apiToken}}}/verify","violated-directive":"script-src-elem","effective-directive":"script-src-elem","script-sample":"alert(1) super-secret-token"}}
             """;
         using var content = new StringContent(report, Encoding.UTF8, "application/csp-report");
         using var response = await client.PostAsync("/api/csp-report", content);
@@ -81,8 +83,10 @@ public class SecurityHeadersTests
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var written = string.Join("\n", logs);
         Assert.Contains("script-src-elem", written);
-        Assert.Contains("https://dev.localhost/records", written);
-        Assert.Contains("inline", written);
+        Assert.Contains("https://dev.localhost/sign/[redacted]", written);
+        Assert.Contains("https://dev.localhost/api/sign/[redacted]/verify", written);
+        Assert.DoesNotContain(shellToken, written);
+        Assert.DoesNotContain(apiToken, written);
         Assert.DoesNotContain("super-secret-token", written);
         Assert.DoesNotContain("alert(1)", written);
 
