@@ -7,6 +7,8 @@ Companion to [mayan-edms](mayan-edms.md) (inventory from the 4.12.2 source) and 
 - **Needs outside service** — needs a public or external service (public cloud AI, Sentry, external keyserver); not usable under ADR-0010.
 - **Not possible offline** — no offline configuration exists.
 
+**Genesis-owned documents have no Mayan ACL grant for ordinary Mayan users** (only the Genesis service identity role is granted). Mayan-only features that work on a document through Mayan's UI or API — cabinets, comments, checkouts, redactions, document workflows and other Mayan UI features — are therefore **not usable on Genesis Attachments by ordinary Mayan users**; they work on Mayan's own documents. The features Genesis surfaces (OCR and full-text search, previews, version history, document types, metadata, tags, retention fields and GPG file signature state) are reached through Genesis's authorized API.
+
 "T6/T7" says which build task switches the feature on and tests it. A feature is marked "left off" when it is not switched on in T6/T7, with the reason. Arabic and English UI checks and screenshots are T7 deliverables; T3 already produced 16 stock-appearance screenshot pairs in English LTR and Arabic RTL.
 
 | Feature (Mayan app) | Status | ar/en | T6/T7 action |
@@ -19,16 +21,16 @@ Companion to [mayan-edms](mayan-edms.md) (inventory from the 4.12.2 source) and 
 | Document types (`documents`) | Works offline | T7 checks | T6: one Genesis-owned document type per Application, null retention, service-identity ACL. T7: screen. |
 | Metadata (`metadata`, `file_metadata`, exif, eml, msg, pypdf) | Works offline | T7 checks | T6: create/read metadata via API, never authority for Genesis fields. T7: screen. |
 | Tags (`tags`) | Works offline | T7 checks | T6: tags via API. T7: screen. |
-| Cabinets (`cabinets`) | Works offline | T7 checks | T7: available in Mayan UI; not surfaced in Genesis (not in the brief's surface list). |
+| Cabinets (`cabinets`) | Works offline | T7 checks | T7: available in Mayan UI for Mayan's own documents; not usable on Genesis Attachments by ordinary Mayan users (no ACL grant) and not surfaced in Genesis. |
 | Indexes and mirroring (`document_indexing`) | Indexes: works offline. Mirroring: needs host capability (FUSE/`SYS_ADMIN`) | T7 checks | Indexes T7 check. Mirroring **left off**: requires a privileged FUSE mount; not needed for Genesis. |
-| Checkouts (`checkouts`) | Works offline | T7 checks | T7: available in Mayan UI; not used by Genesis (no edit lock flow). |
-| Comments, favourites, downloads, exports (`document_*`) | Works offline | T7 checks | T7: screens; Genesis exposes version download only through its authorization. |
+| Checkouts (`checkouts`) | Works offline | T7 checks | T7: available in Mayan UI for Mayan's own documents; not usable on Genesis Attachments by ordinary Mayan users; not used by Genesis. |
+| Comments, favourites, downloads, exports (`document_*`) | Works offline | T7 checks | T7: available in Mayan UI for Mayan's own documents; comments/UI downloads are not usable on Genesis Attachments by ordinary Mayan users (Genesis exposes download through its authorization). |
 | Duplicates (`duplicates`) | Works offline | T7 checks | T7 check. |
-| Redactions (`redactions`) | Works offline | T7 checks | T7: available in Mayan UI; not used by Genesis signing flow (signed copy is a new version). |
+| Redactions (`redactions`) | Works offline | T7 checks | T7: available in Mayan UI for Mayan's own documents; not usable on Genesis Attachments by ordinary Mayan users; not used by the Genesis signing flow. |
 | Linking and web links (`linking`, `web_links`) | Works offline (web links do not fetch) | T7 checks | T7 check. |
 | GPG file signatures (`document_signatures`, `django_gpg`, GnuPG 2.4.7) | Works offline with manual key import | T7 checks | T6: keys imported offline (keyserver treated as unreachable), detached verification state read through Genesis; T7: sign/verify screen in ar/en. |
 | Signature captures (`signature_captures`) | Works offline | T7 checks | T6: enabled; **not used by Genesis** (document-bound decoration, not a new version; T3). T7: screen. |
-| Document workflows (`document_states`) | Works offline | T7 checks | Available in Mayan UI (linear per-document state machine, conditions, typed transition fields, time escalations; no parallel branches/joins). Never wired to Genesis Workflows — Elsa alone advances them. |
+| Document workflows (`document_states`) | Works offline | T7 checks | Available in Mayan UI for Mayan's own documents (linear per-document state machine, conditions, typed transition fields, time escalations; no parallel branches/joins); not usable on Genesis Attachments by ordinary Mayan users. Never wired to Genesis Workflows — Elsa alone advances them. |
 | Ingestion sources (`sources`, `source_web_forms`, `source_interactive`, `source_staging_*`, `source_watch_*`, `source_periodic`, `source_compressed`, `source_sane_scanners`) | Works offline; SANE scanners need hardware | T7 checks | T6: one configured source used for the REST upload action. T7: source screens and local source check; SANE **left off** (no scanner hardware). |
 | Email sources (`source_emails`) | Needs internal service: internal IMAP | T7 checks | **Left off**: no internal mailbox/IMAP account is provisioned for document ingestion in this work; can be enabled later against an internal mail server with one. |
 | Document mailing (`mailer`) | Needs internal service: internal SMTP mail relay (available on premises) | T7 checks | T6: configure Mayan SMTP to the internal relay (Mailpit in dev/test). T7: test mail send in ar/en and screen. Genesis Email Approval uses Genesis's own relay, not Mayan's mailer. |

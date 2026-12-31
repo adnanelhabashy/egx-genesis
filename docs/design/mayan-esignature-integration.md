@@ -40,7 +40,9 @@ Design for ADR-0059 (Mayan document store), ADR-0060 (Signature Step and Signed 
 
 1. Creator sets the Signature Step inputs on the Human Task activity; Publish validates the Attachment field and methods; `OpenTask` snapshots them on `workflows.human_tasks`.
 2. `TaskScreen` shows the signing step. Approve requires a signature: draw on a touch canvas or pick the caller's Saved Signature Image; the browser posts capture data only.
-3. Server authorizes the caller on the task and the document, builds the Signed Copy (SkiaSharp + HarfBuzzSharp annotation, PdfPig stamp on a copy of the original PDF), stores it as a new Mayan version/file, reads back the SHA-256, then completes the task with the Signature Record through `audit.append` and the resume outbox in one transaction. Idempotent on task id + action. Reject requires an Outcome Comment and signs nothing.
+3. Only PDF Attachments are signed. If the stored content type is not PDF, the server refuses with a clear localized message (and audits the refusal), the task stays open, and the approver sees no signature UI; the document is never converted or signed silently.
+4. Placement of the signature mark on the page is an open user decision (not decided here; T8 waits for it).
+5. Server authorizes the caller on the task and the document, builds the Signed Copy (SkiaSharp + HarfBuzzSharp annotation, PdfPig stamp on a copy of the original PDF), stores it as a new Mayan version/file, reads back the SHA-256, then completes the task with the Signature Record through `audit.append` and the resume outbox in one transaction. Idempotent on task id + action. Reject requires an Outcome Comment and signs nothing.
 4. Saved Signature Images: owner-only store, encrypted at rest with a key by reference, type/size checked, never returned to others or written to logs/audit/exports.
 
 ### 2.4 Email Approval
@@ -68,6 +70,9 @@ Design for ADR-0059 (Mayan document store), ADR-0060 (Signature Step and Signed 
 - Mayan stack memory measured ~4 GB (3.567 GiB idle, 3.989-4.301 GiB during an OCR burst) — recorded in `docs/deployment.md`.
 
 ## 5. Authorization matrix and negative tests
+
+Genesis-owned documents carry **no Mayan ACL grant** for ordinary Mayan users: only the Genesis service identity role is granted. Therefore Mayan-only features that act on a document through the Mayan UI or API (cabinets, comments, checkouts, redactions, document workflows/documents states, and similar Mayan UI features) are **not usable on Genesis Attachments by ordinary Mayan users**. Genesis surfaces the document features the brief requires (OCR and full-text search, previews, version history, document types, metadata, tags, retention fields, GPG file signature state) through its own authorized API, and Mayan UI features apply only to Mayan's own documents.
+
 
 | Actor | Genesis Record/field | Mayan | Expected |
 |---|---|---|---|
@@ -134,4 +139,5 @@ Negative tests (T6-T9): unauthorized file/preview/search return 404/no result; i
 - Live Keycloak OIDC login against the pinned image (T6/T7).
 - Arabic OCR font/segmentation limit and search-index repair behavior proven in T6/T7.
 - Mayan 5.0 upgrade: stay on the 4.12 series and re-screenshot overlay after any bump.
+- Open: signature placement on the page (user decision; T8 waits for it).
 - Open: TOTP enrollment path for an approver who will not log in (audited Admin-assisted).

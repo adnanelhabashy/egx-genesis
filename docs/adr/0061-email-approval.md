@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: proposed
 ---
 
 # Email Approval is a link-only, TOTP-gated signing page for a named approver
