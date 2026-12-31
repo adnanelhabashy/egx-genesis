@@ -13,14 +13,11 @@ public sealed record MayanOptions(
     string Token = "", string TokenFile = "")
 {
     public bool Enabled => !string.IsNullOrWhiteSpace(BaseUrl);
-
-    public static MayanOptions Disabled { get; } = new("", "", "", 1, "ara+eng");
 }
 
 public sealed record MayanDocumentType(long Id, string Label, bool RetentionIsNull);
 
-public sealed record MayanDocumentInfo(long Id, string Label, long? FileId, string? FileChecksum,
-    long? VersionId);
+public sealed record MayanDocumentInfo(long Id, string Label, long? FileId, long? VersionId);
 
 public sealed record MayanVersionInfo(long Id, DateTimeOffset? Timestamp, string Comment, bool Active);
 
@@ -28,7 +25,7 @@ public sealed record MayanMetadataValue(string Name, string Label, string Value)
 
 public sealed record MayanTag(string Label, string? Color);
 
-public sealed record MayanRetention(long DocumentTypeId, int? TrashPeriod, string? TrashUnit,
+public sealed record MayanRetention(int? TrashPeriod, string? TrashUnit,
     int? DeletePeriod, string? DeleteUnit)
 {
     public bool IsNull => TrashPeriod is null && TrashUnit is null && DeletePeriod is null && DeleteUnit is null;
@@ -53,7 +50,6 @@ public sealed class MayanUnavailableException(string message, Exception? inner =
 
 public interface IMayanClient
 {
-    Task<bool> IsAvailableAsync(CancellationToken cancellationToken = default);
     Task<MayanDocumentType> EnsureDocumentTypeAsync(Guid applicationId, CancellationToken cancellationToken = default);
     Task<MayanDocumentType?> GetDocumentTypeAsync(long documentTypeId, CancellationToken cancellationToken = default);
     Task<long> EnsureMetadataTypeAsync(string name, string label, CancellationToken cancellationToken = default);
@@ -236,21 +232,6 @@ public sealed class MayanClient : IMayanClient
         return await ReadJsonAsync(response, cancellationToken);
     }
 
-    public async Task<bool> IsAvailableAsync(CancellationToken cancellationToken = default)
-    {
-        if (!options.Enabled) return false;
-        try
-        {
-            var body = await GetJsonAsync("project/", cancellationToken);
-            body?.Dispose();
-            return body is not null;
-        }
-        catch (MayanUnavailableException)
-        {
-            return false;
-        }
-    }
-
     public async Task<MayanDocumentType> EnsureDocumentTypeAsync(Guid applicationId,
         CancellationToken cancellationToken = default)
     {
@@ -361,13 +342,9 @@ public sealed class MayanClient : IMayanClient
     private static MayanDocumentInfo ParseDocument(JsonElement element)
     {
         long? fileId = null;
-        string? checksum = null;
-        if (element.TryGetProperty("file_latest", out var file) && file.ValueKind == JsonValueKind.Object)
-        {
-            if (file.TryGetProperty("id", out var id) && id.TryGetInt64(out var value)) fileId = value;
-            if (file.TryGetProperty("checksum", out var sum) && sum.ValueKind == JsonValueKind.String)
-                checksum = sum.GetString();
-        }
+        if (element.TryGetProperty("file_latest", out var file) && file.ValueKind == JsonValueKind.Object
+            && file.TryGetProperty("id", out var id) && id.TryGetInt64(out var value))
+            fileId = value;
         long? versionId = null;
         if (element.TryGetProperty("version_active", out var version) && version.ValueKind == JsonValueKind.Object
             && version.TryGetProperty("id", out var vid) && vid.TryGetInt64(out var versionValue))
@@ -375,7 +352,7 @@ public sealed class MayanClient : IMayanClient
         return new MayanDocumentInfo(
             element.GetProperty("id").GetInt64(),
             element.TryGetProperty("label", out var label) ? label.GetString() ?? "" : "",
-            fileId, checksum, versionId);
+            fileId, versionId);
     }
 
     public async Task<MayanDocumentInfo?> FindByLabelAsync(string label,
@@ -539,7 +516,7 @@ public sealed class MayanClient : IMayanClient
         using var typeBody = await GetJsonAsync($"document_types/{documentTypeId}/", cancellationToken)
             ?? throw new MayanUnavailableException("Mayan document type not found.");
         var typeElement = typeBody.RootElement;
-        var retention = new MayanRetention(documentTypeId,
+        var retention = new MayanRetention(
             NullableInt(typeElement, "trash_time_period"),
             NullableString(typeElement, "trash_time_unit"),
             NullableInt(typeElement, "delete_time_period"),

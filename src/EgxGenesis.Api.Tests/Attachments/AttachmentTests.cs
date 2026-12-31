@@ -339,6 +339,7 @@ public sealed class AttachmentTests(BffLoginFixture fixture) : IClassFixture<Bff
         // lock in a transaction, so a delete that runs first would wait on it.
         fixture.Scanner.Reset();
         await fixture.Scanner.WaitIdleAsync();
+        await AdminExecuteAsync("DELETE FROM records.attachment_mayan_operations");
         await AdminExecuteAsync("DELETE FROM records.attachments");
         fixture.Store.Clear();
 

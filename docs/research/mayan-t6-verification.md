@@ -87,15 +87,40 @@ isolated stack, an object was written to `egx-attachments` by the Genesis identi
 
 ## Automated tests
 
-- `dotnet test … --filter "FullyQualifiedName~Attachments.AttachmentTests"`: 13/13 passed
-  (the existing pipeline is unchanged when Mayan is not configured).
-- `dotnet test … --filter "FullyQualifiedName~Attachments.MayanAttachmentTests"`: 7/7 passed
-  (clean-only push and hash verification, infected/wrong-type never reach Mayan, hash
-  mismatch never links + Incident, lost upload reply reconciles without a duplicate, uniform
-  denial for record-without-field, other Partner and a task-hidden field + authorized
-  controls, Mayan down = 503 without stale bytes, retention drift reported and audited).
-- `scripts/test.sh` (fast suite) was run before this task was closed; see the task result for
-  the output.
+- `EgxGenesis.Architecture.Tests`: **7 passed, 0 failed, 0 skipped**.
+- `EgxGenesis.Api.Tests` (full fast-suite set): 1664 discovered cases; one `scripts/test.sh`
+  invocation exceeds the 60-minute local tool limit on this host, so the same suite was run in
+  8 mutually exhaustive filter groups (coverage checked: every one of the 1664 discovered names
+  matches at least one group):
+  - group 1: 223 passed, 0 failed, 0 skipped;
+  - group 2: 219 passed, 3 failed (`ServiceIdentityTests`), 1 skipped — isolated re-run on the
+    branch **17/17 passed** and on main **17/17 passed** (order/parallel-state interference,
+    not this change);
+  - group 3: 228 passed, 7 failed (`StudioTests` Chromium/Elsa Studio UI tests after ~31 min in
+    the parallel group), 0 skipped — a representative failing Studio test passed alone; the
+    isolated class run logged 0 failures in 30 min before the tool limit (environment speed);
+  - group 4: 221 passed, 1 failed (`KeycloakProvisioningTests.Verify_script_…`: WSL
+    `/bin/bash` missing on this host), 0 skipped — the same test fails on main without this
+    change (1 failed/1);
+  - group 5: 221 passed, 0 failed, 1 skipped;
+  - group 6: 222 passed, 0 failed, 0 skipped;
+  - root-namespace classes whose display name omits the namespace: 173/173 and 164/164 passed.
+- Group 1 initially caught two test-fixture gaps caused by the new tables/FK: the shared-table
+  reset and the two-host cluster truncate lists did not include
+  `records.attachment_mayan_operations`; both were updated and the affected tests passed
+  (148/148 paired run, group 1 223/223).
+- Targeted sets: `Attachments` 34/34 (includes `AttachmentTests` 13 and `MayanAttachmentTests`
+  7; Mayan tests cover clean-only push and hash verification, infected/wrong-type never reach
+  Mayan, hash mismatch never links + Incident, lost upload reply reconciles without a
+  duplicate, uniform denial for record-without-field / other Partner / task-hidden field plus
+  authorized controls, Mayan down = 503 without stale bytes, retention drift reported and
+  audited); `KeycloakRealmTests` + `KeycloakProvisioningTests` (minus the WSL-bash test) 7/7;
+  `Bff.HumanTaskStepTests` + `Bff.OutcomeCommentTests` 28/28.
+- Web: `npm test --prefix web` exit 0; `web/tests/formio-offline.mjs` and
+  `web/tests/report-authoring.mjs` pass after `npm run build --prefix web`;
+  `scripts/tests/*.test.mjs` fail on this host because they invoke scripts through WSL bash
+  (`/bin/bash` missing) — confirmed on main (`try-it.test.mjs`: 2 pass / 2 fail, same WSL
+  error).
 
 ## Limits
 

@@ -36,6 +36,17 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             "INSERT INTO records.managed_tables (application_id, entity, schema_name, table_name) VALUES ($1, 'Disclosure', 'app_alpha', 'Disclosure')"],
         ["records.attachments", "records",
             "INSERT INTO records.attachments (id, application_id, field, file_name, stored_content_type, size_bytes, sha256, storage_key, uploaded_by) VALUES (gen_random_uuid(), $1, 'disclosure', 'a.pdf', 'application/pdf', 1, repeat('a', 64), gen_random_uuid()::text, gen_random_uuid())"],
+        ["records.attachment_mayan_operations", "records",
+            """
+            WITH attachment AS (
+                INSERT INTO records.attachments (id, application_id, field, file_name, stored_content_type, size_bytes, sha256, storage_key, uploaded_by)
+                VALUES (gen_random_uuid(), $1, 'disclosure', 'a.pdf', 'application/pdf', 1, repeat('a', 64), gen_random_uuid()::text, gen_random_uuid())
+                RETURNING id)
+            INSERT INTO records.attachment_mayan_operations (attachment_id, application_id, correlation_id)
+            SELECT id, $1, gen_random_uuid() FROM attachment
+            """],
+        ["records.mayan_document_types", "records",
+            "INSERT INTO records.mayan_document_types (application_id, document_type_id) VALUES ($1, abs(('x' || substr(md5($1::text), 1, 7))::bit(24)::int)::bigint)"],
         ["records.form_submissions", "records",
             """
             INSERT INTO records.form_submissions

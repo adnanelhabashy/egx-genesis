@@ -532,9 +532,6 @@ internal sealed class FakeMayanClient : IMayanClient
         if (Unavailable) throw new MayanUnavailableException("Mayan is down.");
     }
 
-    public Task<bool> IsAvailableAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(!Unavailable);
-
     public Task<MayanDocumentType> EnsureDocumentTypeAsync(Guid applicationId,
         CancellationToken cancellationToken = default)
     {
@@ -613,7 +610,7 @@ internal sealed class FakeMayanClient : IMayanClient
         Check();
         lock (gate)
             return Task.FromResult(documents.TryGetValue(documentId, out var doc)
-                ? new MayanDocumentInfo(doc.Id, doc.Label, doc.FileId, null, doc.VersionId)
+                ? new MayanDocumentInfo(doc.Id, doc.Label, doc.FileId, doc.VersionId)
                 : null);
     }
 
@@ -626,7 +623,7 @@ internal sealed class FakeMayanClient : IMayanClient
             var doc = documents.Values.FirstOrDefault(candidate => candidate.Label == label);
             return Task.FromResult(doc is null
                 ? null
-                : new MayanDocumentInfo(doc.Id, doc.Label, doc.FileId, null, doc.VersionId));
+                : new MayanDocumentInfo(doc.Id, doc.Label, doc.FileId, doc.VersionId));
         }
     }
 
@@ -700,7 +697,7 @@ internal sealed class FakeMayanClient : IMayanClient
             var details = new MayanDocumentDetails(doc?.Label ?? "", "ara+eng", doc?.TypeId ?? 0,
                 doc?.FileId, [new MayanVersionInfo(documentId + 2000, DateTimeOffset.UtcNow, "", true)],
                 values, [new MayanTag("Finance", "#2266aa")],
-                new MayanRetention(doc?.TypeId ?? 0,
+                new MayanRetention(
                     DriftRetention ? 30 : null, null, DriftRetention ? 30 : null, null),
                 [new MayanSignature("sig-1", "sig.gpg", "valid")]);
             return Task.FromResult(details);
