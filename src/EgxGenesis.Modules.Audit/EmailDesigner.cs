@@ -461,18 +461,6 @@ public sealed class ApprovalEmailDeliveries(
             imagesCipher = reader.GetString(4);
             tokenId = reader.IsDBNull(5) ? null : reader.GetGuid(5);
         }
-        if (tokenId is { } boundToken)
-        {
-            // A reissue/invalidation supersedes the old delivery: never send a stale link.
-            await using var active = new NpgsqlCommand(
-                """
-                SELECT EXISTS (SELECT 1 FROM email.approval_tokens
-                               WHERE id = $1 AND consumed_at IS NULL
-                                 AND invalidated_at IS NULL AND expires_at > now())
-                """, connection);
-            active.Parameters.AddWithValue(boundToken);
-            if (!(bool)(await active.ExecuteScalarAsync(cancellationToken))!) return null;
-        }
         var key = Convert.FromBase64String((await secrets.ResolveAsync(deliveryKeySecret, cancellationToken)).Trim());
         return new ApprovalMail(
             deliveryId, language,
@@ -480,6 +468,35 @@ public sealed class ApprovalEmailDeliveries(
             Sealed.Open(key, urlCipher),
             JsonSerializer.Deserialize<IReadOnlyList<RelayImage>>(Sealed.Open(key, imagesCipher))!,
             tokenId);
+    }
+
+    /// <summary>T16: revalidate at send time, immediately before the relay call, that the
+    /// delivery is still Pending and its bound token is still active (never expired, consumed,
+    /// or withdrawn/reissued). A reissue or withdrawal that lands after the unseal cannot send
+    /// the stale link as current.</summary>
+    public async Task<bool> IsDeliverableAsync(Guid deliveryId, Guid? tokenId,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = new NpgsqlConnection(connectionString());
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM email.email_deliveries d
+                WHERE d.id = $1 AND d.state = 'Pending'
+                  AND (
+                    ($2::uuid IS NULL AND d.token_id IS NULL
+                     AND d.created_at > now() - interval '72 hours')
+                    OR ($2::uuid IS NOT NULL AND d.token_id = $2::uuid
+                        AND EXISTS (SELECT 1 FROM email.approval_tokens t
+                                    WHERE t.id = $2::uuid AND t.consumed_at IS NULL
+                                      AND t.invalidated_at IS NULL AND t.expires_at > now()))
+                  )
+            )
+            """, connection);
+        command.Parameters.AddWithValue(deliveryId);
+        command.Parameters.AddWithValue(tokenId is { } id ? id : DBNull.Value);
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
     /// <summary>Marks the outbox message and the delivery Sent in the caller's transaction and

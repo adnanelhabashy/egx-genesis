@@ -6,6 +6,7 @@ using EgxGenesis.Worker;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 
 namespace EgxGenesis.Api.Tests.EmailDesigner;
 /// <summary>T11 (lead condition 1): the approval email renders through the Admin design (or
@@ -116,6 +117,127 @@ public sealed class ApprovalEmailDeliveryTests(SharedTablesFixture db) : IClassF
             """));
         Assert.Equal(0L, await db.AdminQuerySingleAsync<long>(
             "SELECT count(*) FROM audit.notifications WHERE kind = 'email.approval'"));
+    }
+
+    [Fact]
+    public async Task Missing_directory_address_fails_message_and_cleans_sealed_delivery()
+    {
+        await db.ResetDataAsync();
+        var configuration = BuildConfiguration();
+        var sender = new ApprovalEmailSender(
+            () => SharedTablesFixture.ConnectionStringFor("audit"),
+            new Outbox(), new ConfigurationSecretStore(configuration), "EmailDesigner:DeliveryKey");
+        await using (var tx = await ApplicationScope.BeginAsync(
+            SharedTablesFixture.ConnectionStringFor("workflows"), "egx_workflows", App, User,
+            PartnerScope.Internal))
+        {
+            await sender.SendApprovalEmailAsync(User, ApprovalUrl, "en");
+            await tx.Transaction.CommitAsync();
+        }
+
+        var relay = new FakeRelaySender();
+        using var helper = new WorkerHelper(relay, configuration,
+            new FakeDirectory(new Dictionary<Guid, string>()));
+        Assert.Equal(1, await helper.Worker.RunOnceAsync(default));
+
+        Assert.Empty(relay.Emails);
+        Assert.Equal("Failed", await db.AdminQuerySingleAsync<string>(
+            "SELECT state FROM audit.outbox_messages WHERE kind = 'email.approval'"));
+        Assert.Equal("Failed:0", await db.AdminQuerySingleAsync<string>(
+            """
+            SELECT state || ':' || (CASE WHEN url_cipher IS NULL THEN 0 ELSE 1 END)
+            FROM email.email_deliveries
+            """));
+    }
+
+    [Fact]
+    public async Task Expired_delivery_is_failed_and_cleaned_without_sending()
+    {
+        await db.ResetDataAsync();
+        var configuration = BuildConfiguration();
+        var sender = new ApprovalEmailSender(
+            () => SharedTablesFixture.ConnectionStringFor("audit"),
+            new Outbox(), new ConfigurationSecretStore(configuration), "EmailDesigner:DeliveryKey");
+        await using (var tx = await ApplicationScope.BeginAsync(
+            SharedTablesFixture.ConnectionStringFor("workflows"), "egx_workflows", App, User,
+            PartnerScope.Internal))
+        {
+            await sender.SendApprovalEmailAsync(User, ApprovalUrl, "en");
+            await tx.Transaction.CommitAsync();
+        }
+        await ExecuteAsync(
+            "UPDATE email.email_deliveries SET created_at = now() - interval '73 hours'");
+
+        var relay = new FakeRelaySender();
+        using var helper = new WorkerHelper(relay, configuration,
+            new FakeDirectory(new Dictionary<Guid, string> { [User] = "approver@egx.test" }));
+        Assert.Equal(1, await helper.Worker.RunOnceAsync(default));
+
+        Assert.Empty(relay.Emails);
+        Assert.Equal("Failed", await db.AdminQuerySingleAsync<string>(
+            "SELECT state FROM audit.outbox_messages WHERE kind = 'email.approval'"));
+        Assert.Equal("Failed:0", await db.AdminQuerySingleAsync<string>(
+            """
+            SELECT state || ':' || (CASE WHEN url_cipher IS NULL THEN 0 ELSE 1 END)
+            FROM email.email_deliveries
+            """));
+    }
+
+    [Fact]
+    public async Task Withdrawn_link_is_revalidated_at_send_and_cleaned_without_sending()
+    {
+        await db.ResetDataAsync();
+        var configuration = BuildConfiguration();
+        var tokenId = Guid.NewGuid();
+        await ExecuteAsync(
+            """
+            INSERT INTO email.approval_tokens
+                (id, application_id, human_task_id, approver_id, assignment_revision, token_hash,
+                 record_id, field, attachment_id, source_sha256, mayan_document_id,
+                 mayan_file_id, mayan_version_id, expires_at)
+            VALUES ($1, $2, $3, $4, 1, $5, $6, 'document', $7, $8, 10, 11, 12,
+                    now() + interval '1 hour')
+            """,
+            tokenId, App, Guid.NewGuid(), User, new string('a', 64), Guid.NewGuid(),
+            Guid.NewGuid(), new string('b', 64));
+        var sender = new ApprovalEmailSender(
+            () => SharedTablesFixture.ConnectionStringFor("audit"),
+            new Outbox(), new ConfigurationSecretStore(configuration), "EmailDesigner:DeliveryKey");
+        await using (var tx = await ApplicationScope.BeginAsync(
+            SharedTablesFixture.ConnectionStringFor("workflows"), "egx_workflows", App, User,
+            PartnerScope.Internal))
+        {
+            await sender.SendApprovalEmailAsync(User, ApprovalUrl, "en", default, tokenId);
+            await tx.Transaction.CommitAsync();
+        }
+        // The link is withdrawn after the delivery is unsealed but before the send check.
+        await ExecuteAsync(
+            "UPDATE email.approval_tokens SET invalidated_at = now(), invalidation_reason = 'withdrawn' WHERE id = $1",
+            tokenId);
+
+        var relay = new FakeRelaySender();
+        using var helper = new WorkerHelper(relay, configuration,
+            new FakeDirectory(new Dictionary<Guid, string> { [User] = "approver@egx.test" }));
+        Assert.Equal(1, await helper.Worker.RunOnceAsync(default));
+
+        Assert.Empty(relay.Emails);
+        Assert.Equal("Failed", await db.AdminQuerySingleAsync<string>(
+            "SELECT state FROM audit.outbox_messages WHERE kind = 'email.approval'"));
+        Assert.Equal("Failed:0", await db.AdminQuerySingleAsync<string>(
+            """
+            SELECT state || ':' || (CASE WHEN url_cipher IS NULL THEN 0 ELSE 1 END)
+            FROM email.email_deliveries
+            """));
+        Assert.Contains(helper.Logs, line => line.Contains("no longer active"));
+    }
+
+    private static async Task ExecuteAsync(string sql, params object[] args)
+    {
+        await using var connection = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        foreach (var arg in args) command.Parameters.AddWithValue(arg);
+        await command.ExecuteNonQueryAsync();
     }
 
     [Fact]

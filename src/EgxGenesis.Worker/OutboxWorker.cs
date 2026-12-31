@@ -53,6 +53,9 @@ internal sealed class OutboxWorker(
         var batch = await ClaimAsync(cancellationToken);
         if (batch.Count == 0)
         {
+            // T16: sealed approval deliveries whose token expired/was withdrawn (for example
+            // after a terminal no-relay failure) are failed and wiped even with nothing claimed.
+            await PurgeExpiredApprovalDeliveriesAsync(cancellationToken);
             await UpdateBacklogMetricsAsync(cancellationToken);
             return 0;
         }
@@ -123,6 +126,7 @@ internal sealed class OutboxWorker(
                 await RetryAsync(message.Id, cancellationToken);
             }
         }
+        await PurgeExpiredApprovalDeliveriesAsync(cancellationToken);
         await UpdateBacklogMetricsAsync(cancellationToken);
         return batch.Count;
     }
@@ -143,21 +147,8 @@ internal sealed class OutboxWorker(
         var mail = await deliveries.ReadPendingAsync(deliveryId, cancellationToken);
         if (mail is null)
         {
-            // Purge any sealed material left by an expired/superseded token (ADR-0061 custody).
-            await WorkerScopeAsync(async conn =>
-            {
-                await using var wipe = new NpgsqlCommand(
-                    """
-                    UPDATE email.email_deliveries
-                    SET state = 'Failed', html_cipher = NULL, text_cipher = NULL, url_cipher = NULL,
-                        images_cipher = NULL
-                    WHERE id = $1 AND state = 'Pending'
-                    """, conn);
-                wipe.Parameters.AddWithValue(deliveryId);
-                await wipe.ExecuteNonQueryAsync(cancellationToken);
-                return 0;
-            }, cancellationToken);
-            await FailAsync(messageId, "the delivery is missing or not pending", cancellationToken);
+            await FailApprovalAsync(messageId, deliveryId,
+                "the delivery is missing or not pending", cancellationToken);
             return;
         }
 
@@ -176,11 +167,19 @@ internal sealed class OutboxWorker(
         var to = await directory.FindEmailByIdAsync(userId, cancellationToken);
         if (string.IsNullOrWhiteSpace(to))
         {
-            await FailAsync(messageId, "the recipient has no directory email", cancellationToken);
+            await FailApprovalAsync(messageId, deliveryId,
+                "the recipient has no directory email", cancellationToken);
             return;
         }
         var subject = mail.Language == "ar"
             ? EmailDesigner.ApprovalSubjectAr : EmailDesigner.ApprovalSubjectEn;
+        // T16: revalidate the delivery and its bound token at send time, not only at unseal.
+        if (!await deliveries.IsDeliverableAsync(deliveryId, mail.TokenId, cancellationToken))
+        {
+            await FailApprovalAsync(messageId, deliveryId,
+                "the approval link is no longer active", cancellationToken);
+            return;
+        }
         await sender.SendAsync(new RelayEmail(to, subject, mail.Text, mail.Html, mail.Images),
             cancellationToken);
 
@@ -273,6 +272,51 @@ internal sealed class OutboxWorker(
                 conn);
             sent.Parameters.AddWithValue(message.Id);
             await sent.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        }, cancellationToken);
+
+    private Task FailApprovalAsync(Guid messageId, Guid deliveryId, string reason,
+        CancellationToken cancellationToken) =>
+        WorkerScopeAsync(async conn =>
+        {
+            // A permanently undeliverable approval email must not leave its sealed link Pending:
+            // fail and wipe the delivery in the same transaction as the outbox message.
+            logger.LogWarning("Outbox message {MessageId} failed: {Reason}.", messageId, reason);
+            await using (var wipe = new NpgsqlCommand(
+                """
+                UPDATE email.email_deliveries
+                SET state = 'Failed', html_cipher = NULL, text_cipher = NULL, url_cipher = NULL,
+                    images_cipher = NULL
+                WHERE id = $1 AND state = 'Pending'
+                """, conn))
+            {
+                wipe.Parameters.AddWithValue(deliveryId);
+                await wipe.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await using var cmd = new NpgsqlCommand(
+                "UPDATE audit.outbox_messages SET state = 'Failed', attempts = attempts + 1, claimed_at = NULL WHERE id = $1",
+                conn);
+            cmd.Parameters.AddWithValue(messageId);
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        }, cancellationToken);
+
+    private Task PurgeExpiredApprovalDeliveriesAsync(CancellationToken cancellationToken) =>
+        WorkerScopeAsync(async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                UPDATE email.email_deliveries d
+                SET state = 'Failed', html_cipher = NULL, text_cipher = NULL, url_cipher = NULL,
+                    images_cipher = NULL
+                WHERE d.state = 'Pending'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM email.approval_tokens t
+                    WHERE t.id = d.token_id AND t.consumed_at IS NULL
+                      AND t.invalidated_at IS NULL AND t.expires_at > now())
+                  AND (d.token_id IS NOT NULL OR d.created_at < now() - interval '72 hours')
+                """, conn);
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
             return 0;
         }, cancellationToken);
 
