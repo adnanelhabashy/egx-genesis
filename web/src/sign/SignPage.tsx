@@ -67,6 +67,7 @@ export default function SignPage() {
   const [pageUrl, setPageUrl] = useState<string | null>(null)
   const [pageLoading, setPageLoading] = useState(false)
   const [pageFailed, setPageFailed] = useState(false)
+  const [previewLoaded, setPreviewLoaded] = useState(false)
   const [intentId, setIntentId] = useState<string | null>(null)
   const [method, setMethod] = useState<'draw' | 'saved-image'>('draw')
   const [drawn, setDrawn] = useState<string | null>(null)
@@ -137,9 +138,9 @@ export default function SignPage() {
   useEffect(() => {
     if (phase !== 'session' || !session) return
     let active = true
-    let objectUrl: string | null = null
     setPageLoading(true)
     setPageFailed(false)
+    setPreviewLoaded(false)
     setPageUrl(null)
     setIntentId(null)
     void (async () => {
@@ -150,14 +151,10 @@ export default function SignPage() {
         if (!response.ok || !header) { setPageFailed(true); return }
         const blob = await response.blob()
         if (!active) return
-        if (typeof URL.createObjectURL === 'function') {
-          objectUrl = URL.createObjectURL(blob)
-        } else {
-          const bytes = new Uint8Array(await blob.arrayBuffer())
-          const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')
-          objectUrl = `data:image/png;base64,${btoa(binary)}`
-        }
-        setPageUrl(objectUrl)
+        // A data URL stays inside the page's img-src 'self' data: CSP without a blob allowance.
+        const bytes = new Uint8Array(await blob.arrayBuffer())
+        const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')
+        setPageUrl(`data:image/png;base64,${btoa(binary)}`)
         setIntentId(header)
       } catch {
         if (active) setPageFailed(true)
@@ -167,7 +164,6 @@ export default function SignPage() {
     })()
     return () => {
       active = false
-      if (objectUrl && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(objectUrl)
     }
   }, [page, phase, session])
 
@@ -263,7 +259,7 @@ export default function SignPage() {
     setErrorKey(null)
     let signature: SignaturePayload | null = null
     if (outcome === 'Approve') {
-      if (!intentId) { setErrorKey('sign.documentUnavailable'); return }
+      if (!intentId || !previewLoaded) { setErrorKey('sign.documentUnavailable'); return }
       signature = signaturePayload()
       if (!signature) { setErrorKey('sign.signatureRequired'); return }
       if (session.signature?.placementMode === 'tap') {
@@ -370,6 +366,7 @@ export default function SignPage() {
             {pageFailed && <p role="alert">{t('sign.documentUnavailable')}</p>}
             {pageUrl && !pageFailed && (
               <img src={pageUrl} alt={t('sign.pageAlt').replace('{page}', String(page))}
+                onLoad={() => setPreviewLoaded(true)}
                 className="mx-auto max-w-full rounded border bg-white" />
             )}
           </section>

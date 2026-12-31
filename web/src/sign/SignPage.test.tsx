@@ -127,7 +127,9 @@ test('Approve posts the drawn signature with the ticket CSRF token and shows the
   fireEvent.change(screen.getByLabelText('Authenticator code'), { target: { value: '123456' } })
   fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
   await waitFor(() => expect(screen.getByText('Sign disclosure')).toBeTruthy())
-  await screen.findByRole('img', { name: 'Document page 2 preview' })
+  const preview = await screen.findByRole('img', { name: 'Document page 2 preview' })
+  expect(preview.getAttribute('src')).toBe('data:image/png;base64,AQID')
+  fireEvent.load(preview)
 
   drawOnCanvas()
   fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
@@ -195,8 +197,10 @@ test('Fixed_placement_fetches_the_fixed_page_preview_and_completes_with_intent',
   })
 
   render(<SignPage />)
-  expect(await screen.findByRole('img', { name: 'Document page 1 preview' })).toBeTruthy()
+  const preview = await screen.findByRole('img', { name: 'Document page 1 preview' })
   expect(pageRequests).toEqual(['/api/sign/session/pages/1'])
+  expect(preview.getAttribute('src')).toBe('data:image/png;base64,AQID')
+  fireEvent.load(preview)
   drawOnCanvas()
   fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
   await waitFor(() => expect(screen.getByText('Approved')).toBeTruthy())
@@ -229,9 +233,43 @@ test('Last_page_placement_fetches_the_last_page_preview_and_completes_with_inten
   })
 
   render(<SignPage />)
-  expect(await screen.findByRole('img', { name: 'Document page 2 preview' })).toBeTruthy()
+  const preview = await screen.findByRole('img', { name: 'Document page 2 preview' })
   expect(pageRequests).toEqual(['/api/sign/session/pages/2'])
+  fireEvent.load(preview)
   drawOnCanvas()
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+  await waitFor(() => expect(screen.getByText('Approved')).toBeTruthy())
+  expect(decisionBody).toMatchObject({
+    outcome: 'Approve',
+    signature: { method: 'draw', imageBase64: 'ZHJhd24=', intentId: INTENT_ID },
+  })
+})
+
+test('Approved_decision_waits_for_the_bound_preview_to_load_and_never_uses_blob', async () => {
+  window.history.replaceState(null, '', '/sign')
+  let decisionBody: Record<string, unknown> | null = null
+  const createUrl = vi.spyOn(URL, 'createObjectURL')
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input)
+    if (url === '/api/sign/session') return jsonResponse(200, sessionBody)
+    if (url.startsWith('/api/sign/session/pages/')) return pageResponse()
+    if (url === '/api/sign/session/decision') {
+      decisionBody = JSON.parse(String(init?.body ?? '{}'))
+      return jsonResponse(200, receiptBody)
+    }
+    return jsonResponse(404, {})
+  })
+
+  render(<SignPage />)
+  const preview = await screen.findByRole('img', { name: 'Document page 2 preview' })
+  expect(preview.getAttribute('src')).toBe('data:image/png;base64,AQID')
+  expect(createUrl).not.toHaveBeenCalled()
+  drawOnCanvas()
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+  expect(screen.getByRole('alert').textContent).toContain('document could not be loaded')
+  expect(decisionBody).toBeNull()
+
+  fireEvent.load(preview)
   fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
   await waitFor(() => expect(screen.getByText('Approved')).toBeTruthy())
   expect(decisionBody).toMatchObject({
