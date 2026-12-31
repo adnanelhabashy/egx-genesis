@@ -502,6 +502,53 @@ public sealed class MayanAttachmentTests(BffLoginFixture fixture) : IClassFixtur
     }
 
     [Fact]
+    public async Task Search_keeps_paging_past_the_first_window_until_authorized_hit_found()
+    {
+        await using var mayan = await StartMayanHostAsync();
+        using var seed = await SeedAsync(mayan.Host);
+        var id = await UploadAsync(seed.Amira, seed.RecordId, "disclosure", Pdf());
+        await Eventually.WaitAsync(async () => await AttachmentStateAsync(seed.Amira, id) == "Stored",
+            $"Attachment {id} to store");
+        mayan.Mayan.LeadingSearchHits = Enumerable.Range(0, 600)
+            .Select(index => new MayanSearchHit(9000 + index, "hidden-doc")).ToList();
+        using var search = await seed.Amira.GetAsync(
+            new Uri(BffLoginFixture.HrOrigin, "/api/attachments/search?q=compass"));
+        Assert.Equal(HttpStatusCode.OK, search.StatusCode);
+        var hits = (await JsonAsync(search)).GetProperty("hits");
+        Assert.Equal(1, hits.GetArrayLength());
+        Assert.Equal(id, hits[0].GetProperty("attachmentId").GetGuid());
+    }
+
+    [Fact]
+    public async Task Concurrent_search_miss_transition_is_audited_once()
+    {
+        await using var mayan = await StartMayanHostAsync();
+        using var seed = await SeedAsync(mayan.Host);
+        var id = await UploadAsync(seed.Amira, seed.RecordId, "disclosure", Pdf());
+        await Eventually.WaitAsync(async () => await AttachmentStateAsync(seed.Amira, id) == "Stored",
+            $"Attachment {id} to store");
+        mayan.Mayan.HideSearch = true;
+        await AdminExecuteAsync(
+            $"""
+             UPDATE records.attachments
+             SET mayan_stored_at = now() - interval '1 minute', mayan_search_state = 'Pending',
+                 mayan_search_checks = 7, mayan_search_incident_pending = false
+             WHERE id = '{id}'
+             """);
+        var before = await AdminScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'attachment.mayan_search_missed'");
+        mayan.Mayan.OcrGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var module = mayan.Host.Services.GetRequiredService<IMayanAttachments>();
+        await Task.WhenAll(
+            Task.Run(() => module.CheckSearchReadinessAsync(10)),
+            Task.Run(() => module.CheckSearchReadinessAsync(10)));
+        Assert.Equal(before + 1, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'attachment.mayan_search_missed'"));
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            $"SELECT count(*) FROM integrations.incidents WHERE kind = 'attachment_mayan' AND source_key = 'attachment_search:{id}'"));
+    }
+
+    [Fact]
     public async Task Stale_claim_cannot_overwrite_a_successor()
     {
         var fake = new FakeMayanClient();

@@ -383,51 +383,62 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         if (mayan is not { Enabled: true } || string.IsNullOrWhiteSpace(query) || query.Length > 200)
             return new AttachmentSearchResult(AttachmentOutcome.NotFound);
         var limit = Math.Clamp(take, 1, 50);
-        IReadOnlyList<MayanSearchHit> mayanHits;
+        var partner = await partnerScope.ResolveAsync(applicationId, actorId, groups, cancellationToken);
+        var authorized = new List<AttachmentSearchHit>();
+        var window = Math.Min(500, MayanAttachments.MaxSearchCandidates);
         try
         {
-            // Mayan search is global; fetch a bounded candidate window and apply Genesis
-            // authorization before counting results, so hidden matches cannot crowd out
-            // visible ones. The returned limit applies to authorized hits only.
-            mayanHits = await mayan.SearchAsync(applicationId, query.Trim(),
-                MayanAttachments.MaxSearchCandidates, cancellationToken);
+            // Keep paging and authorizing until enough authorized hits are found or Mayan has
+            // no more; the safety cap is far above the first page so hidden matches cannot crowd
+            // out visible ones. The returned limit applies to authorized hits only.
+            while (true)
+            {
+                var mayanHits = await mayan.SearchAsync(applicationId, query.Trim(), window,
+                    cancellationToken);
+                var chunk = await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId,
+                    partner, async conn =>
+                    {
+                        // Re-authorize every hit through the same Record/field/Partner (and task pin)
+                        // rule before any count, snippet or result is built; unauthorized hits vanish.
+                        var map = new List<AttachmentSearchHit>();
+                        foreach (var hit in mayanHits)
+                        {
+                            if (map.Count >= limit) break;
+                            Guid? attachmentId = null;
+                            await using (var lookup = new NpgsqlCommand(
+                                """
+                                SELECT id FROM records.attachments
+                                WHERE application_id = $1 AND mayan_document_id = $2 AND mayan_state = 'Stored'
+                                """, conn))
+                            {
+                                lookup.Parameters.AddWithValue(applicationId);
+                                lookup.Parameters.AddWithValue(hit.DocumentId);
+                                if (await lookup.ExecuteScalarAsync(cancellationToken) is Guid found)
+                                    attachmentId = found;
+                            }
+                            if (attachmentId is not { } id) continue;
+                            var row = await LoadVisibleAsync(conn, applicationId, actorId, groups, id, pin,
+                                cancellationToken);
+                            if (row is not { ScanState: "Clean", MayanState: "Stored" }) continue;
+                            map.Add(new AttachmentSearchHit(id, row.FileName, row.StoredContentType));
+                        }
+                        return map;
+                    }, groups);
+                foreach (var hit in chunk)
+                {
+                    if (authorized.Count >= limit || authorized.Any(a => a.AttachmentId == hit.AttachmentId)) continue;
+                    authorized.Add(hit);
+                }
+                if (authorized.Count >= limit || mayanHits.Count < window ||
+                    window >= MayanAttachments.MaxSearchCandidates)
+                    break;
+                window = Math.Min(window * 2, MayanAttachments.MaxSearchCandidates);
+            }
         }
         catch (MayanUnavailableException)
         {
             return new AttachmentSearchResult(AttachmentOutcome.Unavailable);
         }
-        if (mayanHits.Count == 0)
-            return new AttachmentSearchResult(AttachmentOutcome.Ok, []);
-        var partner = await partnerScope.ResolveAsync(applicationId, actorId, groups, cancellationToken);
-        var authorized = await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
-            async conn =>
-            {
-                // Re-authorize every hit through the same Record/field/Partner (and task pin)
-                // rule before any count, snippet or result is built; unauthorized hits vanish.
-                var map = new List<AttachmentSearchHit>();
-                foreach (var hit in mayanHits)
-                {
-                    if (map.Count >= limit) break;
-                    Guid? attachmentId = null;
-                    await using (var lookup = new NpgsqlCommand(
-                        """
-                        SELECT id FROM records.attachments
-                        WHERE application_id = $1 AND mayan_document_id = $2 AND mayan_state = 'Stored'
-                        """, conn))
-                    {
-                        lookup.Parameters.AddWithValue(applicationId);
-                        lookup.Parameters.AddWithValue(hit.DocumentId);
-                        if (await lookup.ExecuteScalarAsync(cancellationToken) is Guid found)
-                            attachmentId = found;
-                    }
-                    if (attachmentId is not { } id) continue;
-                    var row = await LoadVisibleAsync(conn, applicationId, actorId, groups, id, pin,
-                        cancellationToken);
-                    if (row is not { ScanState: "Clean", MayanState: "Stored" }) continue;
-                    map.Add(new AttachmentSearchHit(id, row.FileName, row.StoredContentType));
-                }
-                return map;
-            }, groups);
         return new AttachmentSearchResult(AttachmentOutcome.Ok, authorized);
     }
 

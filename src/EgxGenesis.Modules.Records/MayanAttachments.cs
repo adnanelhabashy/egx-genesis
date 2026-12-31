@@ -61,7 +61,7 @@ internal sealed class MayanAttachments : IMayanAttachments
     public const int MaxPushAttempts = 8;
     private const int MaxDownloadBytes = 16 * 1024 * 1024;
     private const int MaxSearchChecks = 8;
-    public const int MaxSearchCandidates = 500;
+    public const int MaxSearchCandidates = 10000;
 
     private static readonly (string Name, string Label)[] CorrelationMetadata =
     [
@@ -678,8 +678,8 @@ internal sealed class MayanAttachments : IMayanAttachments
                     var hits = await client.SearchAsync(token, 100, documentType, cancellationToken);
                     if (hits.Any(hit => hit.DocumentId == documentId))
                     {
-                        await UpdateSearchStateAsync(applicationId, attachmentId, "Ready", checks + 1,
-                            cancellationToken);
+                        await UpdateSearchStateAsync(applicationId, attachmentId, "Ready", checks,
+                            checks + 1, cancellationToken);
                         checkedCount++;
                         continue;
                     }
@@ -728,8 +728,8 @@ internal sealed class MayanAttachments : IMayanAttachments
             }
             else
             {
-                await UpdateSearchStateAsync(applicationId, attachmentId, "Pending", nextChecks,
-                    cancellationToken);
+                await UpdateSearchStateAsync(applicationId, attachmentId, "Pending", checks,
+                    nextChecks, cancellationToken);
             }
             checkedCount++;
         }
@@ -919,8 +919,8 @@ internal sealed class MayanAttachments : IMayanAttachments
             return 0;
         }, cancellationToken);
 
-    private async Task UpdateSearchStateAsync(Guid applicationId, Guid attachmentId, string state, int checks,
-        CancellationToken cancellationToken)
+    private async Task UpdateSearchStateAsync(Guid applicationId, Guid attachmentId, string state,
+        int expectedChecks, int checks, CancellationToken cancellationToken)
     {
         await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
         {
@@ -929,11 +929,13 @@ internal sealed class MayanAttachments : IMayanAttachments
                 UPDATE records.attachments
                 SET mayan_search_state = $3, mayan_search_checks = $4, mayan_search_checked_at = now()
                 WHERE application_id = $1 AND id = $2
+                  AND mayan_search_state = 'Pending' AND mayan_search_checks = $5
                 """, conn, tx);
             update.Parameters.AddWithValue(applicationId);
             update.Parameters.AddWithValue(attachmentId);
             update.Parameters.AddWithValue(state);
             update.Parameters.AddWithValue(checks);
+            update.Parameters.AddWithValue(expectedChecks);
             await update.ExecuteNonQueryAsync(cancellationToken);
             return 0;
         }, cancellationToken);
