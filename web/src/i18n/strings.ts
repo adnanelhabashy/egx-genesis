@@ -1108,6 +1108,106 @@ export const strings = {
     ar: 'قيمة العنصر {category} هي {value}',
     en: '{category}: {value}',
   },
+  // T22 authenticator setup (ADR-0061): self-service, admin handoff start and public handoff confirm.
+  'totp.title': { ar: 'تطبيق المصادقة', en: 'Authenticator app' },
+  'totp.description': {
+    ar: 'استخدم تطبيق مصادقة لإكمال الموافقات وتوقيع المستندات بأمان.',
+    en: 'Use an authenticator app to complete approvals and sign documents securely.',
+  },
+  'totp.statusHeading': { ar: 'الحالة', en: 'Status' },
+  'totp.statusConfirmed': { ar: 'تطبيق المصادقة مُعدّ وجاهز.', en: 'Authenticator app is set up.' },
+  'totp.statusPending': { ar: 'لم يتم إعداد تطبيق المصادقة بعد.', en: 'Authenticator app is not set up yet.' },
+  'totp.start': { ar: 'إعداد تطبيق المصادقة', en: 'Set up authenticator' },
+  'totp.restart': { ar: 'إعداد تطبيق مصادقة جديد', en: 'Set up a new authenticator' },
+  'totp.cancelSetup': { ar: 'إلغاء الإعداد', en: 'Cancel setup' },
+  'totp.reset': { ar: 'إعادة تعيين تطبيق المصادقة', en: 'Reset authenticator' },
+  'totp.resetConfirm': { ar: 'تأكيد إعادة التعيين', en: 'Confirm reset' },
+  'totp.resetHelp': {
+    ar: 'ستُزال مفاتيح المصادقة الحالية وتُلغى روابط الموافقة المعلّقة.',
+    en: 'This removes the current authenticator and revokes pending approval links.',
+  },
+  'totp.resetDone': { ar: 'تمت إعادة تعيين تطبيق المصادقة.', en: 'Authenticator reset.' },
+  'totp.setupHeading': { ar: 'أضف هذا المفتاح إلى تطبيق المصادقة', en: 'Add this secret to your authenticator app' },
+  'totp.secretOnce': { ar: 'انسخ المفتاح الآن؛ لن يُعرض مرة أخرى.', en: 'Copy the secret now; it is not shown again.' },
+  'totp.secretLabel': { ar: 'المفتاح السري', en: 'Secret key' },
+  'totp.uriLabel': { ar: 'رابط الإعداد', en: 'Setup URI' },
+  'totp.copy': { ar: 'نسخ', en: 'Copy' },
+  'totp.copied': { ar: 'تم النسخ', en: 'Copied' },
+  'totp.instruction1': {
+    ar: 'افتح تطبيق المصادقة واختر إضافة حساب يدويًا.',
+    en: 'Open your authenticator app and choose to add an account manually.',
+  },
+  'totp.instruction2': {
+    ar: 'أدخل المفتاح السري أعلاه (مؤقت، 6 أرقام).',
+    en: 'Enter the secret key above (time-based, 6 digits).',
+  },
+  'totp.instruction3': {
+    ar: 'أدخل الرمز المكوّن من 6 أرقام الذي يعرضه التطبيق للتأكيد.',
+    en: 'Enter the 6-digit code the app shows to confirm.',
+  },
+  'totp.codeLabel': { ar: 'الرمز المكوّن من 6 أرقام', en: '6-digit code' },
+  'totp.codeHint': {
+    ar: 'أدخل 6 أرقام من تطبيق المصادقة.',
+    en: 'Enter the 6 digits from your authenticator app.',
+  },
+  'totp.confirm': { ar: 'تأكيد', en: 'Confirm' },
+  'totp.codeRequired': { ar: 'أدخل الرمز المكوّن من 6 أرقام.', en: 'Enter the 6-digit code.' },
+  'totp.confirmSuccess': { ar: 'تم تأكيد تطبيق المصادقة.', en: 'Authenticator app confirmed.' },
+  'totp.startFailed': {
+    ar: 'تعذّر بدء الإعداد. حاول مرة أخرى.',
+    en: 'Could not start setup. Try again.',
+  },
+  'totp.confirmFailed': {
+    ar: 'لم يُقبل الرمز. تحقق من الوقت في جهازك وحاول مرة أخرى.',
+    en: 'That code was not accepted. Check your device clock and try again.',
+  },
+  'totp.resetFailed': {
+    ar: 'تعذّر إعادة تعيين تطبيق المصادقة.',
+    en: 'Could not reset the authenticator.',
+  },
+  'totp.loadFailed': {
+    ar: 'تعذّر تحميل حالة تطبيق المصادقة.',
+    en: 'Could not load authenticator status.',
+  },
+  'sign.enrollTitle': { ar: 'إعداد تطبيق المصادقة', en: 'Set up your authenticator' },
+  'sign.enrollHelp': {
+    ar: 'بدأ المسؤول إعداد تطبيق المصادقة لحساب الموافق. أنشئ المفتاح على جهازك فقط؛ لا يراه المسؤول أبدًا.',
+    en: 'An administrator started authenticator setup for your approver account. Generate the secret on your own device only; the administrator never sees it.',
+  },
+  'sign.enrollSecretHeading': {
+    ar: 'مفتاح الإعداد (يُعرض مرة واحدة)',
+    en: 'Your setup secret (shown once)',
+  },
+  'sign.enrollSecretHelp': {
+    ar: 'أضف هذا المفتاح إلى تطبيق المصادقة الآن، ثم أدخل الرمز المكوّن من 6 أرقام. لا يُحفظ هذا المفتاح ولا يُعرض مرة أخرى.',
+    en: 'Add this secret to your authenticator app now, then enter the 6-digit code it shows. The secret is not saved or shown again.',
+  },
+  'sign.enrollConfirm': { ar: 'تأكيد الإعداد', en: 'Confirm setup' },
+  'sign.enrollCodeRequired': {
+    ar: 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة.',
+    en: 'Enter the 6-digit code from your authenticator app.',
+  },
+  'sign.enrollFailed': {
+    ar: 'تعذّر تأكيد الإعداد. تحقق من الرمز وحاول مرة أخرى، أو اطلب من المسؤول رمز تسليم جديدًا.',
+    en: 'Setup could not be confirmed. Check the code and try again, or ask the administrator for a new handoff.',
+  },
+  'sign.enrollSuccess': {
+    ar: 'اكتمل إعداد تطبيق المصادقة. يمكنك الآن استخدام روابط الموافقة.',
+    en: 'Authenticator setup is complete. You can now use your approval links.',
+  },
+  // Admin-assisted TOTP enrollment start (#T22): handoff code only, never the seed.
+  'admin.totpEnroll': { ar: 'بدء إعداد المصادقة', en: 'Start authenticator setup' },
+  'admin.totpHandoffHeading': { ar: 'رمز تسليم إعداد المصادقة', en: 'Authenticator setup handoff' },
+  'admin.totpHandoffHelp': {
+    ar: 'شارك هذا الرمز لمرة واحدة مع الموافق. يفتح الموافق صفحة الإعداد على جهازه وينشئ مفتاحه الخاص؛ لا ترى المفتاح أبدًا.',
+    en: 'Share this one-time code with the approver. They open the setup page on their own device and generate their own secret; you never see it.',
+  },
+  'admin.totpHandoffCode': { ar: 'رمز التسليم لمرة واحدة', en: 'One-time handoff code' },
+  'admin.totpHandoffExpires': { ar: 'ينتهي في', en: 'Expires at' },
+  'admin.totpStartFailed': {
+    ar: 'تعذّر بدء إعداد تطبيق المصادقة.',
+    en: 'Could not start authenticator setup.',
+  },
   // T9 Email Approval confirm/sign/receipt page (ADR-0061): public, ar/en RTL/LTR.
   'sign.title': { ar: 'الموافقة على المستند', en: 'Document approval' },
   'sign.totpHeading': { ar: 'تحقق من هويتك', en: 'Verify your identity' },

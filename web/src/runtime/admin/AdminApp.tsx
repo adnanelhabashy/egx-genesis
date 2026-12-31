@@ -6,6 +6,7 @@ import {
   AppWindowIcon,
   ArrowLeftIcon,
   CheckIcon,
+  CopyIcon,
   DatabaseIcon,
   ExternalLinkIcon,
   FileTextIcon,
@@ -17,6 +18,7 @@ import {
   ShieldAlertIcon,
   UsersIcon,
 } from 'lucide-react'
+import { formatDate } from '../../i18n/format'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
 import { Alert, AlertDescription } from '../../ui/components/alert'
@@ -246,7 +248,7 @@ function ApplicationsTable({ onOpen }: { onOpen: (application: AdminApplication)
 
 function ApplicationAdminScreen({ slug, applicationId, onBack }:
   { slug: string; applicationId: string; onBack: () => void }) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const directory = useDirectorySearch()
   const [picked, setPicked] = useState<DirectoryItem | null>(null)
   const [creator, setCreator] = useState(false)
@@ -255,6 +257,9 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
   const [roles, setRoles] = useState<Role[] | null>(null)
   const [plugins, setPlugins] = useState<PluginRow[] | null>(null)
   const [error, setError] = useState<StringKey | null>(null)
+  const [handoff, setHandoff] = useState<{ userId: string; code: string; expiresAt: string } | null>(null)
+  const [handoffBusy, setHandoffBusy] = useState<string | null>(null)
+  const [handoffCopied, setHandoffCopied] = useState(false)
 
   const loadMemberships = useCallback(async () => {
     try {
@@ -334,6 +339,44 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
       await loadMemberships()
     } catch {
       setError('admin.grantFailed')
+    }
+  }
+
+  const startTotp = async (userId: string) => {
+    setError(null)
+    setHandoffBusy(userId)
+    setHandoffCopied(false)
+    try {
+      const response = await adminWrite('POST',
+        `/api/admin/applications/${encodeURIComponent(applicationId)}/users/${encodeURIComponent(userId)}/totp/enroll`)
+      if (!response.ok) {
+        setError('admin.totpStartFailed')
+        setHandoff(null)
+        return
+      }
+      const body = await response.json().catch(() => null) as
+        { handoffCode?: string; expiresAt?: string } | null
+      if (!body?.handoffCode || !body.expiresAt) {
+        setError('admin.totpStartFailed')
+        setHandoff(null)
+        return
+      }
+      setHandoff({ userId, code: body.handoffCode, expiresAt: body.expiresAt })
+    } catch {
+      setError('admin.totpStartFailed')
+      setHandoff(null)
+    } finally {
+      setHandoffBusy(null)
+    }
+  }
+
+  const copyHandoff = async () => {
+    if (!handoff) return
+    try {
+      await navigator.clipboard.writeText(handoff.code)
+      setHandoffCopied(true)
+    } catch {
+      // The read-only field still lets the Admin select and copy manually.
     }
   }
 
@@ -451,6 +494,12 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
                       })}>
                       {t('admin.manageRoles')}
                     </Button>
+                    <Button size="sm" variant="outline" type="button"
+                      loading={handoffBusy === membership.userId}
+                      disabled={handoffBusy !== null}
+                      onClick={() => void startTotp(membership.userId)}>
+                      {t('admin.totpEnroll')}
+                    </Button>
                     <Button size="sm" variant="outline" type="button" onClick={() => void revokeMembership(
                       `/api/admin/applications/${encodeURIComponent(slug)}/memberships/${encodeURIComponent(membership.userId)}`)}>
                       {t('admin.revoke')}
@@ -490,6 +539,38 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
           </Table>
         )}
       </div>
+
+      {handoff && (
+        <Card>
+          <CardHeader className="border-b border-border pb-3">
+            <CardTitle>
+              <h3 className="text-base font-semibold">{t('admin.totpHandoffHeading')}</h3>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 pt-5">
+            <p className="text-sm text-muted-foreground">{t('admin.totpHandoffHelp')}</p>
+            <div role="status" className="space-y-2 rounded-lg border border-border p-3">
+              <label htmlFor="admin-totp-handoff-code" className="block text-sm font-medium">
+                {t('admin.totpHandoffCode')}
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input id="admin-totp-handoff-code" readOnly value={handoff.code}
+                  className="min-w-0 flex-1 font-mono text-xs" />
+                <Button type="button" variant="outline" size="sm" onClick={() => void copyHandoff()}>
+                  {handoffCopied
+                    ? <CheckIcon className="size-4" aria-hidden="true" />
+                    : <CopyIcon className="size-4" aria-hidden="true" />}
+                  <span>{handoffCopied ? t('tokens.copied') : t('tokens.copy')}</span>
+                </Button>
+              </div>
+              <p className="text-sm">
+                <span className="font-medium">{t('admin.totpHandoffExpires')}: </span>
+                <span>{formatDate(locale, handoff.expiresAt)}</span>
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <InstancesScreen applicationId={applicationId} />
 

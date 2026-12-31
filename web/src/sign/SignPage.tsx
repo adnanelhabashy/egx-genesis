@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Button } from '../ui/components/button'
 import { Alert, AlertDescription } from '../ui/components/alert'
 import { dir, resolveLocale, t as translate, type Locale, type StringKey } from '../i18n/strings'
+import EnrollHandoff from './EnrollHandoff'
 
 interface SessionInfo {
   taskName: string
@@ -49,8 +50,9 @@ type SignaturePayload = {
 type Phase = 'totp' | 'session' | 'receipt' | 'invalid'
 
 const TOKEN_PATH = /^\/sign\/([^/]+)$/
+const ENROLL_PATH = /^\/sign\/enroll\/([^/]+)$/
 
-export default function SignPage() {
+function SignFlow() {
   const [locale, setLocale] = useState<Locale>(() =>
     resolveLocale(null, typeof navigator !== 'undefined' ? navigator.languages ?? [] : []))
   const t = useCallback((key: StringKey) => translate(locale, key), [locale])
@@ -511,5 +513,14 @@ export default function SignPage() {
       )}
     </main>
   )
+}
+
+/** /sign/{token} is the approval flow; /sign/enroll/{handoffCode} is the public TOTP handoff. */
+export default function SignPage() {
+  const [handoffCode] = useState(() => {
+    const match = ENROLL_PATH.exec(location.pathname)
+    return match ? decodeURIComponent(match[1]) : null
+  })
+  return handoffCode ? <EnrollHandoff handoffCode={handoffCode} /> : <SignFlow />
 }
 

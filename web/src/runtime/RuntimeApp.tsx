@@ -37,6 +37,7 @@ import AuditScreen from './admin/AuditScreen'
 import EmailDesigner from './admin/EmailDesigner'
 import { AdminOffboard } from './admin/OffboardScreen'
 import TokensScreen from './account/TokensScreen'
+import TotpScreen from './account/TotpScreen'
 import Delegation from './Delegation'
 import { NotificationsBell, type NotificationItem } from './Notifications'
 import OutageBanner, { type OutageNotice } from './OutageBanner'
@@ -668,6 +669,8 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
       )
     if (path === '/account/tokens')
       return <TokensScreen canAdminister={isAdmin} />
+    if (path === '/account/totp')
+      return <TotpScreen userId={context?.userId} />
     if (taskId)
       return (
         <TaskScreen
@@ -748,6 +751,14 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
           group: workspaceGroup,
           current: path === '/account/tokens',
           onNavigate: navigate('/account/tokens'),
+        },
+        {
+          href: '/account/totp',
+          label: t('totp.title'),
+          icon: <ShieldCheckIcon />,
+          group: workspaceGroup,
+          current: path === '/account/totp',
+          onNavigate: navigate('/account/totp'),
         },
         ...(context?.canInvoke
           ? [{
