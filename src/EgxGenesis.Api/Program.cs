@@ -89,6 +89,25 @@ builder.Services
     .AddOutageNoticesModule(() => builder.Configuration["OutageNotices:ConnectionString"]
         ?? throw new InvalidOperationException("OutageNotices:ConnectionString is required (egx_app Outage Notice close, ADR-0033)."));
 RuleFunctionAdapter.RegisterFunctions();
+// T11: the Email Approval designer (AdminEmailDesigner) and the render-and-send seam T9 calls.
+builder.Services.AddSingleton(sp => new EmailDesignStore(
+    () => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
+        ?? throw new InvalidOperationException("Audit:ConnectionString is required (email designs, T11).")));
+builder.Services.AddSingleton(sp => new ApprovalEmailSender(
+    () => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
+        ?? throw new InvalidOperationException("Audit:ConnectionString is required (approval emails, T11)."),
+    sp.GetRequiredService<IOutbox>(),
+    sp.GetRequiredService<PersistenceSecretStore>(),
+    sp.GetRequiredService<IConfiguration>()["EmailDesigner:DeliveryKeySecret"] ?? "EmailDesigner:DeliveryKey"));
+// The designer's test send is immediate (a layout check, not a durable notification); the
+// approval email itself stays on the outbox worker's retry-owning path.
+builder.Services.AddSingleton<IRelaySender>(sp => new SmtpRelaySender(
+    builder.Configuration["Outbox:RelayHost"] ?? "",
+    builder.Configuration.GetValue("Outbox:RelayPort", 587),
+    builder.Configuration["Outbox:FromAddress"] ?? "",
+    builder.Configuration["Outbox:RelayUsername"],
+    builder.Configuration["Outbox:RelayPasswordSecret"],
+    sp.GetRequiredService<PersistenceSecretStore>()));
 builder.Services.AddExportModule(sp => sp.GetRequiredService<IConfiguration>()["Applications:ConnectionString"]
     ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application packages, #224)."));
 // #235: Records re-checks Form Lookup values through this caller of IIntegrations.RunAsync.
@@ -432,6 +451,7 @@ app.UseMiddleware<CsrfMiddleware>();
 app.MapBffEndpoints();
 app.MapPersonalTokenEndpoints();
 app.MapAdminEndpoints();
+app.MapEmailDesignerEndpoints();
 app.MapAdminOutageEndpoints();
 app.MapExportEndpoints();
 app.MapPackageImportEndpoints();

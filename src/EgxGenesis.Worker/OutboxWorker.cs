@@ -74,6 +74,20 @@ internal sealed class OutboxWorker(
                     continue;
                 }
 
+                // The Admin-designed approval email (T11): a sealed delivery row holds the
+                // rendered mail and the single-use URL; sending wipes it in the acknowledge
+                // transaction, so the token never persists in clear text.
+                if (message.Kind == EmailDesigner.ApprovalKind)
+                {
+                    // Tests construct the worker without a DI secret store; the configuration
+                    // fallback covers that the same way production's ConfigurationSecretStore does.
+                    var secrets = scope.ServiceProvider.GetService<ISecretStore>()
+                        ?? new ConfigurationSecretStore(configuration);
+                    await SendApprovalAsync(message.Id, message.ApplicationId, userId, values, sender,
+                        directory, relayConfigured, secrets, cancellationToken);
+                    continue;
+                }
+
                 // Email is a second channel: no relay, or no directory address, leaves the
                 // in-app row as the whole delivery rather than failing the message (ADR-0037).
                 if (relayConfigured)
@@ -111,6 +125,48 @@ internal sealed class OutboxWorker(
         }
         await UpdateBacklogMetricsAsync(cancellationToken);
         return batch.Count;
+    }
+
+    private async Task SendApprovalAsync(Guid messageId, Guid applicationId, Guid userId,
+        IReadOnlyDictionary<string, string> values, IRelaySender sender, IDirectory directory,
+        bool relayConfigured, ISecretStore secrets, CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(values.GetValueOrDefault("deliveryId"), out var deliveryId))
+        {
+            await FailAsync(messageId, "the payload names no delivery", cancellationToken);
+            return;
+        }
+        var deliveries = new ApprovalEmailDeliveries(
+            () => configuration["Audit:ConnectionString"]
+                ?? throw new InvalidOperationException("Audit:ConnectionString is required for the outbox (ADR-0037)."),
+            secrets, configuration["EmailDesigner:DeliveryKeySecret"] ?? "EmailDesigner:DeliveryKey");
+        var mail = await deliveries.ReadPendingAsync(deliveryId, cancellationToken);
+        if (mail is null)
+        {
+            await FailAsync(messageId, "the delivery is missing or not pending", cancellationToken);
+            return;
+        }
+
+        if (relayConfigured)
+        {
+            var to = await directory.FindEmailByIdAsync(userId, cancellationToken);
+            if (string.IsNullOrWhiteSpace(to))
+            {
+                await FailAsync(messageId, "the recipient has no directory email", cancellationToken);
+                return;
+            }
+            var subject = mail.Language == "ar"
+                ? EmailDesigner.ApprovalSubjectAr : EmailDesigner.ApprovalSubjectEn;
+            await sender.SendAsync(new RelayEmail(to, subject, mail.Text, mail.Html, mail.Images),
+                cancellationToken);
+        }
+
+        await WorkerScopeAsync(async conn =>
+        {
+            await deliveries.MarkSentAsync(messageId, applicationId, userId, deliveryId, conn,
+                cancellationToken);
+            return 0;
+        }, cancellationToken);
     }
 
     private Task UpdateBacklogMetricsAsync(CancellationToken cancellationToken) =>

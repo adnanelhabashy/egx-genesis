@@ -10,6 +10,7 @@ import {
   ExternalLinkIcon,
   FileTextIcon,
   KeyIcon,
+  MailIcon,
   MinusIcon,
   PlusIcon,
   RocketIcon,
@@ -155,6 +156,12 @@ function ApplicationsTable({ onOpen }: { onOpen: (application: AdminApplication)
               <a href="/admin/audit">
                 <FileTextIcon className="size-4" aria-hidden="true" />
                 <span>{t('admin.audit')}</span>
+              </a>
+            </Button>
+            <Button asChild variant="outline" size="sm">
+              <a href="/admin/email-designer">
+                <MailIcon className="size-4" aria-hidden="true" />
+                <span>{t('admin.emailDesigner')}</span>
               </a>
             </Button>
             <Button asChild variant="outline" size="sm">
