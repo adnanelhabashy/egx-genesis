@@ -306,7 +306,7 @@ public static class EmailApprovalEndpoints
         if (error is not null) return error;
         if (ticket is null) return Unauthorized();
         var result = await workflows.GetSignaturePageAsync(ticket.ApplicationId, ticket.HumanTaskId,
-            ticket.ApproverId, [], page, context.RequestAborted);
+            ticket.ApproverId, [], page, context.RequestAborted, ticket.Token.Binding);
         if (result.Outcome == AttachmentOutcome.Unavailable)
             return Results.Json(new { error = "document_store_unavailable" }, statusCode: 503);
         if (result.Outcome != AttachmentOutcome.Ok || result.Bytes is null)

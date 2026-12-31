@@ -1193,6 +1193,124 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
     }
 
     [Fact]
+    public async Task Attachment_replacement_waits_for_the_reject_decision_source_lock()
+    {
+        await using var harness = await StartAsync(db);
+        var secret = await EnrollAsync(harness, harness.ApproverId);
+        var (taskId, recordId, _) = await SeedTaskAsync(harness);
+        var (token, _, _) = await IssueAndReadAsync(harness, taskId);
+        var (cookie, _) = await VerifyOkAsync(harness, token, secret);
+        var ticket = await ResolveTicketFromCookieAsync(harness, cookie);
+
+        await using var blocker = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await blocker.OpenAsync();
+        await using var blockerTx = await blocker.BeginTransactionAsync();
+        await using (var lockTicket = new NpgsqlCommand(
+            "SELECT id FROM email.approval_tickets WHERE id = $1 FOR UPDATE", blocker, blockerTx))
+        {
+            lockTicket.Parameters.AddWithValue(ticket.Id);
+            await lockTicket.ExecuteNonQueryAsync();
+        }
+        // Reject does not need a Signed Copy; completion holds the Record advisory lock while
+        // it waits on the ticket row inside ConsumeEmailApprovalAsync.
+        var completion = harness.Workflows.CompleteTask(harness.ApplicationId, taskId,
+            harness.ApproverId, [], ticket.Token.AssignmentRevision, "Reject",
+            comment: "serialized reject", emailApproval: DecisionOf(ticket));
+        await using var observer = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await observer.OpenAsync();
+        await WaitForWaitingLockAsync(observer);
+
+        var replacement = ReplaceRecordDocumentAsync(harness, recordId);
+        var early = await Task.WhenAny(replacement, Task.Delay(750));
+        Assert.NotEqual(replacement, early); // still waiting on the completion's Record lock
+
+        await blockerTx.CommitAsync();
+        var completed = await completion;
+        Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
+        var replacementId = await replacement;
+        Assert.Equal("Completed", await ScalarAsync<string>(harness,
+            "SELECT state FROM workflows.human_tasks WHERE id = $1", taskId));
+        Assert.Equal(1L, await CountAsync(harness,
+            "SELECT count(*) FROM email.approval_tokens WHERE token_hash = $1 AND consumed_at IS NOT NULL",
+            EmailApprovals.Hash(token)));
+        Assert.Equal(2, await ScalarAsync<int>(harness,
+            "SELECT revision FROM records.business_records WHERE id = $1", recordId));
+        Assert.Equal(replacementId.ToString(), await ScalarAsync<string>(harness,
+            "SELECT data->>'document' FROM records.business_records WHERE id = $1", recordId));
+    }
+
+    [Fact]
+    public async Task Attachment_replacement_waits_for_the_approve_decision_source_lock()
+    {
+        await using var harness = await StartAsync(db);
+        var secret = await EnrollAsync(harness, harness.ApproverId);
+        var (taskId, recordId, _) = await SeedTaskAsync(harness);
+        var (token, _, _) = await IssueAndReadAsync(harness, taskId);
+        var (cookie, _) = await VerifyOkAsync(harness, token, secret);
+        var ticket = await ResolveTicketFromCookieAsync(harness, cookie);
+        var intentId = await PageIntentAsync(harness, cookie);
+        var signature = new SignatureSubmission("draw",
+            Convert.ToBase64String(SignatureTestData.ValidPng()), IntentId: Guid.Parse(intentId));
+
+        await using var blocker = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await blocker.OpenAsync();
+        await using var blockerTx = await blocker.BeginTransactionAsync();
+        await using (var lockTicket = new NpgsqlCommand(
+            "SELECT id FROM email.approval_tickets WHERE id = $1 FOR UPDATE", blocker, blockerTx))
+        {
+            lockTicket.Parameters.AddWithValue(ticket.Id);
+            await lockTicket.ExecuteNonQueryAsync();
+        }
+        var completion = harness.Workflows.CompleteTask(harness.ApplicationId, taskId,
+            harness.ApproverId, [], ticket.Token.AssignmentRevision, "Accept", signature: signature,
+            emailApproval: DecisionOf(ticket));
+        await using var observer = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await observer.OpenAsync();
+        await WaitForWaitingLockAsync(observer);
+
+        var replacement = ReplaceRecordDocumentAsync(harness, recordId);
+        var early = await Task.WhenAny(replacement, Task.Delay(750));
+        Assert.NotEqual(replacement, early);
+
+        await blockerTx.CommitAsync();
+        var completed = await completion;
+        Assert.True(completed.Status == TaskCompletionStatus.Completed,
+            completed.Error ?? completed.Status.ToString());
+        var replacementId = await replacement;
+        Assert.Equal(1L, await CountAsync(harness,
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'signature.recorded' AND details::text LIKE '%' || $1 || '%'",
+            taskId));
+        Assert.Equal(replacementId.ToString(), await ScalarAsync<string>(harness,
+            "SELECT data->>'document' FROM records.business_records WHERE id = $1", recordId));
+    }
+
+    [Fact]
+    public async Task Email_page_binding_refuses_a_replacement_and_reads_the_ticket_source()
+    {
+        await using var harness = await StartAsync(db);
+        var secret = await EnrollAsync(harness, harness.ApproverId);
+        var (taskId, recordId, _) = await SeedTaskAsync(harness);
+        var (token, _, _) = await IssueAndReadAsync(harness, taskId);
+        var (cookie, _) = await VerifyOkAsync(harness, token, secret);
+        var ticket = await ResolveTicketFromCookieAsync(harness, cookie);
+
+        var bound = await harness.Workflows.GetSignaturePageAsync(harness.ApplicationId, taskId,
+            harness.ApproverId, [], 1, default, ticket.Token.Binding);
+        Assert.Equal(AttachmentOutcome.Ok, bound.Outcome);
+
+        var replacementId = await ReplaceRecordDocumentAsync(harness, recordId);
+        var previewsBefore = harness.Mayan.PagePreviewCalls.Count;
+        var refused = await harness.Workflows.GetSignaturePageAsync(harness.ApplicationId, taskId,
+            harness.ApproverId, [], 1, default, ticket.Token.Binding);
+        Assert.NotEqual(AttachmentOutcome.Ok, refused.Outcome);
+        Assert.Equal(previewsBefore, harness.Mayan.PagePreviewCalls.Count);
+        using var page = await SendAsync(harness, HttpMethod.Get, "/api/sign/session/pages/1",
+            cookie: cookie);
+        Assert.NotEqual(HttpStatusCode.OK, page.StatusCode);
+        Assert.NotEqual(replacementId, Guid.Empty);
+    }
+
+    [Fact]
     public async Task Token_and_ticket_are_refused_on_another_application_host()
     {
         await using var harness = await StartAsync(db);
@@ -1484,8 +1602,14 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
             "UPDATE email.approver_totp_credentials SET last_timestep = last_timestep - 3 WHERE user_id = $1",
             userId);
 
-    private static async Task ReplaceRecordDocumentAsync(Harness harness, Guid recordId)
+    private static async Task<Guid> ReplaceRecordDocumentAsync(Harness harness, Guid recordId, int revision = 1)
     {
+        await ExecuteAdminAsync(harness,
+            """
+            INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+            VALUES ($1, 'clerk', 'write', 'Disclosure', 'document')
+            ON CONFLICT DO NOTHING
+            """, harness.ApplicationId);
         var bytes = SignatureTestData.Pdf(1, "BT /F1 12 Tf 72 720 Td (Replaced) Tj ET");
         var replacementId = Guid.NewGuid();
         var docId = harness.Mayan.SeedDocument(1, $"repl-{replacementId:N}", bytes);
@@ -1500,9 +1624,32 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
             """, replacementId, harness.ApplicationId, recordId, bytes.LongLength,
             Convert.ToHexStringLower(SHA256.HashData(bytes)),
             $"clean/{harness.ApplicationId:N}/{replacementId:N}", harness.ApproverId, docId, docId + 1000);
-        await ExecuteAdminAsync(harness,
-            "UPDATE records.business_records SET data = jsonb_set(data, '{document}', to_jsonb($2::text)) WHERE id = $1",
-            recordId, replacementId.ToString());
+        // Through Records (the only path to Business Records), not direct SQL, so the real
+        // Attachment replacement lock is exercised.
+        var records = harness.Services.GetRequiredService<IRecords>();
+        var written = await records.UpdateAsync(harness.ApplicationId, harness.ApproverId, [],
+            "Disclosure", recordId, revision,
+            JsonSerializer.Serialize(new { document = replacementId.ToString() }), 1);
+        Assert.Equal(RecordOutcome.Ok, written.Outcome);
+        return replacementId;
+    }
+
+    private static async Task WaitForWaitingLockAsync(NpgsqlConnection observer)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        long waiting = 0;
+        while (DateTime.UtcNow < deadline)
+        {
+            waiting = await ScalarAsync<long>(observer,
+                """
+                SELECT count(*) FROM pg_stat_activity
+                WHERE wait_event_type = 'Lock' AND state = 'active'
+                  AND pid <> pg_backend_pid()
+                """);
+            if (waiting > 0) return;
+            await Task.Delay(20);
+        }
+        Assert.Fail("the decision did not block on the held row lock");
     }
 
     private static async Task ExecuteAdminAsync(Harness harness, string sql, params object[] args)

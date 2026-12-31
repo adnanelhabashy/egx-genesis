@@ -838,8 +838,10 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
 
     public Task<EgxGenesis.Modules.Workflows.SignaturePageResult> GetSignaturePageAsync(
         Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,
-        int pageNumber, CancellationToken cancellationToken = default) =>
-        inner.GetSignaturePageAsync(applicationId, taskId, actorId, groups, pageNumber, cancellationToken);
+        int pageNumber, CancellationToken cancellationToken = default,
+        EgxGenesis.Modules.Workflows.EmailApprovalBinding? expectedBinding = null) =>
+        inner.GetSignaturePageAsync(applicationId, taskId, actorId, groups, pageNumber,
+            cancellationToken, expectedBinding);
 
     public Task<EgxGenesis.Modules.Records.SignedCopyBytes> GetSignedCopyAsync(Guid applicationId,
         Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,

@@ -217,7 +217,8 @@ public interface IWorkflows
     /// <summary>T8: one server-authorized page image of the Signature Step's PDF, through the
     /// same task pin and Mayan proxy as a preview; never a Mayan URL.</summary>
     Task<SignaturePageResult> GetSignaturePageAsync(Guid applicationId, Guid taskId, Guid actorId,
-        IReadOnlyCollection<string> groups, int pageNumber, CancellationToken cancellationToken = default);
+        IReadOnlyCollection<string> groups, int pageNumber, CancellationToken cancellationToken = default,
+        EmailApprovalBinding? expectedBinding = null);
 
     /// <summary>T8: the Signed Copy is reachable only after the task committed (never before),
     /// and only to a person who may open the task; bytes are hash-verified on read.</summary>
@@ -997,7 +998,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 if (emailApproval.ApproverId != actorId
                     || emailApproval.AssignmentRevision != revision
                     || !await EmailApprovalSourceMatchesAsync(applicationId, actorId, groups, locked!,
-                        emailApproval, cancellationToken)
+                        emailApproval, tx, cancellationToken)
                     || !await ConsumeEmailApprovalAsync(tx.Connection, tx.Transaction, applicationId, taskId,
                         actorId, revision, outcome, emailApproval, cancellationToken))
                 {
@@ -2179,10 +2180,13 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
 
     public async Task<SignaturePageResult> GetSignaturePageAsync(Guid applicationId, Guid taskId,
         Guid actorId, IReadOnlyCollection<string> groups, int pageNumber,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, EmailApprovalBinding? expectedBinding = null)
     {
         if (pageNumber < 1) return new SignaturePageResult(AttachmentOutcome.NotFound);
         groups ??= [];
+        if (expectedBinding is not null)
+            return await GetBoundSignaturePageAsync(applicationId, taskId, actorId, groups, pageNumber,
+                expectedBinding, cancellationToken);
         var source = await ResolveSignatureSourceAsync(applicationId, taskId, actorId, groups,
             cancellationToken);
         if (source is not { } resolved) return new SignaturePageResult(AttachmentOutcome.NotFound);
@@ -2208,6 +2212,52 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         var intentId = await signatures.RecordIntentAsync(new SignatureIntent(applicationId, taskId,
             actorId, resolved.Row.Revision, resolved.Row.RecordId!.Value, resolved.Row.Signature.Field!,
             resolved.AttachmentId, sourcePin.Sha256, documentId, fileId, versionId), cancellationToken);
+        return new SignaturePageResult(AttachmentOutcome.Ok, preview.Content, preview.ContentType,
+            intentId);
+    }
+
+    // T23: an email approval page is read only against the ticket's immutable source; the
+    // Record binding and Attachment source are rechecked inside Records under its lock before
+    // any page bytes are returned, so a replacement can never be served as the ticket's document.
+    private async Task<SignaturePageResult> GetBoundSignaturePageAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, int pageNumber,
+        EmailApprovalBinding expectedBinding, CancellationToken cancellationToken)
+    {
+        var row = await ReadVisibleTaskRowAsync(applicationId, taskId, actorId, groups, cancellationToken);
+        if (row is null || !row.Signature.Enabled || row.RecordId != expectedBinding.RecordId
+            || !string.Equals(row.Signature.Field, expectedBinding.Field, StringComparison.Ordinal))
+            return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var form = await PinnedFormAsync(applicationId, row, cancellationToken);
+        if (form is null) return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var formBinding = FormioSchema.Binding(form.Content);
+        if (formBinding.Entity is null) return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var hidden = row.FieldAccess.Where(entry => entry.Value == StepFieldAccess.Hidden)
+            .Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
+        if (hidden.Contains(expectedBinding.Field))
+            return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var pin = new TaskAttachmentPin(expectedBinding.RecordId, expectedBinding.Field, hidden);
+        var check = await Records().CheckEmailApprovalSourceAsync(applicationId, actorId, groups,
+            formBinding.Entity, expectedBinding.RecordId, expectedBinding.Field,
+            expectedBinding.AttachmentId, expectedBinding.SourceSha256,
+            expectedBinding.MayanDocumentId, expectedBinding.MayanFileId,
+            expectedBinding.MayanVersionId, pin, cancellationToken: cancellationToken);
+        if (check == RecordSourceOutcome.Unavailable)
+            return new SignaturePageResult(AttachmentOutcome.Unavailable);
+        if (check != RecordSourceOutcome.Ok)
+            return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var signatures = Signatures();
+        if (signatures is null || !signatures.Enabled)
+            return new SignaturePageResult(AttachmentOutcome.Unavailable);
+        var preview = await Attachments().PreviewPageAsync(applicationId, actorId, groups,
+            expectedBinding.AttachmentId, pageNumber, cancellationToken, pin,
+            expectedBinding.MayanVersionId);
+        if (preview.Outcome != AttachmentOutcome.Ok || preview.Content is null)
+            return new SignaturePageResult(preview.Outcome);
+        var intentId = await signatures.RecordIntentAsync(new SignatureIntent(applicationId, taskId,
+            actorId, row.Revision, expectedBinding.RecordId, expectedBinding.Field,
+            expectedBinding.AttachmentId, expectedBinding.SourceSha256,
+            expectedBinding.MayanDocumentId, expectedBinding.MayanFileId,
+            expectedBinding.MayanVersionId), cancellationToken);
         return new SignaturePageResult(AttachmentOutcome.Ok, preview.Content, preview.ContentType,
             intentId);
     }
@@ -2462,24 +2512,18 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 if (!await Access().CanAsync(applicationId, approverId, [], "read",
                         $"{formBinding.Entity}.{field}", cancellationToken))
                     return EmailApprovalSourceStatus.SourceChanged;
-                var current = await Records().GetAsync(applicationId, approverId, [],
-                    formBinding.Entity, binding.RecordId, cancellationToken);
-                if (current.Outcome != RecordOutcome.Ok || current.Record is null)
-                    return EmailApprovalSourceStatus.SourceChanged;
-                if (!TryAttachmentId(current.Record.Data, field, out var attachmentId)
-                    || attachmentId != binding.AttachmentId || binding.RecordId != row.RecordId)
-                    return EmailApprovalSourceStatus.SourceChanged;
+                if (binding.RecordId != row.RecordId) return EmailApprovalSourceStatus.SourceChanged;
                 var pin = new TaskAttachmentPin(binding.RecordId, field, hidden);
-                var source = await Attachments().SourcePinAsync(applicationId, approverId, [], attachmentId,
-                    cancellationToken, pin);
-                if (source.Outcome == AttachmentOutcome.Unavailable)
-                    return EmailApprovalSourceStatus.Unavailable;
-                if (source.Outcome != AttachmentOutcome.Ok || source.Sha256 != binding.SourceSha256
-                    || source.MayanDocumentId != binding.MayanDocumentId
-                    || source.MayanFileId != binding.MayanFileId
-                    || source.MayanVersionId != binding.MayanVersionId)
-                    return EmailApprovalSourceStatus.SourceChanged;
-                return EmailApprovalSourceStatus.Ok;
+                var check = await Records().CheckEmailApprovalSourceAsync(applicationId, approverId, [],
+                    formBinding.Entity, binding.RecordId, field, binding.AttachmentId,
+                    binding.SourceSha256, binding.MayanDocumentId, binding.MayanFileId,
+                    binding.MayanVersionId, pin, cancellationToken: cancellationToken);
+                return check switch
+                {
+                    RecordSourceOutcome.Ok => EmailApprovalSourceStatus.Ok,
+                    RecordSourceOutcome.Unavailable => EmailApprovalSourceStatus.Unavailable,
+                    _ => EmailApprovalSourceStatus.SourceChanged,
+                };
             });
     }
 
@@ -2523,7 +2567,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     // source for both Approve and Reject, before the token or outcome commits (T16).
     private async Task<bool> EmailApprovalSourceMatchesAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, StepRow locked, EmailApprovalDecision decision,
-        CancellationToken cancellationToken)
+        ApplicationTransaction tx, CancellationToken cancellationToken)
     {
         var binding = decision.Binding;
         if (!locked.EmailApproval.Enabled || !locked.Signature.Enabled
@@ -2542,19 +2586,16 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             || !await Access().CanAsync(applicationId, actorId, groups, "read",
                 $"{formBinding.Entity}.{binding.Field}", cancellationToken))
             return false;
-        var current = await Records().GetAsync(applicationId, actorId, groups, formBinding.Entity,
-            binding.RecordId, cancellationToken);
-        if (current.Outcome != RecordOutcome.Ok || current.Record is null) return false;
-        if (!TryAttachmentId(current.Record.Data, binding.Field, out var attachmentId)
-            || attachmentId != binding.AttachmentId)
-            return false;
         var pin = new TaskAttachmentPin(binding.RecordId, binding.Field, hidden);
-        var source = await Attachments().SourcePinAsync(applicationId, actorId, groups, attachmentId,
-            cancellationToken, pin);
-        return source.Outcome == AttachmentOutcome.Ok && source.Sha256 == binding.SourceSha256
-            && source.MayanDocumentId == binding.MayanDocumentId
-            && source.MayanFileId == binding.MayanFileId
-            && source.MayanVersionId == binding.MayanVersionId;
+        // Inside the decision transaction: Records takes the Record's advisory lock and checks
+        // the field Attachment and immutable source; the lock lives until this commit, so an
+        // ordinary Record Attachment update cannot land between the check and token consumption.
+        var check = await Records().CheckEmailApprovalSourceAsync(applicationId, actorId, groups,
+            formBinding.Entity, binding.RecordId, binding.Field, binding.AttachmentId,
+            binding.SourceSha256, binding.MayanDocumentId, binding.MayanFileId,
+            binding.MayanVersionId, pin, tx, cancellationToken);
+        tx.SetRole("egx_workflows");
+        return check == RecordSourceOutcome.Ok;
     }
 
     private static async Task<bool> ConsumeEmailApprovalAsync(NpgsqlConnection conn, NpgsqlTransaction tx,

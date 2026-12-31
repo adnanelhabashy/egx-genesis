@@ -69,6 +69,15 @@ public interface IRecords
         string? formContent = null, ApplicationTransaction? tx = null,
         CancellationToken cancellationToken = default, string auditPath = "api", int? releaseNo = null);
 
+    /// <summary>T23 (email approval, ADR-0061): verifies the ticket's immutable Attachment
+    /// source and Record field binding under the Record's advisory lock, which also serializes
+    /// ordinary Record Attachment updates. With a caller transaction the lock lives to commit.</summary>
+    Task<RecordSourceOutcome> CheckEmailApprovalSourceAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, Guid recordId, string field,
+        Guid attachmentId, string sourceSha256, long mayanDocumentId, long mayanFileId,
+        long mayanVersionId, TaskAttachmentPin pin, ApplicationTransaction? tx = null,
+        CancellationToken cancellationToken = default);
+
     /// <summary>The field definitions of the Entity's latest published Data Model Version,
     /// or null when the Entity has none (the Form Publish binding check, issue #69, #70).</summary>
     Task<IReadOnlyList<DataModelField>?> GetFieldDefinitionsAsync(
@@ -141,11 +150,13 @@ public sealed record BusinessRecord(Guid Id, int DataModelVersion, JsonObject Da
 
 public sealed record RecordReadResult(RecordOutcome Outcome, BusinessRecord? Record = null);
 
+public enum RecordSourceOutcome { Ok, SourceChanged, Unavailable }
+
 // Runs as egx_records under the target Application's scope (001_shared_tables.sql). Access
 // evaluates permissions (ADR-0047); the connection string is read lazily so composing the
 // host never requires database configuration.
 internal sealed class RecordsModule(Func<string> connectionString, IAccess access, IPartnerScope partnerScope,
-    ILookupValidator? lookupValidator = null) : IRecords
+    ILookupValidator? lookupValidator = null, Func<IAttachments?>? attachments = null) : IRecords
 {
     private string? resolved;
 
@@ -736,6 +747,62 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 releaseNo, cancellationToken));
     }
 
+    public async Task<RecordSourceOutcome> CheckEmailApprovalSourceAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string entity, Guid recordId, string field,
+        Guid attachmentId, string sourceSha256, long mayanDocumentId, long mayanFileId,
+        long mayanVersionId, TaskAttachmentPin pin, ApplicationTransaction? tx = null,
+        CancellationToken cancellationToken = default)
+    {
+        groups ??= [];
+        async Task<RecordSourceOutcome> Check(NpgsqlConnection conn, NpgsqlTransaction? transaction)
+        {
+            await LockRecordAsync(conn, transaction, applicationId, entity, recordId, cancellationToken);
+            var current = await GetInTransactionAsync(conn, transaction, applicationId, actorId, groups,
+                entity, recordId, cancellationToken);
+            if (current.Outcome != RecordOutcome.Ok || current.Record is null)
+                return RecordSourceOutcome.SourceChanged;
+            if (!TryAttachmentId(current.Record.Data, field, out var currentAttachment)
+                || currentAttachment != attachmentId)
+                return RecordSourceOutcome.SourceChanged;
+            var source = await Attachments().SourcePinAsync(applicationId, actorId, groups, attachmentId,
+                cancellationToken, pin);
+            if (source.Outcome == AttachmentOutcome.Unavailable) return RecordSourceOutcome.Unavailable;
+            if (source.Outcome != AttachmentOutcome.Ok || source.Sha256 != sourceSha256
+                || source.MayanDocumentId != mayanDocumentId || source.MayanFileId != mayanFileId
+                || source.MayanVersionId != mayanVersionId)
+                return RecordSourceOutcome.SourceChanged;
+            return RecordSourceOutcome.Ok;
+        }
+        if (tx is not null)
+        {
+            tx.SetRole("egx_records");
+            return await Check(tx.Connection, tx.Transaction);
+        }
+        return await RecordPartnerScope.RunAsync(partnerScope, ConnectionString(), applicationId, actorId,
+            groups, (conn, _) => Check(conn, null), cancellationToken);
+    }
+
+    private IAttachments Attachments() => attachments?.Invoke() ?? throw new InvalidOperationException(
+        "The Records module's Attachments are required for an email approval source check.");
+
+    // Serializes Email Approval source checks with ordinary Record Attachment updates; the
+    // transaction-scoped lock is taken by both under the same key and namespace.
+    internal static async Task LockRecordAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
+        Guid applicationId, string entity, Guid recordId, CancellationToken cancellationToken)
+    {
+        await using var cmd = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(245, hashtext($1))", conn, transaction);
+        cmd.Parameters.AddWithValue($"{applicationId:N}:{entity}:{recordId:N}");
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static bool TryAttachmentId(JsonObject data, string field, out Guid attachmentId)
+    {
+        attachmentId = Guid.Empty;
+        return data.TryGetPropertyValue(field, out var node) && node is JsonValue value
+            && value.TryGetValue<string>(out var text) && Guid.TryParse(text, out attachmentId);
+    }
+
     private async Task<RecordWriteResult> UpdateInTransactionAsync(
         NpgsqlConnection conn, NpgsqlTransaction? transaction, Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, Guid id, int revision, JsonElement payload,
@@ -743,6 +810,7 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         CancellationToken cancellationToken)
     {
         JsonObject? filteredSubmission = null;
+        await LockRecordAsync(conn, transaction, applicationId, entity, id, cancellationToken);
         var switchState = await StorageSwitch.LockStateAsync(conn, transaction, applicationId, entity, forShare: true, cancellationToken);
         if (await VersionModelAsync(conn, transaction, applicationId, entity, dataModelVersion,
                 cancellationToken) is { } versionModel
@@ -2020,7 +2088,8 @@ public static partial class RecordsModuleRegistration
     {
         services.AddSingleton<IRecords>(sp =>
             new RecordsModule(() => connectionString(sp), sp.GetRequiredService<IAccess>(),
-                sp.GetRequiredService<IPartnerScope>(), sp.GetService<ILookupValidator>()));
+                sp.GetRequiredService<IPartnerScope>(), sp.GetService<ILookupValidator>(),
+                () => sp.GetService<IAttachments>()));
         // #80: Submission Receipts share the Records schema and its RLS.
         services.AddSingleton<ISubmissions>(sp => new SubmissionsModule(
             () => connectionString(sp), sp.GetRequiredService<IPartnerScope>(),
