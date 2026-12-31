@@ -38,6 +38,7 @@ import { PluginsPage, type PluginRow } from './plugins/PluginsPage'
 import { UserGroupPicker, type DirectoryItem } from './UserGroupPicker'
 import { useDirectorySearch } from './useDirectorySearch'
 import ReleasesScreen from './ReleasesScreen'
+import { StorageSwitchList } from './StorageSwitchList'
 import PartnersScreen from './PartnersScreen'
 import PartnerUsersScreen from './PartnerUsersScreen'
 
@@ -485,6 +486,8 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
       </div>
 
       <InstancesScreen applicationId={applicationId} />
+
+      <StorageSwitchList applicationId={applicationId} />
 
       {plugins !== null && (
         <PluginsPage applicationId={applicationId} plugins={plugins} onToggle={togglePlugin} />
