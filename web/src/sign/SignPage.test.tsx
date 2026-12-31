@@ -56,11 +56,27 @@ const receiptBody = {
   signedFileId: 8,
 }
 
+const INTENT_ID = '44444444-4444-4444-4444-444444444444'
+
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
+}
+
+function pageResponse() {
+  return new Response(new Uint8Array([1, 2, 3]), {
+    status: 200,
+    headers: { 'Content-Type': 'image/png', 'X-Signature-Intent': INTENT_ID },
+  })
+}
+
+const drawOnCanvas = () => {
+  const canvas = screen.getByRole('img', { name: 'Signature drawing canvas' }) as HTMLCanvasElement
+  fireEvent.pointerDown(canvas, { clientX: 10, clientY: 10, pointerId: 1 })
+  fireEvent.pointerMove(canvas, { clientX: 30, clientY: 30, pointerId: 1 })
+  fireEvent.pointerUp(canvas, { pointerId: 1 })
 }
 
 test('TOTP is requested before any document and the URL is cleaned after verification', async () => {
@@ -70,9 +86,7 @@ test('TOTP is requested before any document and the URL is cleaned after verific
     requests.push(`${init?.method ?? 'GET'} ${url}`)
     if (url.endsWith('/verify')) return jsonResponse(200, { csrfToken: 'csrf-1', expiresAt: '2030-01-01T00:00:00Z' })
     if (url === '/api/sign/session') return jsonResponse(200, sessionBody)
-    if (url.startsWith('/api/sign/session/pages/')) {
-      return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'Content-Type': 'image/png' } })
-    }
+    if (url.startsWith('/api/sign/session/pages/')) return pageResponse()
     return jsonResponse(404, {})
   })
 
@@ -98,9 +112,7 @@ test('Approve posts the drawn signature with the ticket CSRF token and shows the
     const url = String(input)
     if (url.endsWith('/verify')) return jsonResponse(200, { csrfToken: 'csrf-1', expiresAt: '2030-01-01T00:00:00Z' })
     if (url === '/api/sign/session') return jsonResponse(200, sessionBody)
-    if (url.startsWith('/api/sign/session/pages/')) {
-      return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'Content-Type': 'image/png' } })
-    }
+    if (url.startsWith('/api/sign/session/pages/')) return pageResponse()
     if (url === '/api/sign/session/decision') {
       decisions.push({
         body: JSON.parse(String(init?.body ?? '{}')),
@@ -115,11 +127,9 @@ test('Approve posts the drawn signature with the ticket CSRF token and shows the
   fireEvent.change(screen.getByLabelText('Authenticator code'), { target: { value: '123456' } })
   fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
   await waitFor(() => expect(screen.getByText('Sign disclosure')).toBeTruthy())
+  await screen.findByRole('img', { name: 'Document page 2 preview' })
 
-  const canvas = screen.getByRole('img', { name: 'Signature drawing canvas' }) as HTMLCanvasElement
-  fireEvent.pointerDown(canvas, { clientX: 10, clientY: 10, pointerId: 1 })
-  fireEvent.pointerMove(canvas, { clientX: 30, clientY: 30, pointerId: 1 })
-  fireEvent.pointerUp(canvas, { pointerId: 1 })
+  drawOnCanvas()
   fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
 
   await waitFor(() => expect(screen.getByText('Approved')).toBeTruthy())
@@ -127,7 +137,7 @@ test('Approve posts the drawn signature with the ticket CSRF token and shows the
   expect(decisions[0].csrf).toBe('csrf-1')
   expect(decisions[0].body).toMatchObject({
     outcome: 'Approve',
-    signature: { method: 'draw', imageBase64: 'ZHJhd24=' },
+    signature: { method: 'draw', imageBase64: 'ZHJhd24=', intentId: INTENT_ID },
   })
   expect(screen.getByText('b'.repeat(64))).toBeTruthy()
   expect(screen.queryByRole('img', { name: /Document page/ })).toBeNull()
@@ -139,9 +149,7 @@ test('Reject requires an outcome comment and submits it', async () => {
     const url = String(input)
     if (url.endsWith('/verify')) return jsonResponse(200, { csrfToken: 'csrf-1', expiresAt: '2030-01-01T00:00:00Z' })
     if (url === '/api/sign/session') return jsonResponse(200, sessionBody)
-    if (url.startsWith('/api/sign/session/pages/')) {
-      return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'Content-Type': 'image/png' } })
-    }
+    if (url.startsWith('/api/sign/session/pages/')) return pageResponse()
     if (url === '/api/sign/session/decision') {
       decisionBody = JSON.parse(String(init?.body ?? '{}'))
       return jsonResponse(200, { ...receiptBody, outcome: 'Reject', decision: 'reject', method: null })
@@ -162,6 +170,74 @@ test('Reject requires an outcome comment and submits it', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
   await waitFor(() => expect(screen.getByText('Rejected')).toBeTruthy())
   expect(decisionBody).toMatchObject({ outcome: 'Reject', comment: 'Missing annex' })
+})
+
+test('Fixed_placement_fetches_the_fixed_page_preview_and_completes_with_intent', async () => {
+  window.history.replaceState(null, '', '/sign')
+  const pageRequests: string[] = []
+  let decisionBody: Record<string, unknown> | null = null
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input)
+    if (url === '/api/sign/session')
+      return jsonResponse(200, {
+        ...sessionBody,
+        signature: { methods: ['draw'], placementMode: 'fixed', page: 1, x: 0.8, y: 0.15 },
+      })
+    if (url.startsWith('/api/sign/session/pages/')) {
+      pageRequests.push(url)
+      return pageResponse()
+    }
+    if (url === '/api/sign/session/decision') {
+      decisionBody = JSON.parse(String(init?.body ?? '{}'))
+      return jsonResponse(200, receiptBody)
+    }
+    return jsonResponse(404, {})
+  })
+
+  render(<SignPage />)
+  expect(await screen.findByRole('img', { name: 'Document page 1 preview' })).toBeTruthy()
+  expect(pageRequests).toEqual(['/api/sign/session/pages/1'])
+  drawOnCanvas()
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+  await waitFor(() => expect(screen.getByText('Approved')).toBeTruthy())
+  expect(decisionBody).toMatchObject({
+    outcome: 'Approve',
+    signature: { method: 'draw', imageBase64: 'ZHJhd24=', intentId: INTENT_ID },
+  })
+})
+
+test('Last_page_placement_fetches_the_last_page_preview_and_completes_with_intent', async () => {
+  window.history.replaceState(null, '', '/sign')
+  const pageRequests: string[] = []
+  let decisionBody: Record<string, unknown> | null = null
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input)
+    if (url === '/api/sign/session')
+      return jsonResponse(200, {
+        ...sessionBody,
+        signature: { methods: ['draw'], placementMode: 'last-page' },
+      })
+    if (url.startsWith('/api/sign/session/pages/')) {
+      pageRequests.push(url)
+      return pageResponse()
+    }
+    if (url === '/api/sign/session/decision') {
+      decisionBody = JSON.parse(String(init?.body ?? '{}'))
+      return jsonResponse(200, receiptBody)
+    }
+    return jsonResponse(404, {})
+  })
+
+  render(<SignPage />)
+  expect(await screen.findByRole('img', { name: 'Document page 2 preview' })).toBeTruthy()
+  expect(pageRequests).toEqual(['/api/sign/session/pages/2'])
+  drawOnCanvas()
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+  await waitFor(() => expect(screen.getByText('Approved')).toBeTruthy())
+  expect(decisionBody).toMatchObject({
+    outcome: 'Approve',
+    signature: { method: 'draw', imageBase64: 'ZHJhd24=', intentId: INTENT_ID },
+  })
 })
 
 test('Arabic toggles the page direction and an invalid link shows a generic message', async () => {

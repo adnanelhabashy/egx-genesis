@@ -260,6 +260,7 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
   const signsOutcome = (outcome: string) => signatureEnabled
     && outcome !== 'Reject' && outcome !== 'Return'
   const signatureReady = step.signatureState?.state === 'ready' && signatureSubmission !== null
+    && Boolean(signatureSubmission.intentId)
 
   const complete = async (outcome: string) => {
     if (commentRequiredOutcomes.includes(outcome) && comment.trim() === '') {
@@ -268,7 +269,10 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
     }
     if (signsOutcome(outcome)) {
       if (step.signatureState?.state !== 'ready') { setNotice(t('signature.notReady')); return }
-      if (signatureSubmission === null) { setNotice(t('signature.required')); return }
+      if (signatureSubmission === null || !signatureSubmission.intentId) {
+        setNotice(t('signature.required'))
+        return
+      }
     }
     const completionBody: Record<string, unknown> = { outcome, data: values(), comment }
     if (signsOutcome(outcome) && signatureSubmission !== null)

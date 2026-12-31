@@ -43,6 +43,7 @@ type SignaturePayload = {
   page?: number
   x?: number
   y?: number
+  intentId?: string
 }
 
 type Phase = 'totp' | 'session' | 'receipt' | 'invalid'
@@ -66,10 +67,10 @@ export default function SignPage() {
   const [pageUrl, setPageUrl] = useState<string | null>(null)
   const [pageLoading, setPageLoading] = useState(false)
   const [pageFailed, setPageFailed] = useState(false)
+  const [intentId, setIntentId] = useState<string | null>(null)
   const [method, setMethod] = useState<'draw' | 'saved-image'>('draw')
   const [drawn, setDrawn] = useState<string | null>(null)
   const [selectedImage, setSelectedImage] = useState<string | null>(null)
-  const [signPage, setSignPage] = useState(1)
   const [signX, setSignX] = useState(50)
   const [signY, setSignY] = useState(90)
   const [comment, setComment] = useState('')
@@ -107,10 +108,11 @@ export default function SignPage() {
       }
       const body = (await response.json()) as SessionInfo
       const total = Math.max(1, body.signatureState?.pageCount ?? 1)
+      const placement = body.signature?.placementMode ?? 'last-page'
       setSession(body)
-      setPage(Math.min(total, Math.max(1, body.signature?.placementMode === 'tap'
-        ? body.signature.page ?? total : total)))
-      setSignPage(body.signature?.placementMode === 'tap' ? body.signature.page ?? total : total)
+      setPage(Math.min(total, Math.max(1, placement === 'tap'
+        ? body.signature?.page ?? total
+        : placement === 'fixed' ? body.signature?.page ?? 1 : total)))
       setSignX(body.signature?.placementMode === 'tap' && body.signature.x != null
         ? Math.round(body.signature.x * 100) : 50)
       setSignY(body.signature?.placementMode === 'tap' && body.signature.y != null
@@ -138,11 +140,14 @@ export default function SignPage() {
     let objectUrl: string | null = null
     setPageLoading(true)
     setPageFailed(false)
+    setPageUrl(null)
+    setIntentId(null)
     void (async () => {
       try {
         const response = await fetch(`/api/sign/session/pages/${page}`, { credentials: 'same-origin' })
         if (!active) return
-        if (!response.ok) { setPageFailed(true); return }
+        const header = response.headers.get('X-Signature-Intent')
+        if (!response.ok || !header) { setPageFailed(true); return }
         const blob = await response.blob()
         if (!active) return
         if (typeof URL.createObjectURL === 'function') {
@@ -153,6 +158,7 @@ export default function SignPage() {
           objectUrl = `data:image/png;base64,${btoa(binary)}`
         }
         setPageUrl(objectUrl)
+        setIntentId(header)
       } catch {
         if (active) setPageFailed(true)
       } finally {
@@ -241,14 +247,15 @@ export default function SignPage() {
   const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
   const signaturePayload = (): SignaturePayload | null => {
+    if (!intentId) return null
     if (method === 'draw') {
       if (!drawn) return null
       const prefix = 'data:image/png;base64,'
       const imageBase64 = drawn.startsWith(prefix) ? drawn.slice(prefix.length) : drawn
-      return { method: 'draw', imageBase64 }
+      return { method: 'draw', imageBase64, intentId }
     }
     if (!selectedImage) return null
-    return { method: 'saved-image', savedImageId: selectedImage }
+    return { method: 'saved-image', savedImageId: selectedImage, intentId }
   }
 
   const decide = async (outcome: 'Approve' | 'Reject') => {
@@ -256,10 +263,11 @@ export default function SignPage() {
     setErrorKey(null)
     let signature: SignaturePayload | null = null
     if (outcome === 'Approve') {
+      if (!intentId) { setErrorKey('sign.documentUnavailable'); return }
       signature = signaturePayload()
       if (!signature) { setErrorKey('sign.signatureRequired'); return }
       if (session.signature?.placementMode === 'tap') {
-        signature.page = clamp(Math.round(signPage), 1, pageCount)
+        signature.page = clamp(Math.round(page), 1, pageCount)
         signature.x = clamp(signX, 0, 100) / 100
         signature.y = clamp(signY, 0, 100) / 100
       }
@@ -421,8 +429,8 @@ export default function SignPage() {
                   <div className="grid gap-3 sm:grid-cols-3">
                     <label className="block space-y-1">
                       <span>{t('sign.placementPage')}</span>
-                      <input type="number" min={1} max={pageCount} value={signPage}
-                        onChange={(event) => setSignPage(Number(event.target.value) || 1)}
+                      <input type="number" min={1} max={pageCount} value={page}
+                        onChange={(event) => setPage(clamp(Number(event.target.value) || 1, 1, pageCount))}
                         className="h-10 w-full rounded border px-2" />
                     </label>
                     <label className="block space-y-1">

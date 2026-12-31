@@ -35,6 +35,7 @@ export interface SignatureSubmission {
   page?: number
   x?: number
   y?: number
+  intentId?: string
 }
 
 interface SavedImage {
@@ -80,16 +81,62 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
   const [x, setX] = useState(50)
   const [y, setY] = useState(90)
   const [previewFailed, setPreviewFailed] = useState(false)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [intentId, setIntentId] = useState<string | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const stroke = useRef(false)
   const last = useRef<{ x: number; y: number } | null>(null)
   const tapMode = signature.placementMode === 'tap'
   // PDF page coordinates are always top-left origin; the preview never mirrors under RTL.
   const pageDirection = languageInfo.en.direction
+  const previewPage = tapMode
+    ? clamp(Math.round(page), 1, pageCount)
+    : signature.placementMode === 'fixed'
+      ? clamp(signature.page ?? 1, 1, pageCount)
+      : pageCount
 
   useEffect(() => {
     if (page > pageCount) setPage(pageCount)
   }, [page, pageCount])
+
+  // Fixed and last-page steps still fetch the signing preview for the placed page: the
+  // response header carries the immutable review intent echoed on completion.
+  useEffect(() => {
+    if (state.state !== 'ready') return
+    let active = true
+    let objectUrl: string | null = null
+    setPreviewFailed(false)
+    setPreviewUrl(null)
+    setIntentId(null)
+    void (async () => {
+      try {
+        const response = await fetch(
+          `/api/tasks/${encodeURIComponent(taskId)}/signature/page/${previewPage}?applicationId=${encodeURIComponent(applicationId)}`,
+          { credentials: 'same-origin' },
+        )
+        if (!active) return
+        const header = response.headers.get('X-Signature-Intent')
+        if (!response.ok || !header) { setPreviewFailed(true); return }
+        const blob = await response.blob()
+        if (!active) return
+        if (typeof URL.createObjectURL === 'function') {
+          objectUrl = URL.createObjectURL(blob)
+        } else {
+          const bytes = new Uint8Array(await blob.arrayBuffer())
+          const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')
+          objectUrl = `data:image/png;base64,${btoa(binary)}`
+        }
+        setPreviewUrl(objectUrl)
+        setIntentId(header)
+      } catch {
+        if (active) setPreviewFailed(true)
+      }
+    })()
+    return () => {
+      active = false
+      if (objectUrl && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(objectUrl)
+    }
+  }, [state.state, taskId, applicationId, previewPage])
 
   const loadSaved = useCallback(async () => {
     try {
@@ -114,13 +161,18 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
       submission = { method: 'draw', imageBase64: drawing }
     else if (method === 'saved-image' && selected)
       submission = { method: 'saved-image', savedImageId: selected }
-    if (submission && tapMode) {
+    if (!submission || !intentId) {
+      onChange(null)
+      return
+    }
+    submission.intentId = intentId
+    if (tapMode) {
       submission.page = clamp(Math.round(page), 1, pageCount)
       submission.x = clamp(x, 0, 100) / 100
       submission.y = clamp(y, 0, 100) / 100
     }
     onChange(submission)
-  }, [method, drawing, selected, page, x, y, pageCount, tapMode, onChange])
+  }, [method, drawing, selected, page, x, y, pageCount, tapMode, intentId, onChange])
 
   if (state.state !== 'ready') {
     const key = STATE_MESSAGE[state.state] ?? 'signature.invalid'
@@ -395,11 +447,11 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
             {t('signature.placement.chosen').replace('{page}', String(page))
               .replace('{x}', String(x)).replace('{y}', String(y))}
           </p>
-          {!previewFailed ? (
+          {!previewFailed && previewUrl ? (
             <div dir={pageDirection} className="relative inline-block max-w-full overflow-hidden rounded-md border border-border">
               <img
-                src={`/api/tasks/${encodeURIComponent(taskId)}/signature/page/${page}?applicationId=${encodeURIComponent(applicationId)}`}
-                alt={t('signature.previewAlt').replace('{page}', String(page))}
+                src={previewUrl}
+                alt={t('signature.previewAlt').replace('{page}', String(previewPage))}
                 onClick={placeFromPreview}
                 onError={() => setPreviewFailed(true)}
                 className="block max-h-96 w-auto max-w-full cursor-crosshair"
@@ -410,14 +462,27 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
                 style={{ left: `${x}%`, top: `${y}%` }}
               />
             </div>
-          ) : (
+          ) : previewFailed ? (
             <p className="text-xs text-muted-foreground">{t('signature.previewUnavailable')}</p>
-          )}
+          ) : null}
         </fieldset>
       ) : (
-        <p className="text-sm text-muted-foreground">
-          {t(signature.placementMode === 'fixed' ? 'signature.placement.fixed' : 'signature.placement.lastPage')}
-        </p>
+        <div className="space-y-2">
+          <p className="text-sm text-muted-foreground">
+            {t(signature.placementMode === 'fixed' ? 'signature.placement.fixed' : 'signature.placement.lastPage')}
+          </p>
+          {!previewFailed && previewUrl ? (
+            <div dir={pageDirection} className="relative inline-block max-w-full overflow-hidden rounded-md border border-border">
+              <img
+                src={previewUrl}
+                alt={t('signature.previewAlt').replace('{page}', String(previewPage))}
+                className="block max-h-96 w-auto max-w-full"
+              />
+            </div>
+          ) : previewFailed ? (
+            <p className="text-xs text-muted-foreground">{t('signature.previewUnavailable')}</p>
+          ) : null}
+        </div>
       )}
     </section>
   )

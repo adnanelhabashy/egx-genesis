@@ -94,6 +94,8 @@ const baseStep = (overrides: Partial<{
   },
 })
 
+const INTENT_ID = '33333333-3333-3333-3333-333333333333'
+
 function stubFetch(step: unknown, extra?: (url: string, init?: RequestInit) => Response | undefined) {
   const posts: Array<Record<string, unknown>> = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -102,6 +104,12 @@ function stubFetch(step: unknown, extra?: (url: string, init?: RequestInit) => R
       return new Response(JSON.stringify({ token: 'test-token' }), { status: 200 })
     if (url.includes('/assignable'))
       return new Response(JSON.stringify({ taskRole: 'approver', roles: ['approver'], role: 'approver', users: [] }), { status: 200 })
+    if (url.includes('/signature/page/')) {
+      return new Response(new Uint8Array([0x89, 0x50, 0x4E, 0x47]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/png', 'X-Signature-Intent': INTENT_ID },
+      })
+    }
     if (extra) {
       const handled = extra(url, init)
       if (handled) return handled
@@ -144,9 +152,10 @@ test('Draw_pointer_and_keyboard_placement_post_capture_data_only', async () => {
   expect(page.value).toBe('2')
   expect(x.value).toBe('50')
   expect(y.value).toBe('90')
-  // Preview is a same-origin, task-authorized page asset.
-  const preview = screen.getByAltText('Document page 2 preview') as HTMLImageElement
-  expect(preview.getAttribute('src')).toContain('/api/tasks/5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f/signature/page/2')
+  // Preview is a same-origin, task-authorized page asset fetched with its review intent.
+  await screen.findByAltText('Document page 2 preview')
+  expect(fetchMock.mock.calls.some(([input]) =>
+    String(input).includes('/api/tasks/5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f/signature/page/2'))).toBe(true)
 
   // Approve is blocked until a signature exists.
   const accept = screen.getByRole('button', { name: /Accept/ }) as HTMLButtonElement
@@ -160,7 +169,9 @@ test('Draw_pointer_and_keyboard_placement_post_capture_data_only', async () => {
   fireEvent.change(x, { target: { value: '25' } })
   fireEvent.change(y, { target: { value: '40' } })
   expect(await screen.findByText('Chosen placement: page 1, 25% across, 40% down.')).toBeTruthy()
-  expect((screen.getByAltText('Document page 1 preview') as HTMLImageElement).getAttribute('src')).toContain('/signature/page/1')
+  await screen.findByAltText('Document page 1 preview')
+  await waitFor(() => expect(fetchMock.mock.calls.some(([input]) =>
+    String(input).includes('/signature/page/1'))).toBe(true))
 
   fireEvent.click(screen.getByRole('button', { name: /Accept/ }))
   await waitFor(() => expect(posts).toHaveLength(1))
@@ -171,6 +182,7 @@ test('Draw_pointer_and_keyboard_placement_post_capture_data_only', async () => {
     page: 1,
     x: 0.25,
     y: 0.4,
+    intentId: INTENT_ID,
   })
   expect(fetchMock).toHaveBeenCalled()
 })
@@ -233,11 +245,12 @@ test('Saved_image_upload_select_and_apply_is_localized_RTL', async () => {
     page: 2,
     x: 0.5,
     y: 0.9,
+    intentId: INTENT_ID,
   })
 })
 
 test('Fixed_placement_hides_placement_controls_and_ignores_client_coordinates', async () => {
-  const { posts } = stubFetch(baseStep({
+  const { posts, fetchMock } = stubFetch(baseStep({
     signature: {
       enabled: true, field: 'document', methods: ['draw'], placementMode: 'fixed', page: 1, x: 0.8, y: 0.15,
     },
@@ -249,12 +262,42 @@ test('Fixed_placement_hides_placement_controls_and_ignores_client_coordinates', 
   )
   expect(await screen.findByText(/fixed position chosen by the step Creator/)).toBeTruthy()
   expect(screen.queryByLabelText('Signature page')).toBeNull()
+  await screen.findByAltText('Document page 1 preview')
+  expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/signature/page/1'))).toBe(true)
   draw()
   const accept = screen.getByRole('button', { name: /Accept/ }) as HTMLButtonElement
   await waitFor(() => expect(accept.disabled).toBe(false))
   fireEvent.click(accept)
   await waitFor(() => expect(posts).toHaveLength(1))
-  expect(posts[0].signature).toEqual({ method: 'draw', imageBase64: 'ZHJhd24=' })
+  expect(posts[0].signature).toEqual({
+    method: 'draw',
+    imageBase64: 'ZHJhd24=',
+    intentId: INTENT_ID,
+  })
+})
+
+test('Last_page_mode_fetches_the_last_page_preview_and_completes_with_intent', async () => {
+  const { posts, fetchMock } = stubFetch(baseStep({
+    signature: { enabled: true, field: 'document', methods: ['draw'], placementMode: 'last-page' },
+  }))
+  render(
+    <LocaleProvider initialLocale="en">
+      <TaskScreen taskId="5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f" applicationId="11111111-1111-1111-1111-111111111111" />
+    </LocaleProvider>,
+  )
+  expect(await screen.findByText(/default box at the bottom of the last page/)).toBeTruthy()
+  await screen.findByAltText('Document page 2 preview')
+  expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/signature/page/2'))).toBe(true)
+  draw()
+  const accept = screen.getByRole('button', { name: /Accept/ }) as HTMLButtonElement
+  await waitFor(() => expect(accept.disabled).toBe(false))
+  fireEvent.click(accept)
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0].signature).toEqual({
+    method: 'draw',
+    imageBase64: 'ZHJhd24=',
+    intentId: INTENT_ID,
+  })
 })
 
 test('Non_pdf_refuses_the_signature_ui_and_keeps_the_task_open', async () => {
