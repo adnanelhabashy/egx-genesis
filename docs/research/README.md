@@ -13,3 +13,7 @@ Evidence behind the ADRs: sources, licence checks, versions and rejected alterna
 | [schema-migrations](schema-migrations.md) | ADR-0005, ADR-0009, ADR-0018 |
 | [ui-licensing](ui-licensing.md) | ADR-0043 |
 | [telerik-designer-feasibility](telerik-designer-feasibility.md) | ADR-0051 |
+| [mayan-edms](mayan-edms.md) | ADR-0059, ADR-0060 |
+| [mayan-seaweedfs-proof](mayan-seaweedfs-proof.md) | ADR-0059, ADR-0061 |
+| [mayan-feature-list](mayan-feature-list.md) | ADR-0059 |
+| [esignature-email-approval](esignature-email-approval.md) | ADR-0060, ADR-0061 |

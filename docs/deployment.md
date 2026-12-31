@@ -46,6 +46,38 @@ The API and the worker each read the same settings; the worker additionally need
 - **Scanner.** ClamAV over clamd INSTREAM, signatures from the internal mirror. A timeout, a closed
   connection or a partial reply is `Failed`, never `Clean`; the Attachment stays unopenable.
 
+## Mayan EDMS document store (ADR-0059)
+
+Attachments are stored in Mayan EDMS on SeaweedFS after the existing quarantine and ClamAV
+scan; Mayan is never the authorization point for a Business Record. This section records the
+measured image facts and the planned host addition; T6 adds the services to
+`deploy/compose.yml`.
+
+- **Images.** `mayanedms/mayanedms:v4.12.2@sha256:03f7f43a686433e7dfc1151c3df37d8c376149e59b026008a5e846e578f03747`
+  (GPL-2.0; overlay only, no source fork), its PostgreSQL `14.15-alpine3.21` and Redis
+  `7.4.5-alpine3.21`, all pinned by digest. SeaweedFS 4.57 is the existing host service;
+  Mayan uses its own bucket `mayan` over S3 (path-style), not `egx-attachments`.
+- **Memory.** Measured on the T3 proof: Mayan about **3.567 GiB idle** and **3.989-4.301 GiB**
+  during an upload/OCR/index burst (Docker-reported, 23.47 GiB VM, local observation, not a
+  capacity benchmark). Plan about **4 GB for Mayan alone** on top of its PostgreSQL and Redis
+  and the existing host services.
+- **OCR and search.** Required overlay: `tessdata_best` Arabic model at the Arabic tessdata
+  path and 300 DPI PNG page rendering. Arabic OCR is font/segmentation sensitive; see
+  `docs/research/mayan-feature-list.md` for the measured limit. Search-index readiness is
+  verified after ingestion.
+- **Retention and trash.** Genesis-owned document types are created with all four
+  trash/delete period fields explicitly null (Mayan's default is 30 days) and a reconciliation
+  check alerts on drift. Signing adds a new Mayan version; originals and Submission- or
+  Signature-referenced files are never deleted by retention or trash. Existing clean objects
+  in `egx-attachments` are not deleted; that is a separate, user-approved operator step.
+- **Secrets.** Mayan's S3 credentials and service-identity token are Secret References injected
+  at deploy time (deploy `.env` from the provider / OpenBao), never in the repository.
+- **Keycloak.** Mayan has its own OIDC client in the `egx-genesis` realm; its login is for EGX
+  document-admin roles and future DMS use. Genesis-owned documents are granted only to the
+  Genesis service identity, so other Mayan users see none of them.
+- **Email.** Email Approval uses Genesis's outbox and relay (ADR-0037/0061); Mayan's own mailer
+  points at the internal relay. Mailpit is the dev/test sink in compose.
+
 ## Application Packages (#224, ADR-0035)
 
 An Admin exports any Release as a credential-free zip with
