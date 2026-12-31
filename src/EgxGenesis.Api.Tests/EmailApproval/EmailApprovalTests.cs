@@ -1038,6 +1038,64 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
     }
 
     [Fact]
+    public async Task Ticket_expiring_during_completion_lock_wait_is_refused()
+    {
+        await using var harness = await StartAsync(db);
+        var secret = await EnrollAsync(harness, harness.ApproverId);
+        var (taskId, _, _) = await SeedTaskAsync(harness);
+        var (token, _, _) = await IssueAndReadAsync(harness, taskId);
+        var (cookie, _) = await VerifyOkAsync(harness, token, secret);
+        var ticket = await ResolveTicketFromCookieAsync(harness, cookie);
+
+        // Hold the task row so completion starts its transaction and waits on the lock.
+        await using var blocker = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await blocker.OpenAsync();
+        await using var blockerTx = await blocker.BeginTransactionAsync();
+        await using (var lockTask = new NpgsqlCommand(
+            "SELECT id FROM workflows.human_tasks WHERE id = $1 FOR UPDATE", blocker, blockerTx))
+        {
+            lockTask.Parameters.AddWithValue(taskId);
+            await lockTask.ExecuteNonQueryAsync();
+        }
+        var completion = harness.Workflows.CompleteTask(harness.ApplicationId, taskId,
+            harness.ApproverId, [], ticket.Token.AssignmentRevision, "Reject",
+            comment: "late reject during lock wait", emailApproval: DecisionOf(ticket));
+
+        await using var observer = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await observer.OpenAsync();
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        long waiting = 0;
+        while (DateTime.UtcNow < deadline)
+        {
+            waiting = await ScalarAsync<long>(observer,
+                """
+                SELECT count(*) FROM pg_stat_activity
+                WHERE wait_event_type = 'Lock' AND state = 'active'
+                  AND pid <> pg_backend_pid()
+                """);
+            if (waiting > 0) break;
+            await Task.Delay(20);
+        }
+        Assert.True(waiting > 0, "completion did not reach the task row lock wait");
+
+        // Expire the ticket while the completion transaction is already open and waiting:
+        // its transaction-start now() is still before the expiry, wall-clock is after it.
+        await ExecuteAsync(observer,
+            "UPDATE email.approval_tickets SET expires_at = clock_timestamp() + interval '100 milliseconds' WHERE id = $1",
+            ticket.Id);
+        await Task.Delay(400);
+        await blockerTx.CommitAsync();
+        var completed = await completion;
+
+        Assert.Equal(TaskCompletionStatus.EmailApprovalRefused, completed.Status);
+        Assert.Equal("Pending", await ScalarAsync<string>(harness,
+            "SELECT state FROM workflows.human_tasks WHERE id = $1", taskId));
+        Assert.Equal(0L, await CountAsync(harness,
+            "SELECT count(*) FROM email.approval_tokens WHERE token_hash = $1 AND consumed_at IS NOT NULL",
+            EmailApprovals.Hash(token)));
+    }
+
+    [Fact]
     public async Task Newer_totp_rotates_ticket_before_commit_and_older_ticket_is_refused()
     {
         await using var harness = await StartAsync(db);

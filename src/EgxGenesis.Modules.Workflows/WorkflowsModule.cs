@@ -2569,7 +2569,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             SELECT id FROM email.approval_tickets
             WHERE id = $1 AND token_id = $2 AND token_hash = $3
               AND application_id = $4 AND human_task_id = $5 AND approver_id = $6
-              AND invalidated_at IS NULL AND expires_at > now()
+              AND invalidated_at IS NULL AND expires_at > clock_timestamp()
             FOR UPDATE
             """, conn, tx))
         {
@@ -2589,7 +2589,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
               AND assignment_revision = $7 AND token_hash = $8
               AND record_id = $9 AND field = $10 AND attachment_id = $11 AND source_sha256 = $12
               AND mayan_document_id = $13 AND mayan_file_id = $14 AND mayan_version_id = $15
-              AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > now()
+              AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > clock_timestamp()
             """, conn, tx))
         {
             consume.Parameters.AddWithValue(decision.TokenId);
