@@ -12,7 +12,7 @@
 > | G4 to G6 (record page, history, Endpoint) | #379 (open) |
 > | F1, F3, F4 and the Report in F2 | A machine with the Telerik mirror and licence. Automated tests never checked that a Report displays (AC-20) |
 >
-> #501 (who may open a Page) was fixed on 2026-12-30 (PR #507), so section B, C5, C7, F5 and the Page part of F2 can be walked now.
+> #501 (who may open a Page) was fixed on 2026-12-30 (PR #507), so section B, C5, C7, F5 and the Page part of F2 can be walked now. #504 (Grid filters, PR #510), #508 (Page title, PR #511) and #505 (save messages, PR #512) were fixed the same day; steps C5, C8 and D1 include them.
 >
 > #381 (Detail Lists in a Managed Table) is also open; section G uses the Record Store.
 
@@ -49,15 +49,16 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 | C2 | Move a Component with the keyboard only | It moves | ☐ |
 | C3 | Break heading order (for example an h3 under an h1) | Save is off and says why | ☐ |
 | C4 | Look for a way to add HTML, CSS or a script | None exists | ☐ |
-| C5 | Make a new Page. "No role is chosen. After Publish, nobody can open this Page." shows; under **Who can open this Page** tick the roles, and it goes away. Add a KPI and a chart, and fill **Entity**, **Aggregate**, **Value field** and **Group by**; **Columns**, **Sort** and **Filters** are typed as a JSON list, for example `[{"field":"status","op":"eq","value":"pending"}]`. Publish; open the Page in the Runtime from the menu (first add a **Menu** item for it with a label, #508) | The card value; the chart in Arabic, axis on the right. A broken list shows a message and blocks **Save Draft** | ☐ |
+| C5 | Make a new Page. "No role is chosen. After Publish, nobody can open this Page." shows; under **Who can open this Page** tick the roles, and it goes away. Fill **Arabic title** and **English title**. Add a KPI and a chart, and fill **Entity**, **Aggregate**, **Value field** and **Group by**; **Columns**, **Sort** and **Filters** are typed as a JSON list, for example `[{"field":"status","op":"eq","value":"pending"}]`. Publish; open the Page in the Runtime from the menu | The link shows the title in the chosen language. The card value; the chart in Arabic, axis on the right. A broken list shows a message and blocks **Save Draft** | ☐ |
 | C6 | Press **Refresh** on the card | Only that card updates | ☐ |
 | C7 | As a user without the Page's role | No menu link; its address gives 404 | ☐ |
+| C8 | On a Page with a Grid, set **Filters** to `[{"field":"amount","op":"gte","value":1000}]` (a number field of your Entity), publish and open it. Then remove `"value":1000` from the filter, publish and open it again | First only the rows from 1000 up, also in the CSV. Then "Could not load the grid." and no rows | ☐ |
 
 ## D. Themes, menu and domains (#105, #106)
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| D1 | Open the Theme editor; upload a PNG logo; change palette, font and mode; choose the top bar layout; publish | Saved; contrast ratios shown, all at AA or better | ☐ |
+| D1 | Open the Theme editor; upload a PNG logo; change palette, font and mode; choose the top bar layout; publish | "Draft saved." once, above the save bar; contrast ratios shown, all at AA or better | ☐ |
 | D2 | Open https://<slug>.dev.localhost:5235/ | Goes to the landing page, with the new logo, colours and font; Forms use them too | ☐ |
 | D3 | Try an SVG logo | Rejected | ☐ |
 | D4 | As Sara, open the Domains screen; add a test domain (README has one for this machine) | Listed with its certificate reference | ☐ |
@@ -103,9 +104,7 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 ## Known limits: do not report these
 
 - Production servers, backups and failover come in Phase 6 (checkpoint 9).
-- #504: a Page Grid ignores a filter whose value is a number or true/false. Type the value in quotes.
-- #505: the Theme editor shows no message after saving; the roles screen shows "Draft saved." twice.
-- #508: a Page has no title control, so without a Menu its link has no text.
+- #513: the Report designer says "Draft saved." as soon as you press Save, even if the save then fails. Reload to check.
 
 ## If a step fails
 
