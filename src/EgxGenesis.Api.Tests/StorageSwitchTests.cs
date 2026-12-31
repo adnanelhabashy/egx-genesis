@@ -456,6 +456,134 @@ public sealed class StorageSwitchRouteTests(BffLoginFixture fixture) : IClassFix
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Request_without_published_model_404(bool draftOnly)
+    {
+        await new SharedTablesFixture().ResetDataAsync();
+        var (worker, host, admin) = await StartHostAndWorkerAsync();
+        try
+        {
+            var (slug, appId) = await SeedAppAsync(admin, RecordStoreModel);
+            if (draftOnly)
+                using (var draft = await SendAsync(admin, HttpMethod.Put,
+                           new Uri(PlatformOrigin, $"/api/design/applications/{slug}/definitions/DataModel/Notice"),
+                           new { content = RecordStoreModel, expectedRevision = 0 }))
+                    Assert.Equal(HttpStatusCode.OK, draft.StatusCode);
+
+            // Audit rows are append-only and outlive the reset, so only new ones count.
+            const string auditCount = "SELECT count(*) FROM audit.audit_records WHERE event_type LIKE 'storage_switch.%'";
+            var auditedBefore = await ScalarAsync<long>(auditCount);
+
+            using var requested = await SendAsync(admin, HttpMethod.Post,
+                new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Notice/storage-switch"));
+
+            Assert.Equal(HttpStatusCode.NotFound, requested.StatusCode);
+            Assert.Equal("unknown_entity",
+                JsonDocument.Parse(await requested.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
+            Assert.Equal(0L, await ScalarAsync<long>(
+                "SELECT count(*) FROM records.storage_switches WHERE application_id = $1", appId));
+            Assert.Equal(0L, await ScalarAsync<long>(
+                "SELECT count(*) FROM records.storage_switch_journal WHERE application_id = $1", appId));
+            Assert.Equal(auditedBefore, await ScalarAsync<long>(auditCount));
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await worker.StopAsync();
+            await worker.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Admin_lists_only_this_applications_switches()
+    {
+        await new SharedTablesFixture().ResetDataAsync();
+        var (worker, host, admin) = await StartHostAndWorkerAsync();
+        try
+        {
+            var (slug, appId) = await SeedAppAsync(admin, RecordStoreModel);
+            var (otherSlug, otherId) = await SeedAppAsync(admin, RecordStoreModel);
+            var (_, emptyId) = await SeedAppAsync(admin, RecordStoreModel);
+            foreach (var target in new[] { slug, otherSlug })
+                using (var requested = await SendAsync(admin, HttpMethod.Post,
+                           new Uri(PlatformOrigin, $"/api/design/applications/{target}/entities/Disclosure/storage-switch")))
+                    Assert.Equal(HttpStatusCode.Created, requested.StatusCode);
+            using (var approved = await SendAsync(admin, HttpMethod.Post,
+                       new Uri(PlatformOrigin, $"/api/admin/storage-switches/{otherId}/Disclosure/approve")))
+                Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+
+            Assert.Equal([("Disclosure", "Requested")], await ListAsync(appId));
+            Assert.Equal([("Disclosure", "Approved")], await ListAsync(otherId));
+            Assert.Empty(await ListAsync(emptyId));
+            using var unknown = await admin.GetAsync(new Uri(PlatformOrigin, $"/api/admin/storage-switches/{Guid.NewGuid()}"));
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await worker.StopAsync();
+            await worker.DisposeAsync();
+        }
+
+        async Task<(string?, string?)[]> ListAsync(Guid applicationId)
+        {
+            using var response = await admin.GetAsync(new Uri(PlatformOrigin, $"/api/admin/storage-switches/{applicationId}"));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("items")
+                .EnumerateArray()
+                .Select(item => (item.GetProperty("entity").GetString(), item.GetProperty("state").GetString()))
+                .ToArray();
+        }
+    }
+
+    [Fact]
+    public async Task Creator_and_other_applications_reviewer_refused()
+    {
+        await new SharedTablesFixture().ResetDataAsync();
+        var (worker, host, admin) = await StartHostAndWorkerAsync();
+        try
+        {
+            var (slug, appId) = await SeedAppAsync(admin, RecordStoreModel);
+            var (_, otherId) = await SeedAppAsync(admin, RecordStoreModel);
+            var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+            var memberId = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+            await access.GrantMembershipAsync(appId, memberId, creator: true, reviewer: false);
+            await access.GrantMembershipAsync(otherId, memberId, creator: true, reviewer: true);
+            using var member = fixture.CreateBrowser(host);
+            var login = await KeycloakBrowser.TryLoginAsync(member, new Uri(PlatformOrigin, "/bff/login"),
+                KeycloakRealm.Username, KeycloakRealm.UserPassword);
+            Assert.True(login.LoggedIn);
+
+            // Creator here, Reviewer only in the other Application: nothing about this one is open.
+            var request = new Uri(PlatformOrigin, $"/api/design/applications/{slug}/entities/Disclosure/storage-switch");
+            var single = new Uri(PlatformOrigin, $"/api/admin/storage-switches/{appId}/Disclosure");
+            using (var denied = await SendAsync(member, HttpMethod.Post, request))
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            using (var requested = await SendAsync(admin, HttpMethod.Post, request))
+                Assert.Equal(HttpStatusCode.Created, requested.StatusCode);
+            using (var denied = await SendAsync(member, HttpMethod.Post, new Uri($"{single}/approve")))
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            using (var denied = await member.GetAsync(single))
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            Assert.Equal("Requested", await ScalarAsync<string>(
+                "SELECT state FROM records.storage_switches WHERE application_id = $1", appId));
+
+            // The list is Admin only: a Reviewer is refused even in their own Application.
+            foreach (var application in new[] { appId, otherId })
+                using (var denied = await member.GetAsync(
+                           new Uri(PlatformOrigin, $"/api/admin/storage-switches/{application}")))
+                    Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await worker.StopAsync();
+            await worker.DisposeAsync();
+        }
+    }
+
     private async Task<(string Slug, Guid AppId)> SeedAppAsync(HttpClient admin, string model)
     {
         var slug = "s" + Guid.NewGuid().ToString("N")[..12];

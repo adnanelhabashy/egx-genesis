@@ -32,6 +32,7 @@ public interface IStorageSwitches
     Task<StorageSwitchStatus> RequestAsync(Guid applicationId, Guid actorId, string entity, CancellationToken cancellationToken = default);
     Task<StorageSwitchStatus> ApproveAsync(Guid applicationId, Guid actorId, string entity, CancellationToken cancellationToken = default);
     Task<StorageSwitchStatus?> GetAsync(Guid applicationId, string entity, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<StorageSwitchStatus>> ListAsync(Guid applicationId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<Guid>> GetMismatchedIdsAsync(Guid applicationId, string entity, CancellationToken cancellationToken = default);
     Task<StorageSwitchStatus> StartAsync(Guid applicationId, Guid actorId, string entity, CancellationToken cancellationToken = default);
     Task<StorageSwitchStatus> ResumeAsync(Guid applicationId, Guid actorId, string entity, CancellationToken cancellationToken = default);
@@ -122,6 +123,20 @@ public sealed class StorageSwitch(
             cmd.Parameters.AddWithValue(applicationId);
             cmd.Parameters.AddWithValue(entity);
             return await ReadOptionalAsync(cmd, cancellationToken);
+        });
+
+    public Task<IReadOnlyList<StorageSwitchStatus>> ListAsync(Guid applicationId,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                $"SELECT {Columns} FROM records.storage_switches WHERE application_id = $1 ORDER BY entity", conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            var switches = new List<StorageSwitchStatus>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                switches.Add(Read(reader));
+            return (IReadOnlyList<StorageSwitchStatus>)switches;
         });
 
     public async Task<IReadOnlyList<Guid>> GetMismatchedIdsAsync(Guid applicationId, string entity,
