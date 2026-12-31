@@ -184,3 +184,48 @@ test('Grid_start_workflow_failure_is_shown', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'بدء سير العمل' }))
   expect(await screen.findByText('تعذّر بدء سير العمل.')).toBeTruthy()
 })
+
+test('Grid_search_reaches_rows_totals_and_export', async () => {
+  const calls: URL[] = []
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    const called = new URL(String(url), 'https://hr.egx.test')
+    calls.push(called)
+    if (called.pathname.endsWith('/aggregate'))
+      return Promise.resolve(new Response(JSON.stringify({ groups: [{ group: 'fees', value: 1 }] })))
+    if (called.searchParams.get('q') === 'nothing') return Promise.resolve(jsonResponse([], 0))
+    return Promise.resolve(jsonResponse([row], 3))
+  }))
+  const last = (path: string) => calls.filter((url) => url.pathname === path).at(-1)?.searchParams
+  const list = '/api/records/Disclosure'
+
+  render(
+    <LocaleProvider initialLocale="en">
+      <Grid entity="Disclosure" columns={columns} pageSize={2} onOpenRecord={vi.fn()} onStartWorkflow={vi.fn()} />
+    </LocaleProvider>,
+  )
+  await screen.findByRole('table')
+  expect(last(list)?.has('q')).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  await waitFor(() => expect(last(list)?.get('skip')).toBe('2'))
+  fireEvent.change(await screen.findByLabelText('Group by'), { target: { value: 'reason' } })
+
+  // Typing alone sends nothing; submitting searches from the first page.
+  const box = screen.getByRole('searchbox', { name: 'Search this grid' })
+  fireEvent.change(box, { target: { value: ' أحمد ' } })
+  expect(calls.some((url) => url.searchParams.has('q'))).toBe(false)
+  fireEvent.submit(screen.getByRole('search'))
+  await waitFor(() => expect(last(list)?.get('q')).toBe('أحمد'))
+  expect(last(list)?.has('skip')).toBe(false)
+  await waitFor(() => expect(last(`${list}/aggregate`)?.get('q')).toBe('أحمد'))
+  fireEvent.click(screen.getByRole('button', { name: 'CSV' }))
+  await waitFor(() => expect(last(`${list}/export`)?.get('q')).toBe('أحمد'))
+
+  fireEvent.change(box, { target: { value: 'nothing' } })
+  fireEvent.submit(screen.getByRole('search'))
+  expect(await screen.findByText('No rows match the search.')).toBeTruthy()
+
+  // Emptying the box shows every row again without a submit.
+  fireEvent.change(box, { target: { value: '' } })
+  await waitFor(() => expect(last(list)?.has('q')).toBe(false))
+  expect(await screen.findByRole('table')).toBeTruthy()
+})

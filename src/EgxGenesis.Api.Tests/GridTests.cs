@@ -441,6 +441,12 @@ public sealed class GridTests : IClassFixture<SharedTablesFixture>
                 Filters: [new RecordFilter("reason", "eq", "a")]));
         Assert.Equal(10m, Assert.Single(filtered.Rows!).Value);
 
+        // #538: the search the Grid shows also decides which rows the totals count.
+        var searched = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+            new RecordAggregate("sum", GroupBy: "reason", ValueField: "amount", Search: "B"));
+        Assert.Equal([("b", 30m)],
+            searched.Rows!.Select(row => (row.Group!, row.Value!.Value)).ToArray());
+
         // count ignores ValueField, even a hidden one; any other function needs a numeric one.
         var countHiddenValue = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
             new RecordAggregate("count", ValueField: "examinerNotes"));
@@ -482,6 +488,30 @@ public sealed class GridTests : IClassFixture<SharedTablesFixture>
         Assert.Equal(RecordOutcome.Invalid, hiddenFilter.Outcome);
         Assert.Equal("unreadable_field", hiddenFilter.Error);
         Assert.Equal("examinerNotes", hiddenFilter.ErrorField);
+    }
+
+    // #538: a caller who may read no text field finds nothing; dropping the search would show every row.
+    [Fact]
+    public async Task Search_without_a_readable_text_field_matches_nothing()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, DisclosureModel);
+        await SeedPartnerAsync(AppA, PartnerA, readFields: ["amount"],
+            writeFields: ["amount", "reason", "examinerNotes"]);
+        await SeedRecordForPartnerAsync(AppA, PartnerA,
+            """{"amount": 10, "reason": "ok", "examinerNotes": "secret"}""");
+
+        foreach (var search in new[] { "secret", "zzz" })
+        {
+            var found = await records.QueryAsync(AppA, PartnerA, NoGroups, "Disclosure", 1,
+                new RecordQuery(Search: search));
+            Assert.Equal(RecordOutcome.Ok, found.Outcome);
+            Assert.Empty(found.Records!);
+            Assert.Equal(0L, found.Total);
+            var count = await records.AggregateAsync(AppA, PartnerA, NoGroups, "Disclosure",
+                new RecordAggregate("count", Search: search));
+            Assert.Equal(0m, Assert.Single(count.Rows!).Value);
+        }
     }
 
     [Theory]
