@@ -90,6 +90,14 @@ public sealed class BffLoginTests(BffLoginFixture fixture) : IClassFixture<BffLo
             Assert.Equal(expected, await response.Content.ReadAsStringAsync());
         }
 
+        // #503: the switch screen, opened from the Application's page on the platform domain.
+        using (var storageSwitch = await browser.GetAsync(new Uri(BffLoginFixture.PlatformOrigin,
+                   "/admin/applications/7d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6/entities/Disclosure/storage-switch")))
+        {
+            Assert.Equal(HttpStatusCode.OK, storageSwitch.StatusCode);
+            Assert.Equal(expected, await storageSwitch.Content.ReadAsStringAsync());
+        }
+
         // Not a catch-all: the API surface and paths the shell does not route keep their 404.
         foreach (var path in new[] { "/api/unknown", "/tasks/1/2", "/admin/something" })
         {

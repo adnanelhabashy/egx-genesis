@@ -252,6 +252,35 @@ public sealed class PackageImportTests(BffLoginFixture fixture) : IClassFixture<
             """, applicationId));
     }
 
+    // #503: the same guard as Publish, whatever path stores the Data Model Version.
+    [Fact]
+    public async Task Import_of_a_switched_entity_is_refused()
+    {
+        const string model = """{"fields":[{"name":"amount","type":"number","required":true}]}""";
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var (applicationId, _) = await CreateApplicationAsync(admin);
+        using (var first = await SendPackageAsync(admin, applicationId,
+                   PackageZip(1, ("DataModel", "Disclosure", 1, model)), publish: true))
+            Assert.True(first.StatusCode == HttpStatusCode.OK, await first.Content.ReadAsStringAsync());
+        await AdminExecuteAsync(
+            """
+            INSERT INTO records.storage_switches (application_id, entity, state, requested_by)
+            VALUES ($1, 'Disclosure', 'Done', $2)
+            """, applicationId, Guid.NewGuid());
+
+        using var response = await SendPackageAsync(admin, applicationId, PackageZip(2,
+            ("DataModel", "Disclosure", 2, model.Replace("]}", """,{"name":"note","type":"string"}]}"""))), publish: true);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = Assert.Single(JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("errors").EnumerateArray()).GetString();
+        Assert.Contains("Storage Mode switch of Entity \"Disclosure\" has started", error);
+        Assert.Equal(1, await ActiveReleaseAsync(applicationId));
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM records.data_model_versions WHERE application_id = $1", applicationId));
+    }
+
     [Fact]
     public async Task Imported_managed_table_is_created()
     {

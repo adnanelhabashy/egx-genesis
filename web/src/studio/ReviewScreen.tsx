@@ -262,7 +262,9 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
     const errors = problemErrors(body)
     if (response.status === 400 && isObject(body) && typeof body.kind === 'string'
       && typeof body.key === 'string' && errors.length > 0) {
-      setRowErrors((previous) => ({ ...previous, [`${body.kind}/${body.key}`]: errors }))
+      const shown = body.error === 'storage_switch_started'
+        ? [t(lang, 'review.switchStarted').replace('{entity}', body.key)] : errors
+      setRowErrors((previous) => ({ ...previous, [`${body.kind}/${body.key}`]: shown }))
       return
     }
     setStatus(t(lang, 'review.publishFailed'))

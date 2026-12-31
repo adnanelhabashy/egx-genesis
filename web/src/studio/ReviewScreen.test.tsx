@@ -60,6 +60,24 @@ test('Error_next_to_definition puts publish errors in the failing row', async ()
   expect(within(workflowRow).getByText('expressions.amount')).toBeTruthy()
 })
 
+test.each([
+  ['en', 'Publish', 'The Storage Mode switch of Entity “Disclosure” has started'],
+  ['ar', 'نشر', 'بدأ تحويل وضع التخزين للكيان «Disclosure»'],
+] as const)('A started storage switch refuses Publish with a sentence in %s', async (locale, button, sentence) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    if (url.endsWith('/review'))
+      return review('reviewer', { definitions: [{ kind: 'DataModel', key: 'Disclosure', draft: '{"fields":[{"name":"note"}]}', active: '{"fields":[]}' }] })
+    return json({ error: 'storage_switch_started', kind: 'DataModel', key: 'Disclosure', errors: ['server text'] }, 400)
+  }))
+  render(<ReviewScreen application="hr" lang={locale} />)
+  fireEvent.click(await screen.findByRole('button', { name: button }))
+  const row = await screen.findByRole('region', { name: 'DataModel · Disclosure' })
+  expect((await within(row).findByRole('alert')).textContent).toContain(sentence)
+  expect(within(row).queryByText('server text')).toBeNull()
+})
+
 test('Review_screen_is_keyboard_accessible', async () => {
   const send = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
     const url = String(input)

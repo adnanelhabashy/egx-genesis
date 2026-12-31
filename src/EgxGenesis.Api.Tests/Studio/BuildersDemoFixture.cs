@@ -115,6 +115,11 @@ public sealed class BuildersDemoFixture : IAsyncLifetime
                    (gen_random_uuid(), '{application.Id}', 1, 250, 'Office chairs', 'approved')
             """);
 
+    /// <summary>The rows in the Entity's Managed Table (#503).</summary>
+    public async Task<long> CountPurchaseRequestsAsync(ApplicationInfo application) =>
+        (await tables.AdminQueryAsync($"""SELECT count(*) FROM "app_{application.Slug}"."PurchaseRequest" """,
+            (NpgsqlDataReader reader) => reader.GetInt64(0))).Single();
+
     public Task<IReadOnlyList<int>> ReleasesAsync(ApplicationInfo application) =>
         tables.AdminQueryAsync(
             "SELECT release_no FROM applications.releases WHERE application_id = $1 ORDER BY release_no",
