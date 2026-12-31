@@ -166,6 +166,19 @@ public interface IWorkflows
     Task<HumanTaskStep?> GetTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
 
+    /// <summary>Pins a task-scoped Attachment request to the task's actual Record, field and
+    /// effective step field access (ADR-0059, T5 gate): the caller must see the task and hold
+    /// read on the field under its role, and the step snapshot must not hide the field. The
+    /// Attachment must belong to the task's Record; anything else is null (uniform 404).</summary>
+    Task<TaskAttachmentPin?> ResolveTaskAttachmentAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId, CancellationToken cancellationToken = default);
+
+    /// <summary>The task-scoped Record and hidden-field pin for a search (no single Attachment):
+    /// every hit is still re-authorized by AttachmentsModule, and a field the step hides is
+    /// excluded. Null (a uniform empty/404) for anyone who may not see the task.</summary>
+    Task<TaskAttachmentPin?> ResolveTaskScopeAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
+
     /// <summary>Whether the caller is a Member holding the Escalation Application Role of an
     /// Escalated task (#447); such a holder may open and reassign that task without the
     /// 'reassign' permission.</summary>
@@ -268,7 +281,7 @@ public interface IWorkflows
 internal sealed partial class WorkflowsModule(Func<string> connectionString, IRecords? records = null,
     IApplications? applications = null, IAccess? access = null, Func<string?>? appConnectionString = null,
     IPartnerScope? partnerScope = null, TimeProvider? timeProvider = null, IOutbox? outbox = null,
-    IAudit? audit = null, ISubmissions? submissions = null)
+    IAudit? audit = null, ISubmissions? submissions = null, Func<IAttachments?>? attachments = null)
     : IWorkflows
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -1018,6 +1031,58 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             processing, previous);
     }
 
+    public async Task<TaskAttachmentPin?> ResolveTaskAttachmentAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, Guid attachmentId,
+        CancellationToken cancellationToken = default)
+    {
+        var scope = await ResolveTaskPinAsync(applicationId, taskId, actorId, groups, cancellationToken);
+        if (scope is null) return null;
+        var identity = await Attachments().TaskIdentityAsync(applicationId, attachmentId, cancellationToken);
+        if (identity is not { } id || id.RecordId != scope.Value.RecordId) return null;
+        if (scope.Value.HiddenFields.Contains(id.Field)) return null;
+        if (!await Access().CanAsync(applicationId, actorId, groups, "read",
+                $"{scope.Value.Entity}.{id.Field}", cancellationToken))
+            return null;
+        return new TaskAttachmentPin(scope.Value.RecordId, id.Field, scope.Value.HiddenFields);
+    }
+
+    public async Task<TaskAttachmentPin?> ResolveTaskScopeAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
+    {
+        var scope = await ResolveTaskPinAsync(applicationId, taskId, actorId, groups, cancellationToken);
+        return scope is null ? null
+            : new TaskAttachmentPin(scope.Value.RecordId, null, scope.Value.HiddenFields);
+    }
+
+    private async Task<(Guid RecordId, string Entity, IReadOnlySet<string> HiddenFields)?> ResolveTaskPinAsync(
+        Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,
+        CancellationToken cancellationToken)
+    {
+        groups ??= [];
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
+        StepRow? row = null;
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
+        {
+            row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false,
+                cancellationToken);
+            return 0;
+        });
+        if (row is null || !row.Member
+            || (row.AssigneeId != actorId && row.ClaimedBy != actorId
+                && !(row.State == "Escalated" && row.EscalationRoleHolder)))
+            return null;
+        if (row.RecordId is not { } recordId) return null;
+        var form = await PinnedFormAsync(applicationId, row, cancellationToken);
+        if (form is null) return null;
+        var binding = FormioSchema.Binding(form.Content);
+        if (binding.Entity is null) return null;
+        var hidden = row.FieldAccess
+            .Where(entry => entry.Value == StepFieldAccess.Hidden)
+            .Select(entry => entry.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        return (recordId, binding.Entity, hidden);
+    }
+
     public async Task<bool> IsEscalationRoleHolderAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
     {
@@ -1536,6 +1601,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
 
     private IAccess Access() => access ?? throw new InvalidOperationException(
         "The Access module is required to list a step's writable fields (ADR-0047).");
+
+    private IAttachments Attachments() => attachments?.Invoke() ?? throw new InvalidOperationException(
+        "The Records module's Attachments are required for a task-scoped Attachment request (ADR-0059).");
 
     private IPartnerScope PartnerResolver() => partnerScope ?? throw new InvalidOperationException(
         "The Access module is required to resolve the caller's Partner scope (ADR-0022).");
@@ -2056,7 +2124,7 @@ public static partial class WorkflowsModuleRegistration
             sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
             appConnectionString is null ? null : () => appConnectionString(sp),
             sp.GetService<IPartnerScope>(), sp.GetService<TimeProvider>(), sp.GetService<IOutbox>(),
-            sp.GetService<IAudit>(), sp.GetService<ISubmissions>()));
+            sp.GetService<IAudit>(), sp.GetService<ISubmissions>(), () => sp.GetService<IAttachments>()));
         // #239: the Record page's history. The Partner scope resolves the caller per request.
         services.AddSingleton<IWorkflowHistory>(sp =>
             new WorkflowHistory(() => connectionString(sp), sp.GetRequiredService<IPartnerScope>()));

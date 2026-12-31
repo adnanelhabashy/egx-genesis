@@ -11,7 +11,17 @@ public enum AttachmentOutcome
     NotFound,
     Denied,
     Invalid,
+    /// <summary>Mayan is unreachable; the caller answers a retryable document_store_unavailable
+    /// and never falls back to stale bytes (ADR-0059).</summary>
+    Unavailable,
 }
+
+/// <summary>A task-scoped request is pinned to the task's actual Record and Attachment field
+/// (T5 gate): the Workflows module resolves it from the task and its effective step field
+/// access; the row must match it or the answer is the same 404 as an unknown Attachment.</summary>
+public sealed record TaskAttachmentPin(Guid RecordId, string? Field, IReadOnlySet<string> HiddenFields);
+
+public sealed record AttachmentSearchHit(Guid AttachmentId, string FileName, string ContentType);
 
 public sealed record AttachmentUploadResult(AttachmentOutcome Outcome, Guid? Id = null,
     string? ErrorCode = null);
@@ -19,8 +29,24 @@ public sealed record AttachmentUploadResult(AttachmentOutcome Outcome, Guid? Id 
 public sealed record AttachmentDownloadResult(AttachmentOutcome Outcome, string? FileName = null,
     string? ContentType = null, Stream? Content = null);
 
-/// <summary>The scan state the Form component polls while an upload is quarantined.</summary>
-public sealed record AttachmentStateResult(AttachmentOutcome Outcome, string? ScanState = null);
+/// <summary>The scan state the Form component polls while an upload is quarantined, plus the
+/// Mayan document readiness when the document store is enabled (ADR-0059).</summary>
+public sealed record AttachmentStateResult(AttachmentOutcome Outcome, string? ScanState = null,
+    string? DocumentState = null);
+
+public sealed record AttachmentPreviewResult(AttachmentOutcome Outcome, byte[]? Content = null,
+    string? ContentType = null);
+
+public sealed record AttachmentVersionsResult(AttachmentOutcome Outcome,
+    IReadOnlyList<MayanVersionInfo>? Versions = null);
+
+public sealed record AttachmentOcrResult(AttachmentOutcome Outcome, string? Text = null);
+
+public sealed record AttachmentDetailsResult(AttachmentOutcome Outcome,
+    MayanDocumentDetails? Details = null);
+
+public sealed record AttachmentSearchResult(AttachmentOutcome Outcome,
+    IReadOnlyList<AttachmentSearchHit>? Hits = null);
 
 /// <summary>Private object storage (SeaweedFS S3, ADR-0028): bytes by opaque key. The
 /// quarantine and clean keys are Application- and Attachment-scoped, so one Application's
@@ -54,23 +80,53 @@ public interface IAttachments
 
     Task<AttachmentDownloadResult> DownloadAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid attachmentId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null);
 
     /// <summary>The scan state, for the Form component's progress; same visibility as a
     /// download, without requiring Clean.</summary>
     Task<AttachmentStateResult> GetStateAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid attachmentId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null);
+
+    /// <summary>Mayan document reads (ADR-0059): every one runs the same Genesis
+    /// authorization as a download before resolving the Attachment's Mayan ids server-side.</summary>
+    Task<AttachmentPreviewResult> PreviewAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null);
+
+    Task<AttachmentVersionsResult> VersionsAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null);
+
+    Task<AttachmentOcrResult> OcrAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null);
+
+    Task<AttachmentDetailsResult> DetailsAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null);
+
+    /// <summary>Full-text search scoped to this Application and re-authorized per hit.</summary>
+    Task<AttachmentSearchResult> SearchAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string query, int take,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null);
 
     Task<bool> CanBindAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid attachmentId, Guid recordId,
         string field, Guid? taskAssigneeId, CancellationToken cancellationToken = default);
+
+    /// <summary>The Attachment's Record and field with no authorization (T5 step gate):
+    /// only the Workflows module calls it to pin a task request to the task's own Record,
+    /// field and effective read permission before <see cref="DownloadAsync"/> and friends
+    /// run. It grants nothing by itself.</summary>
+    Task<(Guid? RecordId, string Field)?> TaskIdentityAsync(Guid applicationId, Guid attachmentId,
+        CancellationToken cancellationToken = default);
 }
 
 // Runs as egx_records under the Application's (and the caller's Partner's) scope; the
 // policies in 029_attachments.sql isolate every row and every object key by Application.
 internal sealed class AttachmentsModule(Func<string> connectionString, IAccess access,
-    IPartnerScope partnerScope, IAttachmentStore store) : IAttachments
+    IPartnerScope partnerScope, IAttachmentStore store, IMayanAttachments? mayan = null) : IAttachments
 {
     /// <summary>500 MiB of live (quarantined or clean) bytes per Application.</summary>
     public const long ApplicationStoredLimit = 500L * 1024 * 1024;
@@ -177,15 +233,35 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
 
     public async Task<AttachmentDownloadResult> DownloadAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid attachmentId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
     {
-        groups ??= [];
-        var partner = await partnerScope.ResolveAsync(applicationId, actorId, groups, cancellationToken);
-        var row = await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
-            conn => LoadVisibleAsync(conn, applicationId, actorId, groups, attachmentId, cancellationToken),
-            groups);
+        var row = await LoadAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
         if (row is not { ScanState: "Clean" })
             return new AttachmentDownloadResult(AttachmentOutcome.NotFound);
+
+        if (mayan is { Enabled: true })
+        {
+            // Mayan is the document store once configured: only a Stored Attachment (or a
+            // pre-existing unmigrated row read from the legacy clean object, under the same
+            // authorization) is readable. A Clean row awaiting its push is 404/processing.
+            if (row.MayanState == "Stored" && row.MayanDocumentId is { } documentId
+                && row.MayanFileId is { } fileId)
+            {
+                try
+                {
+                    var bytes = await mayan.OpenFileAsync(documentId, fileId, 16 * 1024 * 1024,
+                        cancellationToken);
+                    return new AttachmentDownloadResult(AttachmentOutcome.Ok, row.FileName,
+                        row.StoredContentType, new MemoryStream(bytes, writable: false));
+                }
+                catch (MayanUnavailableException)
+                {
+                    return new AttachmentDownloadResult(AttachmentOutcome.Unavailable);
+                }
+            }
+            if (!row.LegacyClean)
+                return new AttachmentDownloadResult(AttachmentOutcome.NotFound);
+        }
 
         // The verdict, not the object, opens the file: a missing clean object is a 404, never
         // an error that reveals the registry row.
@@ -198,16 +274,181 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
 
     public async Task<AttachmentStateResult> GetStateAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid attachmentId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
+    {
+        var row = await LoadAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
+        if (row is null)
+            return new AttachmentStateResult(AttachmentOutcome.NotFound);
+        string? documentState = null;
+        if (mayan is { Enabled: true })
+        {
+            documentState = row.MayanState == "Stored"
+                || (row.LegacyClean && row.ScanState == "Clean")
+                ? "Stored"
+                : row.MayanState == "Failed" ? "Failed"
+                : row.ScanState == "Clean" ? "Processing" : null;
+        }
+        return new AttachmentStateResult(AttachmentOutcome.Ok, row.ScanState, documentState);
+    }
+
+    public async Task<AttachmentPreviewResult> PreviewAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
+    {
+        var row = await LoadStoredAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
+        if (row is null) return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
+        try
+        {
+            var preview = await mayan!.PreviewAsync(row.MayanDocumentId!.Value, cancellationToken);
+            return preview.Kind == MayanPreviewKind.NoPages || preview.Bytes is null
+                ? new AttachmentPreviewResult(AttachmentOutcome.NotFound)
+                : new AttachmentPreviewResult(AttachmentOutcome.Ok, preview.Bytes, preview.ContentType);
+        }
+        catch (MayanUnavailableException)
+        {
+            return new AttachmentPreviewResult(AttachmentOutcome.Unavailable);
+        }
+    }
+
+    public async Task<AttachmentVersionsResult> VersionsAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
+    {
+        var row = await LoadStoredAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
+        if (row is null) return new AttachmentVersionsResult(AttachmentOutcome.NotFound);
+        try
+        {
+            return new AttachmentVersionsResult(AttachmentOutcome.Ok,
+                await mayan!.VersionsAsync(row.MayanDocumentId!.Value, cancellationToken));
+        }
+        catch (MayanUnavailableException)
+        {
+            return new AttachmentVersionsResult(AttachmentOutcome.Unavailable);
+        }
+    }
+
+    public async Task<AttachmentOcrResult> OcrAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
+    {
+        var row = await LoadStoredAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
+        if (row is null) return new AttachmentOcrResult(AttachmentOutcome.NotFound);
+        try
+        {
+            return new AttachmentOcrResult(AttachmentOutcome.Ok,
+                await mayan!.OcrTextAsync(row.MayanDocumentId!.Value, cancellationToken));
+        }
+        catch (MayanUnavailableException)
+        {
+            return new AttachmentOcrResult(AttachmentOutcome.Unavailable);
+        }
+    }
+
+    public async Task<AttachmentDetailsResult> DetailsAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
+    {
+        var row = await LoadStoredAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
+        if (row is null) return new AttachmentDetailsResult(AttachmentOutcome.NotFound);
+        try
+        {
+            return new AttachmentDetailsResult(AttachmentOutcome.Ok,
+                await mayan!.DetailsAsync(row.MayanDocumentId!.Value, cancellationToken));
+        }
+        catch (MayanUnavailableException)
+        {
+            return new AttachmentDetailsResult(AttachmentOutcome.Unavailable);
+        }
+    }
+
+    public async Task<AttachmentSearchResult> SearchAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string query, int take,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
+    {
+        groups ??= [];
+        if (mayan is not { Enabled: true } || string.IsNullOrWhiteSpace(query) || query.Length > 200)
+            return new AttachmentSearchResult(AttachmentOutcome.NotFound);
+        var limit = Math.Clamp(take, 1, 50);
+        IReadOnlyList<MayanSearchHit> mayanHits;
+        try
+        {
+            mayanHits = await mayan.SearchAsync(query.Trim(), limit, cancellationToken);
+        }
+        catch (MayanUnavailableException)
+        {
+            return new AttachmentSearchResult(AttachmentOutcome.Unavailable);
+        }
+        if (mayanHits.Count == 0)
+            return new AttachmentSearchResult(AttachmentOutcome.Ok, []);
+        var partner = await partnerScope.ResolveAsync(applicationId, actorId, groups, cancellationToken);
+        var authorized = await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
+            async conn =>
+            {
+                // Re-authorize every hit through the same Record/field/Partner (and task pin)
+                // rule before any count, snippet or result is built; unauthorized hits vanish.
+                var map = new List<AttachmentSearchHit>();
+                foreach (var hit in mayanHits)
+                {
+                    if (map.Count >= limit) break;
+                    Guid? attachmentId = null;
+                    await using (var lookup = new NpgsqlCommand(
+                        """
+                        SELECT id FROM records.attachments
+                        WHERE application_id = $1 AND mayan_document_id = $2 AND mayan_state = 'Stored'
+                        """, conn))
+                    {
+                        lookup.Parameters.AddWithValue(applicationId);
+                        lookup.Parameters.AddWithValue(hit.DocumentId);
+                        if (await lookup.ExecuteScalarAsync(cancellationToken) is Guid found)
+                            attachmentId = found;
+                    }
+                    if (attachmentId is not { } id) continue;
+                    var row = await LoadVisibleAsync(conn, applicationId, actorId, groups, id, pin,
+                        cancellationToken);
+                    if (row is not { ScanState: "Clean", MayanState: "Stored" }) continue;
+                    map.Add(new AttachmentSearchHit(id, row.FileName, row.StoredContentType));
+                }
+                return map;
+            }, groups);
+        return new AttachmentSearchResult(AttachmentOutcome.Ok, authorized);
+    }
+
+    public async Task<(Guid? RecordId, string Field)?> TaskIdentityAsync(Guid applicationId,
+        Guid attachmentId, CancellationToken cancellationToken = default)
+    {
+        return await ApplicationScope.RunAsync<(Guid? RecordId, string Field)?>(ConnectionString(),
+            applicationId, null, PartnerScope.Internal, async conn =>
+            {
+                await using var select = new NpgsqlCommand(
+                    "SELECT record_id, field FROM records.attachments WHERE application_id = $1 AND id = $2",
+                    conn);
+                select.Parameters.AddWithValue(applicationId);
+                select.Parameters.AddWithValue(attachmentId);
+                await using var reader = await select.ExecuteReaderAsync(cancellationToken);
+                if (!await reader.ReadAsync(cancellationToken)) return null;
+                return ((Guid?)(reader.IsDBNull(0) ? null : reader.GetGuid(0)), reader.GetString(1));
+            });
+    }
+
+    private async Task<AttachmentRow?> LoadAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId, TaskAttachmentPin? pin,
+        CancellationToken cancellationToken)
     {
         groups ??= [];
         var partner = await partnerScope.ResolveAsync(applicationId, actorId, groups, cancellationToken);
-        var row = await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
-            conn => LoadVisibleAsync(conn, applicationId, actorId, groups, attachmentId, cancellationToken),
-            groups);
-        return row is null
-            ? new AttachmentStateResult(AttachmentOutcome.NotFound)
-            : new AttachmentStateResult(AttachmentOutcome.Ok, row.ScanState);
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner,
+            conn => LoadVisibleAsync(conn, applicationId, actorId, groups, attachmentId, pin,
+                cancellationToken), groups);
+    }
+
+    private async Task<AttachmentRow?> LoadStoredAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId, TaskAttachmentPin? pin,
+        CancellationToken cancellationToken)
+    {
+        if (mayan is not { Enabled: true }) return null;
+        var row = await LoadAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
+        // Only a Stored Mayan link is readable; legacy bytes never stand in for a Mayan feature.
+        return row is { ScanState: "Clean", MayanState: "Stored", MayanDocumentId: not null } ? row : null;
     }
 
     public async Task<bool> CanBindAsync(Guid applicationId, Guid actorId,
@@ -276,12 +517,13 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
     // start-Form upload is visible to its uploader alone (#191 removes what nobody binds).
     private async Task<AttachmentRow?> LoadVisibleAsync(NpgsqlConnection conn, Guid applicationId,
         Guid actorId, IReadOnlyCollection<string> groups, Guid attachmentId,
-        CancellationToken cancellationToken)
+        TaskAttachmentPin? pin, CancellationToken cancellationToken)
     {
         await using var select = new NpgsqlCommand(
             """
             SELECT record_id, human_task_id, field, file_name, stored_content_type, scan_state,
-                   storage_key, uploaded_by
+                   storage_key, uploaded_by, mayan_document_id, mayan_file_id, mayan_state,
+                   legacy_clean
             FROM records.attachments
             WHERE application_id = $1 AND id = $2
             """, conn);
@@ -296,8 +538,19 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
                 reader.IsDBNull(0) ? null : reader.GetGuid(0),
                 reader.IsDBNull(1) ? null : reader.GetGuid(1),
                 reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5),
-                reader.GetString(6), reader.GetGuid(7));
+                reader.GetString(6), reader.GetGuid(7),
+                reader.IsDBNull(8) ? null : reader.GetInt64(8),
+                reader.IsDBNull(9) ? null : reader.GetInt64(9),
+                reader.GetString(10), reader.GetBoolean(11));
         }
+
+        // A task-scoped request is pinned to that task's Record, field and step-hidden fields
+        // (T5 gate): a different Record/field or a hidden field is the same 404 as an
+        // invisible row.
+        if (pin is not null && (row.RecordId != pin.RecordId
+            || (pin.Field is not null && !string.Equals(row.Field, pin.Field, StringComparison.Ordinal))
+            || pin.HiddenFields.Contains(row.Field)))
+            return null;
 
         if (row.RecordId is not { } recordId)
             return row.UploadedBy == actorId ? row : null;
@@ -354,7 +607,8 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         new(AttachmentOutcome.Invalid, ErrorCode: errorCode);
 
     private sealed record AttachmentRow(Guid? RecordId, Guid? HumanTaskId, string Field, string FileName,
-        string StoredContentType, string ScanState, string StorageKey, Guid UploadedBy);
+        string StoredContentType, string ScanState, string StorageKey, Guid UploadedBy,
+        long? MayanDocumentId, long? MayanFileId, string MayanState, bool LegacyClean);
 }
 
 /// <summary>The Application-scoped object keys: quarantine bytes while scanning, clean bytes

@@ -786,6 +786,17 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         inner.OpenUnresolvedTask(applicationId, escalationRole, name, workflowInstanceId, activityId,
             activityInstanceId, assignmentRule, cancellationToken);
 
+    public Task<EgxGenesis.Modules.Records.TaskAttachmentPin?> ResolveTaskAttachmentAsync(
+        Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,
+        Guid attachmentId, CancellationToken cancellationToken = default) =>
+        inner.ResolveTaskAttachmentAsync(applicationId, taskId, actorId, groups, attachmentId,
+            cancellationToken);
+
+    public Task<EgxGenesis.Modules.Records.TaskAttachmentPin?> ResolveTaskScopeAsync(
+        Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,
+        CancellationToken cancellationToken = default) =>
+        inner.ResolveTaskScopeAsync(applicationId, taskId, actorId, groups, cancellationToken);
+
     public Task<HumanTaskActionResult> ClaimTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, CancellationToken cancellationToken = default) =>
         inner.ClaimTask(applicationId, taskId, actorId, groups, revision, cancellationToken);

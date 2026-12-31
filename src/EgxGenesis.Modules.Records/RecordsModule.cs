@@ -2029,7 +2029,39 @@ public static class RecordsModuleRegistration
         // schema and its RLS; the host provides the object store (SeaweedFS in production).
         services.AddSingleton<IAttachments>(sp =>
             new AttachmentsModule(() => connectionString(sp), sp.GetRequiredService<IAccess>(),
-                sp.GetRequiredService<IPartnerScope>(), sp.GetRequiredService<IAttachmentStore>()));
+                sp.GetRequiredService<IPartnerScope>(), sp.GetRequiredService<IAttachmentStore>(),
+                sp.GetService<IMayanAttachments>()));
+        return services;
+    }
+
+    /// <summary>ADR-0059: registers the Mayan REST client and the Mayan-backed Attachment
+    /// operations. Settings resolve at service resolution, so a test host can add Mayan
+    /// configuration after startup; an empty <c>Mayan:BaseUrl</c> leaves
+    /// <see cref="IMayanAttachments.Enabled"/> false and the existing Attachment behaviour
+    /// unchanged.</summary>
+    public static IServiceCollection AddMayanAttachments(this IServiceCollection services,
+        Func<IServiceProvider, string> connectionString, Func<IServiceProvider, string, string?> setting)
+    {
+        services.AddSingleton(sp => new MayanOptions(
+            setting(sp, "Mayan:BaseUrl") ?? "",
+            setting(sp, "Mayan:Username") ?? "",
+            setting(sp, "Mayan:Password") ?? "",
+            long.TryParse(setting(sp, "Mayan:SourceId"), out var sourceId) ? sourceId : 1,
+            setting(sp, "Mayan:OcrLanguage") ?? "ara+eng",
+            setting(sp, "Mayan:Token") ?? "",
+            setting(sp, "Mayan:TokenFile") ?? ""));
+        services.AddSingleton<IMayanClient>(sp => new MayanClient(new HttpClient(
+            new SocketsHttpHandler { AllowAutoRedirect = false })
+        {
+            Timeout = TimeSpan.FromSeconds(30),
+        }, sp.GetRequiredService<MayanOptions>()));
+        services.AddSingleton<IMayanAttachments>(sp => new MayanAttachments(
+            () => connectionString(sp),
+            sp.GetRequiredService<IMayanClient>(),
+            sp.GetRequiredService<IAttachmentStore>(),
+            sp.GetRequiredService<EgxGenesis.Modules.Audit.IAudit>(),
+            sp.GetService<IMayanIncidentSink>(),
+            sp.GetRequiredService<MayanOptions>()));
         return services;
     }
 }

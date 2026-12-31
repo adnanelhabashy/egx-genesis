@@ -111,6 +111,12 @@ builder.Services.AddSingleton<IAttachmentStore>(sp =>
         configuration["Attachments:AccessKey"] ?? "",
         configuration["Attachments:SecretKey"] ?? ""));
 });
+// ADR-0059: authorized Attachment reads proxy through Mayan as the service identity; the
+// browser never calls Mayan. Unset Mayan:BaseUrl leaves the existing S3 behaviour unchanged.
+builder.Services.AddMayanAttachments(
+    sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
+        ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."),
+    (sp, key) => sp.GetRequiredService<IConfiguration>()[key]);
 builder.Services.AddDirectory(builder.Configuration);
 
 // Host refresh (ADR-0045, issue #61): Publish calls every peer host's internal refresh

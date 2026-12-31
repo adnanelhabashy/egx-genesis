@@ -288,6 +288,33 @@
       ]
     },
     {
+      "clientId": "mayan",
+      "name": "Mayan EDMS (ADR-0059, dev/test only)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "mayan-dev-only-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "http://localhost:8001/oidc/callback/",
+        "http://127.0.0.1:8001/oidc/callback/"
+      ],
+      "webOrigins": [
+        "+"
+      ],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email",
+        "basic"
+      ]
+    },
+    {
       "clientId": "elsa-studio",
       "name": "EGX Genesis Elsa Studio (dev/test only)",
       "enabled": true,

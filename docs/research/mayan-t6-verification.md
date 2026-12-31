@@ -1,0 +1,107 @@
+# T6 Mayan stack and Attachment integration — verification
+
+Evidence for the T6 build (ADR-0059). Local only; harness and raw outputs stayed outside the
+repository in disposable Compose projects (`egx-t6-check`, `egx-t6-repo-check`); nothing was
+pushed. Pinned images are the same digests as in the ADRs and the T3 proof:
+Mayan `mayanedms/mayanedms:v4.12.2@sha256:03f7f43a686433e7dfc1151c3df37d8c376149e59b026008a5e846e578f03747`,
+Mayan PostgreSQL `14.15-alpine3.21@sha256:9a437826…`, Redis `7.4.5-alpine3.21@sha256:bb186d08…`,
+SeaweedFS `4.57@sha256:ac75168c…`.
+
+## Compose stack on SeaweedFS (repository `compose.yml`)
+
+An isolated project (`egx-t6-repo-check`, loopback ports only) brought up `seaweedfs`,
+`seaweedfs-init`, `mayan-postgres`, `mayan-redis`, `mayan`, `mailpit` from the repository
+`compose.yml` with the staged `tessdata_best` Arabic model (`ara.traineddata`, SHA-256
+`ab9d157d8e38ca00e7e39c7d5363a5239e053f5b0dbdb3167dde9d8124335896`). `mayan-setup` ran
+idempotently and wrote the `genesis-service` DRF token to the shared volume (never printed).
+
+Against that stack, as the provisioned service identity (token auth):
+
+- create Genesis-owned document type: 201, all four retention fields `null` on read-back;
+- upload a scanned Arabic PDF via `POST /api/v4/sources/1/actions/document_upload/execute/`
+  (`language: ara+eng`): 201;
+- Mayan download and the original fixture have identical SHA-256;
+- the file is present in SeaweedFS bucket `mayan` (S3 listing with the Mayan identity, byte
+  hash identical): **1 object, uploaded file found in bucket**;
+- Arabic query `البوصلة` returns the document through Mayan full-text search in 1.5 s
+  (image-only PDF; T3 measured ~6 s for a different fixture);
+- Mailpit SMTP reachable from the Mayan container (internal network);
+- `GET /oidc/authenticate/` redirects to the Keycloak realm `egx-genesis` with
+  `client_id=mayan` and the registered callback path `/oidc/callback/`. Full browser login and
+  screens are T7; the running dev realm must be re-imported after the realm JSON change
+  (the test fixture imports a fresh realm per run).
+
+`docker compose -f deploy/compose.yml config` validates with dummy required variables and
+contains **no Mailpit** service (production uses the internal EGX relay). The Mayan entrypoint
+wrapper refuses to start without `MAYAN_ADMIN_PASSWORD`; there is no default or
+auto-generated bootstrap admin password in either compose file.
+
+## Architecture finding: Mayan OIDC replaces password login
+
+Mayan supports one authentication backend (`MAYAN_AUTHENTICATION_BACKEND`) and selects the
+Django `AUTHENTICATION_BACKENDS` list from it; the OIDC backend (`DjangoAuthenticationBackendOIDC`)
+only accepts the OIDC callback. With Keycloak OIDC as the primary login, password login and
+the password token endpoint (`/api/v4/auth/token/obtain/`) do not work, so:
+
+- `mayan-setup` runs against the same database/media volume using the Django ORM (no admin
+  password, no HTTP), creates the least-privilege identity, attaches the role permissions
+  (exact set: 19), and rotates a DRF API token into the shared secret volume;
+- `MayanClient` reads `Mayan:TokenFile` (or `Mayan:Token`) and re-reads it after a 401, with
+  the old username/password token path kept only for a non-OIDC dev setup;
+- the local superuser created by `MAYAN_AUTOADMIN_PASSWORD` (operator secret) cannot log in
+  through password endpoints while OIDC is primary, so no bootstrap password is usable.
+
+## Real pinned Mayan ACL matrix (T5 operator/service gate)
+
+Against the real pinned Mayan image with synthetic local accounts (no Keycloak in this probe):
+`genesis-service` (global role permissions as provisioned), an ordinary user and a DMS
+administrator (non-superuser; ACL/type/role-management permissions only, **no** global
+document-scoped permission). For a Genesis-owned document created by the service identity:
+
+| Check | Ordinary | DMS administrator |
+| --- | --- | --- |
+| document view / download / preview / OCR | 404 | 404 |
+| comments / workflows / indexes | 404 | 404 |
+| export (POST) | 404 | 404 |
+| cabinet add / cabinet documents / cabinet view | 404 | 404 |
+| search by correlation label / by Arabic content term | no hit (200) | no hit (200) |
+| document list | absent (200) | absent (200) |
+
+34/34 checks passed. Then a Mayan-native document was created by the superuser and granted
+through a per-object ACL to each role (`document_view`, `document_file_view`,
+`document_version_view`, `document_file_download`, `ocr_content_view`): both the ordinary user
+and the DMS administrator received 200 on the document and its download and saw it in their
+document list. Mayan global role permissions are global: any routine role holding e.g.
+`comments.comment_view` reached a Genesis-owned document's comments list (200, empty), which
+is why routine roles must hold no global document-scoped permission and get per-object ACLs
+only. A Mayan superuser can read everything; that remains the documented, audited exception.
+
+## SeaweedFS identities
+
+With the repository `docker/seaweedfs/entrypoint.sh`-equivalent two-identity config in the
+isolated stack, an object was written to `egx-attachments` by the Genesis identity:
+
+- Genesis identity reading/listing/writing `mayan`: `AccessDenied` (3 attempts);
+- Mayan identity reading/listing/writing `egx-attachments`: `AccessDenied` (3 attempts);
+- each identity reading/listing its own bucket: allowed.
+
+## Automated tests
+
+- `dotnet test … --filter "FullyQualifiedName~Attachments.AttachmentTests"`: 13/13 passed
+  (the existing pipeline is unchanged when Mayan is not configured).
+- `dotnet test … --filter "FullyQualifiedName~Attachments.MayanAttachmentTests"`: 7/7 passed
+  (clean-only push and hash verification, infected/wrong-type never reach Mayan, hash
+  mismatch never links + Incident, lost upload reply reconciles without a duplicate, uniform
+  denial for record-without-field, other Partner and a task-hidden field + authorized
+  controls, Mayan down = 503 without stale bytes, retention drift reported and audited).
+- `scripts/test.sh` (fast suite) was run before this task was closed; see the task result for
+  the output.
+
+## Limits
+
+- The real-stack ACL probe used local Mayan accounts, not live Keycloak logins; Keycloak
+  client wiring is verified by the realm import tests and the OIDC redirect, full login is T7.
+- Search-index rebuild after a burst miss is a Mayan CLI task (`mayan-edms.py search_reindex`);
+  Genesis detects the miss and opens an Incident (`search_index_miss`), it does not fork Mayan.
+- GPG key import/verification is proven in T3 offline; T6 reads the signature list through
+  `/details` (empty when no signature exists).

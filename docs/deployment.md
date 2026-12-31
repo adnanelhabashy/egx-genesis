@@ -49,9 +49,48 @@ The API and the worker each read the same settings; the worker additionally need
 ## Mayan EDMS document store (ADR-0059)
 
 Attachments are stored in Mayan EDMS on SeaweedFS after the existing quarantine and ClamAV
-scan; Mayan is never the authorization point for a Business Record. This section records the
-measured image facts and the planned host addition; T6 adds the services to
-`deploy/compose.yml`.
+scan; Mayan is never the authorization point for a Business Record. The services live in
+`compose.yml` (dev/test) and `deploy/compose.yml` (hosts); the implementation is T6.
+
+- **Services.** `mayan` (Mayan 4.12.2), `mayan-postgres` (PostgreSQL 14.15), `mayan-redis`
+  (Redis 7.4.5), `seaweedfs-init` (idempotent bucket creation) and the one-shot `mayan-setup`
+  provisioning job. `mailpit` exists in `compose.yml` only (dev/test SMTP sink); the production
+  `deploy/compose.yml` has no Mailpit and points Mayan's mailer at the internal EGX relay.
+- **Buckets and identities.** SeaweedFS renders two S3 identities from the environment at
+  start (`docker/seaweedfs/entrypoint.sh`): the Genesis key can only read/write/list
+  `egx-attachments`, the Mayan key only `mayan`; neither can cross buckets (verified against
+  the pinned SeaweedFS, T6). `seaweedfs-init` creates both buckets on a fresh volume.
+- **OCR model.** `docker/mayan/fetch-models.sh` stages the pinned `tessdata_best` Arabic model
+  from its immutable tag URL and verifies SHA-256
+  `ab9d157d8e38ca00e7e39c7d5363a5239e053f5b0dbdb3167dde9d8124335896`; the file is gitignored
+  and mounted read-only; Mayan's entrypoint copies it into the Tesseract data path and refuses
+  to start without it. `MAYAN_OCR_LANGUAGE` defaults to `ara+eng` (verified: Arabic and English
+  scans both OCR and search).
+- **No bootstrap admin password survives.** The Mayan entrypoint wrapper refuses to start
+  without an operator-supplied `MAYAN_ADMIN_PASSWORD` (12+ chars, from the secret provider);
+  the image never auto-generates one and there is no default in either compose file. Rotate it
+  per EGX password policy.
+- **Service identity.** `mayan-setup` (`docker/mayan/setup.py`, idempotent) runs inside the
+  Mayan image against the same database and media volume (no admin password, no HTTP call)
+  and creates the non-superuser, non-staff `genesis-service` user, group and role with only
+  the global permissions Genesis needs (document type/metadata type setup, document
+  create/read, file/version download, OCR/content view, tags view, source view, signature
+  view, ACL view). Mayan supports one authentication backend and Keycloak OIDC is primary, so
+  password REST logins are unavailable: the job rotates the identity's DRF API token and
+  writes it to a shared secret volume (`mayan-token`, file `/run/egx/mayan/service-token`,
+  read by the API and worker via `Mayan__TokenFile`). The token is never printed, logged or in
+  the repository. Routine Mayan roles receive none of these global permissions; Mayan-native
+  document access is granted per object through ACLs (a global document-scoped permission
+  such as `document_view` or `comment_view` would expose every document, so routine roles
+  must not hold one). A Mayan superuser bypasses ACLs and can read Genesis-owned files: that
+  is a documented, named, audited exception owned by EGX IT (ADR-0059).
+- **Retention.** Genesis-owned document types are created with all four trash/delete fields
+  null and re-read before use; the worker checks every mapped type every 5 minutes and opens
+  an `attachment_mayan` Incident plus an audit row on drift.
+- **Search readiness.** After a document is stored the worker checks that a token from its OCR
+  text is found by Mayan full-text search; a bounded miss records an `attachment_mayan`
+  Incident (`search_index_miss`). Rebuilding Mayan's search index is an administrative Mayan
+  CLI task (`mayan-edms.py search_reindex`), not a REST call; Genesis does not fork Mayan.
 
 - **Images.** `mayanedms/mayanedms:v4.12.2@sha256:03f7f43a686433e7dfc1151c3df37d8c376149e59b026008a5e846e578f03747`
   (GPL-2.0; overlay only, no source fork), its PostgreSQL `14.15-alpine3.21` and Redis
@@ -76,7 +115,20 @@ measured image facts and the planned host addition; T6 adds the services to
   document-admin roles and future DMS use. Genesis-owned documents are granted only to the
   Genesis service identity, so other Mayan users see none of them.
 - **Email.** Email Approval uses Genesis's outbox and relay (ADR-0037/0061); Mayan's own mailer
-  points at the internal relay. Mailpit is the dev/test sink in compose.
+  points at the internal relay. Mailpit is the dev/test sink in `compose.yml` only.
+- **Settings.** Genesis reads `Mayan__BaseUrl`, `Mayan__Username`, `Mayan__TokenFile` (or
+  `Mayan__Token`), `Mayan__SourceId`, `Mayan__OcrLanguage`; an empty `Mayan__BaseUrl`
+  disables the integration and keeps the original S3 behaviour. `deploy/.env.example` lists
+  every key. Mayan's S3 credentials and OIDC client secret are separate Secret References;
+  the service-token volume is rotated by re-running `mayan-setup`. Mayan's OIDC client in the
+  Keycloak realm redirects to `http://localhost:8001/oidc/callback/` in dev (T7 completes the
+  live Keycloak login and screens).
+- **Genesis endpoints.** `GET /api/attachments/{id}` serves the Mayan file once stored;
+  `/preview`, `/versions`, `/ocr`, `/details` (metadata, tags, retention, GPG signature state)
+  and `/api/attachments/search?q=` proxy through Genesis authorization; a task-scoped request
+  adds `taskId=` and is pinned to that task's Record, field and hidden-field snapshot. A Clean
+  Attachment awaiting its push reports `documentState: "Processing"` on `/status`; Mayan being
+  down answers a retryable 503 `document_store_unavailable` with no stale bytes.
 
 ## Application Packages (#224, ADR-0035)
 

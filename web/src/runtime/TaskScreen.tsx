@@ -359,6 +359,7 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
                 theme={theme}
                 initialData={step.record.data}
                 recordId={step.task.recordId}
+                taskId={taskId}
                 onReady={(handle) => { form.current = handle }}
               />
             )}

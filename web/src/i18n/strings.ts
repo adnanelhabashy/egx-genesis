@@ -209,6 +209,7 @@ export const strings = {
   'attachment.uploading': { ar: 'جارٍ رفع الملف…', en: 'Uploading…' },
   'attachment.quarantined': { ar: 'الملف قيد الفحص.', en: 'The file is being scanned.' },
   'attachment.clean': { ar: 'الملف جاهز.', en: 'The file is ready.' },
+  'attachment.processing': { ar: 'الملف جاهز وفهرسته قيد المعالجة.', en: 'The file is ready and is being processed into the document store.' },
   'attachment.infected': { ar: 'الملف مصاب ولم يُحفظ.', en: 'The file is infected and was not saved.' },
   'attachment.failed': { ar: 'فشل فحص الملف ولم يُحفظ.', en: 'The file could not be scanned and was not saved.' },
   'attachment.retry': { ar: 'إعادة المحاولة', en: 'Retry' },

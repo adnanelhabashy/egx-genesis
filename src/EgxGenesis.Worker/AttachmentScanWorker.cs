@@ -22,6 +22,9 @@ public sealed class AttachmentScanWorker(
 {
     private readonly string connectionString = configuration["Records:ConnectionString"]
         ?? throw new InvalidOperationException("Records:ConnectionString is required (Attachments, ADR-0028).");
+    // ADR-0059: only a configured Mayan document store enqueues the clean-only push; without
+    // it the existing clean-object behaviour and tests are unchanged.
+    private readonly bool mayanEnabled = !string.IsNullOrWhiteSpace(configuration["Mayan:BaseUrl"]);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -113,14 +116,32 @@ public sealed class AttachmentScanWorker(
         }
 
         var clean = verdict == AttachmentScanVerdict.Clean;
-        await using var update = new NpgsqlCommand(
+        await using (var update = new NpgsqlCommand(
             clean
-                ? "UPDATE records.attachments SET scan_state = 'Clean', storage_key = $2 WHERE id = $1"
+                ? mayanEnabled
+                    ? "UPDATE records.attachments SET scan_state = 'Clean', storage_key = $2, mayan_state = 'Pending' WHERE id = $1"
+                    : "UPDATE records.attachments SET scan_state = 'Clean', storage_key = $2 WHERE id = $1"
                 : "UPDATE records.attachments SET scan_state = $2 WHERE id = $1",
-            conn, tx);
-        update.Parameters.AddWithValue(id);
-        update.Parameters.AddWithValue(clean ? cleanKey : verdict.ToString());
-        await update.ExecuteNonQueryAsync(cancellationToken);
+            conn, tx))
+        {
+            update.Parameters.AddWithValue(id);
+            update.Parameters.AddWithValue(clean ? cleanKey : verdict.ToString());
+            await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+        if (clean && mayanEnabled)
+        {
+            // One durable push operation per Clean Attachment, committed with the verdict:
+            // wrong-type, Infected, Failed and Quarantined rows never reach Mayan.
+            await using var enqueue = new NpgsqlCommand(
+                """
+                INSERT INTO records.attachment_mayan_operations (attachment_id, application_id, correlation_id)
+                VALUES ($1, $2, gen_random_uuid())
+                ON CONFLICT (attachment_id) DO NOTHING
+                """, conn, tx);
+            enqueue.Parameters.AddWithValue(id);
+            enqueue.Parameters.AddWithValue(applicationId);
+            await enqueue.ExecuteNonQueryAsync(cancellationToken);
+        }
         return quarantineKey;
     }
 

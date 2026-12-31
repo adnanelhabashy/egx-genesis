@@ -21,3 +21,6 @@ telerik-license.txt
 
 # Rendered Keycloak realms must come from secrets, never git (#222)
 deploy/keycloak/*.rendered.json
+
+# Pinned OCR models are staged by docker/mayan/fetch-models.sh (binary, SHA-256 verified).
+docker/mayan/models/*.traineddata

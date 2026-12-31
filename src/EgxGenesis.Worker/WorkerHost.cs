@@ -123,6 +123,16 @@ public static class WorkerHost
                 TimeSpan.FromSeconds(builder.Configuration.GetValue("Attachments:ClamAvTimeoutSeconds", 15)),
                 sp.GetRequiredService<ILogger<ClamAvAttachmentScanner>>()));
             builder.Services.AddHostedService<AttachmentScanWorker>();
+            // ADR-0059: the clean-only Mayan push, backfill, retention and search-readiness
+            // checks run only when both the object store and Mayan are configured.
+            if (!string.IsNullOrWhiteSpace(builder.Configuration["Mayan:BaseUrl"]))
+            {
+                builder.Services.AddMayanAttachments(
+                    sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
+                        ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."),
+                    (sp, key) => sp.GetRequiredService<IConfiguration>()[key]);
+                builder.Services.AddHostedService<MayanPushWorker>();
+            }
         }
         // #242: the 90-day access review runs every hour (ADR-0041). It needs the Partner
         // store and the Partner-user Keycloak client; a focused test worker skips it.

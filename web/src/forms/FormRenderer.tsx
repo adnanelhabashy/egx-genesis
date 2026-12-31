@@ -105,6 +105,8 @@ export interface FormRendererProps {
   lang?: Locale
   /** Lookup input mappings from the active Release's Lookup Definitions (#159). */
   lookups?: LookupMap
+  /** The Human Task this Form is a step of, so Attachment reads are task-pinned (ADR-0059). */
+  taskId?: string
 }
 
 export interface FormRendererHandle {
@@ -112,7 +114,7 @@ export interface FormRendererHandle {
 }
 
 export default function FormRenderer({ schema, theme = defaultTheme, initialData, onReady,
-  recordId, startId, entity, lang, lookups }: FormRendererProps) {
+  recordId, startId, entity, lang, lookups, taskId }: FormRendererProps) {
   const host = useRef<HTMLDivElement>(null)
   const { locale, dir } = useLocale()
   const localeRef = useRef(locale)
@@ -147,6 +149,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
       recordId,
       startId,
       entity,
+      taskId,
       lang: lang ?? localeRef.current,
       lookups: lookupsRef.current ?? {},
       submission: { data: displayValues(schema, initialDataRef.current ?? {}) },

@@ -88,6 +88,11 @@ public sealed class BffLoginFixture : IAsyncLifetime
         string authority, IReadOnlyDictionary<string, string?>? overrides = null) =>
         new BffApiFactory(authority, new FakeAttachmentScanner(), new InMemoryAttachmentStore(), overrides);
 
+    /// <summary>A host with extra test service overrides (for example a fake Mayan client).</summary>
+    public WebApplicationFactory<Program> CreateHost(
+        IReadOnlyDictionary<string, string?>? overrides, Action<IServiceCollection> extraServices) =>
+        new BffApiFactory(Realm.Authority, Scanner, Store, overrides, extraServices);
+
     /// <summary>The antiforgery request token the SPA echoes in <c>X-CSRF-Token</c> (#244).</summary>
     public static async Task<string> CsrfTokenAsync(HttpClient browser, Uri? origin = null)
     {
@@ -337,7 +342,8 @@ public sealed class BffLoginFixture : IAsyncLifetime
 
     private sealed class BffApiFactory(
         string authority, FakeAttachmentScanner scanner, InMemoryAttachmentStore store,
-        IReadOnlyDictionary<string, string?>? overrides = null) : WebApplicationFactory<Program>
+        IReadOnlyDictionary<string, string?>? overrides = null,
+        Action<IServiceCollection>? extraServices = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -394,6 +400,7 @@ public sealed class BffLoginFixture : IAsyncLifetime
                 services.RemoveAll<IAttachmentScanner>();
                 services.AddSingleton<IAttachmentScanner>(scanner);
                 services.AddHostedService<AttachmentScanWorker>();
+                extraServices?.Invoke(services);
             });
         }
     }
