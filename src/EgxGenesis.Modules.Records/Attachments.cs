@@ -251,6 +251,13 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
                 {
                     var bytes = await mayan.OpenFileAsync(documentId, fileId, 16 * 1024 * 1024,
                         cancellationToken);
+                    var actual = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+                    if (!string.Equals(actual, row.Sha256, StringComparison.Ordinal))
+                    {
+                        await mayan.ReportIntegrityDriftAsync(applicationId, attachmentId, row.Sha256,
+                            documentId, fileId, cancellationToken);
+                        return new AttachmentDownloadResult(AttachmentOutcome.Unavailable);
+                    }
                     return new AttachmentDownloadResult(AttachmentOutcome.Ok, row.FileName,
                         row.StoredContentType, new MemoryStream(bytes, writable: false));
                 }
@@ -372,7 +379,11 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         IReadOnlyList<MayanSearchHit> mayanHits;
         try
         {
-            mayanHits = await mayan.SearchAsync(query.Trim(), limit, cancellationToken);
+            // Mayan search is global; fetch a bounded candidate window and apply Genesis
+            // authorization before counting results, so hidden matches cannot crowd out
+            // visible ones. The returned limit applies to authorized hits only.
+            mayanHits = await mayan.SearchAsync(query.Trim(), MayanAttachments.MaxSearchCandidates,
+                cancellationToken);
         }
         catch (MayanUnavailableException)
         {
@@ -523,7 +534,7 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
             """
             SELECT record_id, human_task_id, field, file_name, stored_content_type, scan_state,
                    storage_key, uploaded_by, mayan_document_id, mayan_file_id, mayan_state,
-                   legacy_clean
+                   legacy_clean, sha256
             FROM records.attachments
             WHERE application_id = $1 AND id = $2
             """, conn);
@@ -541,7 +552,7 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
                 reader.GetString(6), reader.GetGuid(7),
                 reader.IsDBNull(8) ? null : reader.GetInt64(8),
                 reader.IsDBNull(9) ? null : reader.GetInt64(9),
-                reader.GetString(10), reader.GetBoolean(11));
+                reader.GetString(10), reader.GetBoolean(11), reader.GetString(12));
         }
 
         // A task-scoped request is pinned to that task's Record, field and step-hidden fields
@@ -608,7 +619,8 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
 
     private sealed record AttachmentRow(Guid? RecordId, Guid? HumanTaskId, string Field, string FileName,
         string StoredContentType, string ScanState, string StorageKey, Guid UploadedBy,
-        long? MayanDocumentId, long? MayanFileId, string MayanState, bool LegacyClean);
+        long? MayanDocumentId, long? MayanFileId, string MayanState, bool LegacyClean,
+        string Sha256);
 }
 
 /// <summary>The Application-scoped object keys: quarantine bytes while scanning, clean bytes

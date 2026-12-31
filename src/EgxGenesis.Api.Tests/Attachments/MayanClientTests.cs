@@ -1,0 +1,96 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using EgxGenesis.Modules.Records;
+
+namespace EgxGenesis.Api.Tests.Attachments;
+
+/// <summary>MayanClient's own retry/error normalization (T13 findings 3 and 6).</summary>
+public sealed class MayanClientTests
+{
+    private sealed class FreshUploadHandler : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        public List<byte[]> Bodies { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Calls++;
+            if (request.RequestUri!.AbsolutePath.Contains("document_upload", StringComparison.Ordinal))
+                Bodies.Add(await request.Content!.ReadAsByteArrayAsync(cancellationToken));
+            if (Calls == 1) return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            if (Calls == 2)
+            {
+                var throttled = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                throttled.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.Zero);
+                return throttled;
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"id\":77}", Encoding.UTF8, "application/json"),
+            };
+        }
+    }
+
+    [Fact]
+    public async Task Upload_retries_with_fresh_multipart_content_after_401_and_429()
+    {
+        var handler = new FreshUploadHandler();
+        using var http = new HttpClient(handler);
+        var client = new MayanClient(http, new MayanOptions("http://mayan.test", "u", "p", 1, "ara+eng",
+            Token: "t"));
+        var bytes = Encoding.UTF8.GetBytes("%PDF-1.7\nbody");
+        var id = await client.UploadAsync(1, "genesis-x", "ara+eng", "a.pdf", "application/pdf", bytes);
+        Assert.Equal(77, id);
+        Assert.Equal(3, handler.Calls);
+        Assert.Equal(3, handler.Bodies.Count);
+        foreach (var body in handler.Bodies)
+        {
+            var text = Encoding.UTF8.GetString(body);
+            Assert.Contains("arguments", text, StringComparison.Ordinal);
+            Assert.Contains("genesis-x", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Missing_token_file_is_an_unavailable_not_a_raw_io_failure()
+    {
+        using var http = new HttpClient(new FreshUploadHandler());
+        var client = new MayanClient(http, new MayanOptions("http://mayan.test", "u", "p", 1, "ara+eng",
+            TokenFile: Path.Combine(Path.GetTempPath(), "egx-no-such-token-" + Guid.NewGuid().ToString("N"))));
+        await Assert.ThrowsAnyAsync<MayanUnavailableException>(() => client.GetDocumentAsync(1));
+    }
+
+    private sealed class FailingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new IOException("reset");
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => ValueTask.FromException<int>(new IOException("reset"));
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class BodyFailureHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new FailingStream()) });
+    }
+
+    [Fact]
+    public async Task Body_read_failure_is_normalized_to_unavailable()
+    {
+        using var http = new HttpClient(new BodyFailureHandler());
+        var client = new MayanClient(http, new MayanOptions("http://mayan.test", "u", "p", 1, "ara+eng",
+            Token: "t"));
+        await Assert.ThrowsAnyAsync<MayanUnavailableException>(() => client.DownloadFileAsync(1, 2, 1024));
+    }
+}

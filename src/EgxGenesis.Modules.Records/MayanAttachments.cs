@@ -29,6 +29,14 @@ public interface IMayanAttachments
     /// a bounded miss is recorded as an Incident (no Mayan source fork).</summary>
     Task<int> CheckSearchReadinessAsync(int limit, CancellationToken cancellationToken = default);
 
+    /// <summary>Bounded check that Stored rows still hash to the recorded SHA-256 in Mayan;
+    /// a mismatch opens an Incident and is audited (never silently served).</summary>
+    Task<int> CheckIntegrityAsync(int limit, CancellationToken cancellationToken = default);
+
+    /// <summary>Record a stored-file integrity drift for one Attachment (audit + Incident).</summary>
+    Task ReportIntegrityDriftAsync(Guid applicationId, Guid attachmentId, string sha256,
+        long documentId, long fileId, CancellationToken cancellationToken = default);
+
     Task<byte[]?> OpenFileAsync(long documentId, long fileId, int maxBytes,
         CancellationToken cancellationToken = default);
     Task<MayanPreviewResult> PreviewAsync(long documentId, CancellationToken cancellationToken = default);
@@ -53,6 +61,7 @@ internal sealed class MayanAttachments : IMayanAttachments
     public const int MaxPushAttempts = 8;
     private const int MaxDownloadBytes = 16 * 1024 * 1024;
     private const int MaxSearchChecks = 8;
+    public const int MaxSearchCandidates = 500;
 
     private static readonly (string Name, string Label)[] CorrelationMetadata =
     [
@@ -91,7 +100,7 @@ internal sealed class MayanAttachments : IMayanAttachments
     private sealed record Claim(
         Guid AttachmentId, Guid ApplicationId, Guid CorrelationId, int Attempts,
         string Sha256, string FileName, string StoredContentType, string StorageKey,
-        Guid? RecordId, string Field);
+        Guid? RecordId, string Field, long? RemoteDocumentId, long ClaimSeq, bool UploadForwarded);
 
     private async Task<Claim?> ClaimAsync(CancellationToken cancellationToken) =>
         await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
@@ -108,13 +117,14 @@ internal sealed class MayanAttachments : IMayanAttachments
                     FOR UPDATE SKIP LOCKED
                 )
                 UPDATE records.attachment_mayan_operations o
-                SET state = 'InFlight', claimed_at = now(), attempts = o.attempts + 1, updated_at = now()
+                SET state = 'InFlight', claimed_at = now(), attempts = o.attempts + 1,
+                    claim_seq = o.claim_seq + 1, updated_at = now()
                 FROM candidate c
                 JOIN records.attachments a ON a.id = c.attachment_id
                 WHERE o.attachment_id = c.attachment_id
                 RETURNING o.attachment_id, o.application_id, o.correlation_id, o.attempts,
                           a.sha256, a.file_name, a.stored_content_type, a.storage_key,
-                          a.record_id, a.field
+                          a.record_id, a.field, o.mayan_document_id, o.claim_seq, o.upload_forwarded
                 """, conn, tx);
             try
             {
@@ -123,7 +133,9 @@ internal sealed class MayanAttachments : IMayanAttachments
                 return new Claim(
                     reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetInt32(3),
                     reader.GetString(4), reader.GetString(5), reader.GetString(6), reader.GetString(7),
-                    reader.IsDBNull(8) ? null : reader.GetGuid(8), reader.GetString(9));
+                    reader.IsDBNull(8) ? null : reader.GetGuid(8), reader.GetString(9),
+                    reader.IsDBNull(10) ? null : reader.GetInt64(10), reader.GetInt64(11),
+                    reader.GetBoolean(12));
             }
             catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UndefinedTable)
             {
@@ -139,18 +151,22 @@ internal sealed class MayanAttachments : IMayanAttachments
         if (claim is null) return false;
         try
         {
-            var documentTypeId = await EnsureDocumentTypeAsync(claim.ApplicationId, cancellationToken);
             var label = $"genesis-{claim.AttachmentId:N}";
-            // Reconcile before any create: a lost response after Mayan accepted the upload must
-            // never create a second document. Label search is immediate in Mayan (measured T6).
-            var existing = await client.FindByLabelAsync(label, cancellationToken);
-            long documentId;
-            if (existing is not null)
+            // Reconcile before any create: a persisted remote id or an exact label match proves
+            // the upload exists; an ambiguous prior upload is NEVER sent a second time.
+            MayanDocumentInfo? existing = claim.RemoteDocumentId is { } knownId
+                ? await client.GetDocumentAsync(knownId, cancellationToken)
+                : null;
+            existing ??= await client.FindByLabelAsync(label, cancellationToken);
+            byte[]? verifiedBytes = null;
+            if (existing is null)
             {
-                documentId = existing.Id;
-            }
-            else
-            {
+                if (claim.UploadForwarded)
+                {
+                    await RetryAsync(claim, "upload_ambiguous",
+                        "Reconciliation has not found the forwarded upload yet.", cancellationToken);
+                    return true;
+                }
                 await using var content = await store.OpenAsync(claim.StorageKey, cancellationToken);
                 if (content is null)
                 {
@@ -158,9 +174,47 @@ internal sealed class MayanAttachments : IMayanAttachments
                     return true;
                 }
                 using var buffer = new MemoryStream();
-                await content.CopyToAsync(buffer, cancellationToken);
-                documentId = await client.UploadAsync(documentTypeId, label, options.OcrLanguage,
-                    claim.FileName, claim.StoredContentType, buffer.ToArray(), cancellationToken);
+                try
+                {
+                    await CopyBoundedAsync(content, buffer, MaxDownloadBytes, cancellationToken);
+                }
+                catch (Exception exception) when (exception is IOException && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new MayanUnavailableException("Clean object could not be read.", exception);
+                }
+                verifiedBytes = buffer.ToArray();
+                // Hash the exact bytes locally BEFORE any remote write (no unverified ingestion).
+                var localHash = Convert.ToHexStringLower(SHA256.HashData(verifiedBytes));
+                if (!string.Equals(localHash, claim.Sha256, StringComparison.Ordinal))
+                {
+                    await FailAsync(claim, "source_hash_mismatch", permanent: true, cancellationToken);
+                    return true;
+                }
+            }
+
+            var documentTypeId = await EnsureDocumentTypeAsync(claim.ApplicationId, cancellationToken);
+            long documentId;
+            if (existing is not null)
+            {
+                documentId = existing.Id;
+                await PersistRemoteIdAsync(claim, documentId, cancellationToken);
+            }
+            else
+            {
+                if (!await MarkUploadForwardedAsync(claim, cancellationToken)) return true;
+                try
+                {
+                    documentId = await client.UploadAsync(documentTypeId, label, options.OcrLanguage,
+                        claim.FileName, claim.StoredContentType, verifiedBytes!, cancellationToken);
+                }
+                catch (MayanNotSentException exception)
+                {
+                    // Definitely not created remotely: allow a later attempt to upload.
+                    await ResetUploadForwardedAsync(claim, cancellationToken);
+                    await RetryAsync(claim, "mayan_unavailable", exception.Message, cancellationToken);
+                    return true;
+                }
+                await PersistRemoteIdAsync(claim, documentId, cancellationToken);
             }
 
             await SetCorrelationMetadataAsync(documentTypeId, documentId, claim, cancellationToken);
@@ -304,12 +358,28 @@ internal sealed class MayanAttachments : IMayanAttachments
     {
         await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
         {
+            int fenced;
+            await using (var op = new NpgsqlCommand(
+                """
+                UPDATE records.attachment_mayan_operations
+                SET state = 'Stored', mayan_document_id = $2, last_error = NULL, updated_at = now()
+                WHERE application_id = $1 AND attachment_id = $3
+                  AND state = 'InFlight' AND claim_seq = $4
+                """, conn, tx))
+            {
+                op.Parameters.AddWithValue(claim.ApplicationId);
+                op.Parameters.AddWithValue(documentId);
+                op.Parameters.AddWithValue(claim.AttachmentId);
+                op.Parameters.AddWithValue(claim.ClaimSeq);
+                fenced = await op.ExecuteNonQueryAsync(cancellationToken);
+            }
+            if (fenced == 0) return 0;
             await using (var update = new NpgsqlCommand(
                 """
                 UPDATE records.attachments
                 SET mayan_state = 'Stored', mayan_document_id = $2, mayan_file_id = $3,
                     mayan_stored_at = now(), legacy_clean = false, mayan_search_state = 'Pending',
-                    mayan_search_checks = 0
+                    mayan_search_checks = 0, mayan_integrity_state = 'Unknown'
                 WHERE application_id = $1 AND id = $4
                 """, conn, tx))
             {
@@ -318,18 +388,6 @@ internal sealed class MayanAttachments : IMayanAttachments
                 update.Parameters.AddWithValue(fileId);
                 update.Parameters.AddWithValue(claim.AttachmentId);
                 await update.ExecuteNonQueryAsync(cancellationToken);
-            }
-            await using (var op = new NpgsqlCommand(
-                """
-                UPDATE records.attachment_mayan_operations
-                SET state = 'Stored', mayan_document_id = $2, last_error = NULL, updated_at = now()
-                WHERE application_id = $1 AND attachment_id = $3
-                """, conn, tx))
-            {
-                op.Parameters.AddWithValue(claim.ApplicationId);
-                op.Parameters.AddWithValue(documentId);
-                op.Parameters.AddWithValue(claim.AttachmentId);
-                await op.ExecuteNonQueryAsync(cancellationToken);
             }
             await audit.RecordAsync(conn, tx, new AuditEvent("attachment.mayan_stored", "system",
                 new Dictionary<string, string?>
@@ -343,6 +401,57 @@ internal sealed class MayanAttachments : IMayanAttachments
             return 0;
         }, cancellationToken);
     }
+
+    private Task<bool> PersistRemoteIdAsync(Claim claim, long documentId,
+        CancellationToken cancellationToken) =>
+        ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+        {
+            await using var op = new NpgsqlCommand(
+                """
+                UPDATE records.attachment_mayan_operations
+                SET mayan_document_id = $2, updated_at = now()
+                WHERE application_id = $1 AND attachment_id = $3
+                  AND state = 'InFlight' AND claim_seq = $4
+                """, conn, tx);
+            op.Parameters.AddWithValue(claim.ApplicationId);
+            op.Parameters.AddWithValue(documentId);
+            op.Parameters.AddWithValue(claim.AttachmentId);
+            op.Parameters.AddWithValue(claim.ClaimSeq);
+            return await op.ExecuteNonQueryAsync(cancellationToken) == 1;
+        }, cancellationToken);
+
+    private Task<bool> MarkUploadForwardedAsync(Claim claim, CancellationToken cancellationToken) =>
+        ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+        {
+            await using var op = new NpgsqlCommand(
+                """
+                UPDATE records.attachment_mayan_operations
+                SET upload_forwarded = true, updated_at = now()
+                WHERE application_id = $1 AND attachment_id = $2
+                  AND state = 'InFlight' AND claim_seq = $3
+                """, conn, tx);
+            op.Parameters.AddWithValue(claim.ApplicationId);
+            op.Parameters.AddWithValue(claim.AttachmentId);
+            op.Parameters.AddWithValue(claim.ClaimSeq);
+            return await op.ExecuteNonQueryAsync(cancellationToken) == 1;
+        }, cancellationToken);
+
+    private Task ResetUploadForwardedAsync(Claim claim, CancellationToken cancellationToken) =>
+        ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+        {
+            await using var op = new NpgsqlCommand(
+                """
+                UPDATE records.attachment_mayan_operations
+                SET upload_forwarded = false, updated_at = now()
+                WHERE application_id = $1 AND attachment_id = $2
+                  AND state = 'InFlight' AND claim_seq = $3
+                """, conn, tx);
+            op.Parameters.AddWithValue(claim.ApplicationId);
+            op.Parameters.AddWithValue(claim.AttachmentId);
+            op.Parameters.AddWithValue(claim.ClaimSeq);
+            await op.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        }, cancellationToken);
 
     private sealed class RetentionDriftException(Guid applicationId, long documentTypeId)
         : Exception($"Mayan document type {documentTypeId} has non-null retention.")
@@ -368,11 +477,13 @@ internal sealed class MayanAttachments : IMayanAttachments
                 SET state = 'Reconciling', next_attempt_at = now() + make_interval(secs => $2),
                     last_error = $3, updated_at = now()
                 WHERE application_id = $1 AND attachment_id = $4
+                  AND state = 'InFlight' AND claim_seq = $5
                 """, conn, tx);
             update.Parameters.AddWithValue(claim.ApplicationId);
             update.Parameters.AddWithValue(backoffSeconds);
             update.Parameters.AddWithValue(Truncate(message, 500));
             update.Parameters.AddWithValue(claim.AttachmentId);
+            update.Parameters.AddWithValue(claim.ClaimSeq);
             await update.ExecuteNonQueryAsync(cancellationToken);
             return 0;
         }, cancellationToken);
@@ -381,20 +492,24 @@ internal sealed class MayanAttachments : IMayanAttachments
     private async Task FailAsync(Claim claim, string errorCode, bool permanent,
         CancellationToken cancellationToken)
     {
-        await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+        var applied = await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
         {
+            int fenced;
             await using (var op = new NpgsqlCommand(
                 """
                 UPDATE records.attachment_mayan_operations
                 SET state = 'Failed', last_error = $2, updated_at = now()
                 WHERE application_id = $1 AND attachment_id = $3
+                  AND state = 'InFlight' AND claim_seq = $4
                 """, conn, tx))
             {
                 op.Parameters.AddWithValue(claim.ApplicationId);
                 op.Parameters.AddWithValue(errorCode);
                 op.Parameters.AddWithValue(claim.AttachmentId);
-                await op.ExecuteNonQueryAsync(cancellationToken);
+                op.Parameters.AddWithValue(claim.ClaimSeq);
+                fenced = await op.ExecuteNonQueryAsync(cancellationToken);
             }
+            if (fenced == 0) return false;
             await using (var attachment = new NpgsqlCommand(
                 """
                 UPDATE records.attachments SET mayan_state = 'Failed'
@@ -413,13 +528,14 @@ internal sealed class MayanAttachments : IMayanAttachments
                     ["errorCode"] = errorCode,
                     ["attempts"] = claim.Attempts.ToString(),
                 }), cancellationToken);
-            return 0;
+            return true;
         }, cancellationToken);
+        if (!applied) return;
         await OpenIncidentAsync(claim.ApplicationId, $"attachment:{claim.AttachmentId}", claim.Attempts,
             "failed", errorCode, cancellationToken);
     }
 
-    private async Task OpenIncidentAsync(Guid applicationId, string sourceKey, int attempt,
+    private async Task<bool> OpenIncidentAsync(Guid applicationId, string sourceKey, int attempt,
         string outcome, string errorCode, CancellationToken cancellationToken)
     {
         try
@@ -427,11 +543,12 @@ internal sealed class MayanAttachments : IMayanAttachments
             if (incidents is not null)
                 await incidents.OpenAsync(applicationId, sourceKey, attempt, outcome, errorCode,
                     cancellationToken);
+            return true;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // The operation row already records the failure; an Incident store outage must not
-            // lose the recorded state or crash the worker loop.
+            // The caller persists a pending marker and retries the Incident later.
+            return false;
         }
     }
 
@@ -559,12 +676,25 @@ internal sealed class MayanAttachments : IMayanAttachments
             }
             var nextChecks = checks + 1;
             var missed = nextChecks >= MaxSearchChecks;
-            await UpdateSearchStateAsync(applicationId, attachmentId, missed ? "Missed" : "Pending",
-                nextChecks, cancellationToken);
             if (missed)
             {
+                // The Missed transition, its audit row and the pending Incident marker commit
+                // together: an audit outage rolls it back so the next poll retries the miss.
                 await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
                 {
+                    await using (var update = new NpgsqlCommand(
+                        """
+                        UPDATE records.attachments
+                        SET mayan_search_state = 'Missed', mayan_search_checks = $3,
+                            mayan_search_checked_at = now(), mayan_search_incident_pending = true
+                        WHERE application_id = $1 AND id = $2
+                        """, conn, tx))
+                    {
+                        update.Parameters.AddWithValue(applicationId);
+                        update.Parameters.AddWithValue(attachmentId);
+                        update.Parameters.AddWithValue(nextChecks);
+                        await update.ExecuteNonQueryAsync(cancellationToken);
+                    }
                     await audit.RecordAsync(conn, tx, new AuditEvent("attachment.mayan_search_missed", "system",
                         new Dictionary<string, string?>
                         {
@@ -574,13 +704,154 @@ internal sealed class MayanAttachments : IMayanAttachments
                         }), cancellationToken);
                     return 0;
                 }, cancellationToken);
-                await OpenIncidentAsync(applicationId, $"attachment_search:{attachmentId}", nextChecks,
-                    "failed", "search_index_miss", cancellationToken);
+                await DeliverSearchIncidentAsync(applicationId, attachmentId, nextChecks, cancellationToken);
+            }
+            else
+            {
+                await UpdateSearchStateAsync(applicationId, attachmentId, "Pending", nextChecks,
+                    cancellationToken);
             }
             checkedCount++;
         }
+        // Retry any previously committed Missed transition whose Incident delivery failed.
+        var pending = await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+        {
+            await using var select = new NpgsqlCommand(
+                """
+                SELECT application_id, id, mayan_search_checks
+                FROM records.attachments
+                WHERE mayan_search_state = 'Missed' AND mayan_search_incident_pending = true
+                ORDER BY mayan_search_checked_at, id
+                LIMIT $1
+                """, conn, tx);
+            select.Parameters.AddWithValue(limit);
+            var rows = new List<(Guid ApplicationId, Guid AttachmentId, int Checks)>();
+            await using var reader = await select.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                rows.Add((reader.GetGuid(0), reader.GetGuid(1), reader.GetInt32(2)));
+            return rows;
+        }, cancellationToken);
+        foreach (var (applicationId, attachmentId, checks) in pending)
+            await DeliverSearchIncidentAsync(applicationId, attachmentId, checks, cancellationToken);
         return checkedCount;
     }
+
+    private async Task DeliverSearchIncidentAsync(Guid applicationId, Guid attachmentId, int checks,
+        CancellationToken cancellationToken)
+    {
+        if (!await OpenIncidentAsync(applicationId, $"attachment_search:{attachmentId}", checks,
+                "failed", "search_index_miss", cancellationToken))
+            return;
+        await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+        {
+            await using var update = new NpgsqlCommand(
+                """
+                UPDATE records.attachments SET mayan_search_incident_pending = false
+                WHERE application_id = $1 AND id = $2
+                """, conn, tx);
+            update.Parameters.AddWithValue(applicationId);
+            update.Parameters.AddWithValue(attachmentId);
+            await update.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        }, cancellationToken);
+    }
+
+    public async Task<int> CheckIntegrityAsync(int limit, CancellationToken cancellationToken = default)
+    {
+        if (!options.Enabled || limit < 1) return 0;
+        var candidates = await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+        {
+            await using var select = new NpgsqlCommand(
+                """
+                SELECT application_id, id, sha256, mayan_document_id, mayan_file_id
+                FROM records.attachments
+                WHERE mayan_state = 'Stored' AND mayan_document_id IS NOT NULL
+                  AND mayan_file_id IS NOT NULL
+                  AND mayan_integrity_state <> 'Drift'
+                ORDER BY mayan_integrity_checked_at NULLS FIRST, id
+                LIMIT $1
+                """, conn, tx);
+            select.Parameters.AddWithValue(limit);
+            var rows = new List<(Guid ApplicationId, Guid AttachmentId, string Sha256, long DocumentId, long FileId)>();
+            await using var reader = await select.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                rows.Add((reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),
+                    reader.GetInt64(3), reader.GetInt64(4)));
+            return rows;
+        }, cancellationToken);
+        var checkedCount = 0;
+        foreach (var (applicationId, attachmentId, sha256, documentId, fileId) in candidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var bytes = await client.DownloadFileAsync(documentId, fileId, MaxDownloadBytes, cancellationToken);
+                var actual = Convert.ToHexStringLower(SHA256.HashData(bytes));
+                if (!string.Equals(actual, sha256, StringComparison.Ordinal))
+                {
+                    await ReportIntegrityDriftAsync(applicationId, attachmentId, sha256, documentId, fileId,
+                        cancellationToken);
+                    checkedCount++;
+                    continue;
+                }
+                await MarkIntegrityCheckedAsync(applicationId, attachmentId, "Ok", cancellationToken);
+                checkedCount++;
+            }
+            catch (MayanUnavailableException)
+            {
+                // Not a drift: leave checked_at unchanged so the next tick retries.
+            }
+        }
+        return checkedCount;
+    }
+
+    public async Task ReportIntegrityDriftAsync(Guid applicationId, Guid attachmentId, string sha256,
+        long documentId, long fileId, CancellationToken cancellationToken = default)
+    {
+        await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+        {
+            await using (var update = new NpgsqlCommand(
+                """
+                UPDATE records.attachments
+                SET mayan_integrity_state = 'Drift', mayan_integrity_checked_at = now()
+                WHERE application_id = $1 AND id = $2
+                """, conn, tx))
+            {
+                update.Parameters.AddWithValue(applicationId);
+                update.Parameters.AddWithValue(attachmentId);
+                await update.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await audit.RecordAsync(conn, tx, new AuditEvent("attachment.mayan_integrity_drift", "system",
+                new Dictionary<string, string?>
+                {
+                    ["applicationId"] = applicationId.ToString(),
+                    ["attachmentId"] = attachmentId.ToString(),
+                    ["mayanDocumentId"] = documentId.ToString(),
+                    ["mayanFileId"] = fileId.ToString(),
+                    ["sha256"] = sha256,
+                }), cancellationToken);
+            return 0;
+        }, cancellationToken);
+        await OpenIncidentAsync(applicationId, $"attachment:{attachmentId}:integrity", 1,
+            "failed", "integrity_drift", cancellationToken);
+    }
+
+    private Task MarkIntegrityCheckedAsync(Guid applicationId, Guid attachmentId, string state,
+        CancellationToken cancellationToken) =>
+        ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+        {
+            await using var update = new NpgsqlCommand(
+                """
+                UPDATE records.attachments
+                SET mayan_integrity_state = $3, mayan_integrity_checked_at = now()
+                WHERE application_id = $1 AND id = $2
+                """, conn, tx);
+            update.Parameters.AddWithValue(applicationId);
+            update.Parameters.AddWithValue(attachmentId);
+            update.Parameters.AddWithValue(state);
+            await update.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        }, cancellationToken);
 
     private async Task UpdateSearchStateAsync(Guid applicationId, Guid attachmentId, string state, int checks,
         CancellationToken cancellationToken)
@@ -600,6 +871,19 @@ internal sealed class MayanAttachments : IMayanAttachments
             await update.ExecuteNonQueryAsync(cancellationToken);
             return 0;
         }, cancellationToken);
+    }
+
+    private static async Task CopyBoundedAsync(Stream source, Stream target, int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        var chunk = new byte[64 * 1024];
+        int read;
+        while ((read = await source.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (target.Length + read > maxBytes)
+                throw new MayanUnavailableException("Attachment content exceeded the size limit.");
+            target.Write(chunk, 0, read);
+        }
     }
 
     private static string? SearchToken(string ocr)

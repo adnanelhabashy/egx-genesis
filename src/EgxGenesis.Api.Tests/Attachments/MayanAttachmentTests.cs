@@ -379,6 +379,163 @@ public sealed class MayanAttachmentTests(BffLoginFixture fixture) : IClassFixtur
             "SELECT count(*) FROM integrations.incidents WHERE kind = 'attachment_mayan' AND source_key LIKE 'mayan_retention:%'") >= 1);
     }
 
+    [Fact]
+    public async Task Mayan_down_at_upload_then_up_stores_exactly_one()
+    {
+        await using var mayan = await StartMayanHostAsync();
+        using var seed = await SeedAsync(mayan.Host);
+        mayan.Mayan.Unavailable = true;
+        var id = await UploadAsync(seed.Amira, seed.RecordId, "disclosure", Pdf());
+        await Eventually.WaitAsync(async () =>
+            await AdminScalarAsync<string>(
+                $"SELECT state FROM records.attachment_mayan_operations WHERE attachment_id = '{id}'") == "Reconciling",
+            "first push attempt to record a retryable failure");
+        Assert.Equal(0, mayan.Mayan.UploadCalls);
+        mayan.Mayan.Unavailable = false;
+        await Eventually.WaitAsync(async () => await AttachmentStateAsync(seed.Amira, id) == "Stored",
+            $"Attachment {id} to store after Mayan recovers");
+        Assert.Equal(1, mayan.Mayan.UploadCalls);
+        Assert.Equal(1, mayan.Mayan.StoredDocuments);
+    }
+
+    [Fact]
+    public async Task Local_clean_bytes_hash_is_checked_before_remote_write()
+    {
+        await using var mayan = await StartMayanHostAsync();
+        using var seed = await SeedAsync(mayan.Host);
+        mayan.Mayan.Unavailable = true;
+        var id = await UploadAsync(seed.Amira, seed.RecordId, "disclosure", Pdf());
+        await Eventually.WaitAsync(async () =>
+            await AdminScalarAsync<string>(
+                $"SELECT state FROM records.attachment_mayan_operations WHERE attachment_id = '{id}'") == "Reconciling",
+            "first push attempt to defer while Mayan is down");
+        await fixture.Store.PutAsync($"clean/{seed.ApplicationId:N}/{id:N}",
+            new MemoryStream("%PDF-1.7\ntampered"u8.ToArray()));
+        mayan.Mayan.Unavailable = false;
+        await Eventually.WaitAsync(async () =>
+            await AdminScalarAsync<string>(
+                $"SELECT mayan_state FROM records.attachments WHERE id = '{id}'") == "Failed",
+            "tampered local bytes to fail without a remote upload");
+        Assert.Equal(0, mayan.Mayan.UploadCalls);
+        Assert.Equal("source_hash_mismatch", await AdminScalarAsync<string>(
+            $"SELECT last_error FROM records.attachment_mayan_operations WHERE attachment_id = '{id}'"));
+    }
+
+    [Fact]
+    public async Task Hidden_search_hits_do_not_crowd_out_authorized_results()
+    {
+        await using var mayan = await StartMayanHostAsync();
+        using var seed = await SeedAsync(mayan.Host);
+        var id = await UploadAsync(seed.Amira, seed.RecordId, "disclosure", Pdf());
+        await Eventually.WaitAsync(async () => await AttachmentStateAsync(seed.Amira, id) == "Stored",
+            $"Attachment {id} to store");
+        mayan.Mayan.LeadingSearchHits = Enumerable.Range(0, 25)
+            .Select(index => new MayanSearchHit(9000 + index, "hidden-doc")).ToList();
+        using var search = await seed.Amira.GetAsync(
+            new Uri(BffLoginFixture.HrOrigin, "/api/attachments/search?q=compass"));
+        Assert.Equal(HttpStatusCode.OK, search.StatusCode);
+        var hits = (await JsonAsync(search)).GetProperty("hits");
+        Assert.Equal(1, hits.GetArrayLength());
+        Assert.Equal(id, hits[0].GetProperty("attachmentId").GetGuid());
+    }
+
+    [Fact]
+    public async Task Stale_claim_cannot_overwrite_a_successor()
+    {
+        var fake = new FakeMayanClient();
+        await using var mayan = await StartMayanHostAsync(fake);
+        using var seed = await SeedAsync(mayan.Host);
+        fake.UploadGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var id = await UploadAsync(seed.Amira, seed.RecordId, "disclosure", Pdf());
+        await fake.UploadEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        // Simulate a successor claim that already stored a different document while claim 1 is
+        // still waiting on the uploaded reply.
+        await AdminExecuteAsync(
+            $"""
+             UPDATE records.attachment_mayan_operations
+             SET state = 'Stored', claim_seq = claim_seq + 1, mayan_document_id = 999,
+                 upload_forwarded = true, updated_at = now()
+             WHERE attachment_id = '{id}'
+             """);
+        var storedAuditBefore = await AdminScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'attachment.mayan_stored'");
+        await AdminExecuteAsync(
+            $"""
+             UPDATE records.attachments
+             SET mayan_state = 'Stored', mayan_document_id = 999, mayan_file_id = 1999,
+                 mayan_stored_at = now(), legacy_clean = false
+             WHERE id = '{id}'
+             """);
+        fake.UploadGate.SetResult();
+        await Task.Delay(1500);
+        Assert.Equal("Stored", await AdminScalarAsync<string>(
+            $"SELECT state FROM records.attachment_mayan_operations WHERE attachment_id = '{id}'"));
+        Assert.Equal(999L, await AdminScalarAsync<long>(
+            $"SELECT mayan_document_id FROM records.attachment_mayan_operations WHERE attachment_id = '{id}'"));
+        Assert.Equal(storedAuditBefore, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'attachment.mayan_stored'"));
+    }
+
+    [Fact]
+    public async Task Search_miss_commits_state_audit_and_incident_together_and_retries_incident()
+    {
+        await using var mayan = await StartMayanHostAsync();
+        using var seed = await SeedAsync(mayan.Host);
+        var id = await UploadAsync(seed.Amira, seed.RecordId, "disclosure", Pdf());
+        await Eventually.WaitAsync(async () => await AttachmentStateAsync(seed.Amira, id) == "Stored",
+            $"Attachment {id} to store");
+        mayan.Mayan.HideSearch = true;
+        await AdminExecuteAsync(
+            $"""
+             UPDATE records.attachments
+             SET mayan_stored_at = now() - interval '1 minute', mayan_search_state = 'Pending',
+                 mayan_search_checks = 7, mayan_search_incident_pending = false
+             WHERE id = '{id}'
+             """);
+        var before = await AdminScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'attachment.mayan_search_missed'");
+        var module = mayan.Host.Services.GetRequiredService<IMayanAttachments>();
+        await module.CheckSearchReadinessAsync(10);
+        Assert.Equal("Missed", await AdminScalarAsync<string>(
+            $"SELECT mayan_search_state FROM records.attachments WHERE id = '{id}'"));
+        Assert.False(await AdminScalarAsync<bool>(
+            $"SELECT mayan_search_incident_pending FROM records.attachments WHERE id = '{id}'"));
+        Assert.Equal(1L, await AdminScalarAsync<long>(
+            $"SELECT count(*) FROM integrations.incidents WHERE kind = 'attachment_mayan' AND source_key = 'attachment_search:{id}'"));
+        Assert.Equal(before + 1, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'attachment.mayan_search_missed'"));
+        // A pending marker left by a failed Incident delivery is retried without a new audit.
+        await AdminExecuteAsync(
+            $"UPDATE records.attachments SET mayan_search_incident_pending = true WHERE id = '{id}'");
+        await module.CheckSearchReadinessAsync(10);
+        Assert.False(await AdminScalarAsync<bool>(
+            $"SELECT mayan_search_incident_pending FROM records.attachments WHERE id = '{id}'"));
+        Assert.Equal(before + 1, await AdminScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'attachment.mayan_search_missed'"));
+    }
+
+    [Fact]
+    public async Task Integrity_drift_is_reported_and_tampered_bytes_are_not_served()
+    {
+        await using var mayan = await StartMayanHostAsync();
+        using var seed = await SeedAsync(mayan.Host);
+        var id = await UploadAsync(seed.Amira, seed.RecordId, "disclosure", Pdf());
+        await Eventually.WaitAsync(async () => await AttachmentStateAsync(seed.Amira, id) == "Stored",
+            $"Attachment {id} to store");
+        mayan.Mayan.CorruptDownload = true;
+        var before = await AdminScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'attachment.mayan_integrity_drift'");
+        var module = mayan.Host.Services.GetRequiredService<IMayanAttachments>();
+        Assert.True(await module.CheckIntegrityAsync(10) >= 1);
+        var after = await AdminScalarAsync<long>(
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'attachment.mayan_integrity_drift'");
+        Assert.True(after > before, "integrity drift must append an audit row");
+        Assert.True(await AdminScalarAsync<long>(
+            $"SELECT count(*) FROM integrations.incidents WHERE kind = 'attachment_mayan' AND source_key = 'attachment:{id}:integrity'") == 1);
+        using var download = await seed.Amira.GetAsync(new Uri(BffLoginFixture.HrOrigin, $"/api/attachments/{id}"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, download.StatusCode);
+    }
+
     // --- Requests ------------------------------------------------------------
 
     private static byte[] Pdf() => "%PDF-1.7\n%%EOF"u8.ToArray();
@@ -520,6 +677,10 @@ internal sealed class FakeMayanClient : IMayanClient
     public bool CorruptDownload { get; set; }
     public bool LoseFirstUploadReply { get; set; }
     public bool DriftRetention { get; set; }
+    public bool HideSearch { get; set; }
+    public TaskCompletionSource? UploadGate { get; set; }
+    public TaskCompletionSource UploadEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public IReadOnlyList<MayanSearchHit> LeadingSearchHits { get; set; } = [];
     public int UploadCalls { get; private set; }
     public int StoredDocuments { get { lock (gate) return documents.Count; } }
     public const string OcrText = "البوصلة compass sextant";
@@ -529,7 +690,7 @@ internal sealed class FakeMayanClient : IMayanClient
 
     private void Check()
     {
-        if (Unavailable) throw new MayanUnavailableException("Mayan is down.");
+        if (Unavailable) throw new MayanNotSentException("Mayan is down.");
     }
 
     public Task<MayanDocumentType> EnsureDocumentTypeAsync(Guid applicationId,
@@ -601,7 +762,18 @@ internal sealed class FakeMayanClient : IMayanClient
             LoseFirstUploadReply = false;
             throw new MayanUnavailableException("Lost the upload reply after Mayan accepted it.");
         }
+        if (UploadGate is { } uploadGate)
+        {
+            UploadEntered.TrySetResult();
+            return WaitForGateAsync(id, uploadGate);
+        }
         return Task.FromResult(id);
+    }
+
+    private static async Task<long> WaitForGateAsync(long id, TaskCompletionSource gate)
+    {
+        await gate.Task;
+        return id;
     }
 
     public Task<MayanDocumentInfo?> GetDocumentAsync(long documentId,
@@ -671,11 +843,12 @@ internal sealed class FakeMayanClient : IMayanClient
         Check();
         lock (gate)
         {
-            IReadOnlyList<MayanSearchHit> hits = documents.Values
-                .Where(doc => doc.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
-                    || OcrText.Contains(query, StringComparison.OrdinalIgnoreCase))
+            IReadOnlyList<MayanSearchHit> hits = LeadingSearchHits
+                .Concat((HideSearch ? [] : documents.Values
+                    .Where(doc => doc.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        || OcrText.Contains(query, StringComparison.OrdinalIgnoreCase)))
+                    .Select(doc => new MayanSearchHit(doc.Id, doc.Label)))
                 .Take(take)
-                .Select(doc => new MayanSearchHit(doc.Id, doc.Label))
                 .ToList();
             return Task.FromResult(hits);
         }

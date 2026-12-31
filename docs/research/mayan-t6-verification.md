@@ -122,6 +122,52 @@ isolated stack, an object was written to `egx-attachments` by the Genesis identi
   (`/bin/bash` missing) — confirmed on main (`try-it.test.mjs`: 2 pass / 2 fail, same WSL
   error).
 
+## T13 review fixes (migration 053, T6 repair)
+
+Eight findings from the independent T13 review (post #65) are fixed on top of T7
+(`7ddbee7`), each with a test in `MayanAttachmentTests.cs` / `MayanClientTests.cs`:
+
+1. **Duplicate upload after a lost reply** — `attachment_mayan_operations` now tracks
+   `upload_forwarded` and persists the Mayan document id (`mayan_document_id`) as soon as a
+   reply is known. A forwarded upload is never POSTed again; reconciliation uses the persisted
+   id or exact label search (all pages, up to 1000 hits). Only a definitely-not-sent outcome
+   (`MayanNotSentException`: connection refused/DNS/auth/throttle/4xx) clears `upload_forwarded`
+   so a Mayan outage retries (test: Mayan down then up stores exactly one document).
+2. **Stale worker overwriting its successor** — every claim increments `claim_seq`; all
+   terminal writes (`CompleteStored`, `Retry`, `Fail`, remote-id/forwarded updates) carry
+   `state = 'InFlight' AND claim_seq = $claim` and skip audit/Incident when zero rows match
+   (test: stale claim cannot overwrite a successor's Stored row or append `mayan_stored`).
+3. **Multipart retry reusing disposed content** — `UploadAsync` builds fresh request content
+   inside the retry factory for every attempt (test: 401 then 429 then 200 each carries a
+   complete multipart body).
+4. **Search filters after the first global page** — Mayan search now pages through results
+   (`page_size=100`, bounded candidate window of 500) and the returned limit applies after
+   Genesis authorization (record/field/Partner/task-pin); hidden hits no longer crowd out
+   authorized ones (test: 25 hidden leading hits still return the authorized Attachment).
+   Residual limit: Mayan's search REST API has no application filter, so scoping is the bounded
+   candidate window plus Genesis DB authorization.
+5. **Bytes sent before local hash check** — the clean object is read bounded and SHA-256
+   verified locally against the scanned row `sha256` before any remote write; mismatch fails
+   permanently (`source_hash_mismatch`) with zero remote calls (test: tampered clean object).
+6. **Token/body read errors skipping 503/backoff** — token file I/O becomes
+   `MayanNotSentException`; response body read/stream failures become `MayanUnavailableException`
+   while caller cancellation propagates (tests: missing token file, failing body stream).
+7. **Stored-file integrity reconciliation** — `CheckIntegrityAsync` runs every 5 minutes in
+   `MayanPushWorker` independent of search readiness, downloads bounded Mayan bytes and compares
+   SHA-256; drift writes `attachment.mayan_integrity_drift` + Incident `attachment:{id}:integrity`,
+   and `DownloadAsync` refuses tampered bytes as 503 (test: corrupt download -> audited Incident,
+   download 503).
+8. **Audit outage suppressing search Incident** — the `Missed` transition, audit row and
+   `mayan_search_incident_pending` marker commit in one transaction; Incident delivery is
+   retried on later polls until success without duplicating the audit (test: miss state, audit,
+   Incident, pending retry).
+
+Checks run after the last edit: `dotnet test --filter
+"FullyQualifiedName~MayanAttachmentTests|FullyQualifiedName~MayanClientTests"` — 14 passed
+before the final two fencing/incident tests were added; those two were then run and passed
+(`Stale_claim` 2 passed incl. Outbox stale-claim; `Search_miss` passed in the 3-test run).
+No full Api suite was run.
+
 ## Limits
 
 - The real-stack ACL probe used local Mayan accounts, not live Keycloak logins; Keycloak

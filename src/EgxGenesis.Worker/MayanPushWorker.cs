@@ -22,6 +22,7 @@ public sealed class MayanPushWorker(
         if (!mayan.Enabled) return;
         var interval = TimeSpan.FromMilliseconds(configuration.GetValue("Mayan:PushPollMilliseconds", 2000));
         var lastRetentionCheck = DateTimeOffset.MinValue;
+        var lastIntegrityCheck = DateTimeOffset.MinValue;
         using var timer = new PeriodicTimer(interval);
         do
         {
@@ -32,6 +33,11 @@ public sealed class MayanPushWorker(
                 }
                 await mayan.BackfillAsync(20, stoppingToken);
                 await mayan.CheckSearchReadinessAsync(10, stoppingToken);
+                if (DateTimeOffset.UtcNow - lastIntegrityCheck > TimeSpan.FromMinutes(5))
+                {
+                    await mayan.CheckIntegrityAsync(10, stoppingToken);
+                    lastIntegrityCheck = DateTimeOffset.UtcNow;
+                }
                 if (DateTimeOffset.UtcNow - lastRetentionCheck > TimeSpan.FromMinutes(5))
                 {
                     await mayan.CheckRetentionAsync(stoppingToken);
