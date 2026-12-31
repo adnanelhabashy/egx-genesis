@@ -45,7 +45,7 @@ public sealed record SignatureStepState(Guid? AttachmentId, string State, int? P
     string? Error = null, string? SignedSha256 = null, long? SignedDocumentId = null);
 
 public sealed record SignaturePageResult(AttachmentOutcome Outcome, byte[]? Bytes = null,
-    string? ContentType = null);
+    string? ContentType = null, string? IntentSha256 = null);
 
 /// <summary>Who completed a Human Task, with which outcome and when (#176): later steps read
 /// it, e.g. to assign the work back to the earlier actor.</summary>
@@ -1715,7 +1715,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     // --- T8 Signature Step (ADR-0060) ---
 
     private sealed record PreparedSignature(SignaturePrepareResult Result, Guid AttachmentId,
-        Guid RecordId, string Entity, string Field, string Outcome);
+        Guid RecordId, string Entity, string Field, string Outcome, int AssignmentRevision);
 
     private sealed record SignaturePrepOutcome(HumanTaskCompletion? Failure, PreparedSignature? Prepared);
 
@@ -1849,6 +1849,19 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return await SignatureRefusalAsync(row, actorId, outcome, "signature_source_changed",
                 attachmentId, field, cancellationToken);
 
+        // T15: the source being signed must be exactly the one the approver previewed under
+        // this assignment revision; a replaced Attachment or a moved remote active version
+        // voids the intent before any claim, staging or publish.
+        var expectedIntent = new SignatureIntent(applicationId, row.Id, actorId, row.Revision, recordId,
+            field, attachmentId, sha, download.MayanDocumentId, download.MayanFileId, null);
+        var intentStatus = await signatures.ValidateIntentAsync(expectedIntent, cancellationToken);
+        if (intentStatus == SignatureIntentStatus.Unavailable)
+            return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureUnavailable, row.Revision,
+                outcome, Error: "document_store_unavailable"), null);
+        if (intentStatus != SignatureIntentStatus.Ok)
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_source_changed",
+                attachmentId, field, cancellationToken);
+
         byte[]? drawn = null;
         Guid? savedImageId = null;
         if (submission.Method == SignatureMethods.Draw)
@@ -1882,12 +1895,12 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             string.IsNullOrWhiteSpace(actorDisplayName) ? actorId.ToString() : actorDisplayName,
             submission.Method, attachmentId, field, recordId, snapshot, submission.Page, submission.X,
             submission.Y, drawn, savedImageId, bytes, sha, download.FileName ?? "document.pdf", contentType,
-            download.MayanDocumentId, download.MayanFileId);
+            download.MayanDocumentId, download.MayanFileId, row.Revision);
         var prepared = await signatures.PrepareAsync(request, cancellationToken);
         if (prepared.Status != SignaturePrepareStatus.Ok)
         {
             var error = prepared.ErrorCode ?? "signature_refused";
-            if (prepared.Status == SignaturePrepareStatus.Unavailable)
+            if (prepared.Status is SignaturePrepareStatus.Unavailable or SignaturePrepareStatus.Busy)
                 return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureUnavailable, row.Revision,
                     outcome, Error: error), null);
             await AuditRefusalAsync(applicationId, row.Id, actorId, outcome, error, attachmentId, field,
@@ -1896,7 +1909,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 Error: error), null);
         }
         return new(null, new PreparedSignature(prepared, attachmentId, recordId, binding.Entity, field,
-            outcome));
+            outcome, row.Revision));
     }
 
     private async Task<SignaturePrepOutcome> SignatureRefusalAsync(StepRow row, Guid actorId, string outcome,
@@ -1915,6 +1928,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         CancellationToken cancellationToken)
     {
         if (!locked.Signature.Enabled || locked.RecordId != prepared.RecordId
+            || locked.Revision != prepared.AssignmentRevision
             || !string.Equals(locked.Signature.Field, prepared.Field, StringComparison.Ordinal))
             return false;
         var current = await Records().GetAsync(applicationId, actorId, groups, prepared.Entity,
@@ -1996,12 +2010,14 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         return row;
     }
 
-    private async Task<(StepRow Row, string Entity, IReadOnlySet<string> Hidden, Guid AttachmentId)?>
-        ResolveSignatureSourceAsync(Guid applicationId, Guid taskId, Guid actorId,
-            IReadOnlyCollection<string> groups, CancellationToken cancellationToken)
+    // T15: the current Record/Partner/field authorization (same check as the source preview):
+    // a completed task's Signed Copy is not readable after the field grant or record access is
+    // revoked, and it is never resolved from a remote pointer before this check.
+    private async Task<(string Entity, IReadOnlySet<string> Hidden, System.Text.Json.Nodes.JsonObject Data)?>
+        AuthorizedSignatureRecordAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+            StepRow row, CancellationToken cancellationToken)
     {
-        var row = await ReadVisibleTaskRowAsync(applicationId, taskId, actorId, groups, cancellationToken);
-        if (row is null || !row.Signature.Enabled || row.RecordId is not { } recordId
+        if (!row.Signature.Enabled || row.RecordId is not { } recordId
             || string.IsNullOrWhiteSpace(row.Signature.Field))
             return null;
         var field = row.Signature.Field;
@@ -2021,8 +2037,20 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             cancellationToken);
         if (current.Outcome != RecordOutcome.Ok || current.Record is null)
             return null;
-        if (!TryAttachmentId(current.Record.Data, field, out var attachmentId)) return null;
-        return (row, binding.Entity, hidden, attachmentId);
+        return (binding.Entity, hidden, current.Record.Data);
+    }
+
+    private async Task<(StepRow Row, string Entity, IReadOnlySet<string> Hidden, Guid AttachmentId)?>
+        ResolveSignatureSourceAsync(Guid applicationId, Guid taskId, Guid actorId,
+            IReadOnlyCollection<string> groups, CancellationToken cancellationToken)
+    {
+        var row = await ReadVisibleTaskRowAsync(applicationId, taskId, actorId, groups, cancellationToken);
+        if (row is null) return null;
+        var authorized = await AuthorizedSignatureRecordAsync(applicationId, actorId, groups, row,
+            cancellationToken);
+        if (authorized is not { } scope) return null;
+        if (!TryAttachmentId(scope.Data, row.Signature.Field!, out var attachmentId)) return null;
+        return (row, scope.Entity, scope.Hidden, attachmentId);
     }
 
     public async Task<SignaturePageResult> GetSignaturePageAsync(Guid applicationId, Guid taskId,
@@ -2030,16 +2058,34 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         CancellationToken cancellationToken = default)
     {
         if (pageNumber < 1) return new SignaturePageResult(AttachmentOutcome.NotFound);
-        var source = await ResolveSignatureSourceAsync(applicationId, taskId, actorId, groups ?? [],
+        groups ??= [];
+        var source = await ResolveSignatureSourceAsync(applicationId, taskId, actorId, groups,
             cancellationToken);
         if (source is not { } resolved) return new SignaturePageResult(AttachmentOutcome.NotFound);
-        var pin = new TaskAttachmentPin(resolved.Row.RecordId!.Value, resolved.Row.Signature.Field,
+        var signatures = Signatures();
+        if (signatures is null || !signatures.Enabled)
+            return new SignaturePageResult(AttachmentOutcome.Unavailable);
+        var pin = new TaskAttachmentPin(resolved.Row.RecordId!.Value, resolved.Row.Signature.Field!,
             resolved.Hidden);
-        var preview = await Attachments().PreviewPageAsync(applicationId, actorId, groups ?? [],
-            resolved.AttachmentId, pageNumber, cancellationToken, pin);
+        var sourcePin = await Attachments().SourcePinAsync(applicationId, actorId, groups,
+            resolved.AttachmentId, cancellationToken, pin);
+        if (sourcePin.Outcome == AttachmentOutcome.Unavailable)
+            return new SignaturePageResult(AttachmentOutcome.Unavailable);
+        if (sourcePin.Outcome != AttachmentOutcome.Ok || sourcePin.Sha256 is null
+            || sourcePin.MayanDocumentId is not { } documentId || sourcePin.MayanFileId is not { } fileId
+            || sourcePin.MayanVersionId is not { } versionId)
+            return new SignaturePageResult(AttachmentOutcome.NotFound);
+        // T15: record the review intent before returning any page, pinned to the stored
+        // file/version (never an unrelated remote active version) and this assignment revision.
+        await signatures.RecordIntentAsync(new SignatureIntent(applicationId, taskId, actorId,
+            resolved.Row.Revision, resolved.Row.RecordId!.Value, resolved.Row.Signature.Field!, 
+            resolved.AttachmentId, sourcePin.Sha256, documentId, fileId, versionId), cancellationToken);
+        var preview = await Attachments().PreviewPageAsync(applicationId, actorId, groups,
+            resolved.AttachmentId, pageNumber, cancellationToken, pin, versionId);
         if (preview.Outcome != AttachmentOutcome.Ok || preview.Content is null)
             return new SignaturePageResult(preview.Outcome);
-        return new SignaturePageResult(AttachmentOutcome.Ok, preview.Content, preview.ContentType);
+        return new SignaturePageResult(AttachmentOutcome.Ok, preview.Content, preview.ContentType,
+            sourcePin.Sha256);
     }
 
     public async Task<SignedCopyBytes> GetSignedCopyAsync(Guid applicationId, Guid taskId, Guid actorId,
@@ -2049,6 +2095,10 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             cancellationToken);
         // Before the completion transaction commits the Signed Copy stays unreachable (ADR-0060).
         if (row is null || row.State != "Completed") return new SignedCopyBytes(AttachmentOutcome.NotFound);
+        // T15: re-apply the current Record/Partner/field authorization before any remote read.
+        if (await AuthorizedSignatureRecordAsync(applicationId, actorId, groups ?? [], row,
+                cancellationToken) is null)
+            return new SignedCopyBytes(AttachmentOutcome.NotFound);
         var signatures = Signatures();
         if (signatures is null || !signatures.Enabled)
             return new SignedCopyBytes(AttachmentOutcome.Unavailable);

@@ -38,6 +38,12 @@ public sealed record AttachmentStateResult(AttachmentOutcome Outcome, string? Sc
 public sealed record AttachmentPreviewResult(AttachmentOutcome Outcome, byte[]? Content = null,
     string? ContentType = null);
 
+/// <summary>The pinned signing source (T15): the stored Attachment hash and exact Mayan
+/// document/file/version, resolved only while the remote active file is still the stored file.</summary>
+public sealed record AttachmentSourcePinResult(AttachmentOutcome Outcome, string? FileName = null,
+    string? ContentType = null, string? Sha256 = null, long? MayanDocumentId = null,
+    long? MayanFileId = null, long? MayanVersionId = null);
+
 public sealed record AttachmentVersionsResult(AttachmentOutcome Outcome,
     IReadOnlyList<MayanVersionInfo>? Versions = null);
 
@@ -99,6 +105,13 @@ public interface IAttachments
     /// authorization as a preview (T8 signature placement preview).</summary>
     Task<AttachmentPreviewResult> PreviewPageAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid attachmentId, int pageNumber,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null,
+        long? mayanVersionId = null);
+
+    /// <summary>The pinned stored file/version and hash before showing or signing (T15):
+    /// Invalid when the remote active file no longer matches the stored file.</summary>
+    Task<AttachmentSourcePinResult> SourcePinAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId,
         CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null);
 
     Task<AttachmentVersionsResult> VersionsAsync(Guid applicationId, Guid actorId,
@@ -334,15 +347,26 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
 
     public async Task<AttachmentPreviewResult> PreviewPageAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid attachmentId, int pageNumber,
-        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null,
+        long? mayanVersionId = null)
     {
         if (pageNumber < 1 || pageNumber > 100) return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
         var row = await LoadStoredAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
         if (row is null) return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
+        if (mayanVersionId is null && row.MayanFileId is { } storedFile)
+        {
+            // T15: preview the stored file's version, never an unrelated active version.
+            var pinned = await PinnedVersionIdAsync(row, storedFile, cancellationToken);
+            if (pinned.Outcome != AttachmentOutcome.Ok)
+                return new AttachmentPreviewResult(pinned.Outcome);
+            mayanVersionId = pinned.MayanVersionId;
+        }
+        if (mayanVersionId is not { } versionId)
+            return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
         try
         {
-            var bytes = await mayan!.PagePreviewAsync(row.MayanDocumentId!.Value, pageNumber, 4 * 1024 * 1024,
-                cancellationToken);
+            var bytes = await mayan!.PagePreviewAsync(row.MayanDocumentId!.Value, versionId, pageNumber,
+                4 * 1024 * 1024, cancellationToken);
             return bytes is null
                 ? new AttachmentPreviewResult(AttachmentOutcome.NotFound)
                 : new AttachmentPreviewResult(AttachmentOutcome.Ok, bytes, "image/png");
@@ -350,6 +374,39 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         catch (MayanUnavailableException)
         {
             return new AttachmentPreviewResult(AttachmentOutcome.Unavailable);
+        }
+    }
+
+    public async Task<AttachmentSourcePinResult> SourcePinAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId,
+        CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
+    {
+        var row = await LoadStoredAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
+        if (row is { MayanFileId: { } storedFile } && row.StoredContentType == "application/pdf")
+        {
+            var pinned = await PinnedVersionIdAsync(row, storedFile, cancellationToken);
+            if (pinned.Outcome != AttachmentOutcome.Ok)
+                return new AttachmentSourcePinResult(pinned.Outcome);
+            return new AttachmentSourcePinResult(AttachmentOutcome.Ok, row.FileName, row.StoredContentType,
+                row.Sha256, row.MayanDocumentId, storedFile, pinned.MayanVersionId);
+        }
+        return new AttachmentSourcePinResult(row is null ? AttachmentOutcome.NotFound : AttachmentOutcome.Invalid);
+    }
+
+    private async Task<AttachmentSourcePinResult> PinnedVersionIdAsync(AttachmentRow row, long storedFile,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var document = await mayan!.PinnedDocumentAsync(row.MayanDocumentId!.Value, storedFile,
+                cancellationToken);
+            if (document?.VersionId is not { } versionId)
+                return new AttachmentSourcePinResult(AttachmentOutcome.Invalid);
+            return new AttachmentSourcePinResult(AttachmentOutcome.Ok, MayanVersionId: versionId);
+        }
+        catch (MayanUnavailableException)
+        {
+            return new AttachmentSourcePinResult(AttachmentOutcome.Unavailable);
         }
     }
 

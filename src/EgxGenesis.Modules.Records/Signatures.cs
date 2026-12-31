@@ -7,6 +7,7 @@ using EgxGenesis.Persistence;
 using Npgsql;
 using NpgsqlTypes;
 using PdfSharp.Drawing;
+using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 using PdfSharpDocument = PdfSharp.Pdf.PdfDocument;
 
@@ -63,13 +64,24 @@ public enum SignaturePrepareStatus
 {
     Ok, NotPdf, Encrypted, ActiveContent, Corrupt, TooManyPages, TooLarge,
     PlacementInvalid, ImageInvalid, ImageNotFound, MethodNotAllowed, ImageTooLarge, OutputInvalid, Unavailable, Failed,
+    Busy, Stale,
 }
+
+/// <summary>The server-held review intent (T15): the exact source the approver was shown,
+/// bound to the assignment revision and the named approver. Completion refuses a replaced
+/// Record Attachment or a moved remote active version before any claim or publish.</summary>
+public sealed record SignatureIntent(Guid ApplicationId, Guid HumanTaskId, Guid ActorId,
+    int AssignmentRevision, Guid RecordId, string Field, Guid AttachmentId, string OriginalSha256,
+    long? MayanDocumentId, long? MayanFileId, long? MayanVersionId);
+
+public enum SignatureIntentStatus { Ok, Stale, Unavailable }
 
 public sealed record SignaturePrepareRequest(Guid ApplicationId, Guid HumanTaskId, string Action,
     Guid ActorId, string ActorDisplayName, string Method, Guid AttachmentId, string Field, Guid RecordId,
     SignatureStepSnapshot Snapshot, int? Page, double? X, double? Y,
     byte[]? DrawnImage, Guid? SavedImageId, byte[] OriginalBytes, string OriginalSha256,
-    string FileName, string? OriginalContentType, long? OriginalDocumentId, long? OriginalFileId);
+    string FileName, string? OriginalContentType, long? OriginalDocumentId, long? OriginalFileId,
+    int AssignmentRevision = 0);
 
 public sealed record SignaturePrepareResult(SignaturePrepareStatus Status, string? ErrorCode = null,
     SignaturePlacement? Placement = null, string? SignedSha256 = null, long? SignedDocumentId = null,
@@ -85,7 +97,8 @@ public sealed record SignatureSubmission(string? Method = null, string? ImageBas
 public sealed record SignatureRecordInfo(Guid ApplicationId, Guid HumanTaskId, string Action, Guid ActorId,
     string ActorName, string Method, Guid AttachmentId, string Field, SignaturePlacement Placement,
     string OriginalSha256, long? OriginalDocumentId, long? OriginalFileId, string SignedSha256,
-    long SignedDocumentId, long SignedFileId, string StagedKey, DateTimeOffset CreatedAt);
+    long SignedDocumentId, long SignedFileId, string StagedKey, DateTimeOffset CreatedAt,
+    int AssignmentRevision = 0);
 
 public sealed record SignedCopyBytes(AttachmentOutcome Outcome, byte[]? Bytes = null, string? FileName = null,
     string? ContentType = null, string? Sha256 = null);
@@ -115,8 +128,17 @@ public interface ISignatures
         CancellationToken cancellationToken = default);
 
     /// <summary>Produces the Signed Copy and stores it as a new private Mayan document, or
-    /// returns the already-recorded operation for this task id + action.</summary>
+    /// returns the already-recorded operation for the same signer, assignment revision and
+    /// source (T15); a different actor/revision/source is refused as stale.</summary>
     Task<SignaturePrepareResult> PrepareAsync(SignaturePrepareRequest request,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Records the review-time intent after an authorized preview of the pinned source.</summary>
+    Task RecordIntentAsync(SignatureIntent intent, CancellationToken cancellationToken = default);
+
+    /// <summary>Validates the recorded intent against the current source and the remote
+    /// active file/version; Stale when replaced, reassigned or moved.</summary>
+    Task<SignatureIntentStatus> ValidateIntentAsync(SignatureIntent expected,
         CancellationToken cancellationToken = default);
 
     Task<SignatureRecordInfo?> GetRecordAsync(Guid applicationId, Guid humanTaskId, string? action = null,
@@ -313,55 +335,212 @@ public static class SignaturePdf
 {
     public const int MaxBytes = AttachmentContent.MaxBytes;
     public const int MaxPages = 100;
-    private static readonly byte[][] ActiveTokens =
-    [
-        "/JavaScript"u8.ToArray(), "/JS"u8.ToArray(), "/EmbeddedFile"u8.ToArray(),
-        "/EmbeddedFiles"u8.ToArray(), "/Filespec"u8.ToArray(), "/Launch"u8.ToArray(),
-        "/OpenAction"u8.ToArray(), "/AA"u8.ToArray(), "/RichMedia"u8.ToArray(), "/XFA"u8.ToArray(),
-    ];
+    private const int MaxObjects = 20000;
+    private const int MaxDepth = 32;
+    private const int MaxArrayItems = 10000;
+
+    // T15: parsed-object structural gates (never a raw byte search, so compressed object
+    // streams are inspected too and benign text cannot false-positive or hide an action).
+    private static readonly HashSet<string> ForbiddenKeys = new(StringComparer.Ordinal)
+    {
+        "/OpenAction", "/AA", "/JS", "/JavaScript", "/Launch", "/GoToR", "/GoToE",
+        "/EmbeddedFile", "/EmbeddedFiles", "/Filespec", "/EF", "/RichMedia", "/RichMediaContent",
+        "/RichMediaSettings", "/XFA", "/Collection", "/Movie", "/Sound", "/3D", "/3DView",
+    };
+
+    private static readonly HashSet<string> ForbiddenTypes = new(StringComparer.Ordinal)
+    {
+        "/Filespec", "/EmbeddedFile", "/RichMedia", "/3D", "/3DView", "/Movie", "/Sound",
+        "/FileAttachment",
+    };
+
+    private static readonly HashSet<string> ForbiddenActions = new(StringComparer.Ordinal)
+    {
+        "/JavaScript", "/Launch", "/GoToR", "/GoToE", "/EmbeddedGoTo", "/SubmitForm", "/ImportData",
+        "/Rendition", "/RichMediaExecute", "/Sound", "/Movie", "/Hide", "/ResetForm",
+        "/SetOCGState", "/Thread",
+    };
 
     public static SignaturePdfCheck Inspect(byte[] bytes)
     {
         if (bytes.Length == 0 || bytes.Length > MaxBytes) return new SignaturePdfCheck(SignaturePdfStatus.TooLarge);
         if (!bytes.AsSpan().StartsWith("%PDF-"u8)) return new SignaturePdfCheck(SignaturePdfStatus.NotPdf);
-        if (ContainsToken(bytes, "/Encrypt"u8)) return new SignaturePdfCheck(SignaturePdfStatus.Encrypted);
-        foreach (var token in ActiveTokens)
-            if (ContainsToken(bytes, token)) return new SignaturePdfCheck(SignaturePdfStatus.ActiveContent);
+        PdfSharpDocument document;
         try
         {
             using var stream = new MemoryStream(bytes, writable: false);
-            using var document = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
-            if (document.PageCount == 0) return new SignaturePdfCheck(SignaturePdfStatus.Corrupt);
-            if (document.PageCount > MaxPages) return new SignaturePdfCheck(SignaturePdfStatus.TooManyPages);
-            return new SignaturePdfCheck(SignaturePdfStatus.Ok, document.PageCount);
+            document = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
+        }
+        catch (PdfReaderException exception)
+        {
+            return new SignaturePdfCheck(IsEncryptionMessage(exception.Message)
+                ? SignaturePdfStatus.Encrypted
+                : SignaturePdfStatus.Corrupt);
         }
         catch (Exception)
         {
             return new SignaturePdfCheck(SignaturePdfStatus.Corrupt);
         }
-    }
-
-    // PDF names are delimited by whitespace or PDF delimiters; a boundary check keeps binary
-    // stream data from matching a bare /JS or /AA by accident.
-    private static bool ContainsToken(ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> token)
-    {
-        var start = 0;
-        while (start <= bytes.Length - token.Length)
+        using (document)
         {
-            var at = bytes[start..].IndexOf(token);
-            if (at < 0) return false;
-            at += start;
-            var beforeOk = at == 0 || IsDelimiter(bytes[at - 1]);
-            var after = at + token.Length;
-            var afterOk = after >= bytes.Length || IsDelimiter(bytes[after]) || bytes[after] == (byte)'/';
-            if (beforeOk && afterOk) return true;
-            start = at + 1;
+            try
+            {
+                if (document.SecuritySettings.IsEncrypted)
+                    return new SignaturePdfCheck(SignaturePdfStatus.Encrypted);
+                var objects = document.Internals.AllObjects;
+                if (objects.Length > MaxObjects) return new SignaturePdfCheck(SignaturePdfStatus.Corrupt);
+                var pageCheck = CheckPageTree(document);
+                if (pageCheck.Status != SignaturePdfStatus.Ok) return pageCheck;
+                var state = new ScanState();
+                foreach (var item in objects)
+                {
+                    var status = ScanItem(item, 0, state, out var active);
+                    if (active) return new SignaturePdfCheck(SignaturePdfStatus.ActiveContent);
+                    if (status != SignaturePdfStatus.Ok) return new SignaturePdfCheck(status);
+                }
+                if (document.PageCount == 0) return new SignaturePdfCheck(SignaturePdfStatus.Corrupt);
+                if (document.PageCount > MaxPages) return new SignaturePdfCheck(SignaturePdfStatus.TooManyPages);
+                return new SignaturePdfCheck(SignaturePdfStatus.Ok, document.PageCount);
+            }
+            catch (Exception)
+            {
+                return new SignaturePdfCheck(SignaturePdfStatus.Corrupt);
+            }
         }
-        return false;
     }
 
-    private static bool IsDelimiter(byte value) => value is (byte)' ' or (byte)'\n' or (byte)'\r'
-        or (byte)'\t' or (byte)'<' or (byte)'>' or (byte)'[' or (byte)']' or (byte)'(' or (byte)')';
+    private static bool IsEncryptionMessage(string message) =>
+        message.Contains("password", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("encrypt", StringComparison.OrdinalIgnoreCase);
+
+    private sealed class ScanState
+    {
+        public HashSet<int> VisitedRefs { get; } = [];
+        public int Objects;
+    }
+
+    // Bounded structural scan: every parsed dictionary/array is checked for active-content
+    // keys, action types, file specs and embedded files; depth, reference and array sizes are
+    // bounded and any dangling reference fails closed.
+    private static SignaturePdfStatus ScanItem(PdfItem? item, int depth, ScanState state, out bool active)
+    {
+        active = false;
+        if (depth > MaxDepth || ++state.Objects > MaxObjects) return SignaturePdfStatus.Corrupt;
+        switch (item)
+        {
+            case null:
+                return SignaturePdfStatus.Corrupt;
+            case PdfSharp.Pdf.Advanced.PdfReference reference:
+            {
+                if (++state.Objects > MaxObjects) return SignaturePdfStatus.Corrupt;
+                var value = reference.Value;
+                if (value is null) return SignaturePdfStatus.Corrupt;
+                if (!state.VisitedRefs.Add(reference.ObjectNumber)) return SignaturePdfStatus.Ok;
+                return ScanItem(value, depth + 1, state, out active);
+            }
+            case PdfArray array:
+            {
+                if (array.Elements.Count > MaxArrayItems) return SignaturePdfStatus.Corrupt;
+                foreach (var entry in array.Elements)
+                {
+                    var status = ScanItem(entry, depth + 1, state, out active);
+                    if (active || status != SignaturePdfStatus.Ok) return status;
+                }
+                return SignaturePdfStatus.Ok;
+            }
+            case PdfDictionary dictionary:
+            {
+                PdfItem? typeItem = null, subtypeItem = null, actionItem = null;
+                foreach (var entry in dictionary.Elements)
+                {
+                    var key = NormalizeName(entry.Key);
+                    if (ForbiddenKeys.Contains(key))
+                    {
+                        active = true;
+                        return SignaturePdfStatus.ActiveContent;
+                    }
+                    if (key == "/Type") typeItem = entry.Value;
+                    else if (key == "/Subtype") subtypeItem = entry.Value;
+                    else if (key == "/S") actionItem = entry.Value;
+                }
+                var type = NameValue(typeItem);
+                if (ForbiddenTypes.Contains(type) || ForbiddenTypes.Contains(NameValue(subtypeItem)))
+                {
+                    active = true;
+                    return SignaturePdfStatus.ActiveContent;
+                }
+                var action = NameValue(actionItem);
+                if (ForbiddenActions.Contains(action)
+                    || (type == "/Action" && action.Length > 0 && action is not "/GoTo" and not "/URI"))
+                {
+                    active = true;
+                    return SignaturePdfStatus.ActiveContent;
+                }
+                foreach (var entry in dictionary.Elements)
+                {
+                    var status = ScanItem(entry.Value, depth + 1, state, out active);
+                    if (active || status != SignaturePdfStatus.Ok) return status;
+                }
+                return SignaturePdfStatus.Ok;
+            }
+            default:
+                return SignaturePdfStatus.Ok;
+        }
+    }
+
+    private static string NormalizeName(string? name) =>
+        string.IsNullOrEmpty(name) ? "" : name[0] == '/' ? name : "/" + name;
+
+    private static PdfItem? Dereference(PdfItem? item)
+    {
+        for (var hops = 0; item is PdfSharp.Pdf.Advanced.PdfReference reference && hops < 16; hops++)
+            item = reference.Value;
+        return item is PdfSharp.Pdf.Advanced.PdfReference ? null : item;
+    }
+
+    private static string NameValue(PdfItem? item) =>
+        Dereference(item) is PdfName name ? NormalizeName(name.Value) : "";
+
+    // The parsed page tree is walked with explicit depth/node bounds before PDFsharp's
+    // PageCount is trusted, and the declared /Count is rejected early when over the limit.
+    private static SignaturePdfCheck CheckPageTree(PdfSharpDocument document)
+    {
+        var root = document.Internals.Catalog.Pages;
+        if (root.Elements.TryGetValue("/Count", out var countItem)
+            && Dereference(countItem) is PdfInteger declared)
+        {
+            if (declared.Value < 0) return new SignaturePdfCheck(SignaturePdfStatus.Corrupt);
+            if (declared.Value > MaxPages) return new SignaturePdfCheck(SignaturePdfStatus.TooManyPages);
+        }
+        var visited = new HashSet<int>();
+        var stack = new Stack<(PdfItem Item, int Depth)>();
+        stack.Push((root, 1));
+        int pages = 0, nodes = 0;
+        while (stack.Count > 0)
+        {
+            var (raw, depth) = stack.Pop();
+            if (depth > MaxDepth || ++nodes > MaxObjects)
+                return new SignaturePdfCheck(SignaturePdfStatus.Corrupt);
+            if (raw is PdfSharp.Pdf.Advanced.PdfReference reference && !visited.Add(reference.ObjectNumber))
+                return new SignaturePdfCheck(SignaturePdfStatus.Corrupt);
+            if (Dereference(raw) is not PdfDictionary node)
+                return new SignaturePdfCheck(SignaturePdfStatus.Corrupt);
+            var type = NameValue(node.Elements.GetValue("/Type"));
+            if (type == "/Page")
+            {
+                if (++pages > MaxPages) return new SignaturePdfCheck(SignaturePdfStatus.TooManyPages);
+                continue;
+            }
+            if (type != "/Pages") return new SignaturePdfCheck(SignaturePdfStatus.Corrupt);
+            if (Dereference(node.Elements.GetValue("/Kids")) is not PdfArray kids
+                || kids.Elements.Count > MaxObjects)
+                return new SignaturePdfCheck(SignaturePdfStatus.Corrupt);
+            for (var i = kids.Elements.Count - 1; i >= 0; i--)
+                stack.Push((kids.Elements[i], depth + 1));
+        }
+        if (pages == 0) return new SignaturePdfCheck(SignaturePdfStatus.Corrupt);
+        return new SignaturePdfCheck(SignaturePdfStatus.Ok, pages);
+    }
 
     public static SignaturePlacement ResolvePlacement(SignatureStepSnapshot snapshot, int pageCount,
         int? requestedPage, double? requestedX, double? requestedY)
@@ -600,27 +779,142 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
         return key;
     }
 
-    // --- Signed Copy pipeline ---
+    // --- Review-time signing intent (T15) ---
 
-    public async Task<SignaturePrepareResult> PrepareAsync(SignaturePrepareRequest request,
+    public async Task RecordIntentAsync(SignatureIntent intent, CancellationToken cancellationToken = default)
+    {
+        if (intent.MayanDocumentId is not { } documentId || intent.MayanFileId is not { } fileId
+            || intent.MayanVersionId is not { } versionId)
+            throw new ArgumentException("A signing intent needs the pinned Mayan document, file and version.",
+                nameof(intent));
+        await ApplicationScope.RunAsync(ConnectionString(), intent.ApplicationId, intent.ActorId,
+            PartnerScope.Internal, async conn =>
+            {
+                await using var upsert = new NpgsqlCommand(
+                    """
+                    INSERT INTO records.signature_intents
+                        (application_id, human_task_id, actor_id, assignment_revision, record_id, field,
+                         attachment_id, original_sha256, mayan_document_id, mayan_file_id, mayan_version_id)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                    ON CONFLICT (application_id, human_task_id, actor_id) DO UPDATE SET
+                        assignment_revision = EXCLUDED.assignment_revision,
+                        record_id = EXCLUDED.record_id, field = EXCLUDED.field,
+                        attachment_id = EXCLUDED.attachment_id,
+                        original_sha256 = EXCLUDED.original_sha256,
+                        mayan_document_id = EXCLUDED.mayan_document_id,
+                        mayan_file_id = EXCLUDED.mayan_file_id,
+                        mayan_version_id = EXCLUDED.mayan_version_id,
+                        updated_at = now()
+                    """, conn);
+                upsert.Parameters.AddWithValue(intent.ApplicationId);
+                upsert.Parameters.AddWithValue(intent.HumanTaskId);
+                upsert.Parameters.AddWithValue(intent.ActorId);
+                upsert.Parameters.AddWithValue(intent.AssignmentRevision);
+                upsert.Parameters.AddWithValue(intent.RecordId);
+                upsert.Parameters.AddWithValue(intent.Field);
+                upsert.Parameters.AddWithValue(intent.AttachmentId);
+                upsert.Parameters.AddWithValue(intent.OriginalSha256);
+                upsert.Parameters.AddWithValue(documentId);
+                upsert.Parameters.AddWithValue(fileId);
+                upsert.Parameters.AddWithValue(versionId);
+                await upsert.ExecuteNonQueryAsync(cancellationToken);
+                return 0;
+            });
+    }
+
+    public async Task<SignatureIntentStatus> ValidateIntentAsync(SignatureIntent expected,
         CancellationToken cancellationToken = default)
     {
-        if (!Enabled)
-            return new SignaturePrepareResult(SignaturePrepareStatus.Unavailable,
-                ErrorCode: "document_store_unavailable");
-        var existing = await GetRecordAsync(request.ApplicationId, request.HumanTaskId, request.Action,
+        var stored = await ReadIntentAsync(expected.ApplicationId, expected.HumanTaskId, expected.ActorId,
             cancellationToken);
-        if (existing is not null)
+        if (stored is null) return SignatureIntentStatus.Stale;
+        if (stored.AssignmentRevision != expected.AssignmentRevision
+            || stored.RecordId != expected.RecordId
+            || !string.Equals(stored.Field, expected.Field, StringComparison.Ordinal)
+            || stored.AttachmentId != expected.AttachmentId
+            || !string.Equals(stored.OriginalSha256, expected.OriginalSha256, StringComparison.Ordinal)
+            || expected.MayanDocumentId is { } expectedDocument && expectedDocument != stored.MayanDocumentId
+            || expected.MayanFileId is { } expectedFile && expectedFile != stored.MayanFileId
+            || expected.MayanVersionId is { } expectedVersion && expectedVersion != stored.MayanVersionId)
+            return SignatureIntentStatus.Stale;
+        if (stored.MayanDocumentId is not { } documentId || stored.MayanFileId is not { } fileId
+            || stored.MayanVersionId is not { } versionId)
+            return SignatureIntentStatus.Stale;
+        try
         {
-            if (existing.AttachmentId == request.AttachmentId
-                && string.Equals(existing.OriginalSha256, request.OriginalSha256, StringComparison.Ordinal))
-                return ResultOf(existing);
-            // The source was replaced after an earlier preparation: void the intent and stage
-            // a fresh copy for the new source (the operation key still yields one outcome).
+            var current = await mayan.GetDocumentAsync(documentId, cancellationToken);
+            return current is not null && current.FileId == fileId && current.VersionId == versionId
+                ? SignatureIntentStatus.Ok
+                : SignatureIntentStatus.Stale;
         }
+        catch (MayanUnavailableException)
+        {
+            return SignatureIntentStatus.Unavailable;
+        }
+    }
+
+    private async Task<SignatureIntent?> ReadIntentAsync(Guid applicationId, Guid humanTaskId, Guid actorId,
+        CancellationToken cancellationToken) =>
+        await ApplicationScope.RunAsync<SignatureIntent?>(ConnectionString(), applicationId, actorId,
+            PartnerScope.Internal, async conn =>
+            {
+                await using var select = new NpgsqlCommand(
+                    """
+                    SELECT assignment_revision, record_id, field, attachment_id, original_sha256,
+                           mayan_document_id, mayan_file_id, mayan_version_id
+                    FROM records.signature_intents
+                    WHERE application_id = $1 AND human_task_id = $2 AND actor_id = $3
+                    """, conn);
+                select.Parameters.AddWithValue(applicationId);
+                select.Parameters.AddWithValue(humanTaskId);
+                select.Parameters.AddWithValue(actorId);
+                await using var reader = await select.ExecuteReaderAsync(cancellationToken);
+                if (!await reader.ReadAsync(cancellationToken)) return null;
+                return new SignatureIntent(applicationId, humanTaskId, actorId, reader.GetInt32(0),
+                    reader.GetGuid(1), reader.GetString(2), reader.GetGuid(3), reader.GetString(4),
+                    reader.GetInt64(5), reader.GetInt64(6), reader.GetInt64(7));
+            });
+
+    // --- Signed Copy pipeline ---
+
+    private const int ClaimLeaseMinutes = 5;
+
+    private sealed record OperationRow(Guid ApplicationId, Guid HumanTaskId, string Action, Guid ActorId,
+        string ActorName, string Method, Guid AttachmentId, string Field, SignaturePlacement Placement,
+        string OriginalSha256, long? OriginalDocumentId, long? OriginalFileId, int AssignmentRevision,
+        string? SignedSha256, long? SignedDocumentId, long? SignedFileId, string? StagedKey,
+        string State, long ClaimSeq, bool UploadForwarded, DateTimeOffset? ClaimedAt);
+
+    private sealed record LocalSigned(byte[] Bytes, SignaturePlacement Placement);
+
+    // T15: reuse is only the same operation (signer + assignment revision + source), never an
+    // Attachment id/hash coincidence from another actor or revision.
+    private static bool SameOperation(OperationRow operation, SignaturePrepareRequest request) =>
+        operation.ActorId == request.ActorId
+        && operation.AssignmentRevision == request.AssignmentRevision
+        && operation.AttachmentId == request.AttachmentId
+        && string.Equals(operation.OriginalSha256, request.OriginalSha256, StringComparison.Ordinal);
+
+    private static SignaturePrepareResult StaleResult() =>
+        new(SignaturePrepareStatus.Stale, ErrorCode: "signature_source_changed");
+
+    private static SignaturePrepareResult BusyResult() =>
+        new(SignaturePrepareStatus.Busy, ErrorCode: "signature_in_progress");
+
+    private static SignaturePrepareResult UnavailableResult() =>
+        new(SignaturePrepareStatus.Unavailable, ErrorCode: "document_store_unavailable");
+
+    private static string StagedKey(Guid applicationId, Guid humanTaskId, string action, string signedSha) =>
+        $"signatures/{applicationId:N}/{humanTaskId:N}/{action}/{signedSha}";
+
+    private static string Sha256(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+    private async Task<(LocalSigned? Local, SignaturePrepareResult? Failure)> BuildSignedAsync(
+        SignaturePrepareRequest request, CancellationToken cancellationToken)
+    {
         var pdf = InspectPdf(request.OriginalBytes);
         if (pdf.Status != SignaturePdfStatus.Ok)
-            return Failure(pdf.Status);
+            return (null, Failure(pdf.Status));
         SignaturePlacement placement;
         try
         {
@@ -629,8 +923,8 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
         }
         catch (InvalidOperationException)
         {
-            return new SignaturePrepareResult(SignaturePrepareStatus.PlacementInvalid,
-                ErrorCode: "signature_placement_invalid");
+            return (null, new SignaturePrepareResult(SignaturePrepareStatus.PlacementInvalid,
+                ErrorCode: "signature_placement_invalid"));
         }
 
         SignatureImages.SanitizedImage? signatureImage;
@@ -640,101 +934,429 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                 ? null
                 : SignatureImages.Sanitize(request.DrawnImage, pngOnly: true);
             if (signatureImage is null)
-                return new SignaturePrepareResult(SignaturePrepareStatus.ImageInvalid,
-                    ErrorCode: "signature_image_invalid");
+                return (null, new SignaturePrepareResult(SignaturePrepareStatus.ImageInvalid,
+                    ErrorCode: "signature_image_invalid"));
         }
         else if (request.Method == SignatureMethods.SavedImage)
         {
             if (request.SavedImageId is not { } imageId)
-                return new SignaturePrepareResult(SignaturePrepareStatus.ImageNotFound,
-                    ErrorCode: "signature_image_not_found");
+                return (null, new SignaturePrepareResult(SignaturePrepareStatus.ImageNotFound,
+                    ErrorCode: "signature_image_not_found"));
             var saved = await ReadImageAsync(request.ApplicationId, request.ActorId, imageId, cancellationToken);
             if (saved is null)
-                return new SignaturePrepareResult(SignaturePrepareStatus.ImageNotFound,
-                    ErrorCode: "signature_image_not_found");
+                return (null, new SignaturePrepareResult(SignaturePrepareStatus.ImageNotFound,
+                    ErrorCode: "signature_image_not_found"));
             var opened = await OpenImageAsync(saved, cancellationToken);
             if (opened is null)
-                return new SignaturePrepareResult(SignaturePrepareStatus.ImageNotFound,
-                    ErrorCode: "signature_image_not_found");
+                return (null, new SignaturePrepareResult(SignaturePrepareStatus.ImageNotFound,
+                    ErrorCode: "signature_image_not_found"));
             signatureImage = SignatureImages.Sanitize(opened.Bytes, saved.Info.ContentType == "image/png");
             if (signatureImage is null)
-                return new SignaturePrepareResult(SignaturePrepareStatus.ImageInvalid,
-                    ErrorCode: "signature_image_invalid");
+                return (null, new SignaturePrepareResult(SignaturePrepareStatus.ImageInvalid,
+                    ErrorCode: "signature_image_invalid"));
         }
         else
         {
-            return new SignaturePrepareResult(SignaturePrepareStatus.MethodNotAllowed,
-                ErrorCode: "signature_method_not_allowed");
+            return (null, new SignaturePrepareResult(SignaturePrepareStatus.MethodNotAllowed,
+                ErrorCode: "signature_method_not_allowed"));
         }
 
-        byte[] stamped;
         try
         {
-            stamped = SignaturePdf.Stamp(request.OriginalBytes, signatureImage, placement);
+            var stamped = SignaturePdf.Stamp(request.OriginalBytes, signatureImage, placement);
             var check = InspectPdf(stamped);
             if (check.Status != SignaturePdfStatus.Ok || check.PageCount != pdf.PageCount
                 || stamped.Length > SignaturePdf.MaxBytes)
-                return new SignaturePrepareResult(SignaturePrepareStatus.OutputInvalid,
-                    ErrorCode: "signature_output_invalid");
+                return (null, new SignaturePrepareResult(SignaturePrepareStatus.OutputInvalid,
+                    ErrorCode: "signature_output_invalid"));
+            return (new LocalSigned(stamped, placement), null);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            return new SignaturePrepareResult(SignaturePrepareStatus.Failed,
-                ErrorCode: "signature_output_invalid");
+            return (null, new SignaturePrepareResult(SignaturePrepareStatus.Failed,
+                ErrorCode: "signature_output_invalid"));
         }
-        var signedSha = Convert.ToHexStringLower(SHA256.HashData(stamped));
-        var label = Label(request.HumanTaskId, request.Action);
-        var stagedKey = $"signatures/{request.ApplicationId:N}/{request.HumanTaskId:N}/{request.Action}";
+    }
+
+    public async Task<SignaturePrepareResult> PrepareAsync(SignaturePrepareRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Enabled) return UnavailableResult();
+        var existing = await ReadOperationAsync(request.ApplicationId, request.HumanTaskId, request.Action,
+            cancellationToken);
+        if (existing is not null)
+        {
+            if (existing.State == "Committed")
+                return SameOperation(existing, request) ? ResultOf(existing) : StaleResult();
+            if (!SameOperation(existing, request)) return StaleResult();
+            if (existing.State == "Failed") return UnavailableResult();
+            if (existing.State == "InFlight"
+                && (existing.ClaimedAt is null
+                    || existing.ClaimedAt > DateTimeOffset.UtcNow.AddMinutes(-ClaimLeaseMinutes)))
+                return BusyResult();
+            var claimSeq = await ReclaimAsync(existing, cancellationToken);
+            if (claimSeq is null)
+            {
+                var raced = await ReadOperationAsync(request.ApplicationId, request.HumanTaskId, request.Action,
+                    cancellationToken);
+                if (raced is not null && raced.State == "Committed" && SameOperation(raced, request))
+                    return ResultOf(raced);
+                return raced is not null && !SameOperation(raced, request) ? StaleResult() : BusyResult();
+            }
+            var claim = existing with
+            {
+                ClaimSeq = claimSeq.Value, State = "InFlight", ClaimedAt = DateTimeOffset.UtcNow,
+            };
+            return await PublishAsync(request, claim, null, cancellationToken);
+        }
+
+        var (local, failure) = await BuildSignedAsync(request, cancellationToken);
+        if (failure is not null) return failure;
+        var stamped = local!.Bytes;
+        var signedSha = Sha256(stamped);
+        var stagedKey = StagedKey(request.ApplicationId, request.HumanTaskId, request.Action, signedSha);
+        var operation = await InsertClaimAsync(request, local.Placement, signedSha, stagedKey,
+            cancellationToken);
+        if (operation is null)
+        {
+            var raced = await ReadOperationAsync(request.ApplicationId, request.HumanTaskId, request.Action,
+                cancellationToken);
+            if (raced is not null && raced.State == "Committed" && SameOperation(raced, request))
+                return ResultOf(raced);
+            return raced is not null && !SameOperation(raced, request) ? StaleResult() : BusyResult();
+        }
+        return await PublishAsync(request, operation, stamped, cancellationToken);
+    }
+
+    private async Task<SignaturePrepareResult> PublishAsync(SignaturePrepareRequest request, OperationRow claim,
+        byte[]? localBytes, CancellationToken cancellationToken)
+    {
+        var signedSha = claim.SignedSha256!;
+        var stagedKey = claim.StagedKey!;
+        byte[]? staged = null;
         try
         {
-            await store.PutAsync(stagedKey, new MemoryStream(stamped, writable: false), cancellationToken);
+            await using var stream = await store.OpenAsync(stagedKey, cancellationToken);
+            if (stream is not null) staged = await ReadStagedAsync(stream, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return UnavailableResult();
+        }
+        if (staged is not null && !string.Equals(Sha256(staged), signedSha, StringComparison.Ordinal))
+        {
+            await FailOperationAsync(claim, "staged_hash_mismatch", cancellationToken);
+            return UnavailableResult();
+        }
+        if (staged is null)
+        {
+            if (claim.UploadForwarded)
+            {
+                await MarkReconcilingAsync(claim, "staged_bytes_missing", cancellationToken);
+                return UnavailableResult();
+            }
+            if (localBytes is null)
+            {
+                await ReleaseClaimAsync(claim, cancellationToken);
+                return UnavailableResult();
+            }
+            try
+            {
+                await store.PutAsync(stagedKey, new MemoryStream(localBytes, writable: false),
+                    cancellationToken);
+                staged = localBytes;
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                await ReleaseClaimAsync(claim, cancellationToken);
+                return UnavailableResult();
+            }
+        }
+
+        var label = Label(request.HumanTaskId, request.Action);
+        var uploadMayHaveHappened = claim.UploadForwarded;
+        try
+        {
             var documentTypeId = (await mayan.EnsureDocumentTypeAsync(request.ApplicationId, cancellationToken)).Id;
-            var existingDoc = await mayan.FindByLabelAsync(label, cancellationToken);
-            long documentId;
-            byte[] verifiedBytes;
-            if (existingDoc is not null)
+            MayanDocumentInfo? document = null;
+            if (claim.SignedDocumentId is { } knownDocumentId)
+                document = await mayan.GetDocumentAsync(knownDocumentId, cancellationToken);
+            document ??= await mayan.FindByLabelAsync(label, cancellationToken);
+            if (document is null)
             {
-                documentId = existingDoc.Id;
-                var current = await mayan.GetDocumentAsync(documentId, cancellationToken)
-                    ?? throw new MayanUnavailableException("The signed Mayan document disappeared.");
-                if (current.FileId is not { } existingFile)
-                    throw new MayanUnavailableException("The signed Mayan document has no file yet.");
-                verifiedBytes = await mayan.DownloadFileAsync(documentId, existingFile, SignaturePdf.MaxBytes,
-                    cancellationToken);
-                if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(verifiedBytes)), signedSha,
-                        StringComparison.Ordinal))
-                    return new SignaturePrepareResult(SignaturePrepareStatus.Unavailable,
-                        ErrorCode: "document_store_unavailable");
+                if (claim.UploadForwarded)
+                {
+                    await MarkReconcilingAsync(claim, "upload_ambiguous", cancellationToken);
+                    return UnavailableResult();
+                }
+                if (!await MarkUploadForwardedAsync(claim, cancellationToken))
+                    return await LostClaimAsync(request, cancellationToken);
+                uploadMayHaveHappened = true;
+                long documentId;
+                try
+                {
+                    documentId = await mayan.UploadAsync(documentTypeId, label, "eng",
+                        $"signed-{request.FileName}", "application/pdf", staged, cancellationToken);
+                }
+                catch (MayanNotSentException)
+                {
+                    await ResetUploadForwardedAsync(claim, cancellationToken);
+                    await ReleaseClaimAsync(claim, cancellationToken);
+                    return UnavailableResult();
+                }
+                await PersistRemoteIdAsync(claim, documentId, cancellationToken);
+                document = await mayan.GetDocumentAsync(documentId, cancellationToken);
+                if (document is null)
+                {
+                    await MarkReconcilingAsync(claim, "upload_unconfirmed", cancellationToken);
+                    return UnavailableResult();
+                }
             }
-            else
+            if (document.FileId is not { } fileId)
             {
-                documentId = await mayan.UploadAsync(documentTypeId, label, "eng", $"signed-{request.FileName}",
-                    "application/pdf", stamped, cancellationToken);
-                var current = await mayan.GetDocumentAsync(documentId, cancellationToken);
-                var fileId = current?.FileId
-                    ?? throw new MayanUnavailableException("The signed Mayan document has no file id yet.");
-                verifiedBytes = await mayan.DownloadFileAsync(documentId, fileId, SignaturePdf.MaxBytes,
-                    cancellationToken);
-                if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(verifiedBytes)), signedSha,
-                        StringComparison.Ordinal))
-                    return new SignaturePrepareResult(SignaturePrepareStatus.Unavailable,
-                        ErrorCode: "document_store_unavailable");
+                await PersistRemoteIdAsync(claim, document.Id, cancellationToken);
+                await MarkReconcilingAsync(claim, "file_not_ready", cancellationToken);
+                return UnavailableResult();
             }
-            var stored = await mayan.GetDocumentAsync(documentId, cancellationToken);
-            var storedFile = stored?.FileId
-                ?? throw new MayanUnavailableException("The signed Mayan document has no file id.");
-            var record = new SignatureRecordInfo(request.ApplicationId, request.HumanTaskId, request.Action,
-                request.ActorId, request.ActorDisplayName, request.Method, request.AttachmentId,
-                request.Field, placement, request.OriginalSha256, request.OriginalDocumentId,
-                request.OriginalFileId, signedSha, documentId, storedFile, stagedKey, DateTimeOffset.UtcNow);
-            await UpsertOperationAsync(record, cancellationToken);
+            var verified = await mayan.DownloadFileAsync(document.Id, fileId, SignaturePdf.MaxBytes,
+                cancellationToken);
+            if (!string.Equals(Sha256(verified), signedSha, StringComparison.Ordinal))
+            {
+                await FailOperationAsync(claim, "hash_mismatch", cancellationToken);
+                return UnavailableResult();
+            }
+            if (!await FinalizeOperationAsync(claim, document.Id, fileId, cancellationToken))
+                return await LostClaimAsync(request, cancellationToken);
+            var record = new SignatureRecordInfo(claim.ApplicationId, claim.HumanTaskId, claim.Action,
+                claim.ActorId, claim.ActorName, claim.Method, claim.AttachmentId, claim.Field, claim.Placement,
+                claim.OriginalSha256, claim.OriginalDocumentId, claim.OriginalFileId, signedSha, document.Id,
+                fileId, stagedKey, DateTimeOffset.UtcNow, claim.AssignmentRevision);
             return ResultOf(record);
         }
         catch (MayanUnavailableException)
         {
-            return new SignaturePrepareResult(SignaturePrepareStatus.Unavailable,
-                ErrorCode: "document_store_unavailable");
+            if (uploadMayHaveHappened || claim.SignedDocumentId is not null)
+                await MarkReconcilingAsync(claim, "mayan_unavailable", cancellationToken);
+            else
+                await ReleaseClaimAsync(claim, cancellationToken);
+            return UnavailableResult();
         }
+    }
+
+    private async Task<SignaturePrepareResult> LostClaimAsync(SignaturePrepareRequest request,
+        CancellationToken cancellationToken)
+    {
+        var current = await ReadOperationAsync(request.ApplicationId, request.HumanTaskId, request.Action,
+            cancellationToken);
+        if (current is not null && current.State == "Committed" && SameOperation(current, request))
+            return ResultOf(current);
+        return current is not null && !SameOperation(current, request) ? StaleResult() : BusyResult();
+    }
+
+    private static async Task<byte[]?> ReadStagedAsync(Stream content, CancellationToken cancellationToken)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[64 * 1024];
+        int read;
+        while ((read = await content.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (buffer.Length + read > SignaturePdf.MaxBytes) return null;
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
+
+    private async Task<OperationRow?> ReadOperationAsync(Guid applicationId, Guid humanTaskId, string action,
+        CancellationToken cancellationToken) =>
+        await ApplicationScope.RunAsync<OperationRow?>(ConnectionString(), applicationId, null,
+            PartnerScope.Internal, async conn =>
+            {
+                await using var select = new NpgsqlCommand(
+                    """
+                    SELECT application_id, human_task_id, action, actor_id, actor_name, method, attachment_id,
+                           field, placement::text, original_sha256, original_document_id, original_file_id,
+                           assignment_revision, signed_sha256, signed_document_id, signed_file_id, staged_key,
+                           state, claim_seq, upload_forwarded, claimed_at
+                    FROM records.signature_operations
+                    WHERE application_id = $1 AND human_task_id = $2 AND action = $3
+                    """, conn);
+                select.Parameters.AddWithValue(applicationId);
+                select.Parameters.AddWithValue(humanTaskId);
+                select.Parameters.AddWithValue(action);
+                await using var reader = await select.ExecuteReaderAsync(cancellationToken);
+                if (!await reader.ReadAsync(cancellationToken)) return null;
+                var placement = JsonSerializer.Deserialize<SignaturePlacement>(reader.GetString(8))
+                    ?? throw new InvalidOperationException("The signature placement row is invalid.");
+                return new OperationRow(
+                    reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetGuid(3),
+                    reader.GetString(4), reader.GetString(5), reader.GetGuid(6), reader.GetString(7),
+                    placement, reader.GetString(9),
+                    reader.IsDBNull(10) ? null : reader.GetInt64(10),
+                    reader.IsDBNull(11) ? null : reader.GetInt64(11),
+                    reader.GetInt32(12),
+                    reader.IsDBNull(13) ? null : reader.GetString(13),
+                    reader.IsDBNull(14) ? null : reader.GetInt64(14),
+                    reader.IsDBNull(15) ? null : reader.GetInt64(15),
+                    reader.IsDBNull(16) ? null : reader.GetString(16),
+                    reader.GetString(17), reader.GetInt64(18), reader.GetBoolean(19),
+                    reader.IsDBNull(20) ? null : reader.GetFieldValue<DateTimeOffset>(20));
+            });
+
+    private async Task<OperationRow?> InsertClaimAsync(SignaturePrepareRequest request,
+        SignaturePlacement placement, string signedSha, string stagedKey, CancellationToken cancellationToken) =>
+        await ApplicationScope.RunAsync<OperationRow?>(ConnectionString(), request.ApplicationId, request.ActorId,
+            PartnerScope.Internal, async conn =>
+            {
+                await using var insert = new NpgsqlCommand(
+                    """
+                    INSERT INTO records.signature_operations
+                        (application_id, human_task_id, action, actor_id, actor_name, method, attachment_id,
+                         field, placement, original_sha256, original_document_id, original_file_id,
+                         assignment_revision, signed_sha256, staged_key, state, claim_seq, claimed_at, attempts)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15,
+                            'InFlight', 1, now(), 1)
+                    ON CONFLICT (application_id, human_task_id, action) DO NOTHING
+                    RETURNING claim_seq
+                    """, conn);
+                insert.Parameters.AddWithValue(request.ApplicationId);
+                insert.Parameters.AddWithValue(request.HumanTaskId);
+                insert.Parameters.AddWithValue(request.Action);
+                insert.Parameters.AddWithValue(request.ActorId);
+                insert.Parameters.AddWithValue(request.ActorDisplayName);
+                insert.Parameters.AddWithValue(request.Method);
+                insert.Parameters.AddWithValue(request.AttachmentId);
+                insert.Parameters.AddWithValue(request.Field);
+                insert.Parameters.Add(new NpgsqlParameter
+                {
+                    Value = JsonSerializer.Serialize(placement),
+                    NpgsqlDbType = NpgsqlDbType.Jsonb,
+                });
+                insert.Parameters.AddWithValue(request.OriginalSha256);
+                insert.Parameters.AddWithValue(request.OriginalDocumentId is { } od ? od : DBNull.Value);
+                insert.Parameters.AddWithValue(request.OriginalFileId is { } of ? of : DBNull.Value);
+                insert.Parameters.AddWithValue(request.AssignmentRevision);
+                insert.Parameters.AddWithValue(signedSha);
+                insert.Parameters.AddWithValue(stagedKey);
+                var claimSeq = await insert.ExecuteScalarAsync(cancellationToken);
+                if (claimSeq is null or DBNull) return null;
+                return new OperationRow(request.ApplicationId, request.HumanTaskId, request.Action,
+                    request.ActorId, request.ActorDisplayName, request.Method, request.AttachmentId,
+                    request.Field, placement, request.OriginalSha256, request.OriginalDocumentId,
+                    request.OriginalFileId, request.AssignmentRevision, signedSha, null, null, stagedKey,
+                    "InFlight", Convert.ToInt64(claimSeq), false, DateTimeOffset.UtcNow);
+            });
+
+    private async Task<long?> ReclaimAsync(OperationRow operation, CancellationToken cancellationToken) =>
+        await ApplicationScope.RunAsync<long?>(ConnectionString(), operation.ApplicationId, operation.ActorId,
+            PartnerScope.Internal, async conn =>
+            {
+                await using var update = new NpgsqlCommand(
+                    """
+                    UPDATE records.signature_operations
+                    SET state = 'InFlight', claimed_at = now(), claim_seq = claim_seq + 1,
+                        attempts = attempts + 1, updated_at = now()
+                    WHERE application_id = $1 AND human_task_id = $2 AND action = $3
+                      AND actor_id = $4 AND assignment_revision = $5
+                      AND attachment_id = $6 AND original_sha256 = $7
+                      AND (state = 'Reconciling'
+                           OR (state = 'InFlight' AND (claimed_at IS NULL
+                               OR claimed_at < now() - interval '5 minutes')))
+                    RETURNING claim_seq
+                    """, conn);
+                update.Parameters.AddWithValue(operation.ApplicationId);
+                update.Parameters.AddWithValue(operation.HumanTaskId);
+                update.Parameters.AddWithValue(operation.Action);
+                update.Parameters.AddWithValue(operation.ActorId);
+                update.Parameters.AddWithValue(operation.AssignmentRevision);
+                update.Parameters.AddWithValue(operation.AttachmentId);
+                update.Parameters.AddWithValue(operation.OriginalSha256);
+                var result = await update.ExecuteScalarAsync(cancellationToken);
+                return result is null or DBNull ? null : Convert.ToInt64(result);
+            });
+
+    private Task<bool> MarkUploadForwardedAsync(OperationRow operation, CancellationToken cancellationToken) =>
+        ExecuteOperationAsync(
+            """
+            UPDATE records.signature_operations
+            SET upload_forwarded = true, updated_at = now()
+            WHERE application_id = $1 AND human_task_id = $2 AND action = $3
+              AND state = 'InFlight' AND claim_seq = $4
+            """, operation, cancellationToken);
+
+    private Task ResetUploadForwardedAsync(OperationRow operation, CancellationToken cancellationToken) =>
+        ExecuteOperationAsync(
+            """
+            UPDATE records.signature_operations
+            SET upload_forwarded = false, updated_at = now()
+            WHERE application_id = $1 AND human_task_id = $2 AND action = $3
+              AND state = 'InFlight' AND claim_seq = $4
+            """, operation, cancellationToken);
+
+    private Task PersistRemoteIdAsync(OperationRow operation, long documentId,
+        CancellationToken cancellationToken) =>
+        ExecuteOperationAsync(
+            """
+            UPDATE records.signature_operations
+            SET signed_document_id = $5, updated_at = now()
+            WHERE application_id = $1 AND human_task_id = $2 AND action = $3
+              AND state = 'InFlight' AND claim_seq = $4
+            """, operation, cancellationToken, documentId);
+
+    private Task MarkReconcilingAsync(OperationRow operation, string errorCode,
+        CancellationToken cancellationToken) =>
+        ExecuteOperationAsync(
+            """
+            UPDATE records.signature_operations
+            SET state = 'Reconciling', last_error = $5, updated_at = now()
+            WHERE application_id = $1 AND human_task_id = $2 AND action = $3
+              AND state = 'InFlight' AND claim_seq = $4
+            """, operation, cancellationToken, errorCode);
+
+    private Task FailOperationAsync(OperationRow operation, string errorCode,
+        CancellationToken cancellationToken) =>
+        ExecuteOperationAsync(
+            """
+            UPDATE records.signature_operations
+            SET state = 'Failed', last_error = $5, updated_at = now()
+            WHERE application_id = $1 AND human_task_id = $2 AND action = $3
+              AND state = 'InFlight' AND claim_seq = $4
+            """, operation, cancellationToken, errorCode);
+
+    private Task<bool> FinalizeOperationAsync(OperationRow operation, long documentId, long fileId,
+        CancellationToken cancellationToken) =>
+        ExecuteOperationAsync(
+            """
+            UPDATE records.signature_operations
+            SET state = 'Committed', signed_document_id = $5, signed_file_id = $6, last_error = NULL,
+                updated_at = now()
+            WHERE application_id = $1 AND human_task_id = $2 AND action = $3
+              AND state = 'InFlight' AND claim_seq = $4
+              AND signed_sha256 = $7
+            """, operation, cancellationToken, documentId, fileId, operation.SignedSha256);
+
+    private Task ReleaseClaimAsync(OperationRow operation, CancellationToken cancellationToken) =>
+        ExecuteOperationAsync(
+            """
+            DELETE FROM records.signature_operations
+            WHERE application_id = $1 AND human_task_id = $2 AND action = $3
+              AND state = 'InFlight' AND claim_seq = $4 AND upload_forwarded = false
+            """, operation, cancellationToken);
+
+    private async Task<bool> ExecuteOperationAsync(string sql, OperationRow operation,
+        CancellationToken cancellationToken, params object[] extra)
+    {
+        var updated = await ApplicationScope.RunAsync(ConnectionString(), operation.ApplicationId,
+            operation.ActorId, PartnerScope.Internal, async conn =>
+            {
+                await using var command = new NpgsqlCommand(sql, conn);
+                command.Parameters.AddWithValue(operation.ApplicationId);
+                command.Parameters.AddWithValue(operation.HumanTaskId);
+                command.Parameters.AddWithValue(operation.Action);
+                command.Parameters.AddWithValue(operation.ClaimSeq);
+                foreach (var value in extra) command.Parameters.AddWithValue(value);
+                return await command.ExecuteNonQueryAsync(cancellationToken);
+            });
+        return updated > 0;
     }
 
     private static string Label(Guid taskId, string action)
@@ -767,52 +1389,12 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
             ActorId: record.ActorId, OriginalSha256: record.OriginalSha256,
             OriginalDocumentId: record.OriginalDocumentId, OriginalFileId: record.OriginalFileId);
 
-    private async Task UpsertOperationAsync(SignatureRecordInfo record, CancellationToken cancellationToken) =>
-        await ApplicationScope.RunAsync(ConnectionString(), record.ApplicationId, record.ActorId,
-            PartnerScope.Internal, async conn =>
-            {
-                await using var upsert = new NpgsqlCommand(
-                    """
-                    INSERT INTO records.signature_operations
-                        (application_id, human_task_id, action, actor_id, actor_name, method, attachment_id,
-                         field, placement, original_sha256, original_document_id, original_file_id,
-                         signed_sha256, signed_document_id, signed_file_id, staged_key)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15, $16)
-                    ON CONFLICT (application_id, human_task_id, action) DO UPDATE SET
-                        actor_id = EXCLUDED.actor_id, actor_name = EXCLUDED.actor_name,
-                        method = EXCLUDED.method, attachment_id = EXCLUDED.attachment_id,
-                        field = EXCLUDED.field, placement = EXCLUDED.placement,
-                        original_sha256 = EXCLUDED.original_sha256,
-                        original_document_id = EXCLUDED.original_document_id,
-                        original_file_id = EXCLUDED.original_file_id,
-                        signed_sha256 = EXCLUDED.signed_sha256,
-                        signed_document_id = EXCLUDED.signed_document_id,
-                        signed_file_id = EXCLUDED.signed_file_id, staged_key = EXCLUDED.staged_key,
-                        updated_at = now()
-                    """, conn);
-                upsert.Parameters.AddWithValue(record.ApplicationId);
-                upsert.Parameters.AddWithValue(record.HumanTaskId);
-                upsert.Parameters.AddWithValue(record.Action);
-                upsert.Parameters.AddWithValue(record.ActorId);
-                upsert.Parameters.AddWithValue(record.ActorName);
-                upsert.Parameters.AddWithValue(record.Method);
-                upsert.Parameters.AddWithValue(record.AttachmentId);
-                upsert.Parameters.AddWithValue(record.Field);
-                upsert.Parameters.Add(new NpgsqlParameter
-                {
-                    Value = JsonSerializer.Serialize(record.Placement),
-                    NpgsqlDbType = NpgsqlDbType.Jsonb,
-                });
-                upsert.Parameters.AddWithValue(record.OriginalSha256);
-                upsert.Parameters.AddWithValue(record.OriginalDocumentId is { } od ? od : DBNull.Value);
-                upsert.Parameters.AddWithValue(record.OriginalFileId is { } of ? of : DBNull.Value);
-                upsert.Parameters.AddWithValue(record.SignedSha256);
-                upsert.Parameters.AddWithValue(record.SignedDocumentId);
-                upsert.Parameters.AddWithValue(record.SignedFileId);
-                upsert.Parameters.AddWithValue(record.StagedKey);
-                await upsert.ExecuteNonQueryAsync(cancellationToken);
-                return 0;
-            });
+    private static SignaturePrepareResult ResultOf(OperationRow operation) =>
+        new(SignaturePrepareStatus.Ok, Placement: operation.Placement, SignedSha256: operation.SignedSha256,
+            SignedDocumentId: operation.SignedDocumentId, SignedFileId: operation.SignedFileId,
+            StagedKey: operation.StagedKey, Method: operation.Method, ActorName: operation.ActorName,
+            ActorId: operation.ActorId, OriginalSha256: operation.OriginalSha256,
+            OriginalDocumentId: operation.OriginalDocumentId, OriginalFileId: operation.OriginalFileId);
 
     public async Task<SignatureRecordInfo?> GetRecordAsync(Guid applicationId, Guid humanTaskId,
         string? action = null, CancellationToken cancellationToken = default) =>
@@ -823,10 +1405,14 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                     """
                     SELECT application_id, human_task_id, action, actor_id, actor_name, method, attachment_id,
                            field, placement::text, original_sha256, original_document_id, original_file_id,
-                           signed_sha256, signed_document_id, signed_file_id, staged_key, created_at
+                           signed_sha256, signed_document_id, signed_file_id, staged_key, created_at,
+                           assignment_revision
                     FROM records.signature_operations
                     WHERE application_id = $1 AND human_task_id = $2
                       AND ($3::text IS NULL OR action = $3)
+                      AND state = 'Committed'
+                      AND signed_sha256 IS NOT NULL AND signed_document_id IS NOT NULL
+                      AND signed_file_id IS NOT NULL AND staged_key IS NOT NULL
                     ORDER BY created_at DESC
                     LIMIT 1
                     """, conn);
@@ -844,7 +1430,7 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                     reader.IsDBNull(10) ? null : reader.GetInt64(10),
                     reader.IsDBNull(11) ? null : reader.GetInt64(11),
                     reader.GetString(12), reader.GetInt64(13), reader.GetInt64(14), reader.GetString(15),
-                    reader.GetFieldValue<DateTimeOffset>(16));
+                    reader.GetFieldValue<DateTimeOffset>(16), reader.GetInt32(17));
             });
 
     public async Task<SignedCopyBytes> OpenSignedCopyAsync(Guid applicationId, Guid humanTaskId,

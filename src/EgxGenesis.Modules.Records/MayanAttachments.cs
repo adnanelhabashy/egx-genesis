@@ -39,8 +39,14 @@ public interface IMayanAttachments
 
     Task<byte[]?> OpenFileAsync(long documentId, long fileId, int maxBytes,
         CancellationToken cancellationToken = default);
+    /// <summary>The Mayan document only when its active file is still the stored file id;
+    /// null means the remote active version moved away from the recorded file (T15).</summary>
+    Task<MayanDocumentInfo?> PinnedDocumentAsync(long documentId, long fileId,
+        CancellationToken cancellationToken = default);
     Task<MayanPreviewResult> PreviewAsync(long documentId, CancellationToken cancellationToken = default);
     Task<byte[]?> PagePreviewAsync(long documentId, int pageNumber, int maxBytes,
+        CancellationToken cancellationToken = default);
+    Task<byte[]?> PagePreviewAsync(long documentId, long versionId, int pageNumber, int maxBytes,
         CancellationToken cancellationToken = default);
     Task<IReadOnlyList<MayanVersionInfo>> VersionsAsync(long documentId,
         CancellationToken cancellationToken = default);
@@ -993,10 +999,21 @@ internal sealed class MayanAttachments : IMayanAttachments
         await client.PreviewAsync(documentId, await VersionIdAsync(documentId, cancellationToken),
             cancellationToken);
 
+    public async Task<MayanDocumentInfo?> PinnedDocumentAsync(long documentId, long fileId,
+        CancellationToken cancellationToken = default)
+    {
+        var document = await client.GetDocumentAsync(documentId, cancellationToken);
+        return document is not null && document.FileId == fileId ? document : null;
+    }
+
     public async Task<byte[]?> PagePreviewAsync(long documentId, int pageNumber, int maxBytes,
         CancellationToken cancellationToken = default) =>
         await client.PagePreviewAsync(documentId, await VersionIdAsync(documentId, cancellationToken),
             pageNumber, maxBytes, cancellationToken);
+
+    public Task<byte[]?> PagePreviewAsync(long documentId, long versionId, int pageNumber, int maxBytes,
+        CancellationToken cancellationToken = default) =>
+        client.PagePreviewAsync(documentId, versionId, pageNumber, maxBytes, cancellationToken);
 
     public async Task<IReadOnlyList<MayanVersionInfo>> VersionsAsync(long documentId,
         CancellationToken cancellationToken = default) =>

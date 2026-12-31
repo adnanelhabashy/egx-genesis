@@ -400,6 +400,8 @@ public static class TaskInboxEndpoints
                 return Results.NotFound(new { error = "signature_page_not_found" });
             context.Response.Headers["X-Content-Type-Options"] = "nosniff";
             context.Response.Headers.CacheControl = "private, no-store";
+            if (result.IntentSha256 is not null)
+                context.Response.Headers["X-Signature-Intent"] = result.IntentSha256;
             return Results.Bytes(result.Bytes, result.ContentType ?? "image/png");
         }).RequireAuthorization(sessionRequired);
 
