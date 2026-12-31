@@ -453,6 +453,7 @@ app.MapReportAuthoringEndpoints();
 app.MapControllers();
 #endif
 app.MapAttachmentEndpoints();
+app.MapSignatureEndpoints();
 app.MapHistoryEndpoints();
 app.MapFormEndpoints();
 app.MapPageEndpoints();

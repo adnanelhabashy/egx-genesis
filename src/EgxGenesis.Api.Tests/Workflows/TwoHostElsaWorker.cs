@@ -768,13 +768,14 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         IReadOnlyCollection<string>? distinctFromActivityIds = null, string? escalationRole = null,
         bool isSubmissionPoint = false, IReadOnlyCollection<string>? commentRequiredOutcomes = null,
         IReadOnlyDictionary<string, string>? fieldAccess = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        EgxGenesis.Modules.Records.SignatureStepSnapshot? signature = null)
     {
         var id = await inner.OpenTask(applicationId, assigneeId, assignmentRole, assignmentRule, name,
             workflowInstanceId, activityId, activityInstanceId, formKey, formVersion, recordId,
             allowedOutcomes, dueAt, reminderOffsetsMinutes, escalationAfterMinutes,
             distinctFromActivityIds, escalationRole, isSubmissionPoint, commentRequiredOutcomes,
-            fieldAccess, cancellationToken);
+            fieldAccess, cancellationToken, signature);
         if (Armed)
             Environment.FailFast("P67: crash between the Human Task row and the Elsa bookmark.");
         return id;
@@ -814,9 +815,21 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
     public Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
         string? comment = null, CancellationToken cancellationToken = default,
-        EgxGenesis.Persistence.ApplicationTransaction? transaction = null) =>
+        EgxGenesis.Persistence.ApplicationTransaction? transaction = null,
+        EgxGenesis.Modules.Records.SignatureSubmission? signature = null,
+        string? actorDisplayName = null) =>
         inner.CompleteTask(applicationId, taskId, actorId, groups, revision, outcome, data, comment,
-            cancellationToken, transaction);
+            cancellationToken, transaction, signature, actorDisplayName);
+
+    public Task<EgxGenesis.Modules.Workflows.SignaturePageResult> GetSignaturePageAsync(
+        Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,
+        int pageNumber, CancellationToken cancellationToken = default) =>
+        inner.GetSignaturePageAsync(applicationId, taskId, actorId, groups, pageNumber, cancellationToken);
+
+    public Task<EgxGenesis.Modules.Records.SignedCopyBytes> GetSignedCopyAsync(Guid applicationId,
+        Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,
+        CancellationToken cancellationToken = default) =>
+        inner.GetSignedCopyAsync(applicationId, taskId, actorId, groups, cancellationToken);
 
     public Task<StepTaskMatch?> FindStepTaskAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid recordId, string activityId,

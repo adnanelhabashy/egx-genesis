@@ -1,0 +1,460 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using EgxGenesis.Api.Tests.Attachments;
+using EgxGenesis.Modules.Access;
+using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Audit;
+using EgxGenesis.Modules.Records;
+using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Persistence;
+using EgxGenesis.Worker;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
+using MigrationRunner = EgxGenesis.Worker.MigrationRunner;
+
+namespace EgxGenesis.Api.Tests.Signatures;
+
+/// <summary>T8 end-to-end gates (ADR-0060): the 3 placement modes, Signed Copy as a new
+/// private Mayan document with the original unchanged and its hash verified, Arabic page
+/// content preserved, non-PDF/encrypted/active-content/hidden/reassigned refusals audited,
+/// owner-only encrypted Saved Signature Images, idempotent retry, and the Signature Record
+/// appended last so a failed append rolls the outcome and resume back.</summary>
+[Collection("Postgres")]
+public sealed class SignatureStepTests
+{
+    private static readonly string ArabicText = "التوقيع الداخلي للموافقة";
+    private static readonly string ArabicContent =
+        $"BT /F1 12 Tf 72 720 Td <{SignatureTestData.ArabicHex(ArabicText)}> Tj ET";
+
+    private sealed class Harness : IAsyncDisposable
+    {
+        public required ThrowawayDatabase Db { get; init; }
+        public required ServiceProvider Services { get; init; }
+        public required FakeMayanClient Mayan { get; init; }
+        public required IWorkflows Workflows { get; init; }
+        public required ISignatures Signatures { get; init; }
+        public required Guid ApplicationId { get; init; }
+        public required Guid ActorId { get; init; }
+        public required Guid OtherActorId { get; init; }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Services.DisposeAsync();
+            await Db.DisposeAsync();
+        }
+    }
+
+    private static async Task<Harness> StartAsync()
+    {
+        var db = await ThrowawayDatabase.CreateAsync();
+        await MigrationRunner.ApplyAsync(db.DeployConnectionString);
+        var mayan = new FakeMayanClient();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Mayan:BaseUrl"] = "http://mayan.test",
+            ["Mayan:Username"] = "genesis-service",
+            ["Mayan:Password"] = "test-only-password",
+            ["Mayan:SourceId"] = "1",
+            ["Mayan:OcrLanguage"] = "ara+eng",
+            ["Secrets:SignatureImageKey"] = Convert.ToBase64String(
+                Enumerable.Range(1, 32).Select(i => (byte)i).ToArray()),
+            ["Signatures:ImageKeyReference"] = "SignatureImageKey",
+        }).Build();
+        var services = new ServiceCollection()
+            .AddSingleton<IConfiguration>(config)
+            .AddAccessModule(_ => RoleConnection(db, "access"))
+            .AddRecordsModule(_ => RoleConnection(db, "records"))
+            .AddApplicationsModule(_ => RoleConnection(db, "applications"), _ => RoleConnection(db, "app"))
+            .AddAuditModule(_ => RoleConnection(db, "audit"))
+            .AddWorkflowsModule(_ => RoleConnection(db, "workflows"), _ => RoleConnection(db, "app"))
+            .AddSingleton<IAttachmentStore>(new InMemoryAttachmentStore())
+            .AddSingleton<ISecretStore>(new ConfigurationSecretStore(config));
+        services.AddMayanAttachments(_ => RoleConnection(db, "records"), (_, key) => config[key]);
+        services.RemoveAll<IMayanClient>();
+        services.AddSingleton<IMayanClient>(mayan);
+        var provider = services.BuildServiceProvider();
+        var applicationId = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        await SeedApplicationAsync(db, applicationId, actor, other);
+        return new Harness
+        {
+            Db = db, Services = provider, Mayan = mayan,
+            Workflows = provider.GetRequiredService<IWorkflows>(),
+            Signatures = provider.GetRequiredService<ISignatures>(),
+            ApplicationId = applicationId, ActorId = actor, OtherActorId = other,
+        };
+    }
+
+    private static async Task<Guid> SeedTaskAsync(Harness harness, byte[] sourceBytes,
+        string contentType = "application/pdf", string fileName = "disclosure.pdf",
+        string signatureJson = """{"enabled":true,"field":"document","methods":["draw","saved-image"],"placementMode":"tap"}""",
+        string fieldAccess = "{}", Guid? assignee = null)
+    {
+        var applicationId = harness.ApplicationId;
+        var actor = assignee ?? harness.ActorId;
+        var recordId = Guid.NewGuid();
+        var attachmentId = Guid.NewGuid();
+        var taskId = Guid.NewGuid();
+        var sha = Convert.ToHexStringLower(SHA256.HashData(sourceBytes));
+        var docId = harness.Mayan.SeedDocument(1, $"orig-{attachmentId:N}", sourceBytes);
+        await using var admin = new NpgsqlConnection(harness.Db.AdminConnectionString);
+        await admin.OpenAsync();
+        await ExecuteAsync(admin,
+            """
+            INSERT INTO records.business_records (id, application_id, entity, data, revision, data_model_version)
+            VALUES ($1, $2, 'Disclosure', jsonb_build_object('document', $3::text, 'note', 'Filed'), 1, 1)
+            """, recordId, applicationId, attachmentId);
+        await ExecuteAsync(admin,
+            """
+            INSERT INTO records.attachments
+                (id, application_id, record_id, field, file_name, declared_content_type, stored_content_type,
+                 size_bytes, sha256, scan_state, storage_key, uploaded_by, partner_owner_id,
+                 mayan_document_id, mayan_file_id, mayan_state)
+            VALUES ($1, $2, $3, 'document', $4, $5, $5, $6, $7, 'Clean', $8, $9, NULL, $10, $11, 'Stored')
+            """, attachmentId, applicationId, recordId, fileName, contentType, sourceBytes.LongLength,
+            sha, $"clean/{applicationId:N}/{attachmentId:N}", harness.ActorId, docId, docId + 1000);
+        await ExecuteAsync(admin,
+            """
+            INSERT INTO workflows.human_tasks
+                (id, application_id, assignee_id, name, state, workflow_instance_id, activity_id,
+                 activity_instance_id, form_key, form_version, record_id, allowed_outcomes,
+                 comment_required_outcomes, field_access, signature)
+            VALUES ($1, $2, $3, 'Sign disclosure', 'Pending', $4, 'activity-1', 'execution-1',
+                    'review', 1, $5, '{Accept,Reject}', '{Reject}', $6::jsonb, $7::jsonb)
+            """, taskId, applicationId, actor, $"instance-{taskId:N}", recordId, fieldAccess, signatureJson);
+        return taskId;
+    }
+
+    private static async Task SeedApplicationAsync(ThrowawayDatabase db, Guid applicationId, Guid actor,
+        Guid other)
+    {
+        await using var admin = new NpgsqlConnection(db.AdminConnectionString);
+        await admin.OpenAsync();
+        const string form =
+            """{"title":"v1","entity":"Disclosure","components":[{"type":"textfield","key":"note","label":"Note"},{"type":"attachment","key":"document","label":"Document","input":true}]}""";
+        const string model =
+            """{"fields":[{"name":"note","type":"string"},{"name":"document","type":"attachment"}]}""";
+        await ExecuteAsync(admin,
+            "INSERT INTO applications.applications (id, slug, name, active_release) VALUES ($1, $2, 'Signature Test', 1)",
+            applicationId, $"sig-{applicationId:N}");
+        await ExecuteAsync(admin,
+            """
+            INSERT INTO applications.definition_versions
+                (application_id, kind, key, version, draft_revision, content, published_by)
+            VALUES ($1, 'Form', 'review', 1, 0, $2::jsonb, $3)
+            """, applicationId, form, actor);
+        await ExecuteAsync(admin,
+            """
+            INSERT INTO applications.releases (application_id, release_no, manifest, published_by)
+            VALUES ($1, 1,
+                    '{"schemaVersion":"2","definitions":[{"kind":"Form","key":"review","version":1}],"workflows":[]}'::jsonb,
+                    $2)
+            """, applicationId, actor);
+        await ExecuteAsync(admin,
+            """
+            INSERT INTO records.data_model_versions (application_id, entity, version, definition, published_by)
+            VALUES ($1, 'Disclosure', 1, $2::jsonb, $3)
+            """, applicationId, model, actor);
+        await ExecuteAsync(admin,
+            "INSERT INTO access.application_memberships (application_id, user_id) VALUES ($1, $2), ($1, $3)",
+            applicationId, actor, other);
+        await ExecuteAsync(admin,
+            "INSERT INTO access.application_roles (application_id, role_name) VALUES ($1, 'clerk')",
+            applicationId);
+        await ExecuteAsync(admin,
+            """
+            INSERT INTO access.role_permissions (application_id, role_name, action, entity, field)
+            VALUES ($1, 'clerk', 'read', 'Disclosure', ''),
+                   ($1, 'clerk', 'read', 'Disclosure', 'note'),
+                   ($1, 'clerk', 'write', 'Disclosure', 'note'),
+                   ($1, 'clerk', 'read', 'Disclosure', 'document')
+            """, applicationId);
+        await ExecuteAsync(admin,
+            """
+            INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
+            VALUES ($1, 'clerk', 'user', $2::text), ($1, 'clerk', 'user', $3::text)
+            """, applicationId, actor.ToString(), other.ToString());
+    }
+
+    [Fact]
+    public async Task Three_placement_modes_produce_a_new_signed_document_and_keep_the_original()
+    {
+        await using var harness = await StartAsync();
+        var html = SignatureTestData.ValidPng();
+        var drawn = Convert.ToBase64String(html);
+        var cases = new (string Json, int? Page, double? X, double? Y, string Mode, int ExpectPage,
+            double ExpectX, double ExpectY)[]
+        {
+            ("""{"enabled":true,"field":"document","methods":["draw"],"placementMode":"tap"}""", 2, 0.25, 0.35, "tap", 2, 0.25, 0.35),
+            ("""{"enabled":true,"field":"document","methods":["draw"],"placementMode":"fixed","page":1,"x":0.8,"y":0.15}""", 2, 0.1, 0.1, "fixed", 1, 0.8, 0.15),
+            ("""{"enabled":true,"field":"document","methods":["draw"],"placementMode":"last-page"}""", 1, 0.2, 0.2, "last-page", 2, 0.5, 0.9),
+        };
+        var originalPdf = SignatureTestData.Pdf(2, ArabicContent, "BT /F1 12 Tf 72 700 Td (Second page) Tj ET");
+        var originalSha = Convert.ToHexStringLower(SHA256.HashData(originalPdf));
+        foreach (var item in cases)
+        {
+            var taskId = await SeedTaskAsync(harness, originalPdf, signatureJson: item.Json);
+            var step = await harness.Workflows.GetTaskAsync(harness.ApplicationId, taskId, harness.ActorId, []);
+            Assert.NotNull(step);
+            Assert.Equal("ready", step!.SignatureState!.State);
+            Assert.Equal(2, step.SignatureState.PageCount);
+            var uploadsBefore = harness.Mayan.UploadCalls;
+            var completed = await harness.Workflows.CompleteTask(harness.ApplicationId, taskId,
+                harness.ActorId, [], 1, HumanTaskOutcomes.Accept, data: null, comment: null,
+                signature: new SignatureSubmission(SignatureMethods.Draw, drawn, null, item.Page, item.X,
+                    item.Y), actorDisplayName: "Sara Adel");
+            Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
+
+            var record = await harness.Signatures.GetRecordAsync(harness.ApplicationId, taskId,
+                HumanTaskOutcomes.Accept);
+            Assert.NotNull(record);
+            Assert.Equal(item.Mode, record!.Placement.Mode);
+            Assert.Equal(item.ExpectPage, record.Placement.Page);
+            Assert.Equal(item.ExpectX, record.Placement.CentreX, 3);
+            Assert.Equal(item.ExpectY, record.Placement.CentreY, 3);
+            Assert.Equal(uploadsBefore + 1, harness.Mayan.UploadCalls);
+            Assert.Equal(originalSha, record.OriginalSha256);
+
+            // The original Attachment row and its Mayan bytes are unchanged; the Signed Copy is
+            // a new document with its own verified SHA-256 and passes the type gate.
+            var signedBytes = await harness.Mayan.DownloadFileAsync(record.SignedDocumentId,
+                record.SignedFileId, SignaturePdf.MaxBytes);
+            Assert.Equal(record.SignedSha256, Convert.ToHexStringLower(SHA256.HashData(signedBytes)));
+            Assert.NotEqual(originalSha, record.SignedSha256);
+            Assert.NotEqual(record.SignedDocumentId, record.OriginalDocumentId);
+            var check = AttachmentContent.Check(signedBytes);
+            Assert.Equal(AttachmentCheckOutcome.Ok, check.Outcome);
+            Assert.Equal("application/pdf", check.ContentType);
+            Assert.Equal(2, SignaturePdf.Inspect(signedBytes).PageCount);
+            Assert.Contains(SignatureTestData.PdfStreams(signedBytes), stream =>
+                stream.AsSpan().IndexOf(System.Text.Encoding.ASCII.GetBytes(
+                    SignatureTestData.ArabicHex(ArabicText))) >= 0);
+
+            await using var admin = new NpgsqlConnection(harness.Db.AdminConnectionString);
+            await admin.OpenAsync();
+            Assert.Equal(originalSha, await ScalarAsync<string>(admin,
+                "SELECT sha256 FROM records.attachments WHERE id = $1", record.AttachmentId));
+            var originalStored = await harness.Mayan.DownloadFileAsync(record.OriginalDocumentId!.Value,
+                record.OriginalFileId!.Value, SignaturePdf.MaxBytes);
+            Assert.Equal(originalSha, Convert.ToHexStringLower(SHA256.HashData(originalStored)));
+            Assert.Equal(originalPdf.Length, originalStored.Length);
+            Assert.Equal("Completed", await ScalarAsync<string>(admin,
+                "SELECT state FROM workflows.human_tasks WHERE id = $1", taskId));
+        }
+    }
+
+    [Fact]
+    public async Task Refusals_non_pdf_encrypted_active_content_hidden_reassigned_audited_and_task_stays_open()
+    {
+        await using var harness = await StartAsync();
+        var drawn = Convert.ToBase64String(SignatureTestData.ValidPng());
+        var submission = new SignatureSubmission(SignatureMethods.Draw, drawn);
+        var nonPdfTask = await SeedTaskAsync(harness, SignatureTestData.ValidPng(), "image/png", "photo.png");
+        var step = await harness.Workflows.GetTaskAsync(harness.ApplicationId, nonPdfTask,
+            harness.ActorId, []);
+        Assert.Equal("non_pdf", step!.SignatureState!.State);
+        var refused = await harness.Workflows.CompleteTask(harness.ApplicationId, nonPdfTask,
+            harness.ActorId, [], 1, HumanTaskOutcomes.Accept, signature: submission);
+        Assert.Equal(TaskCompletionStatus.SignatureRefused, refused.Status);
+        Assert.Equal("signature_non_pdf", refused.Error);
+
+        var encrypted = SignatureTestData.Pdf(1,
+            "BT /F1 12 Tf 72 720 Td (x) Tj ET % /Encrypt 9 0 R");
+        var encryptedTask = await SeedTaskAsync(harness, encrypted);
+        var encryptedRefused = await harness.Workflows.CompleteTask(harness.ApplicationId, encryptedTask,
+            harness.ActorId, [], 1, HumanTaskOutcomes.Accept, signature: submission);
+        Assert.Equal(TaskCompletionStatus.SignatureRefused, encryptedRefused.Status);
+        Assert.Equal("signature_pdf_encrypted", encryptedRefused.Error);
+
+        var active = SignatureTestData.Pdf(1, "BT /F1 12 Tf 72 720 Td (x) Tj ET % /JavaScript");
+        var activeTask = await SeedTaskAsync(harness, active);
+        var activeRefused = await harness.Workflows.CompleteTask(harness.ApplicationId, activeTask,
+            harness.ActorId, [], 1, HumanTaskOutcomes.Accept, signature: submission);
+        Assert.Equal("signature_pdf_active_content", activeRefused.Error);
+
+        var hiddenTask = await SeedTaskAsync(harness, SignatureTestData.Pdf(1),
+            fieldAccess: """{"document":"hidden"}""");
+        var hiddenRefused = await harness.Workflows.CompleteTask(harness.ApplicationId, hiddenTask,
+            harness.ActorId, [], 1, HumanTaskOutcomes.Accept, signature: submission);
+        Assert.Equal("signature_field_hidden", hiddenRefused.Error);
+
+        var reassignedTask = await SeedTaskAsync(harness, SignatureTestData.Pdf(1));
+        await using (var admin = new NpgsqlConnection(harness.Db.AdminConnectionString))
+        {
+            await admin.OpenAsync();
+            await ExecuteAsync(admin,
+                "UPDATE workflows.human_tasks SET assignee_id = $1 WHERE id = $2",
+                harness.OtherActorId, reassignedTask);
+        }
+        var wrongUser = await harness.Workflows.CompleteTask(harness.ApplicationId, reassignedTask,
+            harness.ActorId, [], 1, HumanTaskOutcomes.Accept, signature: submission);
+        Assert.Equal(TaskCompletionStatus.Denied, wrongUser.Status);
+        var otherRefused = await harness.Workflows.CompleteTask(harness.ApplicationId, reassignedTask,
+            harness.OtherActorId, [], 1, HumanTaskOutcomes.Accept, signature: null);
+        Assert.Equal(TaskCompletionStatus.SignatureRequired, otherRefused.Status);
+
+        await using (var admin = new NpgsqlConnection(harness.Db.AdminConnectionString))
+        {
+            await admin.OpenAsync();
+            Assert.Equal("Pending", await ScalarAsync<string>(admin,
+                "SELECT state FROM workflows.human_tasks WHERE id = $1", nonPdfTask));
+            var refusedAudit = await ScalarAsync<long>(admin,
+                "SELECT count(*) FROM audit.audit_records WHERE event_type = 'signature.refused'");
+            Assert.True(refusedAudit >= 4);
+            var recorded = await ScalarAsync<long>(admin,
+                "SELECT count(*) FROM audit.audit_records WHERE event_type = 'signature.recorded'");
+            Assert.Equal(0L, recorded);
+        }
+        Assert.Equal(0, harness.Mayan.UploadCalls);
+    }
+
+    [Fact]
+    public async Task Owner_only_saved_signature_image_is_encrypted_and_refused_for_another_user_or_after_delete()
+    {
+        await using var harness = await StartAsync();
+        var png = SignatureTestData.PngWithText("Comment", "owner-secret");
+        var saved = await harness.Signatures.SaveImageAsync(harness.ApplicationId, harness.ActorId, png);
+        Assert.True(saved.Ok);
+        Assert.NotNull(saved.Image);
+        var imageId = saved.Image!.Id;
+
+        await using (var admin = new NpgsqlConnection(harness.Db.AdminConnectionString))
+        {
+            await admin.OpenAsync();
+            var cipher = await ScalarAsync<byte[]>(admin,
+                "SELECT ciphertext FROM records.saved_signature_images WHERE id = $1", imageId);
+            Assert.False(Contains(cipher, "owner-secret"u8.ToArray()));
+            Assert.False(Contains(cipher, new byte[] { 0x89, 0x50, 0x4E, 0x47 }));
+        }
+        var ownerView = await harness.Signatures.GetImageAsync(harness.ApplicationId, harness.ActorId, imageId);
+        Assert.NotNull(ownerView);
+        Assert.False(Contains(ownerView!.Bytes, "owner-secret"u8.ToArray()));
+        Assert.Empty(await harness.Signatures.ListImagesAsync(harness.ApplicationId, harness.OtherActorId));
+        Assert.Null(await harness.Signatures.GetImageAsync(harness.ApplicationId, harness.OtherActorId, imageId));
+        Assert.False(await harness.Signatures.DeleteImageAsync(harness.ApplicationId, harness.OtherActorId, imageId));
+
+        // Another user cannot apply the owner's saved image to their own task.
+        var otherTask = await SeedTaskAsync(harness, SignatureTestData.Pdf(1), assignee: harness.OtherActorId);
+        var crossUse = await harness.Workflows.CompleteTask(harness.ApplicationId, otherTask,
+            harness.OtherActorId, [], 1, HumanTaskOutcomes.Accept,
+            signature: new SignatureSubmission(SignatureMethods.SavedImage, null, imageId));
+        Assert.Equal(TaskCompletionStatus.SignatureRefused, crossUse.Status);
+        Assert.Equal("signature_image_not_found", crossUse.Error);
+
+        // The owner applies it successfully; the method is recorded.
+        var ownerTask = await SeedTaskAsync(harness, SignatureTestData.Pdf(1));
+        var completed = await harness.Workflows.CompleteTask(harness.ApplicationId, ownerTask,
+            harness.ActorId, [], 1, HumanTaskOutcomes.Accept,
+            signature: new SignatureSubmission(SignatureMethods.SavedImage, null, imageId));
+        Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
+        var record = await harness.Signatures.GetRecordAsync(harness.ApplicationId, ownerTask, null);
+        Assert.Equal(SignatureMethods.SavedImage, record!.Method);
+
+        Assert.True(await harness.Signatures.DeleteImageAsync(harness.ApplicationId, harness.ActorId, imageId));
+        var afterDeleteTask = await SeedTaskAsync(harness, SignatureTestData.Pdf(1));
+        var deleted = await harness.Workflows.CompleteTask(harness.ApplicationId, afterDeleteTask,
+            harness.ActorId, [], 1, HumanTaskOutcomes.Accept,
+            signature: new SignatureSubmission(SignatureMethods.SavedImage, null, imageId));
+        Assert.Equal("signature_image_not_found", deleted.Error);
+    }
+
+    [Fact]
+    public async Task Idempotent_retry_and_audit_failure_rollback_reuse_the_one_signed_copy()
+    {
+        await using var harness = await StartAsync();
+        var drawn = Convert.ToBase64String(SignatureTestData.ValidPng());
+        var submission = new SignatureSubmission(SignatureMethods.Draw, drawn);
+        var taskId = await SeedTaskAsync(harness, SignatureTestData.Pdf(1));
+        await using var admin = new NpgsqlConnection(harness.Db.AdminConnectionString);
+        await admin.OpenAsync();
+        await ExecuteAsync(admin,
+            "ALTER TABLE audit.audit_records ADD CONSTRAINT reject_signature_audit CHECK (event_type <> 'signature.recorded')");
+        try
+        {
+            await Assert.ThrowsAsync<AuditUnavailableException>(() => harness.Workflows.CompleteTask(
+                harness.ApplicationId, taskId, harness.ActorId, [], 1, HumanTaskOutcomes.Accept,
+                signature: submission));
+        }
+        finally
+        {
+            await ExecuteAsync(admin,
+                "ALTER TABLE audit.audit_records DROP CONSTRAINT reject_signature_audit");
+        }
+        Assert.Equal("Pending", await ScalarAsync<string>(admin,
+            "SELECT state FROM workflows.human_tasks WHERE id = $1", taskId));
+        Assert.Equal(0L, await ScalarAsync<long>(admin,
+            "SELECT count(*) FROM workflows.resume_outbox WHERE human_task_id = $1", taskId));
+        Assert.Equal(0L, await ScalarAsync<long>(admin,
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'signature.recorded'"));
+        var uploadsAfterRollback = harness.Mayan.UploadCalls;
+        Assert.Equal(1, uploadsAfterRollback);
+
+        var completed = await harness.Workflows.CompleteTask(harness.ApplicationId, taskId,
+            harness.ActorId, [], 1, HumanTaskOutcomes.Accept, signature: submission,
+            actorDisplayName: "Sara Adel");
+        Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
+        Assert.Equal(uploadsAfterRollback, harness.Mayan.UploadCalls);
+
+        // A second complete returns the stored completion and never creates a second copy or audit.
+        var replay = await harness.Workflows.CompleteTask(harness.ApplicationId, taskId,
+            harness.ActorId, [], completed.Revision, HumanTaskOutcomes.Accept, signature: submission);
+        Assert.Equal(TaskCompletionStatus.Completed, replay.Status);
+        Assert.Equal(1, harness.Mayan.UploadCalls);
+        Assert.Equal(1L, await ScalarAsync<long>(admin,
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'signature.recorded'"));
+        var details = await ScalarAsync<string>(admin,
+            "SELECT details::text FROM audit.audit_records WHERE event_type = 'signature.recorded' LIMIT 1");
+        using var document = JsonDocument.Parse(details);
+        var root = document.RootElement;
+        Assert.Equal("in-app", root.GetProperty("channel").GetString());
+        Assert.Equal("draw", root.GetProperty("method").GetString());
+        Assert.Equal("Sara Adel", root.GetProperty("actorName").GetString());
+        Assert.Equal("Accept", root.GetProperty("outcome").GetString());
+
+        var signed = await harness.Workflows.GetSignedCopyAsync(harness.ApplicationId, taskId,
+            harness.ActorId, []);
+        Assert.Equal(AttachmentOutcome.Ok, signed.Outcome);
+        Assert.NotNull(signed.Bytes);
+        Assert.Equal(SignaturePdfStatus.Ok, SignaturePdf.Inspect(signed.Bytes!).Status);
+        // Another member without the task cannot fetch it.
+        var stranger = await harness.Workflows.GetSignedCopyAsync(harness.ApplicationId, taskId,
+            Guid.NewGuid(), []);
+        Assert.Equal(AttachmentOutcome.NotFound, stranger.Outcome);
+    }
+
+    private static bool Contains(byte[] haystack, byte[] needle)
+    {
+        for (var i = 0; i <= haystack.Length - needle.Length; i++)
+        {
+            var match = true;
+            for (var j = 0; j < needle.Length; j++)
+                if (haystack[i + j] != needle[j]) { match = false; break; }
+            if (match) return true;
+        }
+        return false;
+    }
+
+    private static async Task ExecuteAsync(NpgsqlConnection connection, string sql, params object[] args)
+    {
+        await using var cmd = new NpgsqlCommand(sql, connection);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    private static string RoleConnection(ThrowawayDatabase db, string module) =>
+        new NpgsqlConnectionStringBuilder(db.AdminConnectionString)
+        {
+            Username = $"egx_{module}",
+            Password = $"egx-{module}-dev-only",
+        }.ConnectionString;
+
+    private static async Task<T> ScalarAsync<T>(NpgsqlConnection connection, string sql, params object[] args)
+    {
+        await using var cmd = new NpgsqlCommand(sql, connection);
+        foreach (var arg in args) cmd.Parameters.AddWithValue(arg);
+        return (T)(await cmd.ExecuteScalarAsync())!;
+    }
+}

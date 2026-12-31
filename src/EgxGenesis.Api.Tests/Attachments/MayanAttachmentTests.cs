@@ -1224,6 +1224,14 @@ internal sealed class FakeMayanClient : IMayanClient
             "image/png"));
     }
 
+    public Task<byte[]?> PagePreviewAsync(long documentId, long versionId, int pageNumber, int maxBytes,
+        CancellationToken cancellationToken = default)
+    {
+        Check();
+        if (pageNumber < 1 || !documents.ContainsKey(documentId)) return Task.FromResult<byte[]?>(null);
+        return Task.FromResult<byte[]?>([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+    }
+
     public Task<IReadOnlyList<MayanVersionInfo>> VersionsAsync(long documentId,
         CancellationToken cancellationToken = default)
     {
