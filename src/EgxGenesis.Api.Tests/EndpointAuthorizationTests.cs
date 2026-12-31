@@ -45,6 +45,13 @@ public sealed class EndpointAuthorizationTests : IClassFixture<WebApplicationFac
         ("GET", "elsa/api/events/trigger"),    // Studio: Elsa's event hook ships [AllowAnonymous]; kept as-is
         ("POST", "elsa/api/bookmarks/resume"), // Studio: Elsa's bookmark resume ships [AllowAnonymous]; kept as-is
         ("GET", "elsa/api/bookmarks/resume"),  // Studio: same endpoint, second verb
+        // T9 (ADR-0061): the public Email Approval confirm/sign/receipt API uses its own
+        // single-use ticket cookie + CSRF and shares no session with the BFF sign-in.
+        ("POST", "api/sign/{token}/verify"),
+        ("GET", "api/sign/session"),
+        ("GET", "api/sign/session/pages/{page:int}"),
+        ("POST", "api/sign/session/decision"),
+        ("GET", "api/sign/session/receipt"),
     ];
 
     private readonly WebApplicationFactory<Program> factory;

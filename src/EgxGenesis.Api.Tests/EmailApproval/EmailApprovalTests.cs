@@ -953,6 +953,45 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
     }
 
     [Fact]
+    public async Task Concurrent_decisions_commit_once_and_a_retry_returns_the_same_receipt()
+    {
+        await using var harness = await StartAsync(db);
+        var secret = await EnrollAsync(harness, harness.ApproverId);
+        var (taskId, _, _) = await SeedTaskAsync(harness);
+        var (token, _, _) = await IssueAndReadAsync(harness, taskId);
+        var (cookie, csrf) = await VerifyOkAsync(harness, token, secret);
+        using (var page = await SendAsync(harness, HttpMethod.Get, "/api/sign/session/pages/1",
+                   cookie: cookie))
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        var signature = new
+        {
+            method = "draw",
+            imageBase64 = Convert.ToBase64String(SignatureTestData.ValidPng()),
+        };
+        var first = SendAsync(harness, HttpMethod.Post, "/api/sign/session/decision",
+            new { outcome = "Approve", signature }, cookie, csrf, "http://localhost");
+        var second = SendAsync(harness, HttpMethod.Post, "/api/sign/session/decision",
+            new { outcome = "Approve", signature }, cookie, csrf, "http://localhost");
+        var responses = await Task.WhenAll(first, second);
+        Assert.Contains(responses, response => response.StatusCode == HttpStatusCode.OK);
+        foreach (var response in responses) response.Dispose();
+
+        Assert.Equal(1L, await CountAsync(harness,
+            "SELECT count(*) FROM audit.audit_records WHERE event_type = 'signature.recorded' AND details::text LIKE '%' || $1 || '%'",
+            taskId));
+        Assert.Equal(1L, await CountAsync(harness,
+            "SELECT count(*) FROM workflows.resume_outbox WHERE human_task_id = $1", taskId));
+        Assert.Equal(1L, await CountAsync(harness,
+            "SELECT count(*) FROM email.approval_tokens WHERE token_hash = $1 AND consumed_at IS NOT NULL",
+            EmailApprovals.Hash(token)));
+        using var retry = await SendAsync(harness, HttpMethod.Post, "/api/sign/session/decision",
+            new { outcome = "Approve", signature }, cookie, csrf, "http://localhost");
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        var receipt = await retry.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("approve", receipt.GetProperty("decision").GetString());
+    }
+
+    [Fact]
     public async Task Totp_enrollment_endpoints_show_secret_once_confirm_and_audit_without_secret()
     {
         await using var harness = await StartAsync(db);

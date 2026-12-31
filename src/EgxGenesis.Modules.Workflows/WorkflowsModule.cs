@@ -345,7 +345,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     IAudit? audit = null, ISubmissions? submissions = null, Func<IAttachments?>? attachments = null,
     Func<ISignatures?>? signatures = null, EmailApprovals? emailApprovals = null,
     ApprovalEmailSender? approvalEmailSender = null, Func<string?>? approvalBaseUrl = null,
-    IUserPreferencesStore? preferences = null)
+    Func<IUserPreferencesStore?>? preferences = null)
     : IWorkflows
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -2343,9 +2343,10 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 var tokenId = await service.InsertTokenAsync(conn, applicationId, taskId, approverId,
                     revision, EmailApprovals.Hash(rawToken), binding, expiresAt, cancellationToken);
                 var language = "en";
-                if (preferences is not null)
+                var preferenceStore = preferences?.Invoke();
+                if (preferenceStore is not null)
                 {
-                    var stored = await preferences.GetLanguageAsync(approverId, cancellationToken);
+                    var stored = await preferenceStore.GetLanguageAsync(approverId, cancellationToken);
                     if (stored is "ar" or "en") language = stored;
                 }
                 var url = $"{baseUrl.Trim().TrimEnd('/')}/sign/{rawToken}";
@@ -3184,7 +3185,7 @@ public static partial class WorkflowsModuleRegistration
             () => sp.GetService<ISignatures>(), sp.GetService<EmailApprovals>(),
             sp.GetService<ApprovalEmailSender>(),
             () => sp.GetService<IConfiguration>()?["EmailApproval:BaseUrl"],
-            sp.GetService<IUserPreferencesStore>()));
+            () => sp.GetService<IUserPreferencesStore>()));
         // #239: the Record page's history. The Partner scope resolves the caller per request.
         services.AddSingleton<IWorkflowHistory>(sp =>
             new WorkflowHistory(() => connectionString(sp), sp.GetRequiredService<IPartnerScope>()));
