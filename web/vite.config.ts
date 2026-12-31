@@ -20,10 +20,11 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: bundleEntry
-        ? { main: resolve(here, bundleEntry) }
+        ? { main: resolve(here, bundleEntry), sign: resolve(here, 'sign.html') }
         : {
             studio: resolve(here, 'studio.html'),
             runtime: resolve(here, 'runtime.html'),
+            sign: resolve(here, 'sign.html'),
             uirtl: resolve(here, 'ui-rtl.html'),
           },
     },

@@ -11,6 +11,20 @@ map $http_upgrade $connection_upgrade {
     '' close;
 }
 
+map $request_uri $egx_log_uri {
+    default $request_uri;
+    ~^(/sign/)[^/?]+(.*)$ $1[redacted]$2;
+}
+
+# The approval link token is confidential: the access log never carries it.
+log_format egx_redacted '$remote_addr - $remote_user [$time_local] "$request_method $egx_log_uri $server_protocol" '
+                        '$status $body_bytes_sent "$http_referer" "$http_user_agent"';
+access_log /dev/stdout egx_redacted;
+
+# T9: abuse protection in front of the public confirm/verify endpoints.
+limit_req_zone $binary_remote_addr zone=egx_sign_api:10m rate=30r/m;
+
+
 # Any host not named below — the platform domain egx.test included — is not served.
 server {
     listen 443 ssl default_server;
@@ -84,6 +98,19 @@ server {
         proxy_pass http://@UPSTREAM@;
     }
     location ~ ^/api/runtime/(context|entry-points)(/|$) {
+        proxy_pass http://@UPSTREAM@;
+    }
+
+    # T9 Email Approval (ADR-0061): the confirm/sign/receipt shell and its narrow API are
+    # the only routes for the public approval page. The token URL is never logged.
+    location = /sign {
+        proxy_pass http://@UPSTREAM@;
+    }
+    location ~ ^/sign/[^/]+$ {
+        proxy_pass http://@UPSTREAM@;
+    }
+    location ^~ /api/sign/ {
+        limit_req zone=egx_sign_api burst=10 nodelay;
         proxy_pass http://@UPSTREAM@;
     }
 

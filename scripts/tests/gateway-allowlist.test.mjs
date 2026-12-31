@@ -145,6 +145,18 @@ test("Gateway_allowlist", async () => {
   assert.equal((await request("/api/admin/tasks", externalHost)).status, 404, "/api/admin/tasks");
 });
 
+test("Email_approval_confirm_page_is_the_only_public_route", async () => {
+  state.apiHits.length = 0;
+  // T9/ADR-0061: the confirm shell and its narrow API reach the API on the External host;
+  // the platform domain stays unrouted and the token URL is redacted in the access log.
+  for (const path of ["/sign", "/sign/abc123token", "/api/sign/abc123token/verify", "/api/sign/session"]) {
+    assert.equal((await request(path, externalHost)).status, 200, path);
+  }
+  assert.equal((await request("/sign/abc123token", platformHost)).status, 404, "platform /sign");
+  // The API still never sees the token as a sign-in: only the dedicated /sign routes are added.
+  assert.equal((await request("/api/recordings", externalHost)).status, 404, "/api/recordings");
+});
+
 test("Internet_gateway_refuses_endpoints", async () => {
   state.apiHits.length = 0;
 

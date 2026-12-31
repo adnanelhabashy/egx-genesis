@@ -102,6 +102,11 @@ services:
       # ADR-0061: the rendered Email Approval delivery is sealed with a key by reference.
       EmailDesigner__DeliveryKeySecret: ${EMAIL_DESIGNER_DELIVERY_KEY_SECRET:-EmailDesigner:DeliveryKey}
       Secrets__EmailDesigner__DeliveryKey: ${EMAIL_DESIGNER_DELIVERY_KEY:?EMAIL_DESIGNER_DELIVERY_KEY is required}
+      # ADR-0061/T9: the approval link base URL (External Application host) and the TOTP
+      # secret sealing key by reference (Secrets:<reference>, 32 bytes base64).
+      EmailApproval__BaseUrl: ${EMAIL_APPROVAL_BASE_URL:?EMAIL_APPROVAL_BASE_URL is required}
+      EmailApproval__TotpKeySecret: ${EMAIL_APPROVAL_TOTP_KEY_SECRET:-EmailApproval:TotpKey}
+      Secrets__EmailApproval__TotpKey: ${EMAIL_APPROVAL_TOTP_KEY:?EMAIL_APPROVAL_TOTP_KEY is required}
       # Data Source secrets (#246). Dev-mode custody only until #230 supplies a real endpoint
       # and a least-privilege token; an empty token fails resolution closed.
       Integrations__OpenBao__Url: ${OPENBAO_URL:-http://openbao:8200}

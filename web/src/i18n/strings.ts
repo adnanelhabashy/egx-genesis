@@ -1108,6 +1108,99 @@ export const strings = {
     ar: 'قيمة العنصر {category} هي {value}',
     en: '{category}: {value}',
   },
+  // T9 Email Approval confirm/sign/receipt page (ADR-0061): public, ar/en RTL/LTR.
+  'sign.title': { ar: 'الموافقة على المستند', en: 'Document approval' },
+  'sign.totpHeading': { ar: 'تحقق من هويتك', en: 'Verify your identity' },
+  'sign.totpHelp': {
+    ar: 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة لعرض المستند.',
+    en: 'Enter the 6-digit code from your authenticator app to view the document.',
+  },
+  'sign.totpLabel': { ar: 'رمز تطبيق المصادقة', en: 'Authenticator code' },
+  'sign.verify': { ar: 'تحقق', en: 'Verify' },
+  'sign.verificationFailed': {
+    ar: 'تعذّر التحقق. تحقق من الرمز وحاول مرة أخرى.',
+    en: 'Verification failed. Check the code and try again.',
+  },
+  'sign.invalidLink': {
+    ar: 'الرابط غير صالح أو منتهي الصلاحية أو مستخدم.',
+    en: 'This link is invalid, expired or already used.',
+  },
+  'sign.documentHeading': { ar: 'راجع المستند ووقّع', en: 'Review and sign the document' },
+  'sign.documentLoading': { ar: 'جارٍ تحميل المستند…', en: 'Loading the document…' },
+  'sign.documentUnavailable': {
+    ar: 'تعذّر تحميل المستند. حاول لاحقاً أو اطلب رابطاً جديداً.',
+    en: 'The document could not be loaded. Try again later or request a new link.',
+  },
+  'sign.pageLabel': { ar: 'صفحة {page} من {total}', en: 'Page {page} of {total}' },
+  'sign.previousPage': { ar: 'الصفحة السابقة', en: 'Previous page' },
+  'sign.nextPage': { ar: 'الصفحة التالية', en: 'Next page' },
+  'sign.pageAlt': { ar: 'معاينة صفحة المستند {page}', en: 'Document page {page} preview' },
+  'sign.signatureHeading': { ar: 'التوقيع', en: 'Signature' },
+  'sign.methodLabel': { ar: 'طريقة التوقيع', en: 'Signature method' },
+  'sign.draw': { ar: 'ارسم التوقيع', en: 'Draw signature' },
+  'sign.savedImage': { ar: 'صورة توقيع محفوظة', en: 'Saved signature image' },
+  'sign.canvasLabel': { ar: 'لوحة رسم التوقيع', en: 'Signature drawing canvas' },
+  'sign.clear': { ar: 'مسح التوقيع', en: 'Clear signature' },
+  'sign.noSaved': {
+    ar: 'لا توجد صور توقيع محفوظة؛ ارسم توقيعك.',
+    en: 'No saved signature images; draw your signature.',
+  },
+  'sign.placementHeading': { ar: 'موضع التوقيع', en: 'Signature placement' },
+  'sign.placementHelp': {
+    ar: 'اختر الصفحة والموضع الأفقي والرأسي للتوقيع.',
+    en: 'Choose the page and the horizontal and vertical position of the signature.',
+  },
+  'sign.placementPage': { ar: 'صفحة التوقيع', en: 'Signature page' },
+  'sign.placementX': { ar: 'الموضع الأفقي (%)', en: 'Horizontal position (%)' },
+  'sign.placementY': { ar: 'الموضع الرأسي (%)', en: 'Vertical position (%)' },
+  'sign.placementFixed': {
+    ar: 'سيُوضع التوقيع في الموضع الذي حدده منشئ الخطوة.',
+    en: 'The signature will be placed at the position chosen by the step Creator.',
+  },
+  'sign.commentHeading': { ar: 'قرارك', en: 'Your decision' },
+  'sign.commentLabel': { ar: 'تعليق النتيجة', en: 'Outcome comment' },
+  'sign.commentRequired': {
+    ar: 'التعليق مطلوب عند الرفض.',
+    en: 'A comment is required when rejecting.',
+  },
+  'sign.commentTooLong': {
+    ar: 'التعليق طويل جداً (2000 حرف كحد أقصى).',
+    en: 'The comment is too long (2000 characters maximum).',
+  },
+  'sign.approve': { ar: 'موافقة', en: 'Approve' },
+  'sign.reject': { ar: 'رفض', en: 'Reject' },
+  'sign.signatureRequired': {
+    ar: 'التوقيع مطلوب للموافقة.',
+    en: 'A signature is required to approve.',
+  },
+  'sign.signatureRefused': {
+    ar: 'رُفض التوقيع؛ بقيت المهمة مفتوحة.',
+    en: 'The signature was refused; the task stays open.',
+  },
+  'sign.signatureUnavailable': {
+    ar: 'مخزن المستندات غير متاح الآن؛ حاول لاحقاً.',
+    en: 'The document store is unavailable; try again later.',
+  },
+  'sign.invalidSession': {
+    ar: 'انتهت الجلسة أو تغيّرت المهمة. افتح رابطاً جديداً.',
+    en: 'Your session expired or the task changed. Open a new link.',
+  },
+  'sign.receiptHeading': { ar: 'الإيصال', en: 'Receipt' },
+  'sign.receiptApprove': { ar: 'تمت الموافقة', en: 'Approved' },
+  'sign.receiptReject': { ar: 'تم الرفض', en: 'Rejected' },
+  'sign.receiptTime': { ar: 'الوقت (UTC)', en: 'Time (UTC)' },
+  'sign.receiptApprover': { ar: 'الموافق', en: 'Approver' },
+  'sign.receiptMethod': { ar: 'طريقة التوقيع', en: 'Signature method' },
+  'sign.receiptOriginalHash': { ar: 'بصمة المستند الأصلي (SHA-256)', en: 'Original document hash (SHA-256)' },
+  'sign.receiptSignedHash': { ar: 'بصمة النسخة الموقّعة (SHA-256)', en: 'Signed copy hash (SHA-256)' },
+  'sign.receiptCommentRef': {
+    ar: 'يُحفظ تعليق الرفض في سجل المهمة المصرح به.',
+    en: 'The rejection comment is kept in the authorized task history.',
+  },
+  'sign.receiptNoDocument': {
+    ar: 'لا يعرض الإيصال المستند.',
+    en: 'The receipt does not show the document.',
+  },
 } satisfies Record<string, Record<Locale, string>>
 
 export type StringKey = keyof typeof strings
