@@ -209,10 +209,14 @@ test("data grid passes axe and exposes row controls in ar and en", { timeout: 90
           cells.map((cell) => ({ scope: cell.getAttribute("scope"), text: cell.textContent.trim() })));
         assert.ok(headers.every((header) => header.scope === "col"), JSON.stringify(headers));
 
-        const first = await page.locator(".egx-renderer thead th").nth(1).boundingBox();
-        const second = await page.locator(".egx-renderer thead th").nth(2).boundingBox();
-        if (locale === "ar") assert.ok(first.x > second.x, "RTL columns run right to left");
-        else assert.ok(first.x < second.x, "LTR columns run left to right");
+        // Form.io redraws the table while it loads, so both headers are read in one step.
+        const columns = await page.waitForFunction(() => {
+          const boxes = [...document.querySelectorAll(".egx-renderer thead th")].map((cell) => cell.getBoundingClientRect());
+          return boxes.length > 2 && boxes[1].width > 0 && boxes[2].width > 0 ? { first: boxes[1].x, second: boxes[2].x } : null;
+        });
+        const { first, second } = await columns.jsonValue();
+        if (locale === "ar") assert.ok(first > second, "RTL columns run right to left");
+        else assert.ok(first < second, "LTR columns run left to right");
 
         const sku = locale === "ar" ? "الصنف" : "SKU";
         assert.equal(await page.getByLabel(`${sku}${locale === "ar" ? "، الصف" : ", row"} 1`).inputValue(), "A");
