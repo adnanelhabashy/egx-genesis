@@ -85,6 +85,7 @@ export default function TotpScreen({ userId }: TotpScreenProps) {
         setErrorKey(await responseError(response, 'totp.startFailed'))
         return
       }
+      setConfirmed(false)
       setSecret(nextSecret)
       setUri(nextUri)
       setCode('')
