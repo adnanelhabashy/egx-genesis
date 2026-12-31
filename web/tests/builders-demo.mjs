@@ -5,6 +5,9 @@
 // BuildersDemoTests.Full_flow starts it: the first stdin line is the config. After Release 1 it
 // prints {"event":"release-published"} and waits for one line while the test seeds the records.
 // The last stdout line is the summary.
+//
+// BuildersDemoTests.Storage_switch runs the other flow, config.flow "storage-switch" (#503): the
+// Reviewer requests and approves a Storage Mode switch in Studio, the Admin runs it.
 import assert from "node:assert/strict";
 import { createInterface } from "node:readline";
 import { expect } from "playwright/test";
@@ -343,6 +346,118 @@ async function publishSecondRelease(page) {
     .toContainText("Disclosure request");
 }
 
+const screenshot = async (page, name) => {
+  if (config.screenshots) await page.screenshot({ path: `${config.screenshots}/${name}.png`, animations: "disabled" });
+};
+
+async function openDataModel(page) {
+  await page.goto(`${platform}/studio/${application.slug}`);
+  await page.getByRole("button", { name: /^(Language|اللغة):/ }).waitFor();
+  await newDefinition(page, "Data Model", "PurchaseRequest");
+  return page.getByRole("region", { name: "Storage Mode switch", exact: true });
+}
+
+async function readRecords(page) {
+  await page.goto(`${runtime}/bff/login?returnUrl=${encodeURIComponent("/pages/requests")}`);
+  await page.waitForURL(`${runtime}/pages/requests`);
+  const grid = page.getByRole("region", { name: "PurchaseRequest", exact: true });
+  await expect(grid.locator("tbody tr")).toHaveCount(2);
+  return grid.locator("tbody tr").allInnerTexts();
+}
+
+// The whole path through screens only (#503). The test has saved the Data Model and the roles.
+async function storageSwitch(reviewer, admin) {
+  step("Reviewer publishes the Entity in the Record Store");
+  await signIn(reviewer, config.loginUrl, config.username, config.password, config.designUrl);
+  await reviewer.getByRole("button", { name: /^(Language|اللغة):/ }).waitFor();
+  await switchLanguage(reviewer, /English/, "ltr");
+  await openPageEditor(reviewer, "requests", ["operations"]);
+  await addComponent(reviewer, "grid", {
+    Entity: "PurchaseRequest", Columns: columns, Sort: [{ field: "amount", descending: true }],
+    Label: "All purchase requests",
+  });
+  await saveDraft(reviewer);
+  await publish(reviewer, 1);
+  console.log(JSON.stringify({ event: "release-published" }));
+  assert.equal((await stdin.next()).value, "seeded");
+  const before = await readRecords(reviewer);
+
+  step("Reviewer requests the switch");
+  await reviewer.setViewportSize({ width: 1280, height: 1000 });
+  const section = await openDataModel(reviewer);
+  await expect(section).toContainText("No switch to a Managed Table has been requested.");
+  await screenshot(reviewer, "studio-none-en");
+  await switchLanguage(reviewer, /العربية/, "rtl");
+  await expect(reviewer.getByRole("region", { name: "تحويل وضع التخزين", exact: true })).toBeVisible();
+  await screenshot(reviewer, "studio-none-ar");
+  await reviewer.getByRole("button", { name: "طلب التحويل", exact: true }).click();
+  await expect(reviewer.getByRole("dialog")).toContainText("لا يمكن التراجع عنه");
+  await screenshot(reviewer, "confirm-ar");
+  await reviewer.keyboard.press("Escape");
+  await expect(reviewer.getByRole("dialog")).toHaveCount(0);
+  await switchLanguage(reviewer, /English/, "ltr");
+  // By keyboard, as a user without a mouse does it.
+  await section.getByRole("button", { name: "Request switch", exact: true }).focus();
+  await reviewer.keyboard.press("Enter");
+  const dialog = reviewer.getByRole("dialog", { name: "Request a switch to a Managed Table?", exact: true });
+  await expect(dialog).toContainText("It goes one way and cannot be undone.");
+  await screenshot(reviewer, "confirm-en");
+  await dialog.getByRole("button", { name: "Request switch", exact: true }).focus();
+  await reviewer.keyboard.press("Enter");
+  await expect(section).toContainText("waits for a Reviewer to approve it");
+  await screenshot(reviewer, "studio-requested-en");
+
+  step("Reviewer approves it");
+  await section.getByRole("button", { name: "Approve switch", exact: true }).click();
+  await expect(section).toContainText("The Admin starts it from the Admin area.");
+  await expect(section.getByRole("button")).toHaveCount(0);
+  await screenshot(reviewer, "studio-approved-en");
+
+  step("Admin opens it from the Admin area");
+  await admin.setViewportSize({ width: 1280, height: 1000 });
+  await signIn(admin, `${platform}/bff/login?returnUrl=${encodeURIComponent("/admin")}`,
+    config.adminUsername, config.adminPassword, `${platform}/admin`);
+  await admin.getByRole("button", { name: /^(Language|اللغة):/ }).waitFor();
+  await switchLanguage(admin, /English/, "ltr");
+  await admin.getByRole("row").filter({ hasText: application.slug })
+    .getByRole("button", { name: "Manage", exact: true }).click();
+  const open = admin.getByRole("link", { name: "Open switch: PurchaseRequest", exact: true });
+  await expect(admin.getByRole("row").filter({ has: open })).toContainText("Approved");
+  await open.evaluate((link) => link.scrollIntoView({ block: "center" }));
+  await screenshot(admin, "admin-list-en");
+  await open.click();
+  await admin.getByRole("button", { name: "Start switch", exact: true }).click();
+  await expect(admin.getByTestId("switch-state")).toHaveText("Dual-write", { timeout: 30_000 });
+  await admin.getByRole("button", { name: "Cut over to Managed Table", exact: true }).click();
+  await expect(admin.getByTestId("switch-state")).toHaveText("Done", { timeout: 30_000 });
+  await expect(admin.getByText(/Store mismatch/)).toHaveCount(0);
+  await screenshot(admin, "admin-done-en");
+
+  step("The records are the same");
+  summary.records = { before, after: await readRecords(reviewer) };
+
+  step("Studio offers no way back and Review refuses a changed Data Model");
+  await openDataModel(reviewer);
+  await expect(section).toContainText("The switch is finished.");
+  await expect(section.getByRole("button")).toHaveCount(0);
+  await screenshot(reviewer, "studio-done-en");
+  await addField(reviewer, 3, { name: "notes", type: "string", required: false });
+  await saveDraft(reviewer);
+  await reviewer.goto(`${platform}/review?application=${application.slug}`);
+  await reviewer.getByRole("button", { name: "Publish", exact: true }).click();
+  await expect(reviewer.getByText(/The Storage Mode switch of Entity “PurchaseRequest” has started/)).toBeVisible();
+  await screenshot(reviewer, "review-refused-en");
+
+  step("After Discard the Application can be published again");
+  await openDataModel(reviewer);
+  await reviewer.getByRole("button", { name: "Discard", exact: true }).click();
+  await reviewer.getByRole("dialog").getByRole("button", { name: "Discard changes", exact: true }).click();
+  await expect(reviewer.getByRole("dialog")).toHaveCount(0);
+  await expect(reviewer.getByLabel("Field 4 name", { exact: true })).toHaveCount(0);
+  await publish(reviewer, 2);
+  summary.records.published = await readRecords(reviewer);
+}
+
 await withOfflineBrowsers(platform, offline, 2, async ([creator, viewer]) => {
   for (const page of [creator, viewer]) {
     page.on("request", (request) => requests.push(request.url()));
@@ -353,6 +468,7 @@ await withOfflineBrowsers(platform, offline, 2, async ([creator, viewer]) => {
   // Tall enough that the editor's palette and canvas never sit under the sticky header.
   await creator.setViewportSize({ width: 1440, height: 1800 });
   try {
+    if (config.flow === "storage-switch") return await storageSwitch(creator, viewer);
     await build(creator);
     summary.landingComponents = await creator.evaluate(async (url) =>
       Object.keys(JSON.parse((await (await fetch(url)).json()).content).components),
