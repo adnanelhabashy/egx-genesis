@@ -11,6 +11,7 @@ export type GridExportQuery = {
   filters: { field: string; op: string; value: string }[]
   sort: { field: string; descending: boolean }[]
   take: number
+  search?: string
 }
 
 export type GridExportButtonProps = {
@@ -34,6 +35,7 @@ export default function GridExportButton({ entity, query, onExported }: GridExpo
         params.append('sort', spec.descending ? `${spec.field}:desc` : spec.field)
       for (const filter of query.filters)
         params.append('filter', `${filter.field}:${filter.op}:${filter.value}`)
+      if (query.search) params.set('q', query.search)
       const response = await fetch(
         `/api/records/${encodeURIComponent(entity)}/export?${params.toString()}`,
         { credentials: 'same-origin' },

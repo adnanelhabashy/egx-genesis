@@ -651,6 +651,9 @@ export const strings = {
   // Grids (#101): server-side paged tables rendered with TanStack Table.
   'grid.loading': { ar: 'جارٍ تحميل الجدول…', en: 'Loading the grid…' },
   'grid.empty': { ar: 'لا توجد صفوف لعرضها.', en: 'No rows to display.' },
+  'grid.search': { ar: 'البحث في الجدول', en: 'Search this grid' },
+  'grid.searchButton': { ar: 'بحث', en: 'Search' },
+  'grid.noMatches': { ar: 'لا توجد نتائج مطابقة للبحث.', en: 'No rows match the search.' },
   'grid.error': { ar: 'تعذّر تحميل الجدول.', en: 'Could not load the grid.' },
   'grid.actions': { ar: 'إجراءات', en: 'Actions' },
   'grid.open': { ar: 'فتح السجل', en: 'Open record' },

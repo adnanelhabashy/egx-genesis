@@ -126,7 +126,8 @@ public static class RecordsEndpoints
                     new RecordAggregate(function,
                         string.IsNullOrWhiteSpace(groupBy) ? null : groupBy,
                         string.IsNullOrWhiteSpace(valueField) ? null : valueField,
-                        filters.Count == 0 ? null : filters),
+                        filters.Count == 0 ? null : filters,
+                        values["q"].ToString()),
                     context.RequestAborted);
                 return result.Outcome switch
                 {

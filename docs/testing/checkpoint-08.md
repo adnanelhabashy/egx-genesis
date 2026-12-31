@@ -10,7 +10,7 @@
 > |---|---|
 > | A5 | The Studio cannot retire a field or copy one |
 > | B1 | Right-to-left and paging work, but headers hold one language only |
-> | B2 | Sorting works; the Grid has no search box |
+> | B2 | Sorting works; the search box was missing and is added by #538. Not walked again yet |
 > | G1 | The Detail List works; the Rule editor cannot build `sum(lines.amount)` |
 >
 > **Waiting for other work:**

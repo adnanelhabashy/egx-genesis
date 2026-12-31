@@ -21,7 +21,7 @@ public sealed record RecordQueryResult(RecordOutcome Outcome,
     string? Error = null, string? ErrorField = null);
 
 public sealed record RecordAggregate(string Function, string? GroupBy = null,
-    string? ValueField = null, IReadOnlyList<RecordFilter>? Filters = null);
+    string? ValueField = null, IReadOnlyList<RecordFilter>? Filters = null, string? Search = null);
 
 public sealed record RecordAggregateRow(string? Group, decimal? Value);
 

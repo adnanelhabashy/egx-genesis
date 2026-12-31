@@ -181,6 +181,17 @@ public sealed class GridExportTests(BffLoginFixture fixture) : IClassFixture<Bff
                 groups.Select(group => group.GetProperty("value").GetDecimal()).ToArray());
         }
 
+        // #538: totals follow the Grid's search, and never one that only a hidden field matches.
+        foreach (var (search, expected) in new[] { ("N2", 1m), ("secret", 0m) })
+        {
+            using var searched = await reader.GetAsync(new Uri(BffLoginFixture.HrOrigin,
+                $"/api/records/{entity}/aggregate?function=count&q={search}"));
+            Assert.Equal(HttpStatusCode.OK, searched.StatusCode);
+            var groups = JsonDocument.Parse(await searched.Content.ReadAsStringAsync()).RootElement
+                .GetProperty("groups");
+            Assert.Equal(expected, groups.EnumerateArray().Single().GetProperty("value").GetDecimal());
+        }
+
         using (var filtered = await reader.GetAsync(new Uri(BffLoginFixture.HrOrigin,
                    $"/api/records/{entity}/aggregate?function=sum&valueField=amount&filter=note:eq:n1")))
         {
