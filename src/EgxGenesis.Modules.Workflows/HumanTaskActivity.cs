@@ -100,6 +100,17 @@ public sealed class HumanTaskActivity : Activity
         Description = "Fixed placement centre Y as a fraction 0..1 of page height.")]
     public Input<double> SignatureY { get; set; } = default!;
 
+    /// <summary>ADR-0061: whether the named approver may approve or reject from a link-only
+    /// email confirm page (T9). Requires the Signature Step and a named Assignment.</summary>
+    [Input(DisplayName = "Email approval",
+        Description = "Send a link-only approval email to the named approver (requires email approval TOTP enrollment).")]
+    public Input<bool> EmailApproval { get; set; } = default!;
+
+    /// <summary>Lifetime of the Email Approval link in hours (default 24, maximum 72).</summary>
+    [Input(DisplayName = "Email approval token hours",
+        Description = "Approval link lifetime in hours: 1 to 72 (default 24).")]
+    public Input<int> EmailApprovalTokenHours { get; set; } = default!;
+
     /// <summary>The Business Record the step reads and writes. Empty uses the instance's
     /// <c>RecordId</c> variable, so one Workflow can step through a record's life-cycle.</summary>
     [Input(DisplayName = "Record id", Description = "The Business Record; defaults to the instance's RecordId.")]
@@ -288,6 +299,7 @@ public sealed class HumanTaskActivity : Activity
         // ADR-0060: a Signature Step's Reject always needs an Outcome Comment.
         if (signature.Enabled && !commentRequiredOutcomes.Contains(HumanTaskOutcomes.Reject, StringComparer.Ordinal))
             commentRequiredOutcomes = [.. commentRequiredOutcomes, HumanTaskOutcomes.Reject];
+        var emailApproval = ParseEmailApproval(context, signature, role);
         var workflows = context.GetRequiredService<IWorkflows>();
         if (requesterManager)
             resolvedAssignee = await RequesterManagerAsync(context, applicationId);
@@ -327,7 +339,8 @@ public sealed class HumanTaskActivity : Activity
                 commentRequiredOutcomes: commentRequiredOutcomes,
                 fieldAccess: fieldAccess,
                 cancellationToken: context.CancellationToken,
-                signature: signature.Enabled ? signature : null);
+                signature: signature.Enabled ? signature : null,
+                emailApproval: emailApproval.Enabled ? emailApproval : null);
         }
         // The Admin's instance list shows the step the instance waits on (#74).
         await workflows.MarkInstanceAsync(applicationId, context.WorkflowExecutionContext.Id,
@@ -500,6 +513,24 @@ public sealed class HumanTaskActivity : Activity
             y = null;
         }
         return new SignatureStepSnapshot(true, field, methods, placement, page, x, y);
+    }
+
+    // T9: read the Email Approval settings. A role queue cannot use it, and it needs the
+    // Signature Step for Approve; a hand-written Draft that slips past Publish fails closed.
+    private EmailApprovalStepSnapshot ParseEmailApproval(ActivityExecutionContext context,
+        SignatureStepSnapshot signature, string? role)
+    {
+        var enabled = EmailApproval is not null && context.Get(EmailApproval);
+        if (!enabled) return EmailApprovalStepSnapshot.Disabled;
+        if (!signature.Enabled)
+            throw new InvalidOperationException("Email Approval needs the Signature Step for Approve.");
+        if (!string.IsNullOrWhiteSpace(role))
+            throw new InvalidOperationException("Email Approval needs a named Assignment, not a Task Queue.");
+        var hours = EmailApprovalTokenHours is null ? 0 : context.Get(EmailApprovalTokenHours);
+        if (hours == 0) hours = EmailApprovalStepSnapshot.DefaultTokenHours;
+        if (hours is < EmailApprovalStepSnapshot.MinTokenHours or > EmailApprovalStepSnapshot.MaxTokenHours)
+            throw new InvalidOperationException("Email Approval token lifetime must be 1 to 72 hours.");
+        return new EmailApprovalStepSnapshot(true, hours);
     }
 
     // The worker resumes the bookmark with the outcome the person chose, plus who and when.

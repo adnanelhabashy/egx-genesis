@@ -684,6 +684,7 @@ public static class DefinitionValidator
                 var escalationRole = InputLiteral(task, "escalationRole");
                 if (!string.IsNullOrWhiteSpace(escalationRole) && !roles.Contains(escalationRole))
                     errors.Add($"Human Task \"{id}\": Escalation Role \"{escalationRole}\" is not a Role in this Release.");
+                ValidateEmailApproval(task, id, assignee, assignmentRole, rule, outcomes, errors);
 
                 if (rule?.StartsWith("actor-of-step:", StringComparison.Ordinal) == true)
                 {
@@ -755,6 +756,31 @@ public static class DefinitionValidator
     // T8 (ADR-0060): a Signature Step needs an Attachment field on its Form, at least one
     // allowed method (draw/saved-image) and a valid placement (tap default, fixed page + X/Y
     // fractions, or last-page). A hidden signature field or a non-attachment field is refused.
+    // T9 (ADR-0061): Email Approval is a named Assignment only, needs the Signature Step for
+    // Approve, a Reject outcome, and a token lifetime between 1 and 72 hours (default 24).
+    private static void ValidateEmailApproval(JsonElement task, string id, string? assignee,
+        string? assignmentRole, string? rule, string[] outcomes, List<string> errors)
+    {
+        if (!BoolValue(task, "emailApproval"))
+            return;
+        var resolvesPerson = rule is "requester" or "requesters-manager"
+            || (rule?.StartsWith("actor-of-step:", StringComparison.Ordinal) ?? false);
+        if (!string.IsNullOrWhiteSpace(assignmentRole)
+            || (string.IsNullOrWhiteSpace(assignee) && !resolvesPerson))
+            errors.Add($"Human Task \"{id}\": email_approval_named_assignee_required — Email Approval needs a named Assignment, not a Task Queue. / مهمة \"{id}\": موافقة البريد تحتاج مُكلَّفاً محدداً بالاسم وليس قائمة انتظار.");
+        if (!BoolValue(task, "requireSignature"))
+            errors.Add($"Human Task \"{id}\": email_approval_signature_required — Email Approval requires the Signature Step for Approve. / مهمة \"{id}\": موافقة البريد تتطلب خطوة التوقيع للموافقة.");
+        if (!outcomes.Contains("Reject", StringComparer.Ordinal))
+            errors.Add($"Human Task \"{id}\": email_approval_reject_required — Email Approval needs a Reject outcome. / مهمة \"{id}\": موافقة البريد تحتاج نتيجة رفض.");
+        if (InputJson(task, "emailApprovalTokenHours") is not null)
+        {
+            var hours = NumberValue(task, "emailApprovalTokenHours");
+            if (hours is not { } parsed || parsed < 1 || parsed > 72
+                || Math.Abs(parsed - Math.Round(parsed)) > 0.0001)
+                errors.Add($"Human Task \"{id}\": email_approval_token_lifetime_invalid — token lifetime must be 1 to 72 whole hours. / مهمة \"{id}\": مدة صلاحية الرابط يجب أن تكون بين 1 و 72 ساعة.");
+        }
+    }
+
     private static void ValidateSignatureStep(JsonElement task, string id, string formKey,
         string formContent, string[] outcomes, List<string> errors)
     {

@@ -769,13 +769,14 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         bool isSubmissionPoint = false, IReadOnlyCollection<string>? commentRequiredOutcomes = null,
         IReadOnlyDictionary<string, string>? fieldAccess = null,
         CancellationToken cancellationToken = default,
-        EgxGenesis.Modules.Records.SignatureStepSnapshot? signature = null)
+        EgxGenesis.Modules.Records.SignatureStepSnapshot? signature = null,
+        EmailApprovalStepSnapshot? emailApproval = null)
     {
         var id = await inner.OpenTask(applicationId, assigneeId, assignmentRole, assignmentRule, name,
             workflowInstanceId, activityId, activityInstanceId, formKey, formVersion, recordId,
             allowedOutcomes, dueAt, reminderOffsetsMinutes, escalationAfterMinutes,
             distinctFromActivityIds, escalationRole, isSubmissionPoint, commentRequiredOutcomes,
-            fieldAccess, cancellationToken, signature);
+            fieldAccess, cancellationToken, signature, emailApproval);
         if (Armed)
             Environment.FailFast("P67: crash between the Human Task row and the Elsa bookmark.");
         return id;
@@ -817,9 +818,23 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         string? comment = null, CancellationToken cancellationToken = default,
         EgxGenesis.Persistence.ApplicationTransaction? transaction = null,
         EgxGenesis.Modules.Records.SignatureSubmission? signature = null,
-        string? actorDisplayName = null) =>
+        string? actorDisplayName = null, EmailApprovalDecision? emailApproval = null) =>
         inner.CompleteTask(applicationId, taskId, actorId, groups, revision, outcome, data, comment,
-            cancellationToken, transaction, signature, actorDisplayName);
+            cancellationToken, transaction, signature, actorDisplayName, emailApproval);
+
+    public Task<EmailApprovalIssueResult> IssueEmailApprovalAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default) =>
+        inner.IssueEmailApprovalAsync(applicationId, taskId, actorId, groups, cancellationToken);
+
+    public Task<EmailApprovalSourceStatus> ValidateEmailApprovalAsync(Guid applicationId, Guid taskId,
+        Guid approverId, int assignmentRevision, EmailApprovalBinding binding,
+        CancellationToken cancellationToken = default) =>
+        inner.ValidateEmailApprovalAsync(applicationId, taskId, approverId, assignmentRevision, binding,
+            cancellationToken);
+
+    public Task<EmailApprovalReceipt?> GetEmailApprovalReceiptAsync(Guid applicationId, Guid taskId,
+        Guid approverId, CancellationToken cancellationToken = default) =>
+        inner.GetEmailApprovalReceiptAsync(applicationId, taskId, approverId, cancellationToken);
 
     public Task<EgxGenesis.Modules.Workflows.SignaturePageResult> GetSignaturePageAsync(
         Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,

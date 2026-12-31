@@ -143,6 +143,20 @@ internal sealed class OutboxWorker(
         var mail = await deliveries.ReadPendingAsync(deliveryId, cancellationToken);
         if (mail is null)
         {
+            // Purge any sealed material left by an expired/superseded token (ADR-0061 custody).
+            await WorkerScopeAsync(async conn =>
+            {
+                await using var wipe = new NpgsqlCommand(
+                    """
+                    UPDATE email.email_deliveries
+                    SET state = 'Failed', html_cipher = NULL, text_cipher = NULL, url_cipher = NULL,
+                        images_cipher = NULL
+                    WHERE id = $1 AND state = 'Pending'
+                    """, conn);
+                wipe.Parameters.AddWithValue(deliveryId);
+                await wipe.ExecuteNonQueryAsync(cancellationToken);
+                return 0;
+            }, cancellationToken);
             await FailAsync(messageId, "the delivery is missing or not pending", cancellationToken);
             return;
         }

@@ -45,6 +45,7 @@ public sealed class SharedTablesFixture : IAsyncLifetime
                 applications.drafts, applications.releases, applications.enabled_plugins, applications.definitions, applications.definition_versions,
                 applications.review_notes, applications.review_submissions,
                 audit.notifications, audit.outbox_messages,
+                email.approval_tickets, email.approval_tokens, email.approver_totp_credentials,
                 email.email_designs, email.email_deliveries,
                 integrations.incidents, integrations.incident_actions, integrations.data_sources,
                 endpoints.executions, endpoints.idempotency CASCADE

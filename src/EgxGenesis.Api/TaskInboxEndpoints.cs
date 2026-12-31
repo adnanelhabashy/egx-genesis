@@ -125,6 +125,23 @@ public static class TaskInboxEndpoints
             });
         }).RequireAuthorization(sessionRequired);
 
+        // T9/ADR-0061: the named approver reissues the link-only email; any old token and
+        // queued delivery are superseded. The raw token is never returned.
+        app.MapPost("/api/tasks/{id:guid}/email-approval/reissue", async (Guid id,
+            EmailApprovalReissueRequest request, HttpContext context, IWorkflows workflows) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var result = await workflows.IssueEmailApprovalAsync(request.ApplicationId, id, actorId,
+                Groups(context), context.RequestAborted);
+            if (!result.Issued)
+                return Results.Json(new { error = "email_approval_not_available", code = result.ErrorCode },
+                    statusCode: result.ErrorCode == "denied" ? 403 : 409);
+            await BffEndpoints.RecordAuditAsync(context, context.User, "email_approval.link_reissued",
+                Details(id, request.ApplicationId, result.Revision));
+            return Results.Accepted(value: new { status = "queued" });
+        }).RequireAuthorization(sessionRequired);
+
         // One role holder wins the claim; the module does the authorization and the state
         // change in the same UPDATE (issue #67).
         app.MapPost("/api/tasks/{id:guid}/claim", async (Guid id, TaskRevisionRequest request,
@@ -688,6 +705,7 @@ public static class TaskInboxEndpoints
 }
 
 public sealed record TaskRevisionRequest(Guid ApplicationId, int Revision);
+public sealed record EmailApprovalReissueRequest(Guid ApplicationId);
 public sealed record CompleteHumanTaskRequest(Guid ApplicationId, int Revision, string Outcome,
     JsonElement? Data = null, string? Comment = null, SignatureSubmission? Signature = null);
 public sealed record SaveHumanTaskProgressRequest(Guid ApplicationId, int Revision, JsonElement Data);

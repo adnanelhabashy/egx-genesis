@@ -43,6 +43,8 @@ public sealed class CsrfMiddleware(RequestDelegate next)
         !(HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)
           || HttpMethods.IsOptions(request.Method) || HttpMethods.IsTrace(request.Method))
         && request.Path != "/api/csp-report"
+        // T9: /api/sign uses its own ticket-scoped CSRF token and shares no BFF session.
+        && !request.Path.StartsWithSegments("/api/sign")
         && !IsVersionedDispatcher(request.Path)
         // #244: a bearer call to the token endpoints is not cookie-authenticated; it reaches
         // the handler, which answers 403 token_cannot_manage_tokens. Other cookie routes stay protected.

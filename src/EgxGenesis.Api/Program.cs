@@ -99,6 +99,12 @@ builder.Services.AddSingleton(sp => new ApprovalEmailSender(
     sp.GetRequiredService<IOutbox>(),
     sp.GetRequiredService<PersistenceSecretStore>(),
     sp.GetRequiredService<IConfiguration>()["EmailDesigner:DeliveryKeySecret"] ?? "EmailDesigner:DeliveryKey"));
+// T9 (ADR-0061): hash-only approval tokens, sealed TOTP credentials and verification tickets.
+builder.Services.AddSingleton(sp => new EmailApprovals(
+    () => sp.GetRequiredService<IConfiguration>()["Workflows:ConnectionString"]
+        ?? throw new InvalidOperationException("Workflows:ConnectionString is required (Email Approval, T9)."),
+    sp.GetRequiredService<PersistenceSecretStore>(),
+    sp.GetRequiredService<IConfiguration>()["EmailApproval:TotpKeySecret"] ?? "EmailApproval:TotpKey"));
 // The designer's test send is immediate (a layout check, not a durable notification); the
 // approval email itself stays on the outbox worker's retry-owning path.
 builder.Services.AddSingleton<IRelaySender>(sp => new SmtpRelaySender(
@@ -288,6 +294,15 @@ builder.Services.AddRateLimiter(options =>
                 PermitLimit = builder.Configuration.GetValue("Attachments:UploadsPerMinute", 60),
                 Window = TimeSpan.FromMinutes(1),
             }));
+    // T9: the public confirm page verify endpoint is rate limited per client and token hash.
+    options.AddPolicy(EmailApprovalEndpoints.VerifyPolicy, httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            EmailApprovalEndpoints.VerifyPartitionKey(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = builder.Configuration.GetValue("EmailApproval:VerifyAttemptsPerMinute", 20),
+                Window = TimeSpan.FromMinutes(1),
+            }));
     options.AddPolicy("bff-backchannel", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
             httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -364,6 +379,20 @@ app.Use(async (context, next) =>
         context.Request.Path = "/runtime.html";
         // WebApplication's implicit UseRouting already matched /Index on "/"; clear it so
         // StaticFileMiddleware serves runtime.html instead of falling through to Razor Pages.
+        context.SetEndpoint(null);
+    }
+    await next(context);
+});
+
+// T9: the public Email Approval confirm/sign/receipt page (/sign/{token} and clean /sign)
+// is a separate shell outside the authenticated Runtime app; GET/HEAD only, never touches state.
+var signShellRoute = new Regex(@"^/sign(/[^/]+)?$", RegexOptions.CultureInvariant);
+app.Use(async (context, next) =>
+{
+    if ((HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+        && signShellRoute.IsMatch(context.Request.Path.Value ?? ""))
+    {
+        context.Request.Path = "/sign.html";
         context.SetEndpoint(null);
     }
     await next(context);
@@ -474,6 +503,7 @@ app.MapControllers();
 #endif
 app.MapAttachmentEndpoints();
 app.MapSignatureEndpoints();
+app.MapEmailApprovalEndpoints();
 app.MapHistoryEndpoints();
 app.MapFormEndpoints();
 app.MapPageEndpoints();

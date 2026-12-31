@@ -367,7 +367,7 @@ public sealed class ApprovalEmailSender(
     Func<string> connectionString, IOutbox outbox, ISecretStore secrets, string deliveryKeySecret)
 {
     public async Task SendApprovalEmailAsync(Guid approverUserId, string approvalUrl, string language,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Guid? approvalTokenId = null)
     {
         if (approverUserId == Guid.Empty)
             throw new ArgumentException("An approver is required.", nameof(approverUserId));
@@ -389,8 +389,8 @@ public sealed class ApprovalEmailSender(
         await using (var command = new NpgsqlCommand(
             """
             INSERT INTO email.email_deliveries
-                (id, user_id, language, html_cipher, text_cipher, url_cipher, images_cipher)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+                (id, user_id, language, html_cipher, text_cipher, url_cipher, images_cipher, token_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             """, scope.Connection, scope.Transaction))
         {
             command.Parameters.AddWithValue(deliveryId);
@@ -400,6 +400,7 @@ public sealed class ApprovalEmailSender(
             command.Parameters.AddWithValue(Sealed.Seal(key, text));
             command.Parameters.AddWithValue(Sealed.Seal(key, approvalUrl));
             command.Parameters.AddWithValue(Sealed.Seal(key, JsonSerializer.Serialize(images)));
+            command.Parameters.AddWithValue(approvalTokenId is { } tokenId ? tokenId : DBNull.Value);
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
         await outbox.Enqueue(EmailDesigner.ApprovalKind, new { userId = approverUserId, deliveryId }, null);
@@ -430,7 +431,7 @@ public sealed class ApprovalEmailDeliveries(
 {
     public sealed record ApprovalMail(
         Guid DeliveryId, string Language, string Html, string Text, string Url,
-        IReadOnlyList<RelayImage> Images);
+        IReadOnlyList<RelayImage> Images, Guid? TokenId = null);
 
     public async Task<ApprovalMail?> ReadPendingAsync(Guid deliveryId, CancellationToken cancellationToken)
     {
@@ -438,19 +439,46 @@ public sealed class ApprovalEmailDeliveries(
         await connection.OpenAsync(cancellationToken);
         await using var command = new NpgsqlCommand(
             """
-            SELECT language, html_cipher, text_cipher, url_cipher, images_cipher
+            SELECT language, html_cipher, text_cipher, url_cipher, images_cipher, token_id
             FROM email.email_deliveries
             WHERE id = $1 AND state = 'Pending'
             """, connection);
         command.Parameters.AddWithValue(deliveryId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken)) return null;
+        string language;
+        string htmlCipher;
+        string textCipher;
+        string urlCipher;
+        string imagesCipher;
+        Guid? tokenId;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken)) return null;
+            language = reader.GetString(0);
+            htmlCipher = reader.GetString(1);
+            textCipher = reader.GetString(2);
+            urlCipher = reader.GetString(3);
+            imagesCipher = reader.GetString(4);
+            tokenId = reader.IsDBNull(5) ? null : reader.GetGuid(5);
+        }
+        if (tokenId is { } boundToken)
+        {
+            // A reissue/invalidation supersedes the old delivery: never send a stale link.
+            await using var active = new NpgsqlCommand(
+                """
+                SELECT EXISTS (SELECT 1 FROM email.approval_tokens
+                               WHERE id = $1 AND consumed_at IS NULL
+                                 AND invalidated_at IS NULL AND expires_at > now())
+                """, connection);
+            active.Parameters.AddWithValue(boundToken);
+            if (!(bool)(await active.ExecuteScalarAsync(cancellationToken))!) return null;
+        }
         var key = Convert.FromBase64String((await secrets.ResolveAsync(deliveryKeySecret, cancellationToken)).Trim());
         return new ApprovalMail(
-            deliveryId, reader.GetString(0),
-            Sealed.Open(key, reader.GetString(1)), Sealed.Open(key, reader.GetString(2)),
-            Sealed.Open(key, reader.GetString(3)),
-            JsonSerializer.Deserialize<IReadOnlyList<RelayImage>>(Sealed.Open(key, reader.GetString(4)))!);
+            deliveryId, language,
+            Sealed.Open(key, htmlCipher), Sealed.Open(key, textCipher),
+            Sealed.Open(key, urlCipher),
+            JsonSerializer.Deserialize<IReadOnlyList<RelayImage>>(Sealed.Open(key, imagesCipher))!,
+            tokenId);
     }
 
     /// <summary>Marks the outbox message and the delivery Sent in the caller's transaction and
