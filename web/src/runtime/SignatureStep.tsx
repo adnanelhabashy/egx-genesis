@@ -81,6 +81,7 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
   const [x, setX] = useState(50)
   const [y, setY] = useState(90)
   const [previewFailed, setPreviewFailed] = useState(false)
+  const [previewLoaded, setPreviewLoaded] = useState(false)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [intentId, setIntentId] = useState<string | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -104,8 +105,8 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
   useEffect(() => {
     if (state.state !== 'ready') return
     let active = true
-    let objectUrl: string | null = null
     setPreviewFailed(false)
+    setPreviewLoaded(false)
     setPreviewUrl(null)
     setIntentId(null)
     void (async () => {
@@ -119,14 +120,10 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
         if (!response.ok || !header) { setPreviewFailed(true); return }
         const blob = await response.blob()
         if (!active) return
-        if (typeof URL.createObjectURL === 'function') {
-          objectUrl = URL.createObjectURL(blob)
-        } else {
-          const bytes = new Uint8Array(await blob.arrayBuffer())
-          const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')
-          objectUrl = `data:image/png;base64,${btoa(binary)}`
-        }
-        setPreviewUrl(objectUrl)
+        // A data URL stays inside the page's img-src 'self' data: CSP without a blob allowance.
+        const bytes = new Uint8Array(await blob.arrayBuffer())
+        const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')
+        setPreviewUrl(`data:image/png;base64,${btoa(binary)}`)
         setIntentId(header)
       } catch {
         if (active) setPreviewFailed(true)
@@ -134,7 +131,6 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
     })()
     return () => {
       active = false
-      if (objectUrl && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(objectUrl)
     }
   }, [state.state, taskId, applicationId, previewPage])
 
@@ -161,7 +157,7 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
       submission = { method: 'draw', imageBase64: drawing }
     else if (method === 'saved-image' && selected)
       submission = { method: 'saved-image', savedImageId: selected }
-    if (!submission || !intentId) {
+    if (!submission || !intentId || !previewLoaded || previewFailed) {
       onChange(null)
       return
     }
@@ -172,7 +168,7 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
       submission.y = clamp(y, 0, 100) / 100
     }
     onChange(submission)
-  }, [method, drawing, selected, page, x, y, pageCount, tapMode, intentId, onChange])
+  }, [method, drawing, selected, page, x, y, pageCount, tapMode, intentId, previewLoaded, previewFailed, onChange])
 
   if (state.state !== 'ready') {
     const key = STATE_MESSAGE[state.state] ?? 'signature.invalid'
@@ -453,7 +449,8 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
                 src={previewUrl}
                 alt={t('signature.previewAlt').replace('{page}', String(previewPage))}
                 onClick={placeFromPreview}
-                onError={() => setPreviewFailed(true)}
+                onLoad={() => setPreviewLoaded(true)}
+                onError={() => { setPreviewFailed(true); setPreviewLoaded(false) }}
                 className="block max-h-96 w-auto max-w-full cursor-crosshair"
               />
               <span
@@ -476,6 +473,8 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
               <img
                 src={previewUrl}
                 alt={t('signature.previewAlt').replace('{page}', String(previewPage))}
+                onLoad={() => setPreviewLoaded(true)}
+                onError={() => { setPreviewFailed(true); setPreviewLoaded(false) }}
                 className="block max-h-96 w-auto max-w-full"
               />
             </div>
