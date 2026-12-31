@@ -665,6 +665,8 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
                 && cache.Any(value => value.Contains("no-store")));
             Assert.True(page.Headers.TryGetValues("X-Content-Type-Options", out var nosniff)
                 && nosniff.Contains("nosniff"));
+            Assert.True(page.Headers.TryGetValues("X-Signature-Intent", out var intentValues)
+                && Guid.TryParse(intentValues.Single(), out _));
         }
         // The raw token is never a document capability even with the cookie absent.
         using (var raw = await SendAsync(harness, HttpMethod.Get, $"/api/sign/session/pages/1?token={tokenA}"))
@@ -689,6 +691,16 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         using (var mismatch = await SendAsync(harness, HttpMethod.Post, "/api/sign/session/decision",
                    new { outcome = "Approve", signature }, cookie: cookieB, csrf: csrfA, origin: null))
             Assert.Equal(HttpStatusCode.Forbidden, mismatch.StatusCode);
+        // Without the preview intent id the completion is refused and the session stays open.
+        using (var noIntent = await SendAsync(harness, HttpMethod.Post, "/api/sign/session/decision",
+                   new { outcome = "Approve", signature }, cookie: cookieA, csrf: csrfA,
+                   origin: "http://localhost"))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, noIntent.StatusCode);
+            var body = await noIntent.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("signature_refused", body.GetProperty("error").GetString());
+            Assert.Equal("signature_source_changed", body.GetProperty("code").GetString());
+        }
     }
 
     [Fact]
@@ -699,14 +711,12 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         var (taskId, _, _) = await SeedTaskAsync(harness);
         var (token, _, _) = await IssueAndReadAsync(harness, taskId);
         var (cookie, csrf) = await VerifyOkAsync(harness, token, secret);
-        using (var page = await SendAsync(harness, HttpMethod.Get, "/api/sign/session/pages/1",
-                   cookie: cookie))
-            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
-
+        var intentId = await PageIntentAsync(harness, cookie);
         var signature = new
         {
             method = "draw",
             imageBase64 = Convert.ToBase64String(SignatureTestData.ValidPng()),
+            intentId,
         };
         using (var approve = await SendAsync(harness, HttpMethod.Post, "/api/sign/session/decision",
                    new { outcome = "Approve", signature }, cookie, csrf, "http://localhost"))
@@ -960,13 +970,12 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         var (taskId, _, _) = await SeedTaskAsync(harness);
         var (token, _, _) = await IssueAndReadAsync(harness, taskId);
         var (cookie, csrf) = await VerifyOkAsync(harness, token, secret);
-        using (var page = await SendAsync(harness, HttpMethod.Get, "/api/sign/session/pages/1",
-                   cookie: cookie))
-            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        var intentId = await PageIntentAsync(harness, cookie);
         var signature = new
         {
             method = "draw",
             imageBase64 = Convert.ToBase64String(SignatureTestData.ValidPng()),
+            intentId,
         };
         var first = SendAsync(harness, HttpMethod.Post, "/api/sign/session/decision",
             new { outcome = "Approve", signature }, cookie, csrf, "http://localhost");
@@ -1103,6 +1112,17 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
 
     private static async Task<long> CountAsync(Harness harness, string sql, params object[] args) =>
         await ScalarAsync<long>(harness, sql, args);
+
+    private static async Task<string> PageIntentAsync(Harness harness, string cookie, int page = 1)
+    {
+        using var response = await SendAsync(harness, HttpMethod.Get,
+            $"/api/sign/session/pages/{page}", cookie: cookie);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.TryGetValues("X-Signature-Intent", out var values));
+        var intentId = Assert.Single(values);
+        Assert.True(Guid.TryParse(intentId, out _));
+        return intentId;
+    }
 
     private static async Task<string> AuditDumpAsync(Harness harness)
     {

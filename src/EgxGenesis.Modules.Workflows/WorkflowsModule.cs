@@ -59,7 +59,7 @@ public sealed record SignatureStepState(Guid? AttachmentId, string State, int? P
     string? Error = null, string? SignedSha256 = null, long? SignedDocumentId = null);
 
 public sealed record SignaturePageResult(AttachmentOutcome Outcome, byte[]? Bytes = null,
-    string? ContentType = null, string? IntentSha256 = null);
+    string? ContentType = null, Guid? IntentId = null);
 
 /// <summary>Who completed a Human Task, with which outcome and when (#176): later steps read
 /// it, e.g. to assign the work back to the earlier actor.</summary>
@@ -1972,7 +1972,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         // this assignment revision; a replaced Attachment or a moved remote active version
         // voids the intent before any claim, staging or publish.
         var expectedIntent = new SignatureIntent(applicationId, row.Id, actorId, row.Revision, recordId,
-            field, attachmentId, sha, download.MayanDocumentId, download.MayanFileId, null);
+            field, attachmentId, sha, download.MayanDocumentId, download.MayanFileId, null,
+            submission.IntentId ?? Guid.Empty);
         var intentStatus = await signatures.ValidateIntentAsync(expectedIntent, cancellationToken);
         if (intentStatus == SignatureIntentStatus.Unavailable)
             return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureUnavailable, row.Revision,
@@ -2194,17 +2195,17 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             || sourcePin.MayanDocumentId is not { } documentId || sourcePin.MayanFileId is not { } fileId
             || sourcePin.MayanVersionId is not { } versionId)
             return new SignaturePageResult(AttachmentOutcome.NotFound);
-        // T15: record the review intent before returning any page, pinned to the stored
-        // file/version (never an unrelated remote active version) and this assignment revision.
-        await signatures.RecordIntentAsync(new SignatureIntent(applicationId, taskId, actorId,
-            resolved.Row.Revision, resolved.Row.RecordId!.Value, resolved.Row.Signature.Field!, 
-            resolved.AttachmentId, sourcePin.Sha256, documentId, fileId, versionId), cancellationToken);
         var preview = await Attachments().PreviewPageAsync(applicationId, actorId, groups,
             resolved.AttachmentId, pageNumber, cancellationToken, pin, versionId);
         if (preview.Outcome != AttachmentOutcome.Ok || preview.Content is null)
             return new SignaturePageResult(preview.Outcome);
+        // T15/#114: record a new immutable review intent only after the preview rendered, pinned
+        // to the stored file/version (never an unrelated remote active version) and this revision.
+        var intentId = await signatures.RecordIntentAsync(new SignatureIntent(applicationId, taskId,
+            actorId, resolved.Row.Revision, resolved.Row.RecordId!.Value, resolved.Row.Signature.Field!,
+            resolved.AttachmentId, sourcePin.Sha256, documentId, fileId, versionId), cancellationToken);
         return new SignaturePageResult(AttachmentOutcome.Ok, preview.Content, preview.ContentType,
-            sourcePin.Sha256);
+            intentId);
     }
 
     public async Task<SignedCopyBytes> GetSignedCopyAsync(Guid applicationId, Guid taskId, Guid actorId,

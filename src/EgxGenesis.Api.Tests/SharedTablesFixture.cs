@@ -36,6 +36,7 @@ public sealed class SharedTablesFixture : IAsyncLifetime
                 records.storage_switch_journal, records.storage_switches,
                 records.reporting_views, records.attachment_mayan_operations, records.mayan_document_types,
                 records.attachments, records.business_records, records.data_model_versions,
+                records.saved_signature_images, records.signature_intents, records.signature_operations,
                 applications.outage_notices, workflows.deadline_extensions,
                 workflows.human_task_timers, workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks,
                 workflows.workflow_starts, workflows.workflow_instances, workflows.instance_cancel_requests,

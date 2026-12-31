@@ -1063,6 +1063,9 @@ internal sealed class FakeMayanClient : IMayanClient
     public bool MissingFile { get; set; }
     public HashSet<long> MissingFileIds { get; } = [];
     public int LabelDelayChecks { get; set; }
+    public bool PagePreviewFails { get; set; }
+    public TaskCompletionSource? FindGate { get; set; }
+    public TaskCompletionSource FindEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource? UploadGate { get; set; }
     public TaskCompletionSource UploadEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource LostReply { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1178,21 +1181,25 @@ internal sealed class FakeMayanClient : IMayanClient
                 : null);
     }
 
-    public Task<MayanDocumentInfo?> FindByLabelAsync(string label,
+    public async Task<MayanDocumentInfo?> FindByLabelAsync(string label,
         CancellationToken cancellationToken = default)
     {
         Check();
+        if (FindGate is { } findGate)
+        {
+            FindEntered.TrySetResult();
+            await findGate.Task.WaitAsync(cancellationToken);
+        }
         lock (gate)
         {
             var doc = documents.Values.FirstOrDefault(candidate => candidate.Label == label);
-            if (doc is null) return Task.FromResult<MayanDocumentInfo?>(null);
+            if (doc is null) return null;
             if (LabelDelayChecks > 0)
             {
                 LabelDelayChecks--;
-                return Task.FromResult<MayanDocumentInfo?>(null);
+                return null;
             }
-            return Task.FromResult<MayanDocumentInfo?>(
-                new MayanDocumentInfo(doc.Id, doc.Label, doc.FileId, doc.VersionId));
+            return new MayanDocumentInfo(doc.Id, doc.Label, doc.FileId, doc.VersionId);
         }
     }
 
@@ -1252,7 +1259,8 @@ internal sealed class FakeMayanClient : IMayanClient
     {
         Check();
         lock (gate) PagePreviewCalls.Add((documentId, versionId));
-        if (pageNumber < 1 || !documents.ContainsKey(documentId)) return Task.FromResult<byte[]?>(null);
+        if (PagePreviewFails || pageNumber < 1 || !documents.ContainsKey(documentId))
+            return Task.FromResult<byte[]?>(null);
         return Task.FromResult<byte[]?>([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
     }
 

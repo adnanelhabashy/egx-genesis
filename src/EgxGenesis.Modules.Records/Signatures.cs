@@ -72,7 +72,7 @@ public enum SignaturePrepareStatus
 /// Record Attachment or a moved remote active version before any claim or publish.</summary>
 public sealed record SignatureIntent(Guid ApplicationId, Guid HumanTaskId, Guid ActorId,
     int AssignmentRevision, Guid RecordId, string Field, Guid AttachmentId, string OriginalSha256,
-    long? MayanDocumentId, long? MayanFileId, long? MayanVersionId);
+    long? MayanDocumentId, long? MayanFileId, long? MayanVersionId, Guid Id = default);
 
 public enum SignatureIntentStatus { Ok, Stale, Unavailable }
 
@@ -92,7 +92,8 @@ public sealed record SignaturePrepareResult(SignaturePrepareStatus Status, strin
 /// <summary>The capture data the browser posts on Approve: never the signed PDF. Placement
 /// coordinates are honoured only in tap mode; modes 2 and 3 ignore them server-side.</summary>
 public sealed record SignatureSubmission(string? Method = null, string? ImageBase64 = null,
-    Guid? SavedImageId = null, int? Page = null, double? X = null, double? Y = null);
+    Guid? SavedImageId = null, int? Page = null, double? X = null, double? Y = null,
+    Guid? IntentId = null);
 
 public sealed record SignatureRecordInfo(Guid ApplicationId, Guid HumanTaskId, string Action, Guid ActorId,
     string ActorName, string Method, Guid AttachmentId, string Field, SignaturePlacement Placement,
@@ -133,8 +134,9 @@ public interface ISignatures
     Task<SignaturePrepareResult> PrepareAsync(SignaturePrepareRequest request,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Records the review-time intent after an authorized preview of the pinned source.</summary>
-    Task RecordIntentAsync(SignatureIntent intent, CancellationToken cancellationToken = default);
+    /// <summary>Records a new immutable review-time intent after an authorized preview of the
+    /// pinned source and returns its unique id.</summary>
+    Task<Guid> RecordIntentAsync(SignatureIntent intent, CancellationToken cancellationToken = default);
 
     /// <summary>Validates the recorded intent against the current source and the remote
     /// active file/version; Stale when replaced, reassigned or moved.</summary>
@@ -781,54 +783,51 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
 
     // --- Review-time signing intent (T15) ---
 
-    public async Task RecordIntentAsync(SignatureIntent intent, CancellationToken cancellationToken = default)
+    public async Task<Guid> RecordIntentAsync(SignatureIntent intent, CancellationToken cancellationToken = default)
     {
         if (intent.MayanDocumentId is not { } documentId || intent.MayanFileId is not { } fileId
             || intent.MayanVersionId is not { } versionId)
             throw new ArgumentException("A signing intent needs the pinned Mayan document, file and version.",
                 nameof(intent));
+        var id = Guid.NewGuid();
         await ApplicationScope.RunAsync(ConnectionString(), intent.ApplicationId, intent.ActorId,
             PartnerScope.Internal, async conn =>
             {
-                await using var upsert = new NpgsqlCommand(
+                await using var insert = new NpgsqlCommand(
                     """
                     INSERT INTO records.signature_intents
-                        (application_id, human_task_id, actor_id, assignment_revision, record_id, field,
+                        (id, application_id, human_task_id, actor_id, assignment_revision, record_id, field,
                          attachment_id, original_sha256, mayan_document_id, mayan_file_id, mayan_version_id)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-                    ON CONFLICT (application_id, human_task_id, actor_id) DO UPDATE SET
-                        assignment_revision = EXCLUDED.assignment_revision,
-                        record_id = EXCLUDED.record_id, field = EXCLUDED.field,
-                        attachment_id = EXCLUDED.attachment_id,
-                        original_sha256 = EXCLUDED.original_sha256,
-                        mayan_document_id = EXCLUDED.mayan_document_id,
-                        mayan_file_id = EXCLUDED.mayan_file_id,
-                        mayan_version_id = EXCLUDED.mayan_version_id,
-                        updated_at = now()
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
                     """, conn);
-                upsert.Parameters.AddWithValue(intent.ApplicationId);
-                upsert.Parameters.AddWithValue(intent.HumanTaskId);
-                upsert.Parameters.AddWithValue(intent.ActorId);
-                upsert.Parameters.AddWithValue(intent.AssignmentRevision);
-                upsert.Parameters.AddWithValue(intent.RecordId);
-                upsert.Parameters.AddWithValue(intent.Field);
-                upsert.Parameters.AddWithValue(intent.AttachmentId);
-                upsert.Parameters.AddWithValue(intent.OriginalSha256);
-                upsert.Parameters.AddWithValue(documentId);
-                upsert.Parameters.AddWithValue(fileId);
-                upsert.Parameters.AddWithValue(versionId);
-                await upsert.ExecuteNonQueryAsync(cancellationToken);
+                insert.Parameters.AddWithValue(id);
+                insert.Parameters.AddWithValue(intent.ApplicationId);
+                insert.Parameters.AddWithValue(intent.HumanTaskId);
+                insert.Parameters.AddWithValue(intent.ActorId);
+                insert.Parameters.AddWithValue(intent.AssignmentRevision);
+                insert.Parameters.AddWithValue(intent.RecordId);
+                insert.Parameters.AddWithValue(intent.Field);
+                insert.Parameters.AddWithValue(intent.AttachmentId);
+                insert.Parameters.AddWithValue(intent.OriginalSha256);
+                insert.Parameters.AddWithValue(documentId);
+                insert.Parameters.AddWithValue(fileId);
+                insert.Parameters.AddWithValue(versionId);
+                await insert.ExecuteNonQueryAsync(cancellationToken);
                 return 0;
             });
+        return id;
     }
 
     public async Task<SignatureIntentStatus> ValidateIntentAsync(SignatureIntent expected,
         CancellationToken cancellationToken = default)
     {
-        var stored = await ReadIntentAsync(expected.ApplicationId, expected.HumanTaskId, expected.ActorId,
+        if (expected.Id == Guid.Empty) return SignatureIntentStatus.Stale;
+        var stored = await ReadIntentAsync(expected.ApplicationId, expected.ActorId, expected.Id,
             cancellationToken);
         if (stored is null) return SignatureIntentStatus.Stale;
-        if (stored.AssignmentRevision != expected.AssignmentRevision
+        if (stored.HumanTaskId != expected.HumanTaskId
+            || stored.ActorId != expected.ActorId
+            || stored.AssignmentRevision != expected.AssignmentRevision
             || stored.RecordId != expected.RecordId
             || !string.Equals(stored.Field, expected.Field, StringComparison.Ordinal)
             || stored.AttachmentId != expected.AttachmentId
@@ -853,26 +852,26 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
         }
     }
 
-    private async Task<SignatureIntent?> ReadIntentAsync(Guid applicationId, Guid humanTaskId, Guid actorId,
+    private async Task<SignatureIntent?> ReadIntentAsync(Guid applicationId, Guid actorId, Guid intentId,
         CancellationToken cancellationToken) =>
         await ApplicationScope.RunAsync<SignatureIntent?>(ConnectionString(), applicationId, actorId,
             PartnerScope.Internal, async conn =>
             {
                 await using var select = new NpgsqlCommand(
                     """
-                    SELECT assignment_revision, record_id, field, attachment_id, original_sha256,
-                           mayan_document_id, mayan_file_id, mayan_version_id
+                    SELECT human_task_id, actor_id, assignment_revision, record_id, field, attachment_id,
+                           original_sha256, mayan_document_id, mayan_file_id, mayan_version_id
                     FROM records.signature_intents
-                    WHERE application_id = $1 AND human_task_id = $2 AND actor_id = $3
+                    WHERE application_id = $1 AND id = $2
                     """, conn);
                 select.Parameters.AddWithValue(applicationId);
-                select.Parameters.AddWithValue(humanTaskId);
-                select.Parameters.AddWithValue(actorId);
+                select.Parameters.AddWithValue(intentId);
                 await using var reader = await select.ExecuteReaderAsync(cancellationToken);
                 if (!await reader.ReadAsync(cancellationToken)) return null;
-                return new SignatureIntent(applicationId, humanTaskId, actorId, reader.GetInt32(0),
-                    reader.GetGuid(1), reader.GetString(2), reader.GetGuid(3), reader.GetString(4),
-                    reader.GetInt64(5), reader.GetInt64(6), reader.GetInt64(7));
+                return new SignatureIntent(applicationId, reader.GetGuid(0), reader.GetGuid(1),
+                    reader.GetInt32(2), reader.GetGuid(3), reader.GetString(4), reader.GetGuid(5),
+                    reader.GetString(6), reader.GetInt64(7), reader.GetInt64(8), reader.GetInt64(9),
+                    intentId);
             });
 
     // --- Signed Copy pipeline ---
@@ -994,8 +993,8 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                 && (existing.ClaimedAt is null
                     || existing.ClaimedAt > DateTimeOffset.UtcNow.AddMinutes(-ClaimLeaseMinutes)))
                 return BusyResult();
-            var claimSeq = await ReclaimAsync(existing, cancellationToken);
-            if (claimSeq is null)
+            var claim = await ReclaimAsync(existing, cancellationToken);
+            if (claim is null)
             {
                 var raced = await ReadOperationAsync(request.ApplicationId, request.HumanTaskId, request.Action,
                     cancellationToken);
@@ -1003,10 +1002,6 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                     return ResultOf(raced);
                 return raced is not null && !SameOperation(raced, request) ? StaleResult() : BusyResult();
             }
-            var claim = existing with
-            {
-                ClaimSeq = claimSeq.Value, State = "InFlight", ClaimedAt = DateTimeOffset.UtcNow,
-            };
             return await PublishAsync(request, claim, null, cancellationToken);
         }
 
@@ -1246,9 +1241,9 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                     "InFlight", Convert.ToInt64(claimSeq), false, DateTimeOffset.UtcNow);
             });
 
-    private async Task<long?> ReclaimAsync(OperationRow operation, CancellationToken cancellationToken) =>
-        await ApplicationScope.RunAsync<long?>(ConnectionString(), operation.ApplicationId, operation.ActorId,
-            PartnerScope.Internal, async conn =>
+    private async Task<OperationRow?> ReclaimAsync(OperationRow operation, CancellationToken cancellationToken) =>
+        await ApplicationScope.RunAsync<OperationRow?>(ConnectionString(), operation.ApplicationId,
+            operation.ActorId, PartnerScope.Internal, async conn =>
             {
                 await using var update = new NpgsqlCommand(
                     """
@@ -1261,7 +1256,10 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                       AND (state = 'Reconciling'
                            OR (state = 'InFlight' AND (claimed_at IS NULL
                                OR claimed_at < now() - interval '5 minutes')))
-                    RETURNING claim_seq
+                    RETURNING application_id, human_task_id, action, actor_id, actor_name, method,
+                              attachment_id, field, placement::text, original_sha256, original_document_id,
+                              original_file_id, assignment_revision, signed_sha256, signed_document_id,
+                              signed_file_id, staged_key, state, claim_seq, upload_forwarded, claimed_at
                     """, conn);
                 update.Parameters.AddWithValue(operation.ApplicationId);
                 update.Parameters.AddWithValue(operation.HumanTaskId);
@@ -1270,8 +1268,23 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                 update.Parameters.AddWithValue(operation.AssignmentRevision);
                 update.Parameters.AddWithValue(operation.AttachmentId);
                 update.Parameters.AddWithValue(operation.OriginalSha256);
-                var result = await update.ExecuteScalarAsync(cancellationToken);
-                return result is null or DBNull ? null : Convert.ToInt64(result);
+                await using var reader = await update.ExecuteReaderAsync(cancellationToken);
+                if (!await reader.ReadAsync(cancellationToken)) return null;
+                var placement = JsonSerializer.Deserialize<SignaturePlacement>(reader.GetString(8))
+                    ?? throw new InvalidOperationException("The signature placement row is invalid.");
+                return new OperationRow(
+                    reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetGuid(3),
+                    reader.GetString(4), reader.GetString(5), reader.GetGuid(6), reader.GetString(7),
+                    placement, reader.GetString(9),
+                    reader.IsDBNull(10) ? null : reader.GetInt64(10),
+                    reader.IsDBNull(11) ? null : reader.GetInt64(11),
+                    reader.GetInt32(12),
+                    reader.IsDBNull(13) ? null : reader.GetString(13),
+                    reader.IsDBNull(14) ? null : reader.GetInt64(14),
+                    reader.IsDBNull(15) ? null : reader.GetInt64(15),
+                    reader.IsDBNull(16) ? null : reader.GetString(16),
+                    reader.GetString(17), reader.GetInt64(18), reader.GetBoolean(19),
+                    reader.IsDBNull(20) ? null : reader.GetFieldValue<DateTimeOffset>(20));
             });
 
     private Task<bool> MarkUploadForwardedAsync(OperationRow operation, CancellationToken cancellationToken) =>
@@ -1280,7 +1293,7 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
             UPDATE records.signature_operations
             SET upload_forwarded = true, updated_at = now()
             WHERE application_id = $1 AND human_task_id = $2 AND action = $3
-              AND state = 'InFlight' AND claim_seq = $4
+              AND state = 'InFlight' AND claim_seq = $4 AND upload_forwarded = false
             """, operation, cancellationToken);
 
     private Task ResetUploadForwardedAsync(OperationRow operation, CancellationToken cancellationToken) =>

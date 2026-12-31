@@ -131,7 +131,7 @@ public static class EmailApprovalEndpoints
     public sealed record TotpCodeRequest(string? Code);
     public sealed record RejectRequest(string? Outcome, string? Comment, SignSignature? Signature);
     public sealed record SignSignature(string? Method, string? ImageBase64, string? SavedImageId,
-        int? Page, double? X, double? Y);
+        int? Page, double? X, double? Y, string? IntentId);
 
     private static async Task<IResult> VerifyAsync(string token, VerifyRequest body, HttpContext context,
         EmailApprovals approvals, IWorkflows workflows, IAudit audit, IConfiguration configuration)
@@ -273,6 +273,8 @@ public static class EmailApprovalEndpoints
         context.Response.Headers["Cache-Control"] = "no-store";
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         context.Response.Headers["Content-Security-Policy"] = "default-src 'none'";
+        if (result.IntentId is { } intentId)
+            context.Response.Headers["X-Signature-Intent"] = intentId.ToString();
         return Results.Bytes(result.Bytes, result.ContentType ?? "image/png");
     }
 
@@ -327,8 +329,14 @@ public static class EmailApprovalEndpoints
                 if (!Guid.TryParse(submitted.SavedImageId, out var parsed)) return Results.BadRequest(new { error = "invalid_signature" });
                 savedImageId = parsed;
             }
+            Guid? intentId = null;
+            if (!string.IsNullOrWhiteSpace(submitted.IntentId))
+            {
+                if (!Guid.TryParse(submitted.IntentId, out var parsedIntent)) return Results.BadRequest(new { error = "invalid_signature" });
+                intentId = parsedIntent;
+            }
             signature = new SignatureSubmission(submitted.Method, submitted.ImageBase64, savedImageId,
-                submitted.Page, submitted.X, submitted.Y);
+                submitted.Page, submitted.X, submitted.Y, intentId);
         }
 
         var decisionContext = new EmailApprovalDecision(ticket.TokenId, ticket.Token.TokenHash, ticket.Id,
