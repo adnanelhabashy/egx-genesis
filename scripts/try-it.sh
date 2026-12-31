@@ -157,7 +157,9 @@ start() { # name, extra arguments
   (cd "src/EgxGenesis.$1" && exec env "Secrets__directory-client-secret=$directory_secret" dotnet "$(dll "$1")" "${@:2}") > "$logs/$1.log" 2>&1 &
   pids+=($!)
 }
-start Worker --Workflows:ListenUrl=http://127.0.0.1:5238
+# Only the Worker may create Managed Tables (#98), so only it gets this connection.
+start Worker --Workflows:ListenUrl=http://127.0.0.1:5238 \
+  "--Platform:DdlConnectionString=Host=127.0.0.1;Port=5432;Username=egx_ddl;Password=egx-ddl-dev-only;Database=$db"
 start StudioHost
 start Api --urls https://127.0.0.1:5235
 for check in https://127.0.0.1:5235 https://127.0.0.1:5237 http://127.0.0.1:5238; do

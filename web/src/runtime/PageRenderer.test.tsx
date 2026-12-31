@@ -44,6 +44,16 @@ test('Renders_schema_fixture', async () => {
   expect(screen.getByText('Detail line')).toBeTruthy()
 })
 
+test('Components_follow_the_stored_order_not_the_key_order', () => {
+  const text = (value: string) => ({ component: 'text', version: 1, props: { text: value }, children: [] })
+  render(<PageRenderer renderers={defaultRenderers} schema={{
+    root: { component: 'page', props: {}, children: ['z', 'a'] },
+    components: { a: text('second'), late: text('third'), z: text('first') },
+    roles: [],
+  }} />)
+  expect(screen.getByRole('main').textContent).toBe('firstsecondthird')
+})
+
 test('Unknown_component_placeholder', () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const schema: PageDefinition = {

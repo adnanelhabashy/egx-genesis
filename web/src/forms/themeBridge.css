@@ -31,6 +31,8 @@
 
   --bs-body-bg: var(--egx-surface);
   --bs-body-color: var(--egx-text);
+  /* Table headings and cells: the vendored Bootstrap leaves its dark-mode white here (#524). */
+  --bs-emphasis-color: var(--egx-text);
   --bs-border-color: var(--egx-border);
   --bs-link-color: var(--egx-accent);
   --bs-link-hover-color: color-mix(in srgb, var(--egx-accent) 82%, var(--egx-text));

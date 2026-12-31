@@ -78,6 +78,21 @@ test.each([
   expect(within(row).queryByText('server text')).toBeNull()
 })
 
+test.each([
+  [{ error: 'invalid_data_model_change', errors: [{ field: 'lines.amount', rule: 'removed', message: 'lines.amount is not additive.' }] }, 'lines.amount is not additive.'],
+  [{ error: 'invalid_page', errors: ['page: role "x" does not exist'] }, 'page: role "x" does not exist'],
+  [{ error: 'invalid_permission', detail: 'field "lines" is unknown' }, 'field "lines" is unknown'],
+])('A refused Publish that names no Definition still says why: %o', async (body, reason) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    return url.endsWith('/review') ? review() : json(body, 400)
+  }))
+  render(<ReviewScreen application="hr" lang={lang} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Publish' }))
+  expect(await screen.findByText(`Publish failed: ${reason}`)).toBeTruthy()
+})
+
 test('Review_screen_is_keyboard_accessible', async () => {
   const send = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
     const url = String(input)

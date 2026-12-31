@@ -72,6 +72,8 @@ public class PlatformActivitiesTests
             inputs[nameof(HumanTaskActivity.FormKey)].Description);
         Assert.Equal("Allowed outcomes", inputs[nameof(HumanTaskActivity.AllowedOutcomes)].DisplayName);
         Assert.Equal(InputUIHints.DynamicOutcomes, inputs[nameof(HumanTaskActivity.AllowedOutcomes)].UIHint);
+        // #524: without a hint Elsa Studio shows an empty list that nothing can be added to.
+        Assert.Equal(InputUIHints.MultiText, inputs[nameof(HumanTaskActivity.CommentRequiredOutcomes)].UIHint);
         Assert.Equal("Comment required outcomes",
             inputs[nameof(HumanTaskActivity.CommentRequiredOutcomes)].DisplayName);
         Assert.Equal("Outcomes that require an Outcome Comment; leave empty for none.",

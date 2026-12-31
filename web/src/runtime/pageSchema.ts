@@ -15,7 +15,9 @@ export interface PageComponent {
 }
 
 export interface PageDefinition {
-  root: PageNode
+  /** `children` is the order of the top-level Components: the server's jsonb storage sorts the
+   * keys of `components` (#524). Absent in Pages saved before it existed. */
+  root: PageNode & { children?: string[] }
   components: Record<string, PageComponent>
   roles: string[]
 }
@@ -43,10 +45,19 @@ export const builtInComponents: ComponentDefinition[] = [
   { component: 'reportViewer', version: 1, label: 'Report Viewer', props: { type: 'object', properties: { report: { type: 'string' } } } },
 ]
 
+/** The top-level Component ids in Page order; ids the stored order misses follow at the end. */
+export function topLevelIds(page: PageDefinition): string[] {
+  const nested = new Set(Object.values(page.components).flatMap((component) => component.children ?? []))
+  const ids = Object.keys(page.components).filter((id) => !nested.has(id))
+  const listed = (page.root.children ?? []).filter((id) => ids.includes(id))
+  return [...new Set([...listed, ...ids])]
+}
+
 export function isPageDefinition(value: unknown): value is PageDefinition {
   if (!isRecord(value) || !isNode(value.root) || !isRecord(value.components) || !isStrings(value.roles)) {
     return false
   }
+  if ('children' in value.root && !isStrings(value.root.children)) return false
   return Object.values(value.components).every(isComponent)
 }
 
