@@ -2049,7 +2049,9 @@ public static class RecordsModuleRegistration
             long.TryParse(setting(sp, "Mayan:SourceId"), out var sourceId) ? sourceId : 1,
             setting(sp, "Mayan:OcrLanguage") ?? "ara+eng",
             setting(sp, "Mayan:Token") ?? "",
-            setting(sp, "Mayan:TokenFile") ?? ""));
+            setting(sp, "Mayan:TokenFile") ?? "",
+            int.TryParse(setting(sp, "Mayan:BodyTimeoutSeconds"), out var bodyTimeout) && bodyTimeout > 0
+                ? bodyTimeout : 30));
         services.AddSingleton<IMayanClient>(sp => new MayanClient(new HttpClient(
             new SocketsHttpHandler { AllowAutoRedirect = false })
         {

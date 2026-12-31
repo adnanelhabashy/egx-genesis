@@ -44,7 +44,7 @@ public interface IMayanAttachments
         CancellationToken cancellationToken = default);
     Task<string> OcrTextAsync(long documentId, CancellationToken cancellationToken = default);
     Task<MayanDocumentDetails> DetailsAsync(long documentId, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<MayanSearchHit>> SearchAsync(string query, int take,
+    Task<IReadOnlyList<MayanSearchHit>> SearchAsync(Guid applicationId, string query, int take,
         CancellationToken cancellationToken = default);
 }
 
@@ -249,6 +249,17 @@ internal sealed class MayanAttachments : IMayanAttachments
         }
         return true;
     }
+
+    private Task<long?> DocumentTypeIdAsync(Guid applicationId, CancellationToken cancellationToken) =>
+        ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+        {
+            await using var select = new NpgsqlCommand(
+                "SELECT document_type_id FROM records.mayan_document_types WHERE application_id = $1",
+                conn, tx);
+            select.Parameters.AddWithValue(applicationId);
+            var value = await select.ExecuteScalarAsync(cancellationToken);
+            return value is long id ? id : (long?)null;
+        }, cancellationToken);
 
     private async Task<long> EnsureDocumentTypeAsync(Guid applicationId, CancellationToken cancellationToken)
     {
@@ -648,19 +659,23 @@ internal sealed class MayanAttachments : IMayanAttachments
             return rows;
         }, cancellationToken);
         var checkedCount = 0;
+        var documentTypeIds = new Dictionary<Guid, long?>();
         foreach (var (applicationId, attachmentId, documentId, checks) in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
             string ocr;
             try
             {
+                if (!documentTypeIds.TryGetValue(applicationId, out var documentTypeId))
+                    documentTypeIds[applicationId] = documentTypeId =
+                        await DocumentTypeIdAsync(applicationId, cancellationToken);
                 var document = await client.GetDocumentAsync(documentId, cancellationToken);
                 if (document?.VersionId is not { } versionId) continue;
                 ocr = await client.OcrTextAsync(documentId, versionId, cancellationToken);
                 var token = SearchToken(ocr);
-                if (token is not null)
+                if (token is not null && documentTypeId is { } documentType)
                 {
-                    var hits = await client.SearchAsync(token, 100, cancellationToken);
+                    var hits = await client.SearchAsync(token, 100, documentType, cancellationToken);
                     if (hits.Any(hit => hit.DocumentId == documentId))
                     {
                         await UpdateSearchStateAsync(applicationId, attachmentId, "Ready", checks + 1,
@@ -680,21 +695,25 @@ internal sealed class MayanAttachments : IMayanAttachments
             {
                 // The Missed transition, its audit row and the pending Incident marker commit
                 // together: an audit outage rolls it back so the next poll retries the miss.
-                await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+                var committed = await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
                 {
+                    int updated;
                     await using (var update = new NpgsqlCommand(
                         """
                         UPDATE records.attachments
                         SET mayan_search_state = 'Missed', mayan_search_checks = $3,
                             mayan_search_checked_at = now(), mayan_search_incident_pending = true
                         WHERE application_id = $1 AND id = $2
+                          AND mayan_search_state = 'Pending' AND mayan_search_checks = $4
                         """, conn, tx))
                     {
                         update.Parameters.AddWithValue(applicationId);
                         update.Parameters.AddWithValue(attachmentId);
                         update.Parameters.AddWithValue(nextChecks);
-                        await update.ExecuteNonQueryAsync(cancellationToken);
+                        update.Parameters.AddWithValue(checks);
+                        updated = await update.ExecuteNonQueryAsync(cancellationToken);
                     }
+                    if (updated == 0) return false;
                     await audit.RecordAsync(conn, tx, new AuditEvent("attachment.mayan_search_missed", "system",
                         new Dictionary<string, string?>
                         {
@@ -702,9 +721,10 @@ internal sealed class MayanAttachments : IMayanAttachments
                             ["attachmentId"] = attachmentId.ToString(),
                             ["mayanDocumentId"] = documentId.ToString(),
                         }), cancellationToken);
-                    return 0;
+                    return true;
                 }, cancellationToken);
-                await DeliverSearchIncidentAsync(applicationId, attachmentId, nextChecks, cancellationToken);
+                if (committed)
+                    await DeliverSearchIncidentAsync(applicationId, attachmentId, nextChecks, cancellationToken);
             }
             else
             {
@@ -797,11 +817,37 @@ internal sealed class MayanAttachments : IMayanAttachments
                 await MarkIntegrityCheckedAsync(applicationId, attachmentId, "Ok", cancellationToken);
                 checkedCount++;
             }
+            catch (MayanFileMissingException)
+            {
+                // A 404 for the pinned id/file is persistence drift, not an outage.
+                await ReportIntegrityDriftAsync(applicationId, attachmentId, sha256, documentId, fileId,
+                    cancellationToken);
+                checkedCount++;
+            }
             catch (MayanUnavailableException)
             {
                 // Not a drift: leave checked_at unchanged so the next tick retries.
             }
         }
+        var pending = await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+        {
+            await using var select = new NpgsqlCommand(
+                """
+                SELECT application_id, id
+                FROM records.attachments
+                WHERE mayan_integrity_state = 'Drift' AND mayan_integrity_incident_pending = true
+                ORDER BY mayan_integrity_checked_at, id
+                LIMIT $1
+                """, conn, tx);
+            select.Parameters.AddWithValue(limit);
+            var rows = new List<(Guid ApplicationId, Guid AttachmentId)>();
+            await using var reader = await select.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                rows.Add((reader.GetGuid(0), reader.GetGuid(1)));
+            return rows;
+        }, cancellationToken);
+        foreach (var (applicationId, attachmentId) in pending)
+            await DeliverIntegrityIncidentAsync(applicationId, attachmentId, cancellationToken);
         return checkedCount;
     }
 
@@ -813,7 +859,8 @@ internal sealed class MayanAttachments : IMayanAttachments
             await using (var update = new NpgsqlCommand(
                 """
                 UPDATE records.attachments
-                SET mayan_integrity_state = 'Drift', mayan_integrity_checked_at = now()
+                SET mayan_integrity_state = 'Drift', mayan_integrity_checked_at = now(),
+                    mayan_integrity_incident_pending = true
                 WHERE application_id = $1 AND id = $2
                 """, conn, tx))
             {
@@ -832,8 +879,27 @@ internal sealed class MayanAttachments : IMayanAttachments
                 }), cancellationToken);
             return 0;
         }, cancellationToken);
-        await OpenIncidentAsync(applicationId, $"attachment:{attachmentId}:integrity", 1,
-            "failed", "integrity_drift", cancellationToken);
+        await DeliverIntegrityIncidentAsync(applicationId, attachmentId, cancellationToken);
+    }
+
+    private async Task DeliverIntegrityIncidentAsync(Guid applicationId, Guid attachmentId,
+        CancellationToken cancellationToken)
+    {
+        if (!await OpenIncidentAsync(applicationId, $"attachment:{attachmentId}:integrity", 1,
+                "failed", "integrity_drift", cancellationToken))
+            return;
+        await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
+        {
+            await using var update = new NpgsqlCommand(
+                """
+                UPDATE records.attachments SET mayan_integrity_incident_pending = false
+                WHERE application_id = $1 AND id = $2
+                """, conn, tx);
+            update.Parameters.AddWithValue(applicationId);
+            update.Parameters.AddWithValue(attachmentId);
+            await update.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        }, cancellationToken);
     }
 
     private Task MarkIntegrityCheckedAsync(Guid applicationId, Guid attachmentId, string state,
@@ -935,9 +1001,14 @@ internal sealed class MayanAttachments : IMayanAttachments
         CancellationToken cancellationToken = default) =>
         await client.DetailsAsync(documentId, cancellationToken);
 
-    public async Task<IReadOnlyList<MayanSearchHit>> SearchAsync(string query, int take,
-        CancellationToken cancellationToken = default) =>
-        await client.SearchAsync(query, take, cancellationToken);
+    public async Task<IReadOnlyList<MayanSearchHit>> SearchAsync(Guid applicationId, string query,
+        int take, CancellationToken cancellationToken = default)
+    {
+        var documentTypeId = await DocumentTypeIdAsync(applicationId, cancellationToken);
+        return documentTypeId is { } typeId
+            ? await client.SearchAsync(query, take, typeId, cancellationToken)
+            : [];
+    }
 
     private static string Truncate(string value, int max) =>
         value.Length <= max ? value : value[..max];

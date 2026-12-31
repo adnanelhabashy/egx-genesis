@@ -93,4 +93,116 @@ public sealed class MayanClientTests
             Token: "t"));
         await Assert.ThrowsAnyAsync<MayanUnavailableException>(() => client.DownloadFileAsync(1, 2, 1024));
     }
+
+    private sealed class StallingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class StallingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
+    }
+
+    [Fact]
+    public async Task Body_stall_after_headers_is_bounded_by_body_timeout()
+    {
+        using var http = new HttpClient(new StallingHandler()) { Timeout = Timeout.InfiniteTimeSpan };
+        var client = new MayanClient(http, new MayanOptions("http://mayan.test", "u", "p", 1, "ara+eng",
+            Token: "t", BodyTimeoutSeconds: 1));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await Assert.ThrowsAsync<MayanUnavailableException>(() => client.DownloadFileAsync(1, 2, 1024));
+        await Assert.ThrowsAsync<MayanUnavailableException>(() => client.GetDocumentAsync(1));
+        watch.Stop();
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"Body timeout took {watch.Elapsed}.");
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_during_body_read_stays_operation_canceled()
+    {
+        using var http = new HttpClient(new StallingHandler()) { Timeout = Timeout.InfiniteTimeSpan };
+        var client = new MayanClient(http, new MayanOptions("http://mayan.test", "u", "p", 1, "ara+eng",
+            Token: "t", BodyTimeoutSeconds: 30));
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.DownloadFileAsync(1, 2, 1024, cancellation.Token));
+    }
+
+    private sealed class NotFoundHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+    }
+
+    [Fact]
+    public async Task Download_404_is_reported_as_a_missing_file_not_a_generic_outage()
+    {
+        using var http = new HttpClient(new NotFoundHandler());
+        var client = new MayanClient(http, new MayanOptions("http://mayan.test", "u", "p", 1, "ara+eng",
+            Token: "t"));
+        await Assert.ThrowsAsync<MayanFileMissingException>(() => client.DownloadFileAsync(1, 2, 1024));
+    }
+
+    private sealed class PagedSearchHandler : HttpMessageHandler
+    {
+        public List<Uri> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Requests.Add(request.RequestUri!);
+            var body = Requests.Count switch
+            {
+                1 => """
+                     {"next":"http://mayan.test/api/v4/search/documents.DocumentSearchResult/?q=compass&page=2",
+                      "results":[{"id":1,"label":"a"},{"id":2,"label":"b"}]}
+                     """,
+                2 => """
+                     {"next":"http://mayan.test/api/v4/search/documents.DocumentSearchResult/?q=compass&page=3",
+                      "results":[{"id":3,"label":"c"},{"id":4,"label":"d"}]}
+                     """,
+                _ => """{"next":null,"results":[{"id":5,"label":"e"}]}""",
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            });
+        }
+    }
+
+    [Fact]
+    public async Task Search_pages_through_all_results_with_document_type_scope()
+    {
+        var handler = new PagedSearchHandler();
+        using var http = new HttpClient(handler);
+        var client = new MayanClient(http, new MayanOptions("http://mayan.test", "u", "p", 1, "ara+eng",
+            Token: "t"));
+        var hits = await client.SearchAsync("compass", 10, 42);
+        Assert.Equal([1L, 2L, 3L, 4L, 5L], hits.Select(hit => hit.DocumentId).ToArray());
+        Assert.Equal(3, handler.Requests.Count);
+        var first = handler.Requests[0].Query;
+        Assert.Contains("q=compass", first, StringComparison.Ordinal);
+        Assert.Contains("document_type__id=42", first, StringComparison.Ordinal);
+        Assert.Contains("_match_all=yes", first, StringComparison.Ordinal);
+        Assert.Contains("page_size=10", first, StringComparison.Ordinal);
+        Assert.Contains("page=2", handler.Requests[1].Query, StringComparison.Ordinal);
+        Assert.Contains("page=3", handler.Requests[2].Query, StringComparison.Ordinal);
+    }
 }

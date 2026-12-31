@@ -164,6 +164,22 @@ GPG signatures, signature captures, OCR, document workflows, setup items, search
   `mayan@egx.local` to `approver@egx.local`). The Mailer UI profile send itself was not
   exercised (uses the same SMTP configuration); noted as a limit.
 
+## T14 credential-exposure fix
+
+The T14 review found that Mayan's upstream `appearance_app_templates login_content` hook on the
+login page could render the `autoadmin` bootstrap-credential partial before `mayan-setup`
+removed the `AutoAdminSingleton` row. The overlay now:
+
+- `templates/authentication/login.html` no longer calls
+  `appearance_app_templates template_name='login_content'`;
+- `templates/autoadmin/app/login_content.html` and `templates/autoadmin/credentials.html` are
+  empty overlay templates (comment only), shadowing the upstream partial that reads the stored
+  plaintext password.
+
+With the overlay mounted, the login page cannot render the stored admin password at any point
+in first boot; `mayan-setup`'s removal of the `AutoAdminSingleton` row remains defense in
+depth. Verified by template inspection in this pass (no live pre-setup render was repeated).
+
 ## Limits
 
 - Third-party JS strings (`Page 1 of 1`, `Shift`) and Mayan product/copyright text remain in

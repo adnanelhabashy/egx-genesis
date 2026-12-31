@@ -10,7 +10,7 @@ namespace EgxGenesis.Modules.Records;
 /// BaseUrl disables the integration (existing Attachment behaviour is unchanged).</summary>
 public sealed record MayanOptions(
     string BaseUrl, string Username, string Password, long SourceId, string OcrLanguage,
-    string Token = "", string TokenFile = "")
+    string Token = "", string TokenFile = "", int BodyTimeoutSeconds = 30)
 {
     public bool Enabled => !string.IsNullOrWhiteSpace(BaseUrl);
 }
@@ -53,6 +53,10 @@ public class MayanUnavailableException(string message, Exception? inner = null)
 public sealed class MayanNotSentException(string message, Exception? inner = null)
     : MayanUnavailableException(message, inner);
 
+/// <summary>Mayan answered 404 for the pinned document file: persistence drift, not an outage.</summary>
+public sealed class MayanFileMissingException(string message, Exception? inner = null)
+    : MayanUnavailableException(message, inner);
+
 public interface IMayanClient
 {
     Task<MayanDocumentType> EnsureDocumentTypeAsync(Guid applicationId, CancellationToken cancellationToken = default);
@@ -71,7 +75,7 @@ public interface IMayanClient
     Task<IReadOnlyList<MayanVersionInfo>> VersionsAsync(long documentId,
         CancellationToken cancellationToken = default);
     Task<string> OcrTextAsync(long documentId, long versionId, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<MayanSearchHit>> SearchAsync(string query, int take,
+    Task<IReadOnlyList<MayanSearchHit>> SearchAsync(string query, int take, long? documentTypeId = null,
         CancellationToken cancellationToken = default);
     Task<MayanDocumentDetails> DetailsAsync(long documentId, CancellationToken cancellationToken = default);
 }
@@ -209,17 +213,35 @@ public sealed class MayanClient : IMayanClient
         CancellationToken cancellationToken)
     {
         using var buffer = new MemoryStream();
+        return await ReadBodyAsync(async token =>
+        {
+            await using var stream = await response.Content.ReadAsStreamAsync(token);
+            await CopyBoundedAsync(stream, buffer, MaxJsonBytes, token);
+            buffer.Position = 0;
+            return await JsonDocument.ParseAsync(buffer, cancellationToken: token);
+        }, cancellationToken);
+    }
+
+    // A response is returned at headers (ResponseHeadersRead), so the client timeout no
+    // longer covers body reads: bound every body read separately.
+    private async Task<T> ReadBodyAsync<T>(Func<CancellationToken, Task<T>> read,
+        CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(options.BodyTimeoutSeconds > 0
+            ? options.BodyTimeoutSeconds : 30));
         try
         {
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            await CopyBoundedAsync(stream, buffer, MaxJsonBytes, cancellationToken);
-            buffer.Position = 0;
-            return await JsonDocument.ParseAsync(buffer, cancellationToken: cancellationToken);
+            return await read(timeout.Token);
         }
-        catch (Exception exception) when (exception is IOException or HttpRequestException
-            or JsonException && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new MayanUnavailableException("Mayan response could not be read.", exception);
+            throw new MayanUnavailableException("Mayan response body timed out.", exception);
+        }
+        catch (Exception exception) when ((exception is IOException or HttpRequestException or JsonException)
+            && !cancellationToken.IsCancellationRequested)
+        {
+            throw new MayanUnavailableException("Mayan response body could not be read.", exception);
         }
     }
 
@@ -383,7 +405,7 @@ public sealed class MayanClient : IMayanClient
     public async Task<MayanDocumentInfo?> FindByLabelAsync(string label,
         CancellationToken cancellationToken = default)
     {
-        var hits = await SearchAsync(label, 1000, cancellationToken);
+        var hits = await SearchAsync(label, 1000, null, cancellationToken);
         foreach (var hit in hits)
         {
             if (!string.Equals(hit.Label, label, StringComparison.Ordinal)) continue;
@@ -400,20 +422,17 @@ public sealed class MayanClient : IMayanClient
         using var response = await SendAuthorizedAsync(() =>
             new HttpRequestMessage(HttpMethod.Get, Api($"documents/{documentId}/files/{fileId}/download/")),
             cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            throw new MayanFileMissingException($"Mayan file {fileId} was not found.");
         if (!response.IsSuccessStatusCode)
             throw new MayanUnavailableException($"Mayan download failed ({(int)response.StatusCode}).");
-        using var buffer = new MemoryStream();
-        try
+        return await ReadBodyAsync(async token =>
         {
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            await CopyBoundedAsync(stream, buffer, maxBytes, cancellationToken);
-        }
-        catch (Exception exception) when (exception is IOException or HttpRequestException
-            && !cancellationToken.IsCancellationRequested)
-        {
-            throw new MayanUnavailableException("Mayan download body could not be read.", exception);
-        }
-        return buffer.ToArray();
+            using var buffer = new MemoryStream();
+            await using var stream = await response.Content.ReadAsStreamAsync(token);
+            await CopyBoundedAsync(stream, buffer, maxBytes, token);
+            return buffer.ToArray();
+        }, cancellationToken);
     }
 
     public async Task<MayanPreviewResult> PreviewAsync(long documentId, long versionId,
@@ -435,21 +454,17 @@ public sealed class MayanClient : IMayanClient
             cancellationToken);
         if (!response.IsSuccessStatusCode)
             throw new MayanUnavailableException($"Mayan preview failed ({(int)response.StatusCode}).");
-        using var buffer = new MemoryStream();
-        try
+        var bytes = await ReadBodyAsync(async token =>
         {
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            await CopyBoundedAsync(stream, buffer, 16 * 1024 * 1024, cancellationToken);
-        }
-        catch (Exception exception) when (exception is IOException or HttpRequestException
-            && !cancellationToken.IsCancellationRequested)
-        {
-            throw new MayanUnavailableException("Mayan preview body could not be read.", exception);
-        }
+            using var buffer = new MemoryStream();
+            await using var stream = await response.Content.ReadAsStreamAsync(token);
+            await CopyBoundedAsync(stream, buffer, 16 * 1024 * 1024, token);
+            return buffer.ToArray();
+        }, cancellationToken);
         var contentType = response.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
         if (!contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
             throw new MayanUnavailableException("Mayan preview was not an image.");
-        return new MayanPreviewResult(MayanPreviewKind.Ok, buffer.ToArray(), contentType);
+        return new MayanPreviewResult(MayanPreviewKind.Ok, bytes, contentType);
     }
 
     public async Task<IReadOnlyList<MayanVersionInfo>> VersionsAsync(long documentId,
@@ -495,16 +510,21 @@ public sealed class MayanClient : IMayanClient
     }
 
     public Task<IReadOnlyList<MayanSearchHit>> SearchAsync(string query, int take,
-        CancellationToken cancellationToken = default) =>
-        SearchPagesAsync(query, take, cancellationToken);
+        long? documentTypeId = null, CancellationToken cancellationToken = default) =>
+        SearchPagesAsync(query, take, documentTypeId, cancellationToken);
 
     private async Task<IReadOnlyList<MayanSearchHit>> SearchPagesAsync(string query, int take,
-        CancellationToken cancellationToken)
+        long? documentTypeId, CancellationToken cancellationToken)
     {
         var hits = new List<MayanSearchHit>();
         var wanted = Math.Clamp(take, 1, 1000);
         var pageSize = Math.Min(100, wanted);
-        string? next = $"search/documents.DocumentSearchResult/?q={Uri.EscapeDataString(query)}&page_size={pageSize}";
+        // document_type__id restricts the Mayan query to this Application's document type;
+        // _match_all=yes ANDs it with the text query (Mayan defaults to OR across fields).
+        var scope = documentTypeId is { } typeId
+            ? $"&document_type__id={typeId}&_match_all=yes" : "";
+        string? next =
+            $"search/documents.DocumentSearchResult/?q={Uri.EscapeDataString(query)}&page_size={pageSize}{scope}";
         while (next is not null && hits.Count < wanted)
         {
             using var body = await GetJsonAsync(next, cancellationToken);

@@ -261,6 +261,13 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
                     return new AttachmentDownloadResult(AttachmentOutcome.Ok, row.FileName,
                         row.StoredContentType, new MemoryStream(bytes, writable: false));
                 }
+                catch (MayanFileMissingException)
+                {
+                    // A 404 for the pinned file is persistence drift: audit + Incident, 503.
+                    await mayan.ReportIntegrityDriftAsync(applicationId, attachmentId, row.Sha256,
+                        documentId, fileId, cancellationToken);
+                    return new AttachmentDownloadResult(AttachmentOutcome.Unavailable);
+                }
                 catch (MayanUnavailableException)
                 {
                     return new AttachmentDownloadResult(AttachmentOutcome.Unavailable);
@@ -382,8 +389,8 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
             // Mayan search is global; fetch a bounded candidate window and apply Genesis
             // authorization before counting results, so hidden matches cannot crowd out
             // visible ones. The returned limit applies to authorized hits only.
-            mayanHits = await mayan.SearchAsync(query.Trim(), MayanAttachments.MaxSearchCandidates,
-                cancellationToken);
+            mayanHits = await mayan.SearchAsync(applicationId, query.Trim(),
+                MayanAttachments.MaxSearchCandidates, cancellationToken);
         }
         catch (MayanUnavailableException)
         {

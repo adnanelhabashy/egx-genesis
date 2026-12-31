@@ -168,6 +168,58 @@ before the final two fencing/incident tests were added; those two were then run 
 (`Stale_claim` 2 passed incl. Outbox stale-claim; `Search_miss` passed in the 3-test run).
 No full Api suite was run.
 
+## T14 review fixes (migration 053, T6 repair)
+
+The T14 review (post #75) left five T6 findings; all are fixed on top of `28356c7`, each with a
+test in `MayanAttachmentTests.cs` / `MayanClientTests.cs`. The T7 login-page credential fix is
+recorded in `mayan-t7-verification.md`.
+
+1. **Pre-053 ambiguous uploads** — migration 053 marks existing `InFlight`/`Reconciling`
+   operations `upload_forwarded = true` and adds `mayan_integrity_incident_pending`. Tests: a
+   lost upload reply with `FakeMayanClient.LabelDelayChecks` set after the lost reply retries
+   without a second `UploadAsync` and stores once the label appears; a seeded pre-053 style
+   `Reconciling` row gets the migration backfill and reconciles to the seeded remote document
+   with zero uploads.
+2. **Search scoped by Application** — isolated pinned-Mayan probe (`egx-mayan-filter-probe`,
+   two document types with one uploaded document each): `GET /api/v4/search/documents.DocumentSearchResult/`
+   with `q=probe` returned both documents; `q=probe&document_type__id=2&_match_all=yes`
+   returned only the type-2 document; the type-3 filter returned only type 3; the same filter
+   without `_match_all=yes` returned both (Mayan defaults to OR across fields). `IMayanClient.SearchAsync`
+   now takes `documentTypeId`; Attachment search and search-readiness look it up from
+   `records.mayan_document_types` for the Application and send `document_type__id` +
+   `_match_all=yes`. Upload reconciliation label lookup stays unscoped by unique attachment
+   label. Tests: the real `MayanClient` follows three pages through a scripted handler and emits
+   the scoped query; a cross-Application control seeds 500 other-type matches ahead of the
+   Application's document and still returns the Application's authorized Attachment.
+   The probe's SeaweedFS S3 identity hit `AccessDenied` on document-file `PutObject`, so the
+   probe matched the uploaded documents by label rather than OCR content; the document-type
+   filter and `_match_all` AND semantics are independent of the matched field.
+3. **Body-read timeout** — `MayanOptions.BodyTimeoutSeconds` (default 30; config
+   `Mayan:BodyTimeoutSeconds`) bounds every response body read (`ReadJson`, `DownloadFileAsync`,
+   `PreviewAsync` image) with a linked CTS. A response that returns headers then stalls becomes
+   `MayanUnavailableException` (503) within the bound; caller cancellation still propagates as
+   `OperationCanceledException`. Covered by scripted-handler tests in `MayanClientTests`.
+4. **Missing Mayan file** — a download 404 for the pinned document file raises
+   `MayanFileMissingException`. `DownloadAsync` reports integrity drift (audit
+   `attachment.mayan_integrity_drift`, Incident, `Drift` state and checked time) and returns 503.
+   `CheckIntegrityAsync` does the same for a 404 and continues to the next row (Drift rows are
+   excluded from later scans). Incident delivery failure leaves
+   `mayan_integrity_incident_pending = true` and a later tick retries it without a duplicate
+   audit. Tests cover the download, a missing-plus-valid two-row batch and Incident sink
+   failure/retry (`FakeMayanClient.MissingFile` / `MissingFileIds`).
+5. **Race-safe `Missed` transition and deterministic stale test** — the Missed UPDATE requires
+   `mayan_search_state = 'Pending' AND mayan_search_checks = $expected` and returns the row
+   count; only the winning worker appends the audit row and pending Incident marker (a
+   two-worker test with an `OcrGate` barrier appends exactly one audit). Direct fault tests
+   cover an injected audit failure (row stays `Pending`, check count unchanged, no Incident) and
+   an Incident sink outage (marker stays, later poll retries with no duplicate audit).
+   `Stale_claim_cannot_overwrite_a_successor` runs `PushNextAsync` directly and awaits the
+   fake's `DownloadEntered` signal plus the worker task instead of a fixed 1.5 s delay.
+
+Final check after the last edit: `dotnet test src/EgxGenesis.Api.Tests/EgxGenesis.Api.Tests.csproj
+--filter "FullyQualifiedName~EgxGenesis.Api.Tests.Attachments."` — **56 passed, 0 failed,
+0 skipped**. The full Api suite was not run.
+
 ## Limits
 
 - The real-stack ACL probe used local Mayan accounts, not live Keycloak logins; Keycloak
