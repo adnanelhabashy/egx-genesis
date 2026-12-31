@@ -354,9 +354,6 @@ export function MenuEditor({
           </AlertDescription>
         </Alert>
       )}
-      {draft.notice && (
-        <Alert variant="success"><AlertDescription role="status" aria-live="polite">{draft.notice}</AlertDescription></Alert>
-      )}
       {readOnly && <Alert variant="info"><AlertDescription>{t('studio.readOnly')}</AlertDescription></Alert>}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
@@ -640,9 +637,13 @@ export function MenuEditor({
       {!readOnly && (
         <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 shadow-[var(--shadow-elevated)] backdrop-blur-sm">
           <div className="flex items-center gap-2">
-            <Badge variant={draft.isDirty ? 'gold' : 'secondary'}>
-              {t(draft.isNew ? 'studio.notPublished' : draft.isDirty ? 'studio.differsFromActive' : 'studio.saved')}
-            </Badge>
+            {draft.isNew || draft.isDirty ? (
+              <Badge variant={draft.isDirty ? 'gold' : 'secondary'}>
+                {t(draft.isNew ? 'studio.notPublished' : 'studio.differsFromActive')}
+              </Badge>
+            ) : draft.notice && (
+              <Badge variant="success" role="status" aria-live="polite">{draft.notice}</Badge>
+            )}
             <span className="text-xs text-muted-foreground egx-tabular">
               {t('studio.draftRevision').replace('{revision}', String(draft.revision))}
             </span>

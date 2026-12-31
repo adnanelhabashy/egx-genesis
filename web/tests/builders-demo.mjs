@@ -63,7 +63,7 @@ async function newDefinition(page, kindLabel, key) {
 
 async function saveDraft(page) {
   await page.getByRole("button", { name: "Save Draft", exact: true }).click();
-  await expect(page.getByText("Draft saved.", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible();
 }
 
 async function addField(page, index, { name, type, required, ...bounds }) {
@@ -194,13 +194,7 @@ async function build(page) {
   await page.getByLabel("Name in English", { exact: true }).fill("EGX Arabic");
   await page.locator("#theme-primary").fill("#0b5d3b");
   await page.getByLabel("Font", { exact: true }).selectOption("Noto Sans Arabic");
-  // The Theme editor shows no message after a save, so the answer itself is the proof.
-  const [saved] = await Promise.all([
-    page.waitForResponse((response) => response.request().method() === "PUT"
-      && response.url().endsWith("/definitions/Theme/theme")),
-    page.getByRole("button", { name: "Save Draft", exact: true }).click(),
-  ]);
-  assert.equal(saved.status(), 200);
+  await saveDraft(page);
 
   step("Reporting View and Report");
   await saveWithFetch(page, "ReportingView", "PurchaseRequestView",

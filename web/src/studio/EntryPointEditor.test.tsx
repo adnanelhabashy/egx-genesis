@@ -217,3 +217,50 @@ test('EntryPoint_cron_roundtrip_daily_weekly_monthly_and_advanced', async () => 
   await waitFor(() => expect(advancedPuts).toHaveLength(1))
   expect((JSON.parse(String(advancedPuts[0].content)) as { cron: string }).cron).toBe('*/15 * * * *')
 })
+
+test('EntryPoint_shows_draft_saved_once_after_a_save_and_not_on_open', async () => {
+  stubFetch(JSON.stringify({ formKey: 'intake', workflowKey: 'approval', recordEntity: 'Claim' }))
+  render(
+    <LocaleProvider initialLocale="en">
+      <EntryPointEditor application="claims" definitionKey="submit-claim" />
+    </LocaleProvider>,
+  )
+
+  await screen.findByRole('combobox', { name: 'Form' })
+  expect(screen.queryByText('Draft saved.')).toBeNull()
+  expect(screen.getByText('Draft r2')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('combobox', { name: 'Form' }))
+  fireEvent.click(screen.getByRole('option', { name: 'appeal' }))
+  expect(screen.getByText('Draft differs from active Version').dataset.slot).toBe('badge')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  expect(await screen.findByText('Draft r3')).toBeTruthy()
+  expect(screen.getAllByText('Draft saved.')).toHaveLength(1)
+  const message = screen.getByText('Draft saved.')
+  expect(message.getAttribute('role')).toBe('status')
+  expect(message.getAttribute('aria-live')).toBe('polite')
+  expect(screen.getByRole('button', { name: 'Save Draft' }).closest('.sticky')?.contains(message)).toBe(true)
+  expect(screen.queryByText('Draft differs from active Version')).toBeNull()
+
+  // The next change replaces the message with the badge.
+  const button = screen.getByRole('button', { name: 'Save Draft' }) as HTMLButtonElement
+  await waitFor(() => expect(button.disabled).toBe(false))
+  fireEvent.click(screen.getByRole('combobox', { name: 'Form' }))
+  fireEvent.click(screen.getByRole('option', { name: 'intake' }))
+  expect(screen.getByText('Draft differs from active Version')).toBeTruthy()
+  expect(screen.queryByText('Draft saved.')).toBeNull()
+})
+
+test('EntryPoint_shows_the_badge_for_a_new_draft', async () => {
+  stubFetch(null)
+  render(
+    <LocaleProvider initialLocale="en">
+      <EntryPointEditor application="claims" definitionKey="submit-claim" />
+    </LocaleProvider>,
+  )
+
+  await screen.findByRole('button', { name: 'Save Draft' })
+  expect(screen.getByText('Not published yet').dataset.slot).toBe('badge')
+  expect(screen.queryByText('Draft saved.')).toBeNull()
+})

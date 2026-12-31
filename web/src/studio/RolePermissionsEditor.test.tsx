@@ -228,3 +228,67 @@ test('RolePermissions_hidden_chip_removes_field_read_and_write', async () => {
     permissions: [{ action: 'read', entity: 'Disclosure', field: 'examinerNotes' }],
   })
 })
+
+test('RolePermissions_shows_draft_saved_once_after_a_save_and_not_on_open', async () => {
+  stubFetch(JSON.stringify({ permissions: [] }))
+  render(
+    <LocaleProvider initialLocale="en">
+      <RolePermissionsEditor application="claims" definitionKey="reviewer" />
+    </LocaleProvider>,
+  )
+
+  await screen.findByRole('button', { name: 'Disclosure Read' })
+  expect(screen.queryByText('Draft saved.')).toBeNull()
+  expect(screen.getByText('Draft r2')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Disclosure Read' }))
+  expect(screen.getByText('Draft differs from active Version').dataset.slot).toBe('badge')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  expect(await screen.findByText('Draft r3')).toBeTruthy()
+  expect(screen.getAllByText('Draft saved.')).toHaveLength(1)
+  const message = screen.getByText('Draft saved.')
+  expect(message.getAttribute('role')).toBe('status')
+  expect(message.getAttribute('aria-live')).toBe('polite')
+  expect(screen.getByRole('button', { name: 'Save Draft' }).closest('.sticky')?.contains(message)).toBe(true)
+  expect(screen.queryByText('Draft differs from active Version')).toBeNull()
+
+  // The next change replaces the message with the badge.
+  const button = screen.getByRole('button', { name: 'Save Draft' }) as HTMLButtonElement
+  await waitFor(() => expect(button.disabled).toBe(false))
+  fireEvent.click(screen.getByRole('button', { name: 'Disclosure Read' }))
+  expect(screen.getByText('Draft differs from active Version')).toBeTruthy()
+  expect(screen.queryByText('Draft saved.')).toBeNull()
+})
+
+test('RolePermissions_shows_the_badge_for_a_new_draft', async () => {
+  stubFetch(null)
+  render(
+    <LocaleProvider initialLocale="en">
+      <RolePermissionsEditor application="claims" definitionKey="reviewer" />
+    </LocaleProvider>,
+  )
+
+  await screen.findByRole('button', { name: 'Save Draft' })
+  expect(screen.getByText('Not published yet').dataset.slot).toBe('badge')
+  expect(screen.queryByText('Draft saved.')).toBeNull()
+})
+
+test('RolePermissions_shows_the_message_in_the_save_bar_after_a_discard', async () => {
+  stubFetch(JSON.stringify({ permissions: [{ action: 'read', entity: 'Disclosure' }] }))
+  const stubbed = fetch
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) =>
+    String(input).endsWith('/RolePermissions/reviewer/active')
+      ? json({ content: JSON.stringify({ permissions: [] }) })
+      : stubbed(input, options)))
+  render(
+    <LocaleProvider initialLocale="en">
+      <RolePermissionsEditor application="claims" definitionKey="reviewer" />
+    </LocaleProvider>,
+  )
+
+  fireEvent.click(await screen.findByRole('button', { name: /^Discard/ }))
+  const message = await screen.findByText('Draft saved.')
+  expect(screen.getByRole('button', { name: 'Save Draft' }).closest('.sticky')?.contains(message)).toBe(true)
+  expect(screen.getByRole('button', { name: 'Disclosure Read' }).getAttribute('aria-pressed')).toBe('false')
+})
