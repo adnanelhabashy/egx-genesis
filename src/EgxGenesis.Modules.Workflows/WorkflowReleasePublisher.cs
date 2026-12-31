@@ -42,11 +42,19 @@ internal sealed class WorkflowReleasePublisher(ITenantScopeFactory tenants, IApp
         }, cancellationToken);
 
         // Scheduled starts are rejected before any Definition Version is published (#210);
-        // cron EntryPoints are #178's seam.
-        foreach (var definition in definitions)
+        // cron EntryPoints are #178's seam. So is a flowchart with no clear first step (#526).
+        foreach (var definition in definitions.Where(definition => !definition.IsPublished))
         {
-            if (await HasScheduledStartAsync(materializer, definition, cancellationToken))
-                throw new WorkflowTimerTriggerException(definition.Name ?? definition.DefinitionId);
+            var name = definition.Name ?? definition.DefinitionId;
+            if (DefinitionValidator.HasScheduledStart(definition.StringData ?? ""))
+                throw new WorkflowTimerTriggerException(name);
+            if (definition.StringData is null)
+                continue;
+            var workflow = await materializer.MaterializeWorkflowAsync(definition, cancellationToken);
+            if (HasScheduledRoot(workflow.Root))
+                throw new WorkflowTimerTriggerException(name);
+            if (!WorkflowStartStep.IsClear(workflow.Root))
+                throw new WorkflowStartStepException(name);
         }
 
         // #163 / ADR-0056: a Workflow using a plugin Activity needs that plugin enabled for the
@@ -112,19 +120,6 @@ internal sealed class WorkflowReleasePublisher(ITenantScopeFactory tenants, IApp
             foreach (var child in node.Children)
                 Visit(child);
         }
-    }
-
-    private static async Task<bool> HasScheduledStartAsync(IWorkflowDefinitionService materializer,
-        WorkflowDefinition definition, CancellationToken cancellationToken)
-    {
-        if (definition.IsPublished)
-            return false;
-        if (DefinitionValidator.HasScheduledStart(definition.StringData ?? ""))
-            return true;
-        if (definition.StringData is null)
-            return false;
-        var workflow = await materializer.MaterializeWorkflowAsync(definition, cancellationToken);
-        return HasScheduledRoot(workflow.Root);
     }
 
     private static bool HasScheduledRoot(ActivityNode? root) =>

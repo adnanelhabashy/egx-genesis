@@ -164,10 +164,12 @@ const elsaActivities = [
     customProperties: props,
   })),
   ...finishes.map(([id, name]) => ({ id, name, type: "Elsa.Finish", nodeId: null, version: 1, metadata: {}, customProperties: props })),
+  // Every step has an inbound arrow (the send-back loops), so the flowchart must say where it starts (#526).
+  { id: "start", name: "Start", type: "Elsa.Start", nodeId: null, version: 1, metadata: {}, customProperties: props },
 ];
-// Every step has an inbound arrow (the send-back loops), so Elsa cannot infer where to start: name it.
+const elsaConnections = [{ source: { activity: "start", port: "Done" }, target: { activity: "rev1" }, vertices: [] }, ...connections];
 const elsaWorkflow = { id: "approval0flow0001", name: "Purchase approval", type: "Elsa.Flowchart", version: 1, metadata: {}, variables: [],
-  start: "rev1", activities: elsaActivities, connections, customProperties: { ...props, notFoundConnections: [] } };
+  activities: elsaActivities, connections: elsaConnections, customProperties: { ...props, notFoundConnections: [] } };
 
 const definition = (kind, key, content) =>
   `INSERT INTO applications.definitions (application_id, kind, key, draft_content, updated_by)

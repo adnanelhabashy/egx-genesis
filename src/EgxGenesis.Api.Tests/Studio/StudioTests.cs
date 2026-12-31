@@ -262,6 +262,89 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
     }
 
     [Fact]
+    public async Task Loop_without_a_start_activity_is_not_published()
+    {
+        var userId = await fixture.UserIdAsync();
+        await fixture.Access.GrantMembershipAsync(fixture.ApplicationA.Id, userId, creator: true, reviewer: false);
+        var token = await fixture.UserTokenAsync();
+        string? definitionId = null;
+        try
+        {
+            using var saved = await SaveLoopAsync(null, withStart: false);
+            Assert.True(saved.StatusCode == HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+            using var savedDocument = JsonDocument.Parse(await saved.Content.ReadAsStringAsync());
+            definitionId = StudioFixture.Definition(savedDocument).GetProperty("definitionId").GetString()!;
+
+            // Through the Api too: Review needs the Workflow's name to say which one to repair.
+            await using var host = fixture.CreateBffHost();
+            using var admin = fixture.Bff.CreateBrowser(host);
+            await fixture.LoginPlatformAsync(admin, AdminUsername, AdminPassword);
+            using var refused = await SendBffAsync(admin, host, fixture.ApplicationA, "publish");
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            using var body = JsonDocument.Parse(await refused.Content.ReadAsStringAsync());
+            Assert.Equal("workflow_start_step_unclear", body.RootElement.GetProperty("error").GetString());
+            Assert.Equal("Loop Draft", body.RootElement.GetProperty("workflow").GetString());
+            Assert.False(await IsPublishedAsync());
+
+            // The repair the message asks for works.
+            using var repaired = await SaveLoopAsync(definitionId, withStart: true);
+            Assert.True(repaired.StatusCode == HttpStatusCode.OK, await repaired.Content.ReadAsStringAsync());
+            using var published = await fixture.PublishInternalAsync(fixture.ApplicationA, await fixture.InternalTokenAsync());
+            Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+            Assert.True(await IsPublishedAsync());
+        }
+        finally
+        {
+            // ApplicationA is shared across Studio tests; a refused Draft would block their Publish.
+            await using var connection = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+            await connection.OpenAsync();
+            await using var cleanup = new NpgsqlCommand(
+                "DELETE FROM \"Elsa\".\"WorkflowDefinitions\" WHERE \"DefinitionId\" = $1", connection);
+            cleanup.Parameters.AddWithValue(definitionId ?? "");
+            await cleanup.ExecuteNonQueryAsync();
+        }
+
+        Task<bool> IsPublishedAsync() => ScalarAsync<bool>(
+            "SELECT \"IsPublished\" FROM \"Elsa\".\"WorkflowDefinitions\" WHERE \"DefinitionId\" = $1 AND \"IsLatest\"",
+            definitionId!);
+
+        Task<HttpResponseMessage> SaveLoopAsync(string? id, bool withStart)
+        {
+            var activities = new List<object> { Line("review"), Line("rework") };
+            var connections = new List<object> { Arrow("review", "rework"), Arrow("rework", "review") };
+            if (withStart)
+            {
+                activities.Add(new { type = "Elsa.Start", version = 1, id = "start" });
+                connections.Add(Arrow("start", "review"));
+            }
+            return fixture.SendApiAsync(fixture.ApplicationA, token, HttpMethod.Post, "/workflow-definitions", new
+            {
+                model = new
+                {
+                    name = "Loop Draft",
+                    definitionId = id,
+                    toolVersion = "3.7",
+                    root = new { type = "Elsa.Flowchart", version = 1, activities, connections, variables = Array.Empty<object>() },
+                },
+                publish = false,
+            });
+        }
+
+        static object Line(string id) => new
+        {
+            type = "Elsa.WriteLine",
+            version = 1,
+            id,
+            text = new { typeName = "String", expression = new { type = "Literal", value = id } },
+        };
+        static object Arrow(string from, string to) => new
+        {
+            source = new { activity = from, port = "Done" },
+            target = new { activity = to, port = "In" },
+        };
+    }
+
+    [Fact]
     public async Task Studio_users_cannot_publish_or_execute_a_draft()
     {
         var userId = await fixture.UserIdAsync();
