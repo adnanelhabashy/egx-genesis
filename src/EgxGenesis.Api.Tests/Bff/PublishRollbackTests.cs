@@ -1073,6 +1073,58 @@ public sealed class PublishRollbackTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(HttpStatusCode.Forbidden, otherForm.StatusCode);
     }
 
+    // #539: a Form that keeps a Retired Field would go on filling the hidden field, not its replacement.
+    [Fact]
+    public async Task Retiring_a_field_is_refused_while_a_form_uses_it()
+    {
+        using var admin = fixture.CreateBrowser();
+        await LoginAsync(admin, PlatformOrigin, AdminUsername, AdminPassword);
+        var slug = await CreateApplicationAsync(admin);
+
+        async Task<(HttpStatusCode Status, string Body)> PublishAsync(string? model, int revision, string? form)
+        {
+            if (model is not null)
+            {
+                using var draft = await SendAsync(admin, HttpMethod.Put, new Uri(PlatformOrigin,
+                    $"/api/design/applications/{slug}/definitions/DataModel/Disclosure"),
+                    new { content = model, expectedRevision = revision });
+                Assert.Equal(HttpStatusCode.OK, draft.StatusCode);
+            }
+            if (form is not null)
+            {
+                using var draft = await SendAsync(admin, HttpMethod.Put,
+                    DesignUrl(PlatformOrigin, slug, "draft"), new { content = form });
+                Assert.Equal(HttpStatusCode.NoContent, draft.StatusCode);
+            }
+            using var published = await SendAsync(admin, HttpMethod.Post, DesignUrl(PlatformOrigin, slug, "publish"));
+            return (published.StatusCode, await published.Content.ReadAsStringAsync());
+        }
+
+        static string Form(string key, string label) =>
+            $$"""{"display":"form","entity":"Disclosure","components":[{"type":"textfield","key":"{{key}}","label":"{{label}}"}]}""";
+        const string renamed = """
+            {"fields":[{"name":"reason","type":"string","retired":true},
+                       {"name":"motive","type":"string","copyFrom":"reason"}]}
+            """;
+
+        var first = await PublishAsync("""{"fields":[{"name":"reason","type":"string"}]}""", 0, Form("reason", "Reason"));
+        Assert.True(first.Status == HttpStatusCode.OK, first.Body);
+
+        // The live Form is not part of this Publish, and still writes the old field.
+        var live = await PublishAsync(renamed, 1, null);
+        Assert.Equal(HttpStatusCode.BadRequest, live.Status);
+        Assert.Contains("Retired Field", live.Body);
+        Assert.Contains("reason", live.Body);
+
+        // A Form saved in the same Publish that still uses the old field.
+        var stale = await PublishAsync(null, 0, Form("reason", "Why"));
+        Assert.Equal(HttpStatusCode.BadRequest, stale.Status);
+        Assert.Contains("Retired Field", stale.Body);
+
+        var fixedForm = await PublishAsync(null, 0, Form("motive", "Motive"));
+        Assert.True(fixedForm.Status == HttpStatusCode.OK, fixedForm.Body);
+    }
+
     [Fact]
     public async Task A_bound_form_publishes_only_for_a_published_entity_and_submits_through_records()
     {
