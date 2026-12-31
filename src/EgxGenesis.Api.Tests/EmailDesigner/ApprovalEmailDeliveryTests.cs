@@ -76,6 +76,49 @@ public sealed class ApprovalEmailDeliveryTests(SharedTablesFixture db) : IClassF
     }
 
     [Fact]
+    public async Task No_relay_fails_the_message_and_keeps_the_sealed_delivery_for_reissue()
+    {
+        await db.ResetDataAsync();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                ["Audit:ConnectionString"] = SharedTablesFixture.ConnectionStringFor("audit"),
+                // No Outbox:RelayHost: the supported deploy default without a relay.
+                ["Secrets:EmailDesigner:DeliveryKey"] = Convert.ToBase64String(
+                    System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
+            })
+            .Build();
+        var sender = new ApprovalEmailSender(
+            () => SharedTablesFixture.ConnectionStringFor("audit"),
+            new Outbox(), new ConfigurationSecretStore(configuration), "EmailDesigner:DeliveryKey");
+        await using (var tx = await ApplicationScope.BeginAsync(
+            SharedTablesFixture.ConnectionStringFor("workflows"), "egx_workflows", App, User,
+            PartnerScope.Internal))
+        {
+            await sender.SendApprovalEmailAsync(User, ApprovalUrl, "en");
+            await tx.Transaction.CommitAsync();
+        }
+
+        var relay = new FakeRelaySender();
+        using var helper = new WorkerHelper(relay, configuration,
+            new FakeDirectory(new Dictionary<Guid, string> { [User] = "approver@egx.test" }));
+        Assert.Equal(1, await helper.Worker.RunOnceAsync(default));
+
+        Assert.Empty(relay.Emails);
+        // Terminal failure with a clear reason: the message is Failed, and the delivery stays
+        // Pending and sealed so a reissue can recover it (T17).
+        Assert.Equal("Failed", await db.AdminQuerySingleAsync<string>(
+            "SELECT state FROM audit.outbox_messages WHERE kind = 'email.approval'"));
+        Assert.Equal("Pending:1", await db.AdminQuerySingleAsync<string>(
+            """
+            SELECT state || ':' || (CASE WHEN url_cipher IS NULL THEN 0 ELSE 1 END)
+            FROM email.email_deliveries
+            """));
+        Assert.Equal(0L, await db.AdminQuerySingleAsync<long>(
+            "SELECT count(*) FROM audit.notifications WHERE kind = 'email.approval'"));
+    }
+
+    [Fact]
     public async Task Send_rejects_non_https_urls_and_unknown_languages()
     {
         await db.ResetDataAsync();

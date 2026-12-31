@@ -161,19 +161,28 @@ internal sealed class OutboxWorker(
             return;
         }
 
-        if (relayConfigured)
+        if (!relayConfigured)
         {
-            var to = await directory.FindEmailByIdAsync(userId, cancellationToken);
-            if (string.IsNullOrWhiteSpace(to))
-            {
-                await FailAsync(messageId, "the recipient has no directory email", cancellationToken);
-                return;
-            }
-            var subject = mail.Language == "ar"
-                ? EmailDesigner.ApprovalSubjectAr : EmailDesigner.ApprovalSubjectEn;
-            await sender.SendAsync(new RelayEmail(to, subject, mail.Text, mail.Html, mail.Images),
-                cancellationToken);
+            // The approval email is the ONLY channel for an email-only approver: unlike the
+            // in-app kinds it must never acknowledge as Sent without delivery, or the sealed
+            // link would be wiped and nothing usable would remain (T17). Fail terminally with
+            // a clear reason; the delivery row stays Pending and sealed so T9's reissue can
+            // recover it once a relay exists.
+            await FailAsync(messageId,
+                "no email relay is configured; the approval email was not sent", cancellationToken);
+            return;
         }
+
+        var to = await directory.FindEmailByIdAsync(userId, cancellationToken);
+        if (string.IsNullOrWhiteSpace(to))
+        {
+            await FailAsync(messageId, "the recipient has no directory email", cancellationToken);
+            return;
+        }
+        var subject = mail.Language == "ar"
+            ? EmailDesigner.ApprovalSubjectAr : EmailDesigner.ApprovalSubjectEn;
+        await sender.SendAsync(new RelayEmail(to, subject, mail.Text, mail.Html, mail.Images),
+            cancellationToken);
 
         await WorkerScopeAsync(async conn =>
         {

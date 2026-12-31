@@ -5,7 +5,7 @@
 import '@puckeditor/core/no-external.css'
 import { Puck, type Config, type Data } from '@puckeditor/core'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { MailIcon } from 'lucide-react'
+import { ImageIcon, MailIcon, Trash2Icon } from 'lucide-react'
 import { csrfToken } from '../../csrf'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { Locale, StringKey } from '../../i18n/strings'
@@ -88,13 +88,68 @@ function fromPuck(data: Data): Block[] {
   }))
 }
 
+// Size/type-checked image picker for the logo block: PNG or JPEG, max 256 KB, embedded as
+// base64 (the server re-checks the bytes; nothing remote is ever referenced).
+export function ImageField({ value, onChange }: {
+  value?: BlockImage | null
+  onChange: (value: BlockImage | null) => void
+}) {
+  const [error, setError] = useState('')
+  return (
+    <div className="space-y-2">
+      {value && (
+        <div className="flex items-center gap-2">
+          <img src={`data:${value.contentType};base64,${value.base64}`} alt="" className="max-h-12" />
+          <button type="button" aria-label="Remove image"
+            onClick={() => { onChange(null); setError('') }}>
+            <Trash2Icon className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+      <label className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+        <ImageIcon className="size-4" aria-hidden="true" />
+        <span>{value ? 'Replace image (PNG/JPEG, max 256 KB)' : 'Choose image (PNG/JPEG, max 256 KB)'}</span>
+        <input type="file" accept="image/png,image/jpeg" className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            if (!file) return
+            if (file.size > 256 * 1024) {
+              setError('Image exceeds the 256 KB limit.')
+              return
+            }
+            const reader = new FileReader()
+            reader.onload = () => {
+              const result = String(reader.result ?? '')
+              const base64 = result.slice(result.indexOf(',') + 1)
+              onChange({ contentType: file.type, base64 })
+              setError('')
+            }
+            reader.readAsDataURL(file)
+          }} />
+      </label>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    </div>
+  )
+}
+
 function puckConfig(locale: Locale, colours: Design['colours']): Config {
   const textField = { type: 'textarea' as const }
   const components = Object.fromEntries(BLOCK_TYPES.map((type) => [
     type,
     {
       label: blockLabel(locale, type),
-      fields: { text: textField },
+      fields: type === 'logo'
+        ? {
+            text: textField,
+            image: {
+              type: 'custom' as const,
+              render: ({ value, onChange }: {
+                value?: BlockImage | null
+                onChange: (value: BlockImage | null) => void
+              }) => <ImageField value={value} onChange={onChange} />,
+            },
+          }
+        : { text: textField },
       defaultProps: { text: '' },
       render: ({ text, image }: { text?: string; image?: BlockImage }) => (
         <BlockView block={{ type, text: text ?? '', image }} colours={colours} locale={locale} />
@@ -143,7 +198,12 @@ export default function EmailDesigner() {
       }
       if (action === 'test') {
         const response = await fetch('/api/admin/email-designer/test-send',
-          { method: 'POST', credentials: 'same-origin', headers })
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers,
+            body: JSON.stringify({ document: JSON.stringify(design), locale: editLocale }),
+          })
         setNotice(response.ok ? t('admin.emailDesignerTestSent') : t('admin.emailDesignerSaveFailed'))
         return
       }
@@ -165,7 +225,7 @@ export default function EmailDesigner() {
     } finally {
       setBusy(false)
     }
-  }, [design, t])
+  }, [design, editLocale, t])
 
   if (loading) return <p className="p-6">{t('common.loading')}</p>
 

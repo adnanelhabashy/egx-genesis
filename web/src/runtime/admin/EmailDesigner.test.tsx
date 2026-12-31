@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { ReactNode } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { LocaleProvider } from '../../i18n/LocaleProvider'
-import EmailDesigner from './EmailDesigner'
+import EmailDesigner, { ImageField } from './EmailDesigner'
 
 // Puck 0.24's drag-and-drop hooks read layout measurements jsdom cannot provide
 // ("Cannot read properties of null (reading 'position')" in useOutlineRowDnd). Stub the
@@ -90,14 +90,16 @@ test('Designer_loads_the_published_design_and_saves_the_draft', async () => {
   expect(document.blocks.en).toHaveLength(2)
 })
 
-test('Designer_sends_the_test_email_to_the_admin_own_address', async () => {
-  const calls: { url: string; method: string; csrf?: string | null }[] = []
+test('Designer_sends_the_test_email_in_the_selected_locale_with_the_current_document', async () => {
+  const calls: { url: string; method: string; csrf?: string | null; body?: unknown }[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    calls.push({
+    const record: { url: string; method: string; csrf?: string | null; body?: unknown } = {
       url,
       method: init?.method ?? 'GET',
       csrf: (init?.headers as Record<string, string> | undefined)?.['X-CSRF-Token'],
-    })
+    }
+    if (init?.body) record.body = JSON.parse(String(init.body))
+    calls.push(record)
     if (url === '/bff/csrf') return json({ token: 'csrf-token' })
     if (url.replace(/\/$/, '') === '/api/admin/email-designer')
       return json({ items: [{ status: 'Published', document: published, updatedAt: '2026-12-31T00:00:00Z' }] })
@@ -108,7 +110,29 @@ test('Designer_sends_the_test_email_to_the_admin_own_address', async () => {
   renderScreen()
   await screen.findByText('Review and sign')
 
+  // Switch to the Arabic render and test-send: the editor's locale and document go with it.
+  fireEvent.click(screen.getByRole('button', { name: 'العربية' }))
   fireEvent.click(screen.getByRole('button', { name: 'Send test to me' }))
   await waitFor(() => expect(calls.some((call) => call.url === '/api/admin/email-designer/test-send'
     && call.method === 'POST' && call.csrf === 'csrf-token')).toBe(true))
+  const send = calls.find((call) => call.url === '/api/admin/email-designer/test-send')!
+  expect((send.body as { locale: string }).locale).toBe('ar')
+  const document = JSON.parse((send.body as { document: string }).document)
+  expect(document.blocks.ar).toHaveLength(2)
+})
+
+test('ImageField_embeds_a_small_png_and_refuses_an_oversized_file', async () => {
+  const onChange = vi.fn()
+  render(<LocaleProvider initialLocale="en"><ImageField value={null} onChange={onChange} /></LocaleProvider>)
+  const input = screen.getByLabelText(/Choose image/)
+
+  const png = new File(['tiny-png-bytes'], 'logo.png', { type: 'image/png' })
+  fireEvent.change(input, { target: { files: [png] } })
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith(
+    expect.objectContaining({ contentType: 'image/png' })))
+
+  const big = new File([new Uint8Array(256 * 1024 + 1)], 'big.png', { type: 'image/png' })
+  Object.defineProperty(big, 'size', { value: 256 * 1024 + 1 })
+  fireEvent.change(input, { target: { files: [big] } })
+  expect((await screen.findByRole('alert')).textContent).toContain('256 KB')
 })

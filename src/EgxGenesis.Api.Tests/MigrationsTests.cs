@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using EgxGenesis.Worker;
+using Microsoft.Extensions.Configuration;
 
 namespace EgxGenesis.Api.Tests;
 
@@ -42,6 +43,34 @@ public sealed class MigrationsTests
             "SELECT to_regclass('audit.outbox_messages')::text"));
         Assert.Equal("audit.notifications", await db.ScalarAsync<string>(
             "SELECT to_regclass('audit.notifications')::text"));
+    }
+
+    [Fact]
+    public async Task Email_designer_upgrade_works_on_a_main_state_database()
+    {
+        // A database "at main": bootstrap as it was before T11 (no email schema), then the
+        // normal deploy path: `worker migrate` ensures the module schema with the Platform DDL
+        // login (the only deploy-path identity that can create schemas on an existing
+        // database) and the migration runner converges — no manual step anywhere.
+        var current = await File.ReadAllTextAsync("bootstrap.sql");
+        var mainBootstrap = current
+            .Replace("CREATE SCHEMA IF NOT EXISTS email AUTHORIZATION egx_ddl;", "")
+            .Replace("GRANT ALL ON SCHEMA email TO egx_migrator;", "");
+        Assert.NotEqual(current, mainBootstrap);
+
+        await using var db = await ThrowawayDatabase.CreateAsync(mainBootstrap);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Platform:DdlConnectionString"] = db.DdlConnectionString })
+            .Build();
+        await WorkerHost.EnsureModuleSchemasAsync(configuration);
+        await MigrationRunner.ApplyAsync(db.DeployConnectionString);
+
+        Assert.Equal("egx_ddl", await db.ScalarAsync<string>(
+            "SELECT schema_owner FROM information_schema.schemata WHERE schema_name = 'email'"));
+        Assert.Equal("email.email_designs", await db.ScalarAsync<string>(
+            "SELECT to_regclass('email.email_designs')::text"));
+        Assert.Equal("email.email_deliveries", await db.ScalarAsync<string>(
+            "SELECT to_regclass('email.email_deliveries')::text"));
     }
 
     [Theory]
