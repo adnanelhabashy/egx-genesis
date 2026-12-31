@@ -12,7 +12,7 @@
 > | G4 to G6 (record page, history, Endpoint) | #379 (open) |
 > | F1, F3, F4 and the Report in F2 | A machine with the Telerik mirror and licence. Automated tests never checked that a Report displays (AC-20) |
 >
-> #501 (who may open a Page) was fixed on 2026-12-30 (PR #507), so section B, C5, C7, F5 and the Page part of F2 can be walked now. #504 (Grid filters, PR #510), #508 (Page title, PR #511) and #505 (save messages, PR #512) were fixed the same day; steps C5, C8 and D1 include them.
+> #501 (who may open a Page) was fixed on 2026-12-30 (PR #507), so section B, C5, C7, F5 and the Page part of F2 can be walked now. #504 (Grid filters, PR #510), #508 (Page title, PR #511) and #505 (save messages, PR #512) were fixed by 2026-12-31; steps C5, C8 and D1 include them.
 >
 > #381 (Detail Lists in a Managed Table) is also open; section G uses the Record Store.
 
