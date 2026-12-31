@@ -8,6 +8,8 @@ The MVP sends in-app notifications and email. Email leaves only through EGX's ex
 
 "Links, not content" means a misdirected email cannot leak a Disclosure or other market-sensitive information before publication.
 
+ADR-0061 records one narrow exception to the "requires login" rule: an Email Approval link for a named approver with TOTP enrolled is verified by TOTP on its own confirmation page instead of interactive login. Delivery stays link-only with no business content, and the exception covers only that single approval action.
+
 ## Considered Options
 
 - Adding SMS: deferred until EGX confirms an SMS gateway; it would be another Connector.
