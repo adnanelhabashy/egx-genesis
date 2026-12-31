@@ -183,6 +183,24 @@ public sealed class EmailDesignerTests
     }
 
     [Fact]
+    public void Parse_refuses_structurally_malformed_json_with_argument_errors()
+    {
+        var coloursArray = """
+            { "blocks": { "en": [ { "type": "button", "text": "Go" } ],
+                          "ar": [ { "type": "button", "text": "Go" } ] },
+              "colours": [ "#ffffff" ] }
+            """;
+        Assert.Throws<ArgumentException>(() => Designer.Parse(coloursArray));
+
+        var scalarBlocks = """
+            { "blocks": { "en": "not an array", "ar": [ { "type": "button", "text": "Go" } ] },
+              "colours": { "background": "#ffffff", "text": "#1f2937",
+                           "buttonBackground": "#0f766e", "buttonText": "#ffffff" } }
+            """;
+        Assert.Throws<ArgumentException>(() => Designer.Parse(scalarBlocks));
+    }
+
+    [Fact]
     public void Sealed_values_round_trip_and_tampering_is_detected()
     {
         var key = RandomNumberGenerator.GetBytes(32);

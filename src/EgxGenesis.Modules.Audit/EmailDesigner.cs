@@ -241,14 +241,18 @@ public static class EmailDesigner
             if (!root.TryGetProperty("blocks", out var byLanguage)
                 || byLanguage.ValueKind != JsonValueKind.Object
                 || !byLanguage.TryGetProperty(language, out var list)
-                || list.ValueKind != JsonValueKind.Array)
+                || list.ValueKind == JsonValueKind.Undefined)
             {
                 blocks[language] = [];
                 continue;
             }
+            if (list.ValueKind != JsonValueKind.Array)
+                throw new ArgumentException($"document blocks '{language}' must be an array.");
             var parsed = new List<EmailBlock>();
             foreach (var item in list.EnumerateArray())
             {
+                if (item.ValueKind != JsonValueKind.Object)
+                    throw new ArgumentException($"document blocks '{language}' must contain objects.");
                 var type = RequiredString(item, "type");
                 var text = item.TryGetProperty("text", out var textElement)
                     && textElement.ValueKind == JsonValueKind.String
@@ -268,8 +272,10 @@ public static class EmailDesigner
         return new EmailDesignDocument(blocks, colours);
 
         static JsonElement Required(JsonElement owner, string name) =>
-            owner.TryGetProperty(name, out var value) ? value
-                : throw new ArgumentException($"document is missing '{name}'.");
+            owner.ValueKind == JsonValueKind.Object
+                ? owner.TryGetProperty(name, out var value) ? value
+                    : throw new ArgumentException($"document is missing '{name}'.")
+                : throw new ArgumentException("document sections must be JSON objects.");
         static string RequiredString(JsonElement owner, string name) =>
             Required(owner, name).ValueKind == JsonValueKind.String
                 ? Required(owner, name).GetString() ?? ""
@@ -307,7 +313,10 @@ public static class EmailDesigner
 }
 
 /// <summary>Stores the Admin design: one Draft and one Published row (email.email_designs).
-/// Validation runs here too, so every write path enforces the caps and block rules.</summary>
+/// Validation runs here too, so every write path enforces the caps and block rules. Writes go
+/// through <see cref="UpsertAsync"/> on the CALLER's connection so the design change and its
+/// audit row commit or roll back together (T17: a published design must never serve without
+/// its audit record).</summary>
 public sealed class EmailDesignStore(Func<string> connectionString)
 {
     public sealed record DesignRow(string Status, string Document, DateTimeOffset UpdatedAt);
@@ -329,20 +338,12 @@ public sealed class EmailDesignStore(Func<string> connectionString)
         return rows;
     }
 
-    public async Task SaveDraftAsync(string documentJson, Guid actorId, CancellationToken cancellationToken) =>
-        await UpsertAsync("Draft", documentJson, actorId, cancellationToken);
-
-    public async Task PublishAsync(string documentJson, Guid actorId, CancellationToken cancellationToken) =>
-        await UpsertAsync("Published", documentJson, actorId, cancellationToken);
-
-    private async Task UpsertAsync(string status, string documentJson, Guid actorId,
-        CancellationToken cancellationToken)
+    public async Task UpsertAsync(string status, string documentJson, Guid actorId,
+        NpgsqlConnection connection, CancellationToken cancellationToken)
     {
         var errors = EmailDesigner.Validate(documentJson);
         if (errors.Count > 0)
             throw new ArgumentException(string.Join(' ', errors), nameof(documentJson));
-        await using var connection = new NpgsqlConnection(connectionString());
-        await connection.OpenAsync(cancellationToken);
         await using var command = new NpgsqlCommand(
             """
             INSERT INTO email.email_designs (status, document, updated_by)

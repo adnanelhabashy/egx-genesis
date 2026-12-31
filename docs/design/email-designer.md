@@ -13,7 +13,7 @@ Hard rules, all enforced server-side (the browser only edits JSON):
 3. **The approval-link button block is required, exactly once, and cannot be retargeted.** Its label is editable in both languages; its URL is not — the server always injects the token URL from T9's send call. The button must always be visible: it is rendered as real text on a solid button with contrast that passes the same WCAG check as `EgxGenesis.Themes/ThemeTokens.cs` (text/background ≥ 4.5:1), never as an image, and it cannot be moved into an image block or deleted. A layout that fails these checks does not render — the error names the block.
 4. **Images are embedded, never remote.** The logo/image block accepts PNG or JPEG only (content checked from bytes, same magic-number style as `ThemeTokens`), max 256 KB each and max 1 MB total per email. Images are embedded in the message (base64 content-id); there is no remote URL field.
 5. **Size limits.** Max 12 blocks per language, 200 characters per text block, 100 per heading, 250 per footer. Excess is refused with the block named.
-6. **Admin-only, every edit audited.** Save and test-send endpoints live under the Admin area like `src/EgxGenesis.Api/AdminDataModel.cs`; each save, publish and test send appends an audit row with `IAudit.RecordAsync` (hash chain, ADR-0023/0053). Test send goes **only to the signed-in Admin's own directory address** — there is no "send to" field.
+6. **Admin-only, every edit audited — atomically.** Save and test-send endpoints live under the Admin area like `src/EgxGenesis.Api/AdminDataModel.cs`; each save and publish writes its audit row in the SAME PostgreSQL transaction as the design change (T17: a published design can never serve unaudited — an audit-store failure rolls the design back). Test send commits its audit row before the send, so an email can never leave unrecorded.
 7. **Colours** come from a small palette validated with the same hex/contrast rules as `ThemeTokens.cs`; text colour and background pairs that fail contrast are rejected at save time.
 
 ## Data and migration (055)
@@ -37,7 +37,8 @@ It loads the published design (or the default layout), renders both HTML (tables
 
 - **Designer** (Admin): Puck canvas with the six blocks, a language toggle (ar/en) editing both renders, a palette panel, block-limit indicators, preview, and "Send test to me".
 - **Preview**: on-screen approximation in a `sandbox=""` iframe (no scripts, no origin); the server remains the only producer of the email HTML.
-- **Test send**: an immediate send to the signed-in Admin's own directory address only (no recipient field exists), rendered with the harmless placeholder URL `https://example.invalid/approval`.
+- **Test send**: an immediate send to the signed-in Admin's own directory address only (no recipient field exists), rendered from the Admin's current editor document in the selected language with the harmless placeholder URL `https://example.invalid/approval`. The logo block's image uploads in the designer (PNG/JPEG, 256 KB client- and server-checked, embedded, never remote).
+- **Delivery without a relay**: the approval email is the only channel for an email-only approver, so when no SMTP relay is configured the worker fails the message terminally with a clear reason and keeps the delivery sealed (Pending) for T9's reissue — it never acknowledges as Sent without delivery (T17).
 - No live token ever appears in the designer, preview, audit details, or logs — only at actual send.
 
 ## Reused files (from CodeGraph, on main)

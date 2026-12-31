@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using EgxGenesis.Api.Tests.Bff;
 using EgxGenesis.Modules.Audit;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Designer = EgxGenesis.Modules.Audit.EmailDesigner;
@@ -85,6 +87,23 @@ public sealed class EmailDesignerEndpointsTests(BffLoginFixture fixture) : IClas
             new { document = ValidDocument });
         Assert.Equal(HttpStatusCode.NoContent, published.StatusCode);
 
+        // Atomicity (T17): design row and audit row appear together, and a failed audit append
+        // rolls the design back so nothing serves unaudited.
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                ["Audit:ConnectionString"] = PostgresTestSettings.AdminConnectionString,
+            }).Build();
+        var store = new EmailDesignStore(() => PostgresTestSettings.AdminConnectionString);
+        var rollbackDocument = ValidDocument.Replace("Approval requested", "Rollback probe");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            AdminEmailDesigner.SaveAsync("email_design.published", "Published",
+                new AdminEmailDesigner.SaveBody(rollbackDocument), Guid.NewGuid(),
+                new DefaultHttpContext(), store, configuration,
+                (_, _) => throw new InvalidOperationException("audit store down")));
+        Assert.Equal(0L, await ScalarAsync(
+            "SELECT count(*) FROM email.email_designs WHERE document::text LIKE '%Rollback probe%'"));
+
         using var loaded = await SendAsync(browser, HttpMethod.Get,
             new Uri(Origin, "/api/admin/email-designer/"));
         Assert.Equal(HttpStatusCode.OK, loaded.StatusCode);
@@ -115,6 +134,18 @@ public sealed class EmailDesignerEndpointsTests(BffLoginFixture fixture) : IClas
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("invalid_design", JsonDocument.Parse(await response.Content.ReadAsStringAsync())
             .RootElement.GetProperty("error").GetString());
+
+        // Structurally malformed JSON (colours as an array) is a 400, not a 500.
+        const string malformed = """
+            { "blocks": { "en": [ { "type": "button", "text": "Go" } ],
+                          "ar": [ { "type": "button", "text": "Go" } ] },
+              "colours": [ "#ffffff" ] }
+            """;
+        using var bad = await SendAsync(browser, HttpMethod.Put,
+            new Uri(Origin, "/api/admin/email-designer/draft"), new { document = malformed });
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        Assert.Equal("invalid_design", JsonDocument.Parse(await bad.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error").GetString());
     }
 
     [Fact]
@@ -134,7 +165,7 @@ public sealed class EmailDesignerEndpointsTests(BffLoginFixture fixture) : IClas
         var marker = await AuditMarkerAsync();
 
         using var sent = await SendAsync(browser, HttpMethod.Post,
-            new Uri(Origin, "/api/admin/email-designer/test-send"));
+            new Uri(Origin, "/api/admin/email-designer/test-send"), new { });
         Assert.Equal(HttpStatusCode.Accepted, sent.StatusCode);
 
         var email = Assert.Single(relay.Emails);
@@ -144,6 +175,39 @@ public sealed class EmailDesignerEndpointsTests(BffLoginFixture fixture) : IClas
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(email.HtmlBody!,
             System.Text.RegularExpressions.Regex.Escape(Designer.TestApprovalUrl)));
         Assert.Single(await AuditEventsAfterAsync(marker, "email_design.test_sent"));
+    }
+
+    [Fact]
+    public async Task Test_send_renders_the_posted_draft_in_the_posted_locale()
+    {
+        await fixture.Realm.EnsureDirectoryClientAsync();
+        var relay = new FakeRelaySender();
+        using var host = fixture.CreateHost(new Dictionary<string, string?>
+        {
+            ["Directory:KeycloakAdminUrl"] = KeycloakRealm.BaseUrl,
+            ["Directory:Realm"] = fixture.Realm.RealmName,
+            ["Secrets:directory-client-secret"] = fixture.Realm.DirectoryClientSecret,
+        }, services => services.AddSingleton<IRelaySender>(relay));
+        using var browser = fixture.CreateBrowser(host);
+        await LoginAsync(browser, AdminUsername, AdminPassword);
+
+        var arabicDraft = """
+            { "blocks": { "en": [ { "type": "button", "text": "Review and sign" } ],
+                          "ar": [ { "type": "heading", "text": "مسودة عربية للاختبار" },
+                                  { "type": "button", "text": "راجع ووقّع" } ] },
+              "colours": { "background": "#ffffff", "text": "#1f2937",
+                           "buttonBackground": "#0f766e", "buttonText": "#ffffff" } }
+            """;
+        using var sent = await SendAsync(browser, HttpMethod.Post,
+            new Uri(Origin, "/api/admin/email-designer/test-send"),
+            new { document = arabicDraft, locale = "ar" });
+        Assert.Equal(HttpStatusCode.Accepted, sent.StatusCode);
+
+        var email = Assert.Single(relay.Emails);
+        Assert.Contains("dir=\"rtl\"", email.HtmlBody);
+        Assert.Contains("مسودة عربية للاختبار", email.HtmlBody);
+        Assert.Contains("راجع ووقّع", email.HtmlBody);
+        Assert.DoesNotContain("Review and sign", email.HtmlBody);
     }
 
     private static async Task LoginAsync(HttpClient browser, string username, string password)
@@ -192,6 +256,14 @@ public sealed class EmailDesignerEndpointsTests(BffLoginFixture fixture) : IClas
         while (await reader.ReadAsync())
             events.Add(reader.GetString(0));
         return events;
+    }
+
+    private static async Task<long> ScalarAsync(string sql)
+    {
+        await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        return (long)(await cmd.ExecuteScalarAsync() ?? 0L);
     }
 
     private sealed class FakeRelaySender : IRelaySender
