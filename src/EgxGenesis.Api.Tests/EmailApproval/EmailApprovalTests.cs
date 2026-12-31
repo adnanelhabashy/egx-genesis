@@ -12,6 +12,9 @@ using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Persistence;
 using EgxGenesis.Worker;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -22,6 +25,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using System.Threading.RateLimiting;
 
@@ -126,7 +130,8 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
             () => SharedTablesFixture.ConnectionStringFor("workflows"),
             sp.GetRequiredService<ISecretStore>(), TotpKey));
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-            .AddCookie();
+            .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
+                CookieAuthenticationDefaults.AuthenticationScheme, _ => { });
         builder.Services.AddAuthorization(options => options.AddPolicy(
             AdminEndpoints.PlatformAdminPolicy, policy => policy.RequireAuthenticatedUser()
                 .RequireClaim("groups", AdminEndpoints.PlatformAdminGroup)));
@@ -301,14 +306,34 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
     }
 
     private static async Task<HttpResponseMessage> SendAsync(Harness harness, HttpMethod method, string path,
-        object? body = null, string? cookie = null, string? csrf = null, string? origin = null)
+        object? body = null, string? cookie = null, string? csrf = null, string? origin = null,
+        string? user = null, bool admin = false)
     {
         using var request = new HttpRequestMessage(method, path);
         if (body is not null) request.Content = JsonContent.Create(body);
         if (cookie is not null) request.Headers.Add("Cookie", cookie);
         if (csrf is not null) request.Headers.Add(EmailApprovalEndpoints.CsrfHeader, csrf);
         if (origin is not null) request.Headers.Add("Origin", origin);
+        if (user is not null) request.Headers.Add("X-Test-User", user);
+        if (admin) request.Headers.Add("X-Test-Admin", "1");
         return await harness.Client.SendAsync(request);
+    }
+
+    private sealed class TestAuthHandler(IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var userId = Request.Headers["X-Test-User"].ToString();
+            if (!Guid.TryParse(userId, out _)) return Task.FromResult(AuthenticateResult.NoResult());
+            var claims = new List<Claim> { new("sub", userId) };
+            if (Request.Headers["X-Test-Admin"] == "1")
+                claims.Add(new Claim("groups", AdminEndpoints.PlatformAdminGroup));
+            var ticket = new AuthenticationTicket(
+                new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name)), Scheme.Name);
+            return Task.FromResult(AuthenticateResult.Success(ticket));
+        }
     }
 
     private static string CookieOf(HttpResponseMessage response)
@@ -925,6 +950,77 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         using (var decision = await SendAsync(harness, HttpMethod.Post, "/api/sign/session/decision",
                    new { outcome = "Reject", comment = "x" }, cookie, csrf))
             Assert.NotEqual(HttpStatusCode.OK, decision.StatusCode);
+    }
+
+    [Fact]
+    public async Task Totp_enrollment_endpoints_show_secret_once_confirm_and_audit_without_secret()
+    {
+        await using var harness = await StartAsync(db);
+        using var enroll = await SendAsync(harness, HttpMethod.Post, "/api/account/totp/enroll",
+            new { }, user: harness.ApproverId.ToString());
+        Assert.Equal(HttpStatusCode.OK, enroll.StatusCode);
+        var enrollment = await enroll.Content.ReadFromJsonAsync<JsonElement>();
+        var secret = enrollment.GetProperty("secret").GetString()!;
+        Assert.StartsWith("otpauth://totp/", enrollment.GetProperty("uri").GetString());
+        using (var status = await SendAsync(harness, HttpMethod.Get, "/api/account/totp",
+                   user: harness.ApproverId.ToString()))
+        {
+            var body = await status.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.False(body.GetProperty("confirmed").GetBoolean());
+        }
+        // A second call returns a fresh pending secret (re-enrollment), never the old one.
+        using (var again = await SendAsync(harness, HttpMethod.Post, "/api/account/totp/enroll",
+                   new { }, user: harness.ApproverId.ToString()))
+        {
+            var second = await again.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.NotEqual(secret, second.GetProperty("secret").GetString());
+            secret = second.GetProperty("secret").GetString()!;
+        }
+        var secretBytes = Totp.Base32Decode(secret);
+        var step = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / Totp.PeriodSeconds;
+        using (var confirm = await SendAsync(harness, HttpMethod.Post, "/api/account/totp/confirm",
+                   new { code = Totp.Compute(secretBytes, step - 1) }, user: harness.ApproverId.ToString()))
+            Assert.Equal(HttpStatusCode.NoContent, confirm.StatusCode);
+        using (var status = await SendAsync(harness, HttpMethod.Get, "/api/account/totp",
+                   user: harness.ApproverId.ToString()))
+        {
+            var body = await status.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.True(body.GetProperty("confirmed").GetBoolean());
+        }
+
+        // Admin-assisted enrollment for an approver who will not log in, then reset.
+        var adminId = Guid.NewGuid().ToString();
+        using (var adminEnroll = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/enroll",
+                   new { }, user: adminId, admin: true))
+        {
+            Assert.Equal(HttpStatusCode.OK, adminEnroll.StatusCode);
+            var body = await adminEnroll.Content.ReadFromJsonAsync<JsonElement>();
+            var otherSecret = Totp.Base32Decode(body.GetProperty("secret").GetString()!);
+            using var adminConfirm = await SendAsync(harness, HttpMethod.Post,
+                $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/confirm",
+                new { code = Totp.Compute(otherSecret, step - 1) }, user: adminId, admin: true);
+            Assert.Equal(HttpStatusCode.NoContent, adminConfirm.StatusCode);
+        }
+        using (var reset = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/reset",
+                   new { }, user: adminId, admin: true))
+            Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
+        Assert.False(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
+        // An anonymous caller cannot enroll.
+        using (var anonymous = await SendAsync(harness, HttpMethod.Post, "/api/account/totp/enroll", new { }))
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        var audit = await AuditEventsAsync(harness);
+        Assert.Contains(audit, row => row.Event == "email_approval.totp_enroll_started"
+            && row.Details.Contains("\"path\": \"self\""));
+        Assert.Contains(audit, row => row.Event == "email_approval.totp_enrolled"
+            && row.Details.Contains("\"path\": \"admin-assisted\""));
+        Assert.Contains(audit, row => row.Event == "email_approval.totp_reset"
+            && row.Details.Contains("\"path\": \"admin-assisted\""));
+        var dump = await AuditDumpAsync(harness);
+        Assert.DoesNotContain(secret, dump);
+        Assert.DoesNotContain("otpauth://", dump);
     }
 
     [Fact]
