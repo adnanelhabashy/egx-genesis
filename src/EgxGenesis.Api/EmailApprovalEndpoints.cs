@@ -46,16 +46,32 @@ public static class EmailApprovalEndpoints
             if (ActorAuthorization.ActorId(context) is not { } actorId) return Results.Forbid();
             return Results.Ok(new { confirmed = await approvals.IsConfirmedAsync(actorId, context.RequestAborted) });
         });
-        self.MapPost("/enroll", async (HttpContext context, EmailApprovals approvals, IAudit audit) =>
+        self.MapPost("/enroll", async (TotpEnrollRequest? body, HttpContext context, EmailApprovals approvals,
+            IAudit audit) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId) return Results.Forbid();
+            string? clientSecret = null;
+            if (!string.IsNullOrWhiteSpace(body?.Secret))
+            {
+                try
+                {
+                    if (Totp.Base32Decode(body.Secret).Length is < 16 or > 64)
+                        return Results.BadRequest(new { error = "invalid_secret" });
+                }
+                catch (FormatException)
+                {
+                    return Results.BadRequest(new { error = "invalid_secret" });
+                }
+                clientSecret = body.Secret.Trim();
+            }
             var applicationId = ApplicationHost.ApplicationOf(context)?.Id ?? Guid.Empty;
             var enrollment = await approvals.StartEnrollmentAsync(actorId, applicationId,
                 context.RequestAborted,
                 (conn, tx) => audit.RecordAsync(conn, tx,
                     new AuditEvent("email_approval.totp_enroll_started", actorId.ToString(),
                         Details(applicationId, null, actorId, "self", "enroll")),
-                    context.RequestAborted));
+                    context.RequestAborted),
+                clientSecret);
             return Results.Ok(new { enrollment.Secret, enrollment.Uri, enrollment.Revision });
         });
         self.MapPost("/confirm", async (TotpCodeRequest body, HttpContext context, EmailApprovals approvals,
@@ -134,6 +150,7 @@ public static class EmailApprovalEndpoints
 
     public sealed record VerifyRequest(string? Code);
     public sealed record TotpCodeRequest(string? Code);
+    public sealed record TotpEnrollRequest(string? Secret);
     public sealed record HandoffConfirmRequest(string? Secret, string? Code);
     public sealed record RejectRequest(string? Outcome, string? Comment, SignSignature? Signature);
     public sealed record SignSignature(string? Method, string? ImageBase64, string? SavedImageId,

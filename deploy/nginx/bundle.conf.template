@@ -23,6 +23,9 @@ server {
     location = /sign {
         try_files /sign.html =404;
     }
+    location ~ ^/sign/enroll/[^/]+$ {
+        try_files /sign.html =404;
+    }
     location ~ ^/sign/[^/]+$ {
         try_files /sign.html =404;
     }

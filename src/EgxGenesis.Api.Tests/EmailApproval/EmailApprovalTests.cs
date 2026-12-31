@@ -1376,6 +1376,26 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
     }
 
     [Fact]
+    public async Task Self_enrollment_seals_an_approver_generated_secret()
+    {
+        await using var harness = await StartAsync(db);
+        var localSecret = Totp.NewSecret();
+        using (var enroll = await SendAsync(harness, HttpMethod.Post, "/api/account/totp/enroll",
+                   new { secret = localSecret }, user: harness.ApproverId.ToString()))
+            Assert.Equal(HttpStatusCode.OK, enroll.StatusCode);
+        var bytes = Totp.Base32Decode(localSecret);
+        var step = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / Totp.PeriodSeconds;
+        using (var confirm = await SendAsync(harness, HttpMethod.Post, "/api/account/totp/confirm",
+                   new { code = Totp.Compute(bytes, step) }, user: harness.ApproverId.ToString()))
+            Assert.Equal(HttpStatusCode.NoContent, confirm.StatusCode);
+        Assert.True(await harness.Approvals.IsConfirmedAsync(harness.ApproverId));
+        Assert.DoesNotContain(localSecret, await AuditDumpAsync(harness));
+        using (var invalid = await SendAsync(harness, HttpMethod.Post, "/api/account/totp/enroll",
+                   new { secret = "not-base32!" }, user: harness.ApproverId.ToString()))
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
+    [Fact]
     public void Totp_matches_rfc6238_vector_and_rejects_replay()
     {
         var secret = Totp.Base32Decode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");

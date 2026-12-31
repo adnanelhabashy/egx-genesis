@@ -70,6 +70,6 @@ public static partial class CspReportEndpoints
         return cleaned.Length <= 300 ? cleaned : cleaned[..300];
     }
 
-    [GeneratedRegex(@"(^|/)(api/sign|sign)/(?!session(?:/|$))[^/]+", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(^|/)(api/sign|sign)/(?!session(?:/|$))(?:enroll/)?[^/]+", RegexOptions.CultureInvariant)]
     private static partial Regex TokenPath();
 }

@@ -367,7 +367,7 @@ app.UseRequestLocalization("en", "ar");
 // answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
 // its normal headers.
 var runtimeShellRoute = new Regex(
-    @"^/(tasks(/[^/]+)?|disclosures|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources|incidents))?|delegations|account/tokens|records/[^/]+/[^/]+|reports/[^/]+)$",
+    @"^/(tasks(/[^/]+)?|disclosures|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources|incidents))?|delegations|account/(tokens|totp)|records/[^/]+/[^/]+|reports/[^/]+)$",
     RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
@@ -386,7 +386,7 @@ app.Use(async (context, next) =>
 
 // T9: the public Email Approval confirm/sign/receipt page (/sign/{token} and clean /sign)
 // is a separate shell outside the authenticated Runtime app; GET/HEAD only, never touches state.
-var signShellRoute = new Regex(@"^/sign(/[^/]+)?$", RegexOptions.CultureInvariant);
+var signShellRoute = new Regex(@"^/sign(/[^/]+|/enroll/[^/]+)?$", RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
     if ((HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))

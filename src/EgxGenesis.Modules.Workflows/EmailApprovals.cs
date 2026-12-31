@@ -447,9 +447,12 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
 
     public async Task<TotpEnrollment> StartEnrollmentAsync(Guid userId, Guid applicationId,
         CancellationToken cancellationToken = default,
-        Func<NpgsqlConnection, NpgsqlTransaction, Task>? audit = null)
+        Func<NpgsqlConnection, NpgsqlTransaction, Task>? audit = null,
+        string? clientSecret = null)
     {
-        var secret = Totp.NewSecret();
+        var secret = string.IsNullOrWhiteSpace(clientSecret)
+            ? Totp.NewSecret()
+            : clientSecret.Trim().ToUpperInvariant();
         var key = await KeyAsync(cancellationToken);
         var sealedSecret = Sealed.Seal(key, secret);
         await using var connection = await OpenAsync(cancellationToken);

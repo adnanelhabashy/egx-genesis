@@ -15,12 +15,16 @@ map $http_upgrade $connection_upgrade {
 # /api/sign/{token}/... API URL are redacted in the access log, including the raw Referer.
 map $request_uri $egx_log_uri {
     default $request_uri;
+    ~^/api/sign/enroll/[^/?]+(?<egx_enroll_api_rest>.*)$ /api/sign/enroll/[redacted]$egx_enroll_api_rest;
+    ~^/sign/enroll/[^/?]+(?<egx_enroll_shell_rest>.*)$ /sign/enroll/[redacted]$egx_enroll_shell_rest;
     ~^/api/sign/[^/?]+(?<egx_api_rest>.*)$ /api/sign/[redacted]$egx_api_rest;
     ~^/sign/[^/?]+(?<egx_shell_rest>.*)$ /sign/[redacted]$egx_shell_rest;
 }
 
 map $http_referer $egx_log_referer {
     default $http_referer;
+    ~^(?<egx_ref_origin4>https?://[^/?#]+)?/api/sign/enroll/[^/?#]+(?<egx_ref_rest4>[^?#]*)(?<egx_ref_query4>.*)$ $egx_ref_origin4/api/sign/enroll/[redacted]$egx_ref_rest4$egx_ref_query4;
+    ~^(?<egx_ref_origin3>https?://[^/?#]+)?/sign/enroll/[^/?#]+(?<egx_ref_rest3>[^?#]*)(?<egx_ref_query3>.*)$ $egx_ref_origin3/sign/enroll/[redacted]$egx_ref_rest3$egx_ref_query3;
     ~^(?<egx_ref_origin>https?://[^/?#]+)?/api/sign/[^/?#]+(?<egx_ref_rest>[^?#]*)(?<egx_ref_query>.*)$ $egx_ref_origin/api/sign/[redacted]$egx_ref_rest$egx_ref_query;
     ~^(?<egx_ref_origin2>https?://[^/?#]+)?/sign/[^/?#]+(?<egx_ref_rest2>[^?#]*)(?<egx_ref_query2>.*)$ $egx_ref_origin2/sign/[redacted]$egx_ref_rest2$egx_ref_query2;
 }
@@ -120,6 +124,9 @@ server {
     # T9 Email Approval (ADR-0061): the confirm/sign/receipt shell and its narrow API are
     # the only routes for the public approval page. The token URL is never logged.
     location = /sign {
+        proxy_pass http://@UPSTREAM@;
+    }
+    location ~ ^/sign/enroll/[^/]+$ {
         proxy_pass http://@UPSTREAM@;
     }
     location ~ ^/sign/[^/]+$ {
