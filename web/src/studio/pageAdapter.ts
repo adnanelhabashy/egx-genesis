@@ -1,5 +1,5 @@
 import type { Content, Data } from '@puckeditor/core'
-import { isRecord, type ComponentDefinition, type PageComponent, type PageDefinition } from '../runtime/pageSchema'
+import { isRecord, topLevelIds, type ComponentDefinition, type PageComponent, type PageDefinition } from '../runtime/pageSchema'
 
 export const forbiddenProps = new Set([
   'html', 'innerHTML', 'dangerouslySetInnerHTML', 'css', 'style', 'js', 'script', 'className', 'template',
@@ -30,7 +30,6 @@ export function readPageTitle(title: unknown): PageTitle {
 }
 
 export function toPuck(page: PageDefinition): Data {
-  const nested = new Set(Object.values(page.components).flatMap((component) => component.children))
   const zones: Record<string, Content> = {}
   for (const [id, component] of Object.entries(page.components)) {
     const children = component.children.filter((childId) => childId in page.components)
@@ -43,9 +42,10 @@ export function toPuck(page: PageDefinition): Data {
   }
   return {
     root: { props: page.root.props },
-    content: Object.entries(page.components)
-      .filter(([id]) => !nested.has(id))
-      .map(([id, component]) => ({ type: component.component, props: { id, ...component.props } })),
+    content: topLevelIds(page).map((id) => ({
+      type: page.components[id].component,
+      props: { id, ...page.components[id].props },
+    })),
     zones,
   }
 }
@@ -76,9 +76,9 @@ export function fromPuck(data: Data, components: ComponentDefinition[]): PageDef
     return ids
   }
 
-  readItems(data.content)
+  const children = readItems(data.content)
   return {
-    root: { component: 'page', props: pickProps(data.root?.props ?? {}) },
+    root: { component: 'page', props: pickProps(data.root?.props ?? {}), children },
     components: rebuilt,
     roles: [],
   }

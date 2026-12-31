@@ -35,6 +35,29 @@ public class PageSchemaTests
     }
 
     [Fact]
+    public void Top_level_order_is_kept_in_root_children()
+    {
+        const string components = """
+            "components":{
+              "a":{"component":"text","version":1,"props":{"text":"A"},"children":[]},
+              "b":{"component":"text","version":1,"props":{"text":"B"},"children":[]}},"roles":[]
+            """;
+        var ordered = $$$"""{"root":{"component":"page","props":{},"children":["b","a"]},{{{components}}} }""";
+        Assert.Empty(PageSchema.Validate(ordered));
+        Assert.Equal(["b", "a"], PageSchema.Parse(PageSchema.Serialize(PageSchema.Parse(ordered))).Root.Children);
+
+        // A Page saved before the order was stored stays valid.
+        var older = $$$"""{"root":{"component":"page","props":{}},{{{components}}} }""";
+        Assert.Empty(PageSchema.Validate(older));
+        Assert.Empty(PageSchema.Parse(older).Root.Children);
+
+        Assert.Contains("root: child \"ghost\" does not exist", PageSchema.Validate(
+            $$$"""{"root":{"component":"page","props":{},"children":["ghost"]},{{{components}}} }"""));
+        Assert.Contains("root: children must be an array of component ids", PageSchema.Validate(
+            $$$"""{"root":{"component":"page","props":{},"children":"a"},{{{components}}} }"""));
+    }
+
+    [Fact]
     public void Built_in_components_are_registered()
     {
         var expected = new[]

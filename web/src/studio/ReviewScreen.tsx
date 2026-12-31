@@ -175,7 +175,15 @@ function opensToNobody(definition: ReviewDefinition): boolean {
 
 function problemErrors(body: unknown): string[] {
   if (!isObject(body) || !Array.isArray(body.errors)) return []
-  return body.errors.filter((error): error is string => typeof error === 'string')
+  return body.errors.flatMap((error) => typeof error === 'string' ? [error]
+    : isObject(error) && typeof error.message === 'string' ? [error.message] : [])
+}
+
+/** The server's reasons for a refusal that names no Definition. */
+function refusalReasons(body: unknown): string[] {
+  const errors = problemErrors(body)
+  if (errors.length > 0 || !isObject(body)) return errors
+  return [body.message, body.detail].filter((text): text is string => typeof text === 'string').slice(0, 1)
 }
 
 function rowId(definition: { kind: string; key: string }): string {
@@ -267,7 +275,7 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
       setRowErrors((previous) => ({ ...previous, [`${body.kind}/${body.key}`]: shown }))
       return
     }
-    setStatus(t(lang, 'review.publishFailed'))
+    setStatus([t(lang, 'review.publishFailed'), refusalReasons(body).join(' ')].filter(Boolean).join(': '))
   }
 
   async function submit() {

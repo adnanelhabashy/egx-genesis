@@ -49,7 +49,8 @@ public sealed class HumanTaskActivity : Activity
 
     /// <summary>The outcomes that require an Outcome Comment (#382). Empty requires none.</summary>
     [Input(DisplayName = "Comment required outcomes",
-        Description = "Outcomes that require an Outcome Comment; leave empty for none.")]
+        Description = "Outcomes that require an Outcome Comment; leave empty for none.",
+        UIHint = InputUIHints.MultiText)]
     public Input<string[]> CommentRequiredOutcomes { get; set; } = default!;
 
     /// <summary>Per-field access on this step (#400): field key to <c>read</c>, <c>write</c> or

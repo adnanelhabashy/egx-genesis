@@ -13,7 +13,7 @@ afterEach(() => {
 })
 
 const samplePage: PageDefinition = {
-  root: { component: 'page', props: {} },
+  root: { component: 'page', props: {}, children: ['t1', 't2'] },
   components: {
     t1: { component: 'text', version: 1, props: { text: 'صافي الأرباح', headingLevel: 1 }, children: [] },
     t2: { component: 'text', version: 1, props: { text: 'تفاصيل الإفصاح', headingLevel: 2 }, children: [] },
@@ -111,10 +111,12 @@ test('Keyboard_move_up_and_down_reorders_components', () => {
   renderEditor({ onSave })
   fireEvent.click(screen.getByTestId('canvas-t1'))
   fireEvent.click(within(screen.getByTestId('page-properties')).getByRole('button', { name: 'نقل لأسفل: Text' }))
+  expect(screen.getByTestId('canvas-t1').dataset.selected).toBe('true')
+  expect(screen.getByTestId('canvas-t2').dataset.selected).toBeUndefined()
   fireEvent.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
   return waitFor(() => expect(onSave).toHaveBeenCalled()).then(() => {
     const saved = onSave.mock.calls[0][0] as PageDefinition
-    expect(Object.keys(saved.components)).toEqual(['t2', 't1'])
+    expect(saved.root.children).toEqual(['t2', 't1'])
   })
 })
 
@@ -432,7 +434,7 @@ test('New_grid_starts_with_page_size_50', async () => {
 })
 
 const withRootProps = (props: Record<string, unknown>): PageDefinition =>
-  ({ ...samplePage, root: { component: 'page', props } })
+  ({ ...samplePage, root: { ...samplePage.root, props } })
 const titleInput = (name: string) => screen.getByLabelText(name, { exact: true }) as HTMLInputElement
 const titles = () => [titleInput('Arabic title').value, titleInput('English title').value]
 const typeTitle = (name: string, value: string) => fireEvent.change(titleInput(name), { target: { value } })
@@ -451,7 +453,7 @@ test('Title_is_typed_saved_reloaded_and_discarded', async () => {
   fireEvent.change(screen.getByLabelText('Text', { exact: true }), { target: { value: 'جديد' } })
   saveDraft()
   await waitFor(() => expect(saved).toHaveLength(1))
-  expect(saved[0].root).toEqual({ component: 'page', props: { order: 7, title: { ar: 'الطلبات', en: 'Requests' } } })
+  expect(saved[0].root).toEqual({ ...samplePage.root, props: { order: 7, title: { ar: 'الطلبات', en: 'Requests' } } })
   expect(saved[0].components.t1.props.text).toBe('جديد')
   first.unmount()
 

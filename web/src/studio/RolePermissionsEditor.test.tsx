@@ -31,7 +31,7 @@ const appDefinitions = [
   { kind: 'RolePermissions', key: 'reviewer', draftRevision: 1, activeVersion: 1, differsFromActive: false },
 ]
 
-function stubFetch(draftContent: string | null) {
+function stubFetch(draftContent: string | null, extraFields: unknown[] = []) {
   const puts: Record<string, unknown>[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
     const url = String(input)
@@ -43,6 +43,7 @@ function stubFetch(draftContent: string | null) {
           fields: [
             { name: 'title', type: 'string', required: true },
             { name: 'examinerNotes', type: 'string', required: false },
+            ...extraFields,
           ],
         }),
         revision: 1,
@@ -291,4 +292,21 @@ test('RolePermissions_shows_the_message_in_the_save_bar_after_a_discard', async 
   const message = await screen.findByText('Draft saved.')
   expect(screen.getByRole('button', { name: 'Save Draft' }).closest('.sticky')?.contains(message)).toBe(true)
   expect(screen.getByRole('button', { name: 'Disclosure Read' }).getAttribute('aria-pressed')).toBe('false')
+})
+
+test('RolePermissions_grants_detail_rows_sub_fields', async () => {
+  const puts = stubFetch(JSON.stringify({ permissions: [] }), [
+    { name: 'lines', type: 'list', required: false, fields: [{ name: 'amount', type: 'decimal', required: true }] },
+  ])
+  render(
+    <LocaleProvider initialLocale="en">
+      <RolePermissionsEditor application="claims" definitionKey="reviewer" />
+    </LocaleProvider>,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: /Disclosure\s*Fields \(4\)/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Disclosure.lines.amount Write' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(puts).toHaveLength(1))
+  expect(JSON.parse(String(puts[0].content)).permissions)
+    .toContainEqual({ action: 'write', entity: 'Disclosure', field: 'lines.amount' })
 })

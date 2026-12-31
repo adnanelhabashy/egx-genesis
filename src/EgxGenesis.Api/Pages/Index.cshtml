@@ -21,7 +21,9 @@
             await Response.WriteAsJsonAsync(new { error = "landing_page_not_set" });
             return;
         }
-        Response.Redirect($"/runtime{landingPage}");
+        // The Menu editor saves the full Runtime path; older Menus hold the part after /runtime.
+        Response.Redirect(landingPage.StartsWith("/runtime/", StringComparison.Ordinal)
+            ? landingPage : $"/runtime{landingPage}");
         return;
     }
     // Studio is for Admins and for Creators or Reviewers of at least one Application (ADR-0015);

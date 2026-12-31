@@ -170,7 +170,13 @@ export function RolePermissionsEditor({
           const fields: string[] = []
           if (typeof json === 'object' && json !== null && 'fields' in json && Array.isArray(json.fields)) {
             for (const f of json.fields) {
-              if (typeof f === 'object' && f !== null && 'name' in f && typeof f.name === 'string') fields.push(f.name)
+              if (typeof f !== 'object' || f === null || !('name' in f) || typeof f.name !== 'string') continue
+              fields.push(f.name)
+              // Detail Rows sub-fields have their own permissions, as "list.sub" (ADR-0057).
+              if (!('fields' in f) || !Array.isArray(f.fields)) continue
+              for (const sub of f.fields)
+                if (typeof sub === 'object' && sub !== null && 'name' in sub && typeof sub.name === 'string')
+                  fields.push(`${f.name}.${sub.name}`)
             }
           }
           return { key, fields }

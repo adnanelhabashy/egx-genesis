@@ -140,6 +140,15 @@ public sealed class ThemeNavigationTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(HttpStatusCode.Found, redirected.StatusCode);
         Assert.Equal("/runtime/entry-points/submit-request", redirected.Headers.Location?.ToString());
 
+        // #524: the Menu editor saves the path with its /runtime prefix.
+        await applications.SaveDraftAsync(application.Id, Guid.NewGuid(), DefinitionKind.Menu, "menu",
+            """{"defaultLandingPage":"/runtime/entry-points/submit-request","items":[]}""", 2);
+        using var republished = await SendAsync(admin, HttpMethod.Post,
+            new Uri(PlatformOrigin, $"/api/design/applications/{slug}/publish"));
+        Assert.True(republished.StatusCode == HttpStatusCode.OK, await republished.Content.ReadAsStringAsync());
+        using var prefixed = await browser.GetAsync(origin);
+        Assert.Equal("/runtime/entry-points/submit-request", prefixed.Headers.Location?.ToString());
+
         using var platformBrowser = fixture.CreateBrowser();
         await LoginAsync(platformBrowser, PlatformOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
         using var profile = await platformBrowser.GetAsync(new Uri(PlatformOrigin, "/"));
