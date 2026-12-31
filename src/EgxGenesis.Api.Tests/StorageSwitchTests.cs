@@ -188,6 +188,129 @@ public sealed class StorageSwitchTests(SharedTablesFixture db) : IClassFixture<S
             "SELECT data_model_version FROM app_alpha.\"Disclosure\" WHERE id = $1", id));
     }
 
+    private const string ModelWithNote =
+        """{"fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string","required":true,"maxLength":20},{"name":"note","type":"string"}]}""";
+
+    // #503: the Managed Table does not follow a new Version yet (#518), so storing one would
+    // break every read and write of the Entity.
+    [Theory]
+    [InlineData("Backfilling")]
+    [InlineData("DualWrite")]
+    [InlineData("CutOver")]
+    [InlineData("Done")]
+    public async Task New_version_refused_once_the_switch_started(string state)
+    {
+        await db.ResetDataAsync();
+        var (records, switches) = await SeedApprovedSwitchWithOneDisclosureAsync();
+        await switches.StartAsync(AppA, AdminId, "Disclosure");
+        if (state == "Done")
+            await switches.CutOverAsync(AppA, AdminId, "Disclosure");
+        else
+            await db.AdminExecuteAsync($"UPDATE records.storage_switches SET state = '{state}'");
+
+        var refused = await Assert.ThrowsAsync<StorageSwitchStartedException>(() => SaveVersion2Async(records));
+
+        Assert.Equal("Disclosure", refused.Entity);
+        Assert.Equal(1L, await ScalarAsync<long>(
+            "SELECT count(*) FROM records.data_model_versions WHERE application_id = $1", AppA));
+        var id = (await records.QueryAsync(AppA, UserU, [], "Disclosure", 1, new RecordQuery())).Records!.Single().Id;
+        Assert.Equal(RecordOutcome.Ok, (await records.GetAsync(AppA, UserU, [], "Disclosure", id)).Outcome);
+        Assert.Equal(RecordOutcome.Ok, (await records.UpdateAsync(AppA, UserU, [], "Disclosure", id, 1,
+            """{"amount":15}""", 1)).Outcome);
+        Assert.Equal(RecordOutcome.Ok, (await records.CreateAsync(AppA, UserU, [], "Disclosure", 1,
+            """{"amount":50,"reason":"new"}""")).Outcome);
+    }
+
+    // Discarding a Draft change saves the published fields as a new Draft revision, which Publish
+    // stores as a new Version. It has the same columns, so it must not block the Application.
+    [Theory]
+    [InlineData("Backfilling")]
+    [InlineData("DualWrite")]
+    [InlineData("CutOver")]
+    [InlineData("Done")]
+    public async Task Version_with_the_same_fields_is_stored_and_works(string state)
+    {
+        await db.ResetDataAsync();
+        var (records, switches) = await SeedApprovedSwitchWithOneDisclosureAsync();
+        await switches.StartAsync(AppA, AdminId, "Disclosure");
+        if (state == "Done")
+            await switches.CutOverAsync(AppA, AdminId, "Disclosure");
+        else
+            await db.AdminExecuteAsync($"UPDATE records.storage_switches SET state = '{state}'");
+
+        await SaveVersion2Async(records, RecordStoreModel);
+
+        var old = (await records.QueryAsync(AppA, UserU, [], "Disclosure", 1, new RecordQuery())).Records!.Single().Id;
+        Assert.Equal(RecordOutcome.Ok, (await records.UpdateAsync(AppA, UserU, [], "Disclosure", old, 1,
+            """{"amount":15}""", 2)).Outcome);
+        Assert.Equal(RecordOutcome.Ok, (await records.CreateAsync(AppA, UserU, [], "Disclosure", 2,
+            """{"amount":50,"reason":"new"}""")).Outcome);
+        Assert.Equal(2, (await records.QueryAsync(AppA, UserU, [], "Disclosure", 2, new RecordQuery())).Records!.Count);
+        if (state == "Backfilling")
+            await switches.ResumeAsync(AppA, AdminId, "Disclosure");
+        if (state is "Backfilling" or "DualWrite")
+        {
+            Assert.Equal(StorageSwitchState.Done, (await switches.CutOverAsync(AppA, AdminId, "Disclosure")).State);
+            Assert.Equal(2, (await records.QueryAsync(AppA, UserU, [], "Disclosure", 2, new RecordQuery())).Records!.Count);
+        }
+    }
+
+    [Theory]
+    [InlineData("Requested")]
+    [InlineData("Approved")]
+    public async Task New_version_allowed_before_the_start(string state)
+    {
+        await db.ResetDataAsync();
+        var (records, switches) = await SeedApprovedSwitchWithOneDisclosureAsync();
+        await db.AdminExecuteAsync($"UPDATE records.storage_switches SET state = '{state}'");
+
+        await SaveVersion2Async(records);
+
+        await db.AdminExecuteAsync("UPDATE records.storage_switches SET state = 'Approved'");
+        await switches.StartAsync(AppA, AdminId, "Disclosure");
+        await switches.CutOverAsync(AppA, AdminId, "Disclosure");
+        Assert.Equal(RecordOutcome.Ok, (await records.CreateAsync(AppA, UserU, [], "Disclosure", 2,
+            """{"amount":50,"reason":"new"}""")).Outcome);
+    }
+
+    // The Publish holds the switch row while Start, which already created the table from the old
+    // Version, waits for it: Start must see the new Version and stop, not copy into a table
+    // without its column.
+    [Fact]
+    public async Task Start_refuses_a_version_published_meanwhile()
+    {
+        await db.ResetDataAsync();
+        var (records, approved) = await SeedApprovedSwitchWithOneDisclosureAsync();
+        var publish = await ApplicationScope.BeginAsync(
+            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", AppA, null, PartnerScope.Internal);
+        await using (publish)
+        {
+            await records.SaveDataModelVersionAsync(AppA, AdminId, "Disclosure", 2, ModelWithNote, publish);
+            var starting = Task.Run(() => approved.StartAsync(AppA, AdminId, "Disclosure"));
+            while (await ScalarAsync<long>("SELECT count(*) FROM pg_locks WHERE NOT granted") == 0)
+            {
+                Assert.False(starting.IsCompleted, "Start did not wait for the Publish.");
+                await Task.Delay(20);
+            }
+            await publish.Transaction.CommitAsync();
+            var refused = await Assert.ThrowsAsync<StorageSwitchException>(() => starting);
+            Assert.Equal("data_model_changed", refused.Code);
+        }
+        Assert.Equal(StorageSwitchState.Approved, (await approved.GetAsync(AppA, "Disclosure"))!.State);
+
+        Assert.Equal(StorageSwitchState.DualWrite, (await approved.StartAsync(AppA, AdminId, "Disclosure")).State);
+        Assert.Equal(RecordOutcome.Ok, (await records.CreateAsync(AppA, UserU, [], "Disclosure", 2,
+            """{"amount":50,"reason":"new"}""")).Outcome);
+    }
+
+    private static async Task SaveVersion2Async(IRecords records, string model = ModelWithNote)
+    {
+        await using var scope = await ApplicationScope.BeginAsync(
+            SharedTablesFixture.ConnectionStringFor("records"), "egx_records", AppA, null, PartnerScope.Internal);
+        await records.SaveDataModelVersionAsync(AppA, AdminId, "Disclosure", 2, model, scope);
+        await scope.Transaction.CommitAsync();
+    }
+
     private static async Task<T> ScalarAsync<T>(string sql, params object[] args)
     {
         await using var conn = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
@@ -575,6 +698,66 @@ public sealed class StorageSwitchRouteTests(BffLoginFixture fixture) : IClassFix
                 using (var denied = await member.GetAsync(
                            new Uri(PlatformOrigin, $"/api/admin/storage-switches/{application}")))
                     Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await worker.StopAsync();
+            await worker.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Publish_of_a_switched_entity_is_refused_and_other_publishes_work()
+    {
+        await new SharedTablesFixture().ResetDataAsync();
+        var (worker, host, admin) = await StartHostAndWorkerAsync();
+        try
+        {
+            var (slug, appId) = await SeedAppAsync(admin, RecordStoreModel);
+            await ScalarExecuteAsync(
+                "INSERT INTO records.storage_switches (application_id, entity, state, requested_by) VALUES ($1, 'Disclosure', 'Done', $1)",
+                appId);
+            const string changed =
+                """{"fields":[{"name":"amount","type":"number","required":true},{"name":"note","type":"string"}]}""";
+            const string rows =
+                """
+                SELECT (SELECT count(*) FROM applications.definition_versions WHERE application_id = $1)
+                     + (SELECT count(*) FROM applications.releases WHERE application_id = $1)
+                     + (SELECT count(*) FROM records.data_model_versions WHERE application_id = $1)
+                """;
+            await SaveAsync("DataModel/Disclosure", changed, 1);
+            await SaveAsync("Form/main", """{"display":"form","components":[]}""", 0);
+            var before = await ScalarAsync<long>(rows, appId);
+
+            using (var refused = await SendAsync(admin, HttpMethod.Post, Design("publish")))
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+                var body = JsonDocument.Parse(await refused.Content.ReadAsStringAsync()).RootElement;
+                Assert.Equal("storage_switch_started", body.GetProperty("error").GetString());
+                Assert.Equal("DataModel", body.GetProperty("kind").GetString());
+                Assert.Equal("Disclosure", body.GetProperty("key").GetString());
+                Assert.Contains("Disclosure", Assert.Single(body.GetProperty("errors").EnumerateArray()).GetString());
+            }
+            Assert.Equal(before, await ScalarAsync<long>(rows, appId));
+
+            // With the Data Model as published, the Form alone is published and rolled back.
+            await SaveAsync("DataModel/Disclosure", RecordStoreModel, 2);
+            using (var published = await SendAsync(admin, HttpMethod.Post, Design("publish")))
+                Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+            using (var rolledBack = await SendAsync(admin, HttpMethod.Post, Design("rollback"),
+                       new { releaseNo = 1, reason = "Not agreed" }))
+                Assert.True(rolledBack.StatusCode == HttpStatusCode.OK, await rolledBack.Content.ReadAsStringAsync());
+            Assert.Equal(1L, await ScalarAsync<long>(
+                "SELECT count(DISTINCT definition) FROM records.data_model_versions WHERE application_id = $1", appId));
+
+            Uri Design(string path) => new(PlatformOrigin, $"/api/design/applications/{slug}/{path}");
+            async Task SaveAsync(string definition, string content, int expectedRevision)
+            {
+                using var saved = await SendAsync(admin, HttpMethod.Put, Design($"definitions/{definition}"),
+                    new { content, expectedRevision });
+                Assert.True(saved.StatusCode == HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+            }
         }
         finally
         {

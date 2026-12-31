@@ -470,6 +470,17 @@ public static class ReleaseEndpoints
                 // #98: unsafe identifiers or a Storage Mode change release nothing.
                 return Results.BadRequest(new { error = "invalid_data_model", message = exception.Message });
             }
+            catch (StorageSwitchStartedException exception)
+            {
+                // #503: the Managed Table cannot follow a new Version yet; nothing was released.
+                return Results.BadRequest(new
+                {
+                    error = "storage_switch_started",
+                    kind = nameof(DefinitionKind.DataModel),
+                    key = exception.Entity,
+                    errors = new[] { exception.Message },
+                });
+            }
             catch (InvalidDataModelChangeException exception)
             {
                 return Results.BadRequest(new { error = "invalid_data_model_change", errors = exception.Errors });

@@ -1747,7 +1747,7 @@ internal sealed class ApplicationsModule(
         }
         catch (Exception exception) when (exception is DefinitionValidationException or InvalidPageSchemaException
             or InvalidPermissionException or ReportingViewValidationException or ArgumentException
-            or InvalidDataModelChangeException or AllowlistViolationException)
+            or InvalidDataModelChangeException or AllowlistViolationException or StorageSwitchStartedException)
         {
             throw new ImportedReleaseInvalidException(ValidationErrors(exception));
         }
