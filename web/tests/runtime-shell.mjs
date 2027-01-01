@@ -545,3 +545,64 @@ test("Admin_tables_keep_row_actions_visible", { timeout: 90_000 }, async () => {
     assert.deepEqual(offline.pageErrors, [], "a page error was thrown");
   });
 });
+
+// #553: on a phone the open menu lies above its dark layer and the header, and its links work.
+test("Phone_menu_is_above_its_layer", { timeout: 90_000 }, async () => {
+  await withDistServer(async (origin) => {
+    const offline = offlineReport();
+    await withOfflineBrowser(origin, offline, async (page) => {
+      let language = "en";
+      let layoutTemplate = "sidebar";
+      page.route("**/bff/preferences", (route) => route.fulfill(json({ language })));
+      page.route("**/bff/csrf", (route) => route.fulfill(json({ token: "test-token" })));
+      page.route("**/bff/user", (route) => route.fulfill(json({ groups: [] })));
+      page.route("**/api/notifications**", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/outage-notices", (route) => route.fulfill(json({ notices: [] })));
+      page.route("**/api/runtime/context", (route) => route.fulfill(json({
+        applicationId, slug: "hr", name: "HR", partnerMode: "internal",
+      })));
+      page.route("**/api/runtime/pages", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/runtime/entry-points", (route) => route.fulfill(json({ items: [] })));
+      page.route("**/api/delegations**", (route) => route.fulfill(json({ items: [], roles: [] })));
+      page.route("**/api/tasks**", (route) => route.fulfill(json([])));
+      page.route("**/api/runtime/navigation", (route) => route.fulfill(json({
+        theme: {
+          nameArabic: "HR", nameEnglish: "HR", logo: null, primary: "#0f766e", secondary: "#b45309",
+          background: "#ffffff", text: "#111827", font: "Noto Sans Arabic", cornerRadius: "0.5rem",
+          density: "regular", mode: "light", layoutTemplate,
+        },
+        menu: [], landingPage: null,
+      })));
+      await page.setViewportSize({ width: 390, height: 800 });
+
+      for (language of ["en", "ar"]) {
+        for (layoutTemplate of ["sidebar", "topbar", "portal"]) {
+          await page.goto(`${origin}/tasks`);
+          await expect(page.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+          await expect(page.locator(`[data-shell="${layoutTemplate}"]`)).toBeVisible();
+          const toggle = page.locator('header [aria-controls="app-navigation"]');
+          const nav = page.locator("#app-navigation");
+
+          await toggle.click();
+          const box = await nav.boundingBox();
+          assert.equal(box.x, language === "ar" ? 390 - box.width : 0, "the menu opens on the start side");
+          // Playwright clicks only what is not covered, so these two fail under the dark layer.
+          await nav.getByRole("button").first().click({ timeout: 5000 });
+          await expect(nav).toBeHidden();
+
+          await toggle.click();
+          await nav.locator('a[href="/delegations"]').click({ timeout: 5000 });
+          await expect(page).toHaveURL(`${origin}/delegations`);
+          await expect(nav).toBeHidden();
+
+          // A tap beside the menu, also over the header, closes it.
+          await toggle.click();
+          await expect(nav).toBeVisible();
+          await page.mouse.click(language === "ar" ? 20 : 370, 20);
+          await expect(nav).toBeHidden();
+        }
+      }
+    });
+    assert.deepEqual(offline.pageErrors, [], "a page error was thrown");
+  });
+});
