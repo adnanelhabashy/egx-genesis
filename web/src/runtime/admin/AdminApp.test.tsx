@@ -126,7 +126,7 @@ test('AdminApp_states', async () => {
   // #319: each role lists who holds it; a user the directory cannot name keeps their id.
   const holders = () => within(screen.getByRole('list', { name: 'Who holds examiner' }))
     .getAllByRole('listitem').map(item => item.textContent)
-  expect(holders()).toEqual(['egx-examinersGroup', unknownUserId, 'Intakeafe1a752Workflow'])
+  expect(holders()).toEqual(['egx-examinersGroupRevoke', `${unknownUserId}Revoke`, 'Intakeafe1a752Workflow'])
   expect(await screen.findByRole('link', { name: 'Open switch: Disclosure' })).toBeTruthy()
 
   // Search the directory and grant Creator+Reviewer to the Admin themselves.
@@ -149,13 +149,13 @@ test('AdminApp_states', async () => {
     && call.url === `/api/admin/applications/hr/roles/examiner/grants/user/${adminUserId}`)).toBe(true))
   expect(await screen.findByText('Granted the role examiner to Sara Adel.')).toBeTruthy()
   await waitFor(() => expect(holders()).toEqual(
-    ['egx-examinersGroup', unknownUserId, 'Intakeafe1a752Workflow', 'Sara Adelsara.adelYou']))
+    ['egx-examinersGroupRevoke', `${unknownUserId}Revoke`, 'Intakeafe1a752Workflow', 'Sara Adelsara.adelYouRevoke']))
   fireEvent.click(screen.getByRole('button', { name: 'Revoke role' }))
   await waitFor(() => expect(calls.some(call => call.method === 'DELETE'
     && call.url === `/api/admin/applications/hr/roles/examiner/grants/user/${adminUserId}`)).toBe(true))
   expect(await screen.findByText('Revoked the role examiner from Sara Adel.')).toBeTruthy()
   expect(screen.queryByText('Granted the role examiner to Sara Adel.')).toBeNull()
-  await waitFor(() => expect(holders()).toEqual(['egx-examinersGroup', unknownUserId, 'Intakeafe1a752Workflow']))
+  await waitFor(() => expect(holders()).toEqual(['egx-examinersGroupRevoke', `${unknownUserId}Revoke`, 'Intakeafe1a752Workflow']))
 
   // Revoking Membership removes the row.
   fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
@@ -184,4 +184,47 @@ test('A role nobody holds says so', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
   expect(await screen.findByText('Not granted to anyone yet.')).toBeTruthy()
   expect(screen.queryByRole('list', { name: 'Who holds examiner' })).toBeNull()
+})
+
+test('A role is revoked from its holder\'s row, and Workflows are named', async () => {
+  const workflowMember = { userId: workflowActorId, displayName: 'Intake', workflow: 'afe1a752', creator: false, reviewer: false }
+  let grants = [
+    { granteeType: 'group', grantee: 'egx/examiners', self: false },
+    { granteeType: 'user', grantee: unknownUserId, self: false },
+    { granteeType: 'user', grantee: workflowActorId, workflow: 'afe1a752', displayName: 'Intake', self: false },
+  ]
+  const deleted: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/bff/csrf') return json({ token: 'test-token' })
+    if (url === '/bff/user') return json({ groups: ['egx-admins'] })
+    if (url === '/api/admin/applications') return json({ items: [application] })
+    if (url === '/api/admin/applications/hr/memberships') return json({ memberships: [workflowMember], groups: [] })
+    if (url === '/api/admin/applications/hr/roles') return json({ roles: [{ name: 'examiner', permissions: [], grants }] })
+    if (init?.method === 'DELETE') {
+      deleted.push(url)
+      grants = grants.filter(grant => !url.endsWith(`/${grant.granteeType}/${encodeURIComponent(grant.grantee)}`))
+      return new Response(null, { status: 204 })
+    }
+    return json({}, 404)
+  }))
+  renderApp()
+  fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
+
+  const member = (await screen.findByRole('button', { name: 'Manage roles' })).closest('tr')!
+  expect(member.textContent).toContain('IntakeWorkflowafe1a752')
+  expect(screen.queryByText(workflowActorId)).toBeNull()
+
+  // A user the directory no longer knows can still be revoked, without searching for them.
+  fireEvent.click(await screen.findByRole('button', { name: `Revoke examiner from ${unknownUserId}` }))
+  expect(await screen.findByText(`Revoked the role examiner from ${unknownUserId}.`)).toBeTruthy()
+  await waitFor(() => expect(screen.queryByRole('button', { name: `Revoke examiner from ${unknownUserId}` })).toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke examiner from egx/examiners' }))
+  await waitFor(() => expect(deleted).toEqual([
+    `/api/admin/applications/hr/roles/examiner/grants/user/${unknownUserId}`,
+    '/api/admin/applications/hr/roles/examiner/grants/group/egx%2Fexaminers',
+  ]))
+
+  // The Release manages a Workflow's roles, so its row has no button.
+  await waitFor(() => expect(screen.queryByRole('button', { name: /^Revoke examiner from/ })).toBeNull())
+  expect(screen.getByRole('list', { name: 'Who holds examiner' }).textContent).toContain('Intake')
 })

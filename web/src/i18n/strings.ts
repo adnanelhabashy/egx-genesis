@@ -495,6 +495,7 @@ export const strings = {
   'admin.roleGroup': { ar: 'مجموعة', en: 'Group' },
   'admin.roleWorkflow': { ar: 'سير عمل', en: 'Workflow' },
   'admin.roleSelf': { ar: 'أنت', en: 'You' },
+  'admin.revokeRoleFrom': { ar: 'سحب الدور {role} من {name}', en: 'Revoke {role} from {name}' },
   'admin.grantRole': { ar: 'منح الدور', en: 'Grant role' },
   'admin.revokeRole': { ar: 'سحب الدور', en: 'Revoke role' },
   'admin.search': { ar: 'ابحث عن مستخدمين ومجموعات', en: 'Search users and groups' },
