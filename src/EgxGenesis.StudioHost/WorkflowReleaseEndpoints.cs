@@ -9,7 +9,15 @@ internal static class WorkflowReleaseEndpoints
 {
     internal sealed record PublishRequest(Guid ApplicationId);
 
-    internal static void MapWorkflowReleaseEndpoints(this WebApplication app) =>
+    internal static void MapWorkflowReleaseEndpoints(this WebApplication app)
+    {
+        // #527: what Review shows, since Workflow Drafts live only in Elsa. Reads, never publishes.
+        app.MapPost("/internal/workflows/review", async (PublishRequest body, HttpContext context,
+            IWorkflowReviewReader workflows) =>
+            ServiceIdentityAuthenticationExtensions.RefuseNonInternal(context)
+                ?? Results.Ok(await workflows.ReadAsync(body.ApplicationId, context.RequestAborted)))
+            .RequireAuthorization(ServiceIdentityAuthentication.Policy);
+
         app.MapPost("/internal/workflows/publish", async (PublishRequest body, HttpContext context,
             IWorkflowReleasePublisher workflows) =>
         {
@@ -37,4 +45,5 @@ internal static class WorkflowReleaseEndpoints
                 return Results.BadRequest(new { error = "invalid_workflow", errors = new[] { exception.Message } });
             }
         }).RequireAuthorization(ServiceIdentityAuthentication.Policy);
+    }
 }

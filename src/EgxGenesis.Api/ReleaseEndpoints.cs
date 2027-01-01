@@ -277,7 +277,8 @@ public static class ReleaseEndpoints
         // The Review screen (#216): a Creator submits its Draft; a Reviewer reads every
         // Definition's Draft beside the active content, returns one with a note and publishes.
         design.MapGet("/review", async (string slug, HttpContext context,
-            IApplications applications, IAccess access) =>
+            IApplications applications, IAccess access, WorkflowReleaseClient workflowReleases,
+            ILoggerFactory loggers) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } actorId)
                 return Results.Forbid();
@@ -292,16 +293,49 @@ public static class ReleaseEndpoints
             var isReviewer = DesignTimeAuthorization.IsAdmin(context.User)
                 || (await access.GetMembershipAsync(application.Id, actorId, context.RequestAborted))?.Reviewer == true;
             var review = await applications.GetReviewAsync(application.Id, context.RequestAborted);
+
+            // #527: Creators design Workflows in Elsa Studio, which stores their Drafts itself. When
+            // it cannot be read the Reviewer is told; silence would look like "nothing changed".
+            IReadOnlyList<WorkflowReleaseClient.WorkflowReview> workflows = [];
+            var workflowsUnavailable = false;
+            try
+            {
+                workflows = await workflowReleases.ReviewAsync(application.Id, context.RequestAborted);
+            }
+            catch (Exception exception) when (!context.RequestAborted.IsCancellationRequested
+                && exception is HttpRequestException or TaskCanceledException)
+            {
+                loggers.CreateLogger(typeof(ReleaseEndpoints)).LogWarning(exception,
+                    "Review could not read the Workflows of {Application}.", slug);
+                workflowsUnavailable = true;
+            }
             return Results.Ok(new
             {
+                workflowsUnavailable,
                 role = isReviewer ? "reviewer" : "creator",
-                definitions = review.Definitions.Select(definition => new
-                {
-                    kind = definition.Kind.ToString(),
-                    key = definition.Key,
-                    draft = definition.Draft,
-                    active = definition.Active,
-                }),
+                // Elsa's Version is the one that runs, so it stands for a platform row with the same key,
+                // unless only the platform row changed.
+                definitions = review.Definitions
+                    .Where(definition => !workflows.Any(workflow => SameWorkflow(workflow, definition)
+                        && !OnlyPlatformRowChanged(workflow, definition)))
+                    .Select(definition => new
+                    {
+                        kind = definition.Kind.ToString(),
+                        key = definition.Key,
+                        name = definition.Key,
+                        draft = definition.Draft,
+                        active = definition.Active,
+                    })
+                    .Concat(workflows.Where(workflow => !review.Definitions.Any(definition =>
+                        SameWorkflow(workflow, definition) && OnlyPlatformRowChanged(workflow, definition)))
+                    .Select(workflow => new
+                    {
+                        kind = nameof(DefinitionKind.Workflow),
+                        key = workflow.DefinitionId,
+                        name = workflow.Name,
+                        draft = workflow.Draft,
+                        active = workflow.Active,
+                    })),
                 returns = review.Returns.Select(entry => new
                 {
                     kind = entry.Kind.ToString(),
@@ -714,4 +748,11 @@ public static class ReleaseEndpoints
             ? (application, actorId, null)
             : (null, actorId, Results.Forbid());
     }
+
+    private static bool SameWorkflow(WorkflowReleaseClient.WorkflowReview workflow, ReviewDefinition definition) =>
+        definition.Kind == DefinitionKind.Workflow && definition.Key == workflow.DefinitionId;
+
+    private static bool OnlyPlatformRowChanged(WorkflowReleaseClient.WorkflowReview workflow,
+        ReviewDefinition definition) =>
+        workflow.Draft == workflow.Active && definition.Draft != definition.Active;
 }

@@ -17,6 +17,7 @@ import { EmptyState, PageHeader } from '../ui/components/page-header'
 import { Skeleton } from '../ui/components/skeleton'
 import { StatusBadge } from '../ui/components/status-badge'
 import { Textarea } from '../ui/components/textarea'
+import { workflowChanges } from './workflowChanges'
 
 export type ReviewScreenProps = {
   application: string
@@ -26,6 +27,7 @@ export type ReviewScreenProps = {
 interface ReviewDefinition {
   kind: string
   key: string
+  name: string
   draft: string | null
   active: string | null
 }
@@ -44,6 +46,7 @@ interface ReviewState {
   returns: ReviewReturn[]
   submittedBy: string | null
   submittedAt: string | null
+  workflowsUnavailable: boolean
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -70,6 +73,7 @@ function readReview(body: unknown): ReviewState | null {
         ? [{
             kind: definition.kind,
             key: definition.key,
+            name: typeof definition.name === 'string' && definition.name ? definition.name : definition.key,
             draft: typeof definition.draft === 'string' ? definition.draft : null,
             active: typeof definition.active === 'string' ? definition.active : null,
           }]
@@ -86,6 +90,7 @@ function readReview(body: unknown): ReviewState | null {
         : []),
     submittedBy: typeof body.submittedBy === 'string' ? body.submittedBy : null,
     submittedAt: typeof body.submittedAt === 'string' ? body.submittedAt : null,
+    workflowsUnavailable: body.workflowsUnavailable === true,
   }
 }
 
@@ -110,18 +115,6 @@ function keyedChanges(active: unknown, draft: unknown, listKey: string, itemKey:
       changes.push(`${listKey}.${key}`)
   }
   return changes.sort()
-}
-
-// ADR-0026: a Workflow is reviewed like any Definition, so the walk names every changed
-// JSON path — expressions.* included — instead of hiding it behind one row.
-function walkChanges(active: unknown, draft: unknown, path: string, changes: string[]): void {
-  if (JSON.stringify(active) === JSON.stringify(draft)) return
-  if (isObject(active) && isObject(draft)) {
-    for (const key of [...new Set([...Object.keys(active), ...Object.keys(draft)])].sort())
-      walkChanges(active[key], draft[key], path ? `${path}.${key}` : key, changes)
-    return
-  }
-  changes.push(path || 'content')
 }
 
 function permissionChanges(active: unknown, draft: unknown): string[] {
@@ -156,11 +149,8 @@ function changedPaths(definition: ReviewDefinition): string[] {
       return keyedChanges(active, draft, 'fields', 'name')
     case 'Form':
       return keyedChanges(active, draft, 'components', 'key')
-    case 'Workflow': {
-      const changes: string[] = []
-      walkChanges(active, draft, '', changes)
-      return changes
-    }
+    case 'Workflow':
+      return workflowChanges(active, draft)
     case 'RolePermissions':
       return permissionChanges(active, draft)
     default:
@@ -282,7 +272,7 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
       return
     }
     if (isObject(body) && body.error === 'workflow_start_step_unclear' && typeof body.workflow === 'string') {
-      // The Workflow has no row here when it changed only in Elsa Studio (#527), so say it in the status.
+      // The refusal carries the Workflow's name, not its key, so say it in the status.
       setStatus(t(lang, 'review.startStepUnclear').replace('{workflow}', body.workflow))
       return
     }
@@ -343,7 +333,10 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
       ) : (
         <p role="status" aria-live="polite" className="sr-only" />
       )}
-      {changed.length === 0 && (
+      {review.workflowsUnavailable && (
+        <Alert variant="warning"><AlertDescription>{t(lang, 'review.workflowsUnavailable')}</AlertDescription></Alert>
+      )}
+      {changed.length === 0 && !review.workflowsUnavailable && (
         <EmptyState
           icon={<CheckCircle2Icon className="size-6" aria-hidden="true" />}
           title={t(lang, 'review.empty')}
@@ -353,20 +346,21 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
       <ul className="egx-review-changes space-y-4">
         {changed.map(({ definition, changes, returned }) => {
           const id = rowId(definition)
+          const title = `${definition.kind} · ${definition.name}`
           return (
             <li key={id}>
               <Card>
                 <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold">
                     <GitCompareArrowsIcon className="size-4 text-primary" aria-hidden="true" />
-                    <span>{definition.kind} · {definition.key}</span>
+                    <span>{title}</span>
                   </CardTitle>
                   <Badge variant="gold" className="egx-tabular">
                     {t(lang, 'review.changesCount').replace('{count}', String(changes.length))}
                   </Badge>
                 </CardHeader>
                 <CardContent className="space-y-4 pt-5">
-                  <section aria-label={`${definition.kind} · ${definition.key}`} className="space-y-4">
+                  <section aria-label={title} className="space-y-4">
                     <ul className="space-y-1.5 border-s-2 border-[var(--gold-border)] ps-4 text-sm text-muted-foreground">
                       {changes.map((path) => (
                         <li key={path}>
@@ -385,7 +379,7 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
                     {reviewer && (
                       <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-4">
                         <label className="block space-y-1.5 text-sm font-medium">
-                          <span>{t(lang, 'review.noteFor').replace('{definition}', `${definition.kind} · ${definition.key}`)}</span>
+                          <span>{t(lang, 'review.noteFor').replace('{definition}', title)}</span>
                           <Textarea value={notes[id] ?? ''}
                             onChange={(event) => setNotes((previous) => ({ ...previous, [id]: event.target.value }))} />
                         </label>
@@ -419,7 +413,7 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
             </Button>
           )}
           {reviewer && (
-            <Button type="button" onClick={() => void publish()}>
+            <Button type="button" disabled={review.workflowsUnavailable} onClick={() => void publish()}>
               <UploadCloudIcon className="size-4" aria-hidden="true" />
               <span>{t(lang, 'review.publish')}</span>
             </Button>

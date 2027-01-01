@@ -224,6 +224,7 @@ public sealed class ServiceIdentityTests(BffLoginFixture fixture) : IClassFixtur
     [Theory]
     [InlineData("api", "/internal/releases/refresh")]
     [InlineData("studio", "/internal/workflows/publish")]
+    [InlineData("studio", "/internal/workflows/review")]
     [InlineData("worker", "/internal/releases/refresh")]
     public async Task Old_token_rejected(string host, string path)
     {
@@ -235,6 +236,7 @@ public sealed class ServiceIdentityTests(BffLoginFixture fixture) : IClassFixtur
     [Theory]
     [InlineData("api", "/internal/releases/refresh")]
     [InlineData("studio", "/internal/workflows/publish")]
+    [InlineData("studio", "/internal/workflows/review")]
     [InlineData("worker", "/internal/releases/refresh")]
     public async Task Ordinary_service_identity_cannot_call_internal_routes(string host, string path)
     {
