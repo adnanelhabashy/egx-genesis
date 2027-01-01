@@ -43,6 +43,9 @@
   --egx-brand-bg: linear-gradient(155deg, #09131f 0%, #0d2b31 52%, #0f766e 100%);
   --egx-brand-mark: #5eead4;
   --egx-row-hover: #f1f5f9;
+  --egx-gold: #86600f;
+  --egx-gold-soft: rgba(180, 134, 43, 0.11);
+  --egx-gold-border: rgba(180, 134, 43, 0.34);
   --egx-soft: rgba(15, 118, 110, 0.08);
   --egx-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
   --egx-radius: 0.625rem;
@@ -70,6 +73,9 @@
   --egx-brand-bg: linear-gradient(155deg, #060b14 0%, #0a2229 55%, #0e5a54 100%);
   --egx-brand-mark: #5eead4;
   --egx-row-hover: #182438;
+  --egx-gold: #e5b95c;
+  --egx-gold-soft: rgba(229, 185, 92, 0.14);
+  --egx-gold-border: rgba(229, 185, 92, 0.34);
   --egx-soft: rgba(45, 212, 191, 0.12);
   --egx-shadow-xs: 0 1px 2px rgba(2, 6, 23, 0.45);
   --egx-shadow: 0 1px 2px rgba(2, 6, 23, 0.45), 0 24px 48px -18px rgba(2, 6, 23, 0.72);
@@ -342,7 +348,7 @@ html[lang^="ar"] #sidebar .dropdown-header { letter-spacing: 0; }
 .btn { --bs-btn-border-radius: var(--egx-radius); font-weight: 600; }
 .btn-sm, .btn-group-sm > .btn { --bs-btn-border-radius: 0.5rem; }
 /* Mayan styles its generic "Actions" menus as danger; they are not destructive. */
-.btn-primary, #menu-actions .btn-danger {
+.btn-primary, #menu-actions .btn-danger, #mayan-multi-item-actions .btn-danger {
   --bs-btn-color: var(--egx-primary-fg);
   --bs-btn-bg: var(--egx-primary);
   --bs-btn-border-color: var(--egx-primary);
@@ -382,6 +388,78 @@ label { font-weight: 600; }
   --bs-pagination-bg: var(--egx-card);
   --bs-pagination-border-color: var(--egx-border);
 }
+
+/* ---- Details ---- */
+/* Side menu: Mayan fills the list row on hover/selection behind the rounded link; and
+   top-level links and group buttons must share one box so their icons line up. */
+#accordion-sidebar li, #accordion-sidebar li:hover, #accordion-sidebar li.active { background: transparent !important; }
+#accordion-sidebar li { margin-block-end: 0.125rem; }
+#accordion-sidebar > .accordion-item > .accordion-header > a,
+#accordion-sidebar > .accordion-item > .accordion-header > .accordion-button {
+  display: flex; align-items: center; gap: 0.75rem !important; inline-size: 100%; margin: 0 0 0.125rem;
+  min-block-size: 2.625rem; padding: 0.5rem 0.75rem !important; font-size: 0.9375rem; font-weight: 500; color: var(--egx-fg) !important;
+}
+#accordion-sidebar .a-main-menu-accordion-link { gap: 0.625rem; }
+#accordion-sidebar .accordion-body a { display: flex; align-items: center; }
+#accordion-sidebar .mayan-icon { color: var(--egx-muted-fg); font-size: 1.0625rem; line-height: 1; }
+#accordion-sidebar .accordion-body .mayan-icon { font-size: 0.9375rem; }
+#accordion-sidebar > .accordion-item > .accordion-header > .accordion-button:not(.collapsed) { color: var(--egx-primary) !important; font-weight: 600; }
+#accordion-sidebar .accordion-button:not(.collapsed) .mayan-icon,
+#accordion-sidebar li.active .mayan-icon, #accordion-sidebar a.active .mayan-icon, #accordion-sidebar a:hover .mayan-icon { color: var(--egx-primary); }
+#main-menu-footer p { margin: 0; line-height: 1.5; font-size: 0.6875rem; }
+#main-menu-footer br { display: none; }
+
+/* Selection */
+.card.card-item { box-shadow: var(--egx-shadow) !important; }
+.card.card-item:has(input:checked) { border-color: var(--egx-primary) !important; box-shadow: 0 0 0 2px var(--egx-primary), var(--egx-shadow) !important; }
+.table > tbody > tr:has(input:checked) > * { background: var(--egx-soft); --bs-table-accent-bg: transparent; }
+.card-item .card-footer .btn, .table .btn-link, .table .dropdown-toggle { border-radius: 0.5rem; }
+.card-item .card-footer .btn:hover, .table td .dropdown-toggle:hover { background: var(--egx-soft); color: var(--egx-primary); }
+
+/* Count as a Genesis chip */
+.row > .col-12 > h4.mayan-h4:first-child {
+  display: inline-block; margin-block-end: 0.75rem; padding: 0.1875rem 0.75rem; border-radius: 999px;
+  border: 1px solid var(--egx-gold-border); background: var(--egx-gold-soft); color: var(--egx-gold); font-size: 0.75rem;
+}
+
+/* Menus */
+.dropdown-menu { min-inline-size: 13rem; font-size: 0.875rem; }
+.dropdown-item { display: flex; align-items: center; gap: 0.625rem; font-size: 0.875rem !important; font-weight: 500; }
+.dropdown-item .mayan-icon { color: var(--egx-muted-fg); }
+.dropdown-item:hover .mayan-icon, .dropdown-item:focus .mayan-icon { color: var(--egx-primary); }
+.dropdown-item.text-danger .mayan-icon { color: inherit; }
+.dropdown-header { color: var(--egx-fg); font-size: 0.875rem; font-weight: 700; }
+.dropdown-divider, .dropdown-menu hr { margin: 0.25rem 0; border-color: var(--egx-border); opacity: 1; }
+
+/* Messages: a quiet card with a coloured edge instead of a solid block */
+.toast[class*="text-bg-"] {
+  background: var(--egx-card) !important; color: var(--egx-fg) !important; border: 1px solid var(--egx-border) !important;
+  border-inline-start: 4px solid var(--egx-primary) !important; border-radius: 0.75rem; box-shadow: var(--egx-shadow); font-weight: 600;
+}
+.toast.text-bg-danger, .toast.text-bg-error { border-inline-start-color: var(--egx-danger) !important; }
+.toast.text-bg-warning { border-inline-start-color: var(--egx-warning) !important; }
+.toast .btn-close-white { filter: none; }
+[data-bs-theme="dark"] .toast .btn-close-white { filter: invert(1); }
+
+/* Grouped forms (search, settings) */
+.appearance-fieldset { background: var(--egx-card); border: 1px solid var(--egx-border) !important; border-radius: var(--egx-card-radius) !important; padding: 1.25rem 1.25rem 0.25rem !important; margin-block-end: 1rem; box-shadow: var(--egx-shadow-xs); }
+.appearance-fieldset > .appearance-legend { float: inline-start; position: static; inline-size: 100%; margin: 0 0 0.875rem !important; padding: 0 !important; background: transparent !important; border: 0; color: var(--egx-fg) !important; font-size: 1rem; font-weight: 700; }
+.appearance-fieldset > .appearance-legend + * { clear: both; }
+
+/* Inline alerts: tinted, not solid */
+.alert { --egx-tone: var(--egx-primary); background: color-mix(in srgb, var(--egx-tone) 9%, var(--egx-card)); color: var(--egx-fg); border: 1px solid color-mix(in srgb, var(--egx-tone) 30%, transparent); border-inline-start: 4px solid var(--egx-tone); border-radius: 0.75rem; }
+.alert-danger { --egx-tone: var(--egx-danger); }
+.alert-warning { --egx-tone: var(--egx-warning); }
+.alert a, .alert .alert-link { color: inherit; }
+
+/* Mayan fades this block to 75%, which drops muted text below AA contrast. */
+.dashboards-panel-widget-empty { opacity: 1; }
+
+/* Empty lists */
+.mayan-icon-2x:has(+ h4) { display: grid; place-items: center; inline-size: 4rem; block-size: 4rem; margin: 2rem auto 1rem; border-radius: 999px; background: var(--egx-soft); color: var(--egx-primary); font-size: 1.5rem; }
+.mayan-icon-2x + h4.mayan-h4 { font-size: 1.125rem; color: var(--egx-fg); }
+.mayan-icon-2x + h4.mayan-h4 + p { max-inline-size: 34rem; margin-inline: auto; color: var(--egx-muted-fg); }
+.mayan-icon-2x + h4 ~ div { margin-block-end: 2rem; }
 
 /* ---- Login page (Genesis identity, two-pane >= 960px) ---- */
 body#body-plain {
