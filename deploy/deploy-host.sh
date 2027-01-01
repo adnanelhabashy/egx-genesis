@@ -54,7 +54,9 @@ fi
 lb_container=${EGX_LB_CONTAINER:-egx-lb}
 lb_socket=${EGX_SOCKET:-/tmp/egx-haproxy-admin.sock}
 drain_timeout=${EGX_DRAIN_TIMEOUT:-30}
-health_timeout=${EGX_HEALTH_TIMEOUT:-120}
+health_timeout=${EGX_HEALTH_TIMEOUT:-300} # Mayan's first boot migrates its database
+# Jobs that finish. `up --wait` reports a finished container as a failure, so they run on their own.
+one_shot_services="seaweedfs-init mayan-setup"
 ready_timeout=${EGX_READY_TIMEOUT:-60}
 
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
@@ -157,7 +159,7 @@ if [[ $mode == --status ]]; then
 fi
 
 # Fail before changing routing if the host configuration is invalid or a backend has no peer.
-required_services=$(compose config --services)
+required_services=$(compose config --services | grep -vxF "$(tr ' ' '\n' <<< "$one_shot_services")")
 rows=$(lb_servers)
 if ! awk -v host="$host" -F '[ /]+' '
     $2 == host { required[$1] = 1; found = 1 }
@@ -188,7 +190,9 @@ wait_for "$host to finish in-flight requests" "$drain_timeout" no_sessions
 
 log "deploying $host"
 if (( pull )); then compose pull; fi
-compose up -d --remove-orphans --wait --wait-timeout "$health_timeout"
+# shellcheck disable=SC2086 # service names, one word each
+compose up -d --remove-orphans --wait --wait-timeout "$health_timeout" $required_services
+for service in $one_shot_services; do compose run --rm -T "$service" < /dev/null; done
 
 log "health-checking $host"
 wait_for "$host to report healthy" "$health_timeout" healthy

@@ -228,6 +228,7 @@ listed above before the plugin is added.
 | Telerik.Licensing | 1.12.2 | Commercial — Telerik Reporting dependency (ADR-0051 exception) | nuget.org | Telerik Reporting licence validation (transitive) |
 | SkiaSharp | pinned at add | MIT | nuget.org | Image processing if needed (ADR-0050); not added in T8 (PDFsharp pages + signature image stamp only) |
 | PDFsharp | 6.2.4 | MIT | nuget.org | T8 Signature Step (ADR-0060): imports original PDF pages (Arabic text preserved) and stamps the signature PNG onto a server-produced Signed Copy; original unchanged. PDFsharp 6.5+ (AGPL), PdfKit/QuestPDF/iText excluded; PdfPig is not added to the product. Migration/upgrade check first |
+| System.Security.Cryptography.Pkcs | 10.0.16 | MIT | nuget.org | Pinned above the 8.0.1 that PDFsharp 6.2.4 asks for, which has GHSA-846f-f764-76mx (high) and GHSA-2fmv-rv2c-59x7 |
 | Mapperly / Corvus.JsonSchema / YARP | pinned at add | Apache-2.0 / Apache-2.0 / MIT | nuget.org / npmjs | Mapping / JSON Schema / BFF proxy, only if needed (ADR-0050) |
 | IBM Plex Sans Arabic / Noto Sans Arabic | pinned at add | OFL-1.1 | google/fonts → bundled | Bilingual fonts, bundled locally (ADR-0010) |
 

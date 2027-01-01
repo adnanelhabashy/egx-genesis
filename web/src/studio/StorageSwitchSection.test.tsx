@@ -68,7 +68,7 @@ test('A Reviewer requests after a confirmation, then approves', async () => {
   const send = server()
   designer()
   const section = await screen.findByRole('region', { name: 'Storage Mode switch' })
-  expect(section.textContent).toContain('No switch to a Managed Table has been requested')
+  await waitFor(() => expect(section.textContent).toContain('No switch to a Managed Table has been requested'))
 
   // Cancel sends nothing and returns the focus.
   fireEvent.click(within(section).getByRole('button', { name: 'Request switch' }))

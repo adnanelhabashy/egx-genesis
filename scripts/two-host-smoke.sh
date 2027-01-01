@@ -197,6 +197,20 @@ AUTH_MANAGE_USERS_CLIENT_ID=egx-manage-users
 AUTH_MANAGE_USERS_CLIENT_SECRET=throwaway-proof-only
 AUTH_KEYRING_DIR=${keyring_dir:-$work/keyring}
 AUTH_KEYRING_CERTIFICATE_PASSWORD=throwaway
+ATTACHMENTS_ACCESS_KEY=egx-attachments-proof
+ATTACHMENTS_SECRET_KEY=$attachments_secret
+SIGNATURE_IMAGE_KEY=$signature_key
+EMAIL_DESIGNER_DELIVERY_KEY=$delivery_key
+EMAIL_APPROVAL_BASE_URL=https://{slug}.egx.test
+EMAIL_APPROVAL_TOTP_KEY=$totp_key
+MAYAN_S3_ACCESS_KEY=mayan-proof
+MAYAN_S3_SECRET_KEY=$mayan_s3_secret
+MAYAN_DB_PASSWORD=$mayan_db_pw
+MAYAN_ADMIN_PASSWORD=$mayan_admin_pw
+MAYAN_SECRET_KEY=$mayan_secret_key
+MAYAN_EMAIL_HOST=relay.egx.test
+MAYAN_EMAIL_FROM_ADDRESS=mayan@egx.test
+MAYAN_OIDC_CLIENT_SECRET=$mayan_oidc_secret
 PLATFORM_INTERNAL_CLIENT_ID=platform-internal
 PLATFORM_INTERNAL_CLIENT_SECRET=platform-internal-dev-only
 PLATFORM_RUNTIME_AUDIENCE=egx-api
@@ -239,6 +253,13 @@ for tool in docker curl openssl; do
 done
 
 log "building the images"
+# Attachments, signing and Mayan (ADR-0059..0061). Generated once: both hosts share them, and a
+# changed value would make a repeated deploy replace containers.
+attachments_secret=$(openssl rand -hex 16) mayan_s3_secret=$(openssl rand -hex 16)
+mayan_db_pw=$(openssl rand -hex 16) mayan_admin_pw=$(openssl rand -hex 16)
+mayan_secret_key=$(openssl rand -hex 32) mayan_oidc_secret=$(openssl rand -hex 16)
+signature_key=$(openssl rand -base64 32) delivery_key=$(openssl rand -base64 32) totp_key=$(openssl rand -base64 32)
+sh docker/mayan/fetch-models.sh
 write_host_env h1
 write_host_env h2
 host h1 build
@@ -284,7 +305,11 @@ host h1 run --rm --no-deps \
     worker migrate-workflows
 
 for name in h1 h2; do
-    host "$name" up -d --wait --wait-timeout 180
+    # `up --wait` reports a finished one-shot job as a failure, so those run on their own.
+    # shellcheck disable=SC2046 # service names, one word each
+    host "$name" up -d --wait --wait-timeout 600 \
+        $(host "$name" config --services | grep -vxE 'seaweedfs-init|mayan-setup')
+    for job in seaweedfs-init mayan-setup; do host "$name" run --rm -T "$job"; done
 done
 lb up -d
 wait_for_status UP 90

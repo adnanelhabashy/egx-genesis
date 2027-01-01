@@ -3,7 +3,7 @@
 // redact both token path forms plus the raw Referer.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -169,23 +169,21 @@ test("Runtime_bundle_redacts_sign_and_enroll_paths_in_access_and_error_logs", as
   assert.match(nginx, /map \$http_referer \$egx_bundle_log_referer/);
   assert.match(nginx, /\/sign\/enroll\/\[redacted\]\$egx_bundle_ref_rest3/);
   assert.match(nginx, /access_log \/dev\/stdout egx_bundle_redacted;/);
-  assert.match(nginx, /error_log \/dev\/stderr crit;/);
+  assert.match(nginx, /error_log \/dev\/stderr emerg;/);
 
   const id = String(process.pid);
   const name = `egx-bundle-log-${id}`;
-  const dir = mkdtempSync(join(tmpdir(), "egx-bundle-log-"));
   try {
-    writeFileSync(join(dir, "runtime.html"), "<!doctype html><html><body>runtime</body></html>");
-    writeFileSync(join(dir, "sign.html"), "<!doctype html><html><body>sign</body></html>");
-    mkdirSync(join(dir, "assets"));
     docker("run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::8080",
       "-e", "EGX_BUNDLE_ENTRY=runtime.html",
       "-v", `${join(root, "deploy/nginx/bundle.conf.template").replace(/\\/g, "/")}:/etc/nginx/templates/default.conf.template:ro`,
-      "-v", `${dir.replace(/\\/g, "/")}:/usr/share/nginx/html:ro`,
       "nginx:1.29-alpine");
+    // Written inside the container: Docker Desktop ignores file modes on bind mounts.
+    docker("exec", name, "sh", "-c", "cd /usr/share/nginx/html && echo sign > sign.html && echo runtime > runtime.html");
     const port = containerPort(name, "8080/tcp");
     await waitReady(port, "/healthz");
     const shell = `SYNTHETIC-BUNDLE-SHELL-${id}`;
+    const unreadable = `SYNTHETIC-BUNDLE-UNREADABLE-${id}`;
     const enroll = `SYNTHETIC-BUNDLE-ENROLL-${id}`;
     const apiEnroll = `SYNTHETIC-BUNDLE-API-ENROLL-${id}`;
     const referer = `SYNTHETIC-BUNDLE-REFERER-${id}`;
@@ -194,18 +192,20 @@ test("Runtime_bundle_redacts_sign_and_enroll_paths_in_access_and_error_logs", as
     await request(port, `/api/sign/enroll/${apiEnroll}`, {
       Referer: `https://example.test/sign/${referer}`,
     });
+    // A file nginx may not read makes it log the raw request line at crit.
+    docker("exec", name, "chmod", "700", "/usr/share/nginx/html");
+    await request(port, `/sign/${unreadable}`);
     await new Promise((resolve) => setTimeout(resolve, 250));
     const written = dockerLogs(name);
     assert.ok(written.includes("/sign/[redacted]"), "shell token was not logged as redacted");
     assert.ok(written.includes("/sign/enroll/[redacted]"), "enroll token was not logged as redacted");
     assert.ok(written.includes("/api/sign/enroll/[redacted]"), "API enroll token was not logged as redacted");
     assert.ok(written.includes("https://example.test/sign/[redacted]"), "Referer token was not logged as redacted");
-    for (const marker of [shell, enroll, apiEnroll, referer]) {
+    for (const marker of [shell, unreadable, enroll, apiEnroll, referer]) {
       assert.ok(!written.includes(marker), `credential reached the bundle log: ${marker}`);
     }
   } finally {
     spawnSync("docker", ["rm", "-f", name], { encoding: "utf8" });
-    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -221,5 +221,6 @@ test("Gateway_log_maps_redact_both_token_forms_and_the_referer", () => {
   assert.match(gateway, /\/api\/sign\/enroll\/\[redacted\]\$egx_ref_rest4/);
   assert.match(gateway, /\/sign\/enroll\/\[redacted\]\$egx_ref_rest3/);
   assert.match(gateway, /\$status \$body_bytes_sent "\$egx_log_referer"/);
-  assert.match(gateway, /error_log \/dev\/stderr crit;/);
+  assert.match(gateway, /error_log \/dev\/stderr emerg;/);
+  assert.doesNotMatch(gateway, /error_log (?!\/dev\/stderr emerg;)/);
 });
