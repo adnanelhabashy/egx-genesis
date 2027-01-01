@@ -10,7 +10,7 @@ Read this once. Then follow the issue, not the repository.
 6. Commit. Repeat step 4 for the next numbered step.
 7. The **Tests to write** table is the agreed list of seams. Add a test only if a step has none.
 8. Two failed attempts at the same failure: use skill `diagnosing-bugs`; still failing, stop and comment on the issue with the exact error.
-9. Before the PR: the issue's filter, `scripts/test.sh` once, skill `code-review`. PR title ends `(fixes #N)`.
+9. Before the PR: the issue's filter and the test classes your change can affect, skill `code-review`. PR title ends `(fixes #N)`.
 10. CI green. Never merge, never push to `main`, never weaken or delete a test to pass.
 
 ## CI
