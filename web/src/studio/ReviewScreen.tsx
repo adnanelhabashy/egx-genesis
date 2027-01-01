@@ -272,7 +272,13 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
       && typeof body.key === 'string' && errors.length > 0) {
       const shown = body.error === 'storage_switch_started'
         ? [t(lang, 'review.switchStarted').replace('{entity}', body.key)] : errors
-      setRowErrors((previous) => ({ ...previous, [`${body.kind}/${body.key}`]: shown }))
+      const id = `${body.kind}/${body.key}`
+      // A change elsewhere can break a Definition that did not change, such as a live Form that
+      // uses a renamed field. It has no row here, so say it in the status.
+      if (review?.definitions.some((definition) => rowId(definition) === id && changedPaths(definition).length > 0))
+        setRowErrors((previous) => ({ ...previous, [id]: shown }))
+      else
+        setStatus(`${t(lang, 'review.publishFailed')}: ${body.kind} · ${body.key}: ${shown.join('; ')}`)
       return
     }
     if (isObject(body) && body.error === 'workflow_start_step_unclear' && typeof body.workflow === 'string') {

@@ -1,17 +1,10 @@
 # Checkpoint 8: after #107 (end of Phase 5)
 
-> **Walked in a browser on 2026-12-31, not passed yet.** Claude walked every step that can be reached, on this machine with the real stack (Chromium driven by a script). 29 steps pass, 4 pass only in part or cannot be done, and 13 wait for other work. No person has walked it yet.
+> **Walked in a browser on 2026-12-31 and 2027-01-01, not passed yet.** Claude walked every step that can be reached, on this machine with the real stack (Chromium driven by a script). 33 of 46 steps pass and 13 wait for other work. No person has walked it yet.
 >
-> **Pass:** A1, B3 to B6, C1 to C8, D1 to D3, E1 to E5, F5 to F7, G2, G3, G7 to G9. A1, C2, C5, D2, G2, G3 and G8 failed at first; #524 fixed them, and each was walked again after its fix.
+> **Pass:** A1, A5, B1 to B6, C1 to C8, D1 to D3, E1 to E5, F5 to F7, G1 to G3, G7 to G9. A1, C2, C5, D2, G2, G3 and G8 failed at first; #524 fixed them, and each was walked again after its fix.
 >
-> **Pass in part, or cannot be done (#529):**
->
-> | Step | What is missing |
-> |---|---|
-> | A5 | The Studio could not retire a field or copy one; #539 adds both. Not walked again yet |
-> | B1 | Right-to-left and paging work, but headers hold one language only |
-> | B2 | Sorting works; the search box was missing and is added by #538. Not walked again yet |
-> | G1 | The Detail List works; the Rule editor cannot build `sum(lines.amount)` |
+> **Walked again on 2027-01-01, after #529:** A5, B1, B2 and G1. A5 failed once more: the server refused the Publish and named the Form, but the Review screen showed nothing, because a Form that did not change has no row there. That is fixed, and the message was seen in the browser.
 >
 > **Waiting for other work:**
 >
@@ -117,7 +110,8 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 - A Workflow where every step has an incoming arrow (send-back loops) needs a **Start** activity, connected to its first step. Without it Publish is refused and says so (#526).
 - #527: Review does not list a change made only in Elsa Studio.
 - #528: an attachment left empty stops a Workflow start. Choose a file.
-- #529 and #530: missing Studio features, and small display problems found in the walk.
+- #530: small display problems found in the walk.
+- A Workflow published before #526 was fixed is not checked again until it changes. It can therefore still start at the wrong step; add a **Start** activity in Elsa Studio and publish it.
 
 ## If a step fails
 
