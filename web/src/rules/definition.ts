@@ -7,7 +7,7 @@ import {
   type RuleResult,
   type RuleValue,
 } from './evaluator'
-import { expressionFieldKeys, type RuleField } from './formData'
+import { expressionFieldKeys, gridChildren, gridKeys, type RuleField } from './formData'
 import { isJsonObject, isTaggedValue, type JsonObject, type TaggedValue } from './rule-format'
 
 export type RuleKind = 'visibility' | 'required' | 'calculation'
@@ -132,6 +132,7 @@ export function sameTaggedValue(a: TaggedValue | null | undefined, b: TaggedValu
  * literal shapes and the ADR-0007 depth/node caps. */
 export function validateExpression(expression: unknown, fields: readonly RuleField[]): string[] {
   const keys = new Set(fields.map((field) => field.key))
+  const grids = gridKeys(fields)
   const errors: string[] = []
   let nodes = 0
 
@@ -164,8 +165,12 @@ export function validateExpression(expression: unknown, fields: readonly RuleFie
         errors.push(`${path}: field must be a non-empty string`)
         return
       }
-      const first = node.field.split('.')[0]
+      const [first, column] = node.field.split('.')
       if (!keys.has(first)) errors.push(`${path}: "${first}" is not a field on this Form`)
+      else if (column !== undefined && grids.has(first)
+        && !gridChildren(fields.find((field) => field.key === first)!, fields, grids).some((child) => child.key === column)) {
+        errors.push(`${path}: "${column}" is not a column of "${first}" on this Form`)
+      }
       return
     }
 

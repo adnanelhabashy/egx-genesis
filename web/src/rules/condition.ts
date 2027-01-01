@@ -207,3 +207,51 @@ export function expressionToCalculation(expression: unknown): RuleCalculation | 
   }
   return null
 }
+
+export type AggregateOp = 'sum' | 'count' | 'min' | 'max'
+
+export const AGGREGATE_OPS: readonly AggregateOp[] = ['sum', 'count', 'min', 'max']
+
+/** A calculation over the rows of a Detail List: `field` is one of its columns
+ * (`lines.amount`), or for `count` also the list itself (`lines`). */
+export interface RowsCalculation {
+  op: AggregateOp
+  field: string
+}
+
+// A list that was never filled in, or is hidden, is null, and an aggregate over null is a
+// Rule error that blocks the whole Form. The guard gives it the result of an empty list.
+function emptyListResult(op: AggregateOp): JsonObject {
+  return op === 'sum' || op === 'count' ? { t: 'decimal', v: '0' } : { t: 'null' }
+}
+
+export function rowsCalculationToExpression({ op, field }: RowsCalculation): JsonObject {
+  return {
+    op: 'if',
+    args: [
+      { op: 'is_null', args: [{ field: field.split('.')[0] }] },
+      { lit: emptyListResult(op) },
+      { op, args: [{ field }] },
+    ],
+  }
+}
+
+/** Reads a calculation over rows, guarded as the editor writes it or bare; null for
+ * anything else, so a hand-written guard with another result is never overwritten. */
+export function expressionToRowsCalculation(expression: unknown): RowsCalculation | null {
+  if (!isObject(expression) || !Array.isArray(expression.args)) return null
+  const args = expression.args as unknown[]
+  if (expression.op === 'if' && args.length === 3) {
+    const [guard, otherwise, body] = args
+    const calculation = expressionToRowsCalculation(body)
+    if (!calculation || (body as JsonObject).op === 'if') return null
+    const guarded = isObject(guard) && guard.op === 'is_null' && Array.isArray(guard.args) && guard.args.length === 1
+      && isField(guard.args[0]) && guard.args[0].field === calculation.field.split('.')[0]
+    const empty = emptyListResult(calculation.op)
+    const sameResult = isObject(otherwise) && isObject(otherwise.lit)
+      && otherwise.lit.t === empty.t && otherwise.lit.v === empty.v
+    return guarded && sameResult ? calculation : null
+  }
+  const op = AGGREGATE_OPS.find((candidate) => candidate === expression.op)
+  return op && args.length === 1 && isField(args[0]) ? { op, field: args[0].field } : null
+}
