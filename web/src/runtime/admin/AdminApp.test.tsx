@@ -123,9 +123,12 @@ test('AdminApp_states', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Grant role' }))
   await waitFor(() => expect(calls.some(call => call.method === 'PUT'
     && call.url === `/api/admin/applications/hr/roles/examiner/grants/user/${adminUserId}`)).toBe(true))
+  expect(await screen.findByText('Granted the role examiner to Sara Adel.')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Revoke role' }))
   await waitFor(() => expect(calls.some(call => call.method === 'DELETE'
     && call.url === `/api/admin/applications/hr/roles/examiner/grants/user/${adminUserId}`)).toBe(true))
+  expect(await screen.findByText('Revoked the role examiner from Sara Adel.')).toBeTruthy()
+  expect(screen.queryByText('Granted the role examiner to Sara Adel.')).toBeNull()
 
   // Revoking Membership removes the row.
   fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))

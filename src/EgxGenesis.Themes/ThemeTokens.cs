@@ -16,7 +16,7 @@ public sealed record ThemeDefinition(
 {
     public static ThemeDefinition Default { get; } = new(
         "الإفصاح", "Disclosure",
-        new ThemeLogo("image/png", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
+        new ThemeLogo("image/png", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mPgL8sDAAGLAPQCOPOGAAAAAElFTkSuQmCC"),
         "#0f766e", "#b45309", "#ffffff", "#111827",
         "Noto Sans Arabic", "0.5rem", "regular", "light", "sidebar",
         "#b8893b", "#ffffff", "soft", "plain");

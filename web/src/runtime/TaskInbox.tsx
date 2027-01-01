@@ -53,9 +53,11 @@ export interface TaskInboxProps {
   onOpenRecord?: (entity: string, id: string) => void
   /** #83: the clock the overdue badge reads; tests pass a fixed instant. */
   now?: Date
+  /** A change loads the tasks again (#530). */
+  refreshKey?: number
 }
 
-export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord, now = new Date() }: TaskInboxProps) {
+export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord, now = new Date(), refreshKey }: TaskInboxProps) {
   const { locale, t } = useLocale()
   const titleId = useId()
   const [tasks, setTasks] = useState<HumanTaskInfo[] | null>(null)
@@ -83,7 +85,7 @@ export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord, now
     }
   }, [state])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load() }, [load, refreshKey])
 
   const claim = async (task: HumanTaskInfo) => {
     setClaiming(task.id)

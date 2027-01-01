@@ -47,7 +47,7 @@ import { Input } from '../ui/components/input'
 import { Skeleton } from '../ui/components/skeleton'
 import { Textarea } from '../ui/components/textarea'
 import { cn } from '../ui/lib/utils'
-import { listAppDefinitions } from './definitionDraft'
+import { listAppDefinitions, useUnsavedWarning } from './definitionDraft'
 import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
 import { defaultPropsFor, forbiddenProps, fromPuck, toPuck } from './pageAdapter'
 import { checkPage } from './pageA11y'
@@ -118,6 +118,7 @@ export interface PageEditorProps {
     Promise<{ revision: number } | { conflict: number }>
   onDiscard: () => void | Promise<void>
   onDelete?: () => Promise<string | null>
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 function toPuckFields(definition: ComponentDefinition): Fields {
@@ -131,6 +132,9 @@ function toPuckFields(definition: ComponentDefinition): Fields {
   return fields
 }
 
+// #530: a move button that reaches the end stays focusable, so a keyboard user keeps their place.
+const moveButtonClass = 'flex-1 aria-disabled:cursor-not-allowed aria-disabled:opacity-50'
+
 function useSelectedItemPosition() {
   const selectedItem = usePagePuck((s) => s.selectedItem)
   const appState = usePagePuck((s) => s.appState)
@@ -143,14 +147,16 @@ function useSelectedItemPosition() {
     : 0
   const index = selector?.index ?? -1
 
+  const canMove = (delta: number) => index >= 0 && index + delta >= 0 && index + delta < zoneLength
+
   const move = (delta: number) => {
-    if (!selector?.zone || index < 0) return
+    if (!selector?.zone || !canMove(delta)) return
     dispatch({ type: 'reorder', sourceIndex: index, destinationIndex: index + delta, destinationZone: selector.zone })
     // Puck selects by position, so the selection has to follow the moved Component (#524).
     dispatch({ type: 'setUi', ui: { itemSelector: { index: index + delta, zone: selector.zone } } })
   }
 
-  return { selectedItem, selector, index, zoneLength, dispatch, move }
+  return { selectedItem, selector, index, dispatch, canMove, move }
 }
 
 function ComponentPreview({ definition, props, emptyLabel }: {
@@ -226,7 +232,7 @@ function CanvasActionBar({ label, children, parentAction, dragHandle }: {
   dragHandle?: ReactNode
 }) {
   const { t } = useLocale()
-  const { index, zoneLength, move } = useSelectedItemPosition()
+  const { canMove, move } = useSelectedItemPosition()
   return (
     <ActionBar>
       <ActionBar.Group>
@@ -234,12 +240,15 @@ function CanvasActionBar({ label, children, parentAction, dragHandle }: {
         {label && <ActionBar.Label label={label} />}
       </ActionBar.Group>
       <ActionBar.Group>
-        <ActionBar.Action label={t('page.moveUp')} disabled={index <= 0} onClick={() => move(-1)}>
+        {/* #530: not Puck's own action, whose disabled button drops the keyboard focus. */}
+        <button type="button" className="egx-page-move" title={t('page.moveUp')} aria-label={t('page.moveUp')}
+          aria-disabled={!canMove(-1)} onClick={(event) => { event.stopPropagation(); move(-1) }}>
           <ArrowUpIcon className="size-3.5" aria-hidden="true" />
-        </ActionBar.Action>
-        <ActionBar.Action label={t('page.moveDown')} disabled={index < 0 || index >= zoneLength - 1} onClick={() => move(1)}>
+        </button>
+        <button type="button" className="egx-page-move" title={t('page.moveDown')} aria-label={t('page.moveDown')}
+          aria-disabled={!canMove(1)} onClick={(event) => { event.stopPropagation(); move(1) }}>
           <ArrowDownIcon className="size-3.5" aria-hidden="true" />
-        </ActionBar.Action>
+        </button>
         {children}
       </ActionBar.Group>
       {dragHandle && <ActionBar.Group>{dragHandle}</ActionBar.Group>}
@@ -379,7 +388,7 @@ function PropertyPanel({ components, onInvalid }: {
   onInvalid: (name: string, invalid: boolean) => void
 }) {
   const { t } = useLocale()
-  const { selectedItem, selector, index, zoneLength, dispatch, move } = useSelectedItemPosition()
+  const { selectedItem, selector, index, dispatch, canMove, move } = useSelectedItemPosition()
   const definition = components.find((entry) => entry.component === selectedItem?.type)
 
   const update = (name: string, value: unknown) => {
@@ -427,15 +436,15 @@ function PropertyPanel({ components, onInvalid }: {
           </div>
 
           <div className="egx-page-component-actions">
-            <Button size="sm" variant="outline" type="button" className="flex-1"
+            <Button size="sm" variant="outline" type="button" className={moveButtonClass}
               aria-label={`${t('page.moveUp')}: ${definition.label}`}
-              disabled={index <= 0} onClick={() => move(-1)}>
+              aria-disabled={!canMove(-1)} onClick={() => move(-1)}>
               <ArrowUpIcon className="size-3.5" aria-hidden="true" />
               <span>{t('page.moveUp')}</span>
             </Button>
-            <Button size="sm" variant="outline" type="button" className="flex-1"
+            <Button size="sm" variant="outline" type="button" className={moveButtonClass}
               aria-label={`${t('page.moveDown')}: ${definition.label}`}
-              disabled={index < 0 || index >= zoneLength - 1} onClick={() => move(1)}>
+              aria-disabled={!canMove(1)} onClick={() => move(1)}>
               <ArrowDownIcon className="size-3.5" aria-hidden="true" />
               <span>{t('page.moveDown')}</span>
             </Button>
@@ -575,6 +584,11 @@ function PageRoles({ stored, roles, appRoles, disabled, onChange }: {
   )
 }
 
+// What a save would store, in one comparable text. The order of the roles does not matter.
+function snapshot(data: Data, components: ComponentDefinition[], title: LocalisedText, roles: readonly string[]): string {
+  return JSON.stringify([fromPuck(data, components), title, [...roles].sort()])
+}
+
 export function PageEditor({
   page,
   revision,
@@ -586,6 +600,7 @@ export function PageEditor({
   onSave,
   onDiscard,
   onDelete,
+  onDirtyChange,
 }: PageEditorProps) {
   const { t, locale, dir } = useLocale()
   const [data, setData] = useState<Data>(() => toPuck(page))
@@ -603,6 +618,9 @@ export function PageEditor({
     current.includes(name) === invalid ? current
       : invalid ? [...current, name] : current.filter((entry) => entry !== name)), [])
   const blocked = invalidProps.length > 0
+  const [savedSnapshot, setSavedSnapshot] = useState(() => snapshot(data, components, title, roles))
+  // #530: text that is not a valid list yet is an edit too.
+  useUnsavedWarning(blocked || snapshot(data, components, title, roles) !== savedSnapshot, onDirtyChange)
   const emptyLabel = t('page.emptyText')
   const activeBreakpoint = breakpoints.find((bp) => bp.width === width) ?? breakpoints[0]
   const puckOverrides = useMemo(() => ({ actionBar: CanvasActionBar }), [])
@@ -631,6 +649,7 @@ export function PageEditor({
     setNotice('')
     try {
       const next = { ...fromPuck(latest.current, components), roles }
+      const sent = snapshot(latest.current, components, title, roles)
       if (title.ar.trim() || title.en.trim()) next.root.props.title = title
       else delete next.root.props.title
       const result = await onSave(next, currentRevision)
@@ -639,6 +658,7 @@ export function PageEditor({
         return
       }
       setCurrentRevision(result.revision)
+      setSavedSnapshot(sent)
       setNotice(t('studio.saved'))
     } catch {
       setNotice(t('studio.saveFailed'))
@@ -797,9 +817,10 @@ export interface PageDefinitionEditorProps {
   theme?: ThemeTokens
   onSaved?: () => void
   onDeleted?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
-export function PageDefinitionEditor({ application, definitionKey, theme = defaultTheme, onSaved, onDeleted }: PageDefinitionEditorProps) {
+export function PageDefinitionEditor({ application, definitionKey, theme = defaultTheme, onSaved, onDeleted, onDirtyChange }: PageDefinitionEditorProps) {
   const { t } = useLocale()
   const url = `/api/design/applications/${encodeURIComponent(application)}/definitions/Page/${encodeURIComponent(definitionKey)}`
   const [loaded, setLoaded] = useState<{ page: PageDefinition; revision: number; generation: number } | null>(null)
@@ -930,6 +951,6 @@ export function PageDefinitionEditor({ application, definitionKey, theme = defau
   return (
     <PageEditor key={loaded.generation} page={loaded.page} revision={loaded.revision}
       components={builtInComponents} theme={theme} hasActive={hasActive} definitionLabel={`Page · ${definitionKey}`} appRoles={appRoles}
-      onSave={save} onDiscard={discard} onDelete={deleteDraft} />
+      onSave={save} onDiscard={discard} onDelete={deleteDraft} onDirtyChange={onDirtyChange} />
   )
 }

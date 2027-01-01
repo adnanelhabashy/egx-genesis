@@ -99,3 +99,15 @@ test('Shell renders Application Theme logo and name without Genesis mark', () =>
   expect(shellEl.style.getPropertyValue('--gold')).toBe('#b8893b')
   expect(shellEl.style.getPropertyValue('--card')).toBe('#f8fafc')
 })
+
+test.each([['topbar', true], ['portal', true], ['sidebar', false]] as const)(
+  'Page_links_sit_side_by_side_in_the_%s_layout: %s', (template, sideBySide) => {
+    render(
+      <LocaleProvider initialLocale="en">
+        <Shell template={template} appName="Claims" mode="light"
+          menu={[{ key: 'a', label: { ar: 'أ', en: 'First' }, path: '/runtime/pages/a' }]}>content</Shell>
+      </LocaleProvider>,
+    )
+    const list = screen.getByRole('link', { name: 'First' }).closest('ul')!
+    expect(list.classList.contains('md:flex')).toBe(sideBySide)
+  })

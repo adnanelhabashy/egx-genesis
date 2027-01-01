@@ -1,6 +1,8 @@
+using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Persistence;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 
@@ -18,7 +20,7 @@ public static class HistoryEndpoints
 
         app.MapGet("/api/records/{entity}/{id:guid}/history",
             async (string entity, Guid id, HttpContext context, IRecords records,
-                IWorkflowHistory history) =>
+                IWorkflowHistory history, IPartnerScope partnerScope) =>
             {
                 var application = ApplicationHost.ApplicationOf(context);
                 if (application is null)
@@ -34,6 +36,11 @@ public static class HistoryEndpoints
 
                 var steps = await history.RecordStepsAsync(application.Id, id, actorId, groups,
                     context.RequestAborted);
+                var scope = await partnerScope.ResolveAsync(application.Id, actorId, groups,
+                    context.RequestAborted);
+                // #530: a Partner learns no EGX staff names; its people see only their own.
+                var names = await ActorNamesAsync(context, steps.Select(step => step.ActorId).OfType<Guid>()
+                    .Where(id => scope.Mode == PartnerScope.Internal.Mode || id == actorId));
                 return Results.Ok(new
                 {
                     entries = steps.Select(step => new
@@ -41,6 +48,7 @@ public static class HistoryEndpoints
                         at = step.At.ToUniversalTime(),
                         step = step.Step,
                         actor = step.ActorId,
+                        actorName = step.ActorId is { } stepActor ? names.GetValueOrDefault(stepActor) : null,
                         outcome = step.Outcome,
                         comment = step.Comment,
                     }),
@@ -87,6 +95,25 @@ public static class HistoryEndpoints
             .RequireAuthorization(sessionRequired);
 
         return app;
+    }
+
+    // A user the directory no longer knows, or a directory that is down, leaves the name out:
+    // the history itself must still open.
+    private static async Task<Dictionary<Guid, string?>> ActorNamesAsync(HttpContext context, IEnumerable<Guid> ids)
+    {
+        var names = await Task.WhenAll(ids.Distinct().Select(async id =>
+        {
+            DirectoryUser? user = null;
+            try
+            {
+                // Resolving the directory itself fails where none is configured.
+                if (context.RequestServices.GetService<IDirectory>() is { } directory)
+                    user = await directory.FindUserByIdAsync(id, context.RequestAborted);
+            }
+            catch (Exception) when (!context.RequestAborted.IsCancellationRequested) { }
+            return (Id: id, Name: user?.Name ?? user?.Username);
+        }));
+        return names.ToDictionary(entry => entry.Id, entry => entry.Name);
     }
 }
 

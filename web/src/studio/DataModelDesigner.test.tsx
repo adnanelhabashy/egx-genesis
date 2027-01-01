@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { LocaleProvider } from '../i18n/LocaleProvider'
 import DataModelDesigner from './DataModelDesigner'
@@ -449,4 +449,21 @@ test('Only_copyable_published_fields_can_be_renamed_and_a_published_retire_stays
   fireEvent.click(screen.getByRole('button', { name: 'Retire field title' }))
   expect((await save()).map((field: { name: string; retired?: boolean }) => [field.name, field.retired]))
     .toEqual([['title', true], ['lines', undefined], ['old', true], ['fresh', undefined]])
+})
+
+test('The_list_shows_the_Applications_Data_Models', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/definitions')
+    ? respond(200, { definitions: [{ kind: 'DataModel', key: 'Invoice' }, { kind: 'Form', key: 'main' }, { kind: 'DataModel', key: 'Customer' }] })
+    : respond(200, { content: null, revision: 0, canEdit: true })))
+  render(<LocaleProvider initialLocale="en"><DataModelDesigner application="erp" entity="Invoice" /></LocaleProvider>)
+  const list = within(screen.getByRole('navigation', { name: 'Data Models' }))
+  await waitFor(() => expect(list.getAllByRole('button').map((button) => button.textContent)).toEqual(['Customer', 'Invoice']))
+  expect(screen.queryByText('No Data Models yet.')).toBeNull()
+})
+
+test('An_Application_without_Data_Models_says_so', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/definitions')
+    ? respond(200, { definitions: [] }) : respond(404, {})))
+  render(<LocaleProvider initialLocale="en"><DataModelDesigner application="erp" entity="Invoice" /></LocaleProvider>)
+  expect(await screen.findByText('No Data Models yet.')).toBeTruthy()
 })

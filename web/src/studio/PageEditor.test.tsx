@@ -566,3 +566,41 @@ test('Title_labels_are_arabic_in_arabic', async () => {
   expect(await screen.findByLabelText('العنوان بالعربية')).toBeTruthy()
   expect(screen.getByLabelText('العنوان بالإنجليزية')).toBeTruthy()
 })
+
+test('The_last_step_of_a_move_keeps_the_keyboard_focus', () => {
+  const onSave = vi.fn(async (_page: PageDefinition, _expectedRevision: number) => ({ revision: 4 }))
+  renderEditor({ onSave }, 'en')
+  fireEvent.click(screen.getByTestId('canvas-t1'))
+  const down = within(screen.getByTestId('page-properties')).getByRole('button', { name: 'Move down: Text' }) as HTMLButtonElement
+  down.focus()
+  fireEvent.click(down)
+  // A disabled button would lose the focus in a browser; this one says it is off and does nothing.
+  expect([down.disabled, down.getAttribute('aria-disabled'), document.activeElement === down]).toEqual([false, 'true', true])
+  fireEvent.click(down)
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  return waitFor(() => expect(onSave.mock.calls[0]?.[0].root.children).toEqual(['t2', 't1']))
+})
+
+test('Unsaved_edits_are_reported_until_they_are_saved', async () => {
+  const onDirtyChange = vi.fn()
+  renderEditor({ onDirtyChange }, 'en')
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(onDirtyChange.mock.calls).toEqual([[false]])
+
+  fireEvent.change(screen.getByLabelText('English title'), { target: { value: 'Results' } })
+  await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+  const leaving = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(leaving)
+  expect(leaving.defaultPrevented).toBe(true)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+
+  // A moved Component counts as well, and moving it back is no edit.
+  fireEvent.click(screen.getByTestId('canvas-t1'))
+  const move = (name: string) => fireEvent.click(within(screen.getByTestId('page-properties')).getByRole('button', { name }))
+  move('Move down: Text')
+  await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+  move('Move up: Text')
+  await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+})

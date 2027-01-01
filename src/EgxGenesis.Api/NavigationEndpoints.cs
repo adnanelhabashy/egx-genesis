@@ -31,7 +31,7 @@ public static class NavigationEndpoints
                 return Results.NotFound(new { error = "unknown_application" });
 
             var groups = context.User.FindAll("groups").Select(claim => claim.Value).ToArray();
-            var theme = await LoadThemeAsync(application.Id, applications, context.RequestAborted);
+            var theme = await LoadThemeAsync(application.Id, application.Name, applications, context.RequestAborted);
             var menu = await applications.GetActiveDefinitionAsync(application.Id, DefinitionKind.Menu, "menu",
                 context.RequestAborted);
             var parsed = menu is null ? null : MenuDefinition.Parse(menu.Content);
@@ -79,13 +79,15 @@ public static class NavigationEndpoints
                 $"Workflow.{EntryPointDefinition.Parse(entryPoint.Content).WorkflowKey}", cancellationToken);
     }
 
-    private static async Task<ThemeDefinition> LoadThemeAsync(Guid applicationId, IApplications applications,
-        CancellationToken cancellationToken)
+    private static async Task<ThemeDefinition> LoadThemeAsync(Guid applicationId, string applicationName,
+        IApplications applications, CancellationToken cancellationToken)
     {
         var active = await applications.GetActiveDefinitionAsync(applicationId, DefinitionKind.Theme, "theme",
             cancellationToken);
+        // #530: the default Theme's name and logo are placeholders. Without a Theme of its own, an
+        // Application shows its own name and no logo.
         return active is null
-            ? ThemeDefinition.Default
+            ? ThemeDefinition.Default with { NameArabic = applicationName, NameEnglish = applicationName, Logo = null! }
             : JsonSerializer.Deserialize<ThemeDefinition>(active.Content, ThemeDefinition.JsonOptions)
               ?? ThemeDefinition.Default;
     }

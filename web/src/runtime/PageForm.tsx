@@ -26,10 +26,11 @@ const loadErrors: Record<number, StringKey> = {
   401: 'runtime.signIn', 403: 'runtime.notAllowed', 404: 'runtime.formNotPublished',
 }
 
-export default function PageForm({ formKey, theme, onOpenRecord }: {
+export default function PageForm({ formKey, theme, onOpenRecord, onSubmitted }: {
   formKey: string
   theme?: ThemeTokens
   onOpenRecord: (entity: string, id: string) => void
+  onSubmitted?: (started: boolean) => void
 }) {
   const { t, locale } = useLocale()
   const [form, setForm] = useState<LoadedForm | null>(null)
@@ -82,11 +83,14 @@ export default function PageForm({ formKey, theme, onOpenRecord }: {
       if (target) {
         const started = await startEntryPoint(target.key, data, startId)
         setDone({ entity: target.recordEntity, recordId: started.recordId, started: true })
+        onSubmitted?.(true)
         return
       }
       const saved = await postRecord(boundEntity, data, locale)
-      if ('id' in saved) setDone({ entity: boundEntity, recordId: saved.id, started: false })
-      else setProblems(saved.errors.map((error) => ({ field: error.path, message: error.message })))
+      if ('id' in saved) {
+        setDone({ entity: boundEntity, recordId: saved.id, started: false })
+        onSubmitted?.(false)
+      } else setProblems(saved.errors.map((error) => ({ field: error.path, message: error.message })))
     } catch (error) {
       if (error instanceof StartRefusedError && error.errors.length > 0) setProblems(error.errors)
       else {

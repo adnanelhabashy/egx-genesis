@@ -201,3 +201,16 @@ test('Theme_definition_editor_shows_only_the_error_after_a_failed_or_conflicting
     expect(screen.queryByText('Draft saved.')).toBeNull()
   }
 })
+
+test('A_new_Theme_starts_with_the_Applications_name', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/design/applications'
+    ? Response.json({ applications: [{ id: '1', slug: 'claims', name: 'Claims Desk', roles: ['creator'] }] })
+    : new Response('{}', { status: 404 })))
+  render(
+    <LocaleProvider initialLocale="en">
+      <ThemeDefinitionEditor application="claims" definitionKey="theme" />
+    </LocaleProvider>,
+  )
+  expect((await screen.findByLabelText('Name in English') as HTMLInputElement).value).toBe('Claims Desk')
+  expect(screen.queryByDisplayValue('Disclosure')).toBeNull()
+})

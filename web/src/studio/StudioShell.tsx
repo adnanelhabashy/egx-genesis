@@ -211,6 +211,7 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
   const [deletingRow, setDeletingRow] = useState(false)
   const [editorDirty, setEditorDirty] = useState(false)
   const [pendingHref, setPendingHref] = useState<string | null>(null)
+  const currentPath = useRef(location.pathname)
   const deleteTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   // #358: the Workflow link's Elsa host comes from the BFF, never a hard-coded domain or port.
@@ -241,10 +242,20 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
   }, [])
 
   useEffect(() => {
-    const onPopState = () => setRoute(readRoute(location.pathname, initialSlug))
+    const onPopState = () => {
+      // #530: Back has already changed the address. Put it back while the reader decides.
+      if (editorDirty && location.pathname !== currentPath.current) {
+        const target = location.pathname
+        history.pushState(null, '', currentPath.current)
+        setPendingHref(target)
+        return
+      }
+      currentPath.current = location.pathname
+      setRoute(readRoute(location.pathname, initialSlug))
+    }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
-  }, [initialSlug])
+  }, [initialSlug, editorDirty])
 
   useEffect(() => {
     let active = true
@@ -288,6 +299,7 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
     setEditorDirty(false)
     setNotice(null)
     history.pushState(null, '', href)
+    currentPath.current = location.pathname
     setRoute(readRoute(location.pathname, initialSlug))
   }
 
@@ -573,7 +585,8 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
               <PageDefinitionEditor key={`${slug}/${route.key}`}
                 application={slug} definitionKey={route.key}
                 onSaved={() => setListVersion((version) => version + 1)}
-                onDeleted={handleDefinitionDeleted} />
+                onDeleted={handleDefinitionDeleted}
+                onDirtyChange={setEditorDirty} />
             ) : route.kind === 'Theme' ? (
               <ThemeDefinitionEditor key={`${slug}/${route.key}`}
                 application={slug} definitionKey={route.key}

@@ -366,3 +366,38 @@ test('Studio_prompts_on_unsaved_changes_when_navigating_away', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Leave without saving' }))
   await waitFor(() => expect(location.pathname).toBe('/studio/claims'))
 })
+
+test('Leaving_an_edited_Page_asks_first_also_with_the_Back_button', async () => {
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/api/design/applications') return Promise.resolve(json({ applications: [
+      { id: '1', slug: 'claims', name: 'Claims', roles: ['creator'] } ] }))
+    if (url === '/api/design/applications/claims/definitions') return Promise.resolve(json({ definitions: [
+      { kind: 'Page', key: 'home', draftRevision: 1, activeVersion: null, differsFromActive: true } ] }))
+    if (url === '/api/design/applications/claims/definitions/Page/home') return Promise.resolve(json({
+      content: '{"root":{"component":"page","props":{},"children":[]},"components":{},"roles":[]}', revision: 1, canEdit: true }))
+    return Promise.resolve(json({}, 404))
+  }))
+  history.replaceState(null, '', '/studio/claims')
+  render(<StudioShell />)
+  fireEvent.click(await screen.findByRole('link', { name: 'Page · home' }))
+  await screen.findByLabelText('English title')
+  expect(location.pathname).toBe('/studio/claims/Page/home')
+
+  // Nothing edited: Back simply goes back.
+  history.back()
+  await waitFor(() => expect(location.pathname).toBe('/studio/claims'))
+  fireEvent.click(await screen.findByRole('link', { name: 'Page · home' }))
+  fireEvent.change(await screen.findByLabelText('English title'), { target: { value: 'Results' } })
+
+  history.back()
+  expect(await screen.findByText('Unsaved changes')).toBeTruthy()
+  expect(location.pathname).toBe('/studio/claims/Page/home')
+  fireEvent.click(screen.getByRole('button', { name: 'Stay' }))
+  expect((screen.getByLabelText('English title') as HTMLInputElement).value).toBe('Results')
+
+  history.back()
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave without saving' }))
+  await waitFor(() => expect(location.pathname).toBe('/studio/claims'))
+  expect(screen.queryByLabelText('English title')).toBeNull()
+})

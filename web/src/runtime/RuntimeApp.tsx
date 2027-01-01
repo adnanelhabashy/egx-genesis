@@ -705,7 +705,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
       }
       menu={navigation.menu}
       mainLandmark={!pageKey}
-      navHeader={menuHasPages ? undefined : <PageNav items={pages} />}
+      navHeader={menuHasPages ? undefined : <PageNav items={pages} horizontal={activeTheme.layoutTemplate !== 'sidebar'} />}
       onNavigate={navigate}
       navItems={[
         {

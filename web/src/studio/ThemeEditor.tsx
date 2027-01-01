@@ -583,6 +583,17 @@ function ContrastRow({ label, ratio, minimum }: { label: string; ratio: number |
   )
 }
 
+/** #530: a new Theme starts with the Application's own name, which the Creator can change. */
+async function applicationName(slug: string): Promise<string> {
+  const response = await fetch('/api/design/applications', { credentials: 'same-origin' }).catch(() => undefined)
+  const body: unknown = response?.ok ? await response.json().catch(() => undefined) : undefined
+  const list: unknown[] = typeof body === 'object' && body !== null && 'applications' in body && Array.isArray(body.applications)
+    ? body.applications : []
+  const found = list.find((item): item is { name: string } => typeof item === 'object' && item !== null
+    && 'slug' in item && item.slug === slug && 'name' in item && typeof item.name === 'string')
+  return found?.name ?? slug
+}
+
 export interface ThemeDefinitionEditorProps {
   application: string
   definitionKey: string
@@ -601,7 +612,9 @@ export function ThemeDefinitionEditor({ application, definitionKey, onSaved }: T
       const response = await fetch(url, { credentials: 'same-origin' })
       if (!active) return
       if (response.status === 404) {
-        setLoaded({ theme: defaultTheme, revision: 0, generation: 0 })
+        const name = await applicationName(application)
+        if (!active) return
+        setLoaded({ theme: { ...defaultTheme, nameArabic: name, nameEnglish: name }, revision: 0, generation: 0 })
         return
       }
       if (!response.ok) {
@@ -624,7 +637,7 @@ export function ThemeDefinitionEditor({ application, definitionKey, onSaved }: T
       })
     })().catch(() => { if (active) setLoadError({ key: 'studio.loadFailed' }) })
     return () => { active = false }
-  }, [url])
+  }, [url, application])
 
   async function save(next: ThemeTokens) {
     const response = await fetch(url, {

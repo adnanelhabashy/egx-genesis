@@ -9,6 +9,7 @@ import { useLocale } from '../i18n/LocaleProvider'
 import { t, type Locale } from '../i18n/strings'
 import { readRuleSet } from '../rules/definition'
 import { fieldMessage } from './fieldMessage'
+import { formioTexts } from './formioTexts'
 import { displayValues, submissionValues } from './formValues'
 import { normalizeGridSchema, registerAccessibleGridComponent } from './accessibleGrid'
 import { registerAttachmentComponent } from './attachment'
@@ -17,7 +18,7 @@ import { registerLookupComponent, type LookupMap } from './lookup'
 import { registerPluginComponents } from './pluginComponents'
 import { enableNoEval, formioOptions } from './options'
 import { attachRuleAdapter, type RuleFormInstance } from './ruleAdapter'
-import { inputKeys, type FormSchema } from './schema'
+import { inputKeys, withWorkingSubmit, type FormSchema } from './schema'
 import { defaultTheme, themeVariables, type ThemeTokens } from './themeTokens'
 import '@fontsource/noto-sans-arabic/arabic-400.css'
 import '@fontsource/noto-sans-arabic/latin-400.css'
@@ -144,6 +145,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
     // errors to Form.io's error display. No Form.io server is involved (ADR-0003).
     const options = formioOptions({
       language: localeRef.current,
+      i18n: formioTexts,
       // #79: the Attachment component reads these; Form.io ignores unknown options.
       recordId,
       startId,
@@ -178,7 +180,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
       },
     })
 
-    void Formio.createForm(host.current!, normalizeGridSchema(schema), options).then((created: unknown) => {
+    void Formio.createForm(host.current!, withWorkingSubmit(normalizeGridSchema(schema)), options).then((created: unknown) => {
       if (cancelled) {
         const late = created as WebformInstance // library-typed `any`
         late.destroy?.()

@@ -166,3 +166,52 @@ test('A_Page_shows_the_Form_and_the_readers_tasks', async () => {
   fireEvent.click(await screen.findByRole('link', { name: 'Review the claim' }))
   expect(location.pathname + location.search).toBe('/tasks/t1?applicationId=app')
 })
+
+test('Submitting_refreshes_the_Grid_and_the_tasks_on_the_same_Page', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    let submitted = false
+    let taskReady = false
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/bff/csrf') return Response.json({ token: 't' })
+      if (options?.method === 'POST') {
+        submitted = true
+        return Response.json({ startId: 's', recordId: 'r1' }, { status: 202 })
+      }
+      if (url.startsWith('/api/tasks')) return Response.json(taskReady ? [{
+        id: 't1', applicationId: 'app', name: 'Review the claim', revision: 1, state: 'Claimed', assignmentRule: 'role',
+        assigneeId: null, assignmentRole: null, claimedBy: 'u', onBehalfOf: null, recordId: 'r1', entity: 'Claim', dueAt: null,
+      }] : [])
+      if (url.startsWith('/api/records/')) return Response.json(submitted
+        ? [{ id: 'r1', dataModelVersion: 1, data: { note: 'New claim' } }]
+        : [{ id: 'r0', dataModelVersion: 1, data: { note: 'Old claim' } }])
+      return Response.json({ content: JSON.stringify(schema), submission: { entryPoints: [claim], startDenied: false } })
+    }))
+    const component = (name: string, props: Record<string, unknown>) => ({ component: name, version: 1, props, children: [] })
+    render(
+      <LocaleProvider initialLocale="en">
+        <PageRenderer applicationId="app" schema={{
+          root: { component: 'page', props: {} },
+          components: {
+            f: component('form', { form: 'claim' }),
+            g: component('grid', { entity: 'Claim', columns: [{ field: 'note', header: 'Note' }] }),
+            i: component('taskInbox', {}),
+          },
+          roles: [],
+        }} />
+      </LocaleProvider>,
+    )
+    expect(await screen.findByText('Old claim')).toBeTruthy()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Submit' }))
+    expect(await screen.findByText('New claim')).toBeTruthy()
+    expect(screen.queryByText('Review the claim')).toBeNull()
+
+    // The worker creates the task after the start was accepted.
+    taskReady = true
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await screen.findByText('Review the claim')).toBeTruthy()
+  } finally {
+    vi.useRealTimers()
+  }
+})

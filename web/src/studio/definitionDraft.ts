@@ -54,6 +54,23 @@ export function findFieldError(fieldErrors: Record<string, string>, name: string
   return undefined
 }
 
+/** Tells the Studio shell about unsaved edits, and has the browser ask before it closes the tab. */
+export function useUnsavedWarning(isDirty: boolean, onDirtyChange?: (dirty: boolean) => void): void {
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+  }, [isDirty, onDirtyChange])
+
+  useEffect(() => {
+    if (!isDirty) return
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [isDirty])
+}
+
 export async function listAppDefinitions(
   application: string,
   signal?: AbortSignal,
@@ -132,19 +149,7 @@ export function useDefinitionDraft({
 
   const isDirty = loaded && canEdit && baseline !== null && currentSerialized !== baseline
 
-  useEffect(() => {
-    onDirtyChange?.(isDirty)
-  }, [isDirty, onDirtyChange])
-
-  useEffect(() => {
-    if (!isDirty) return
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ''
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [isDirty])
+  useUnsavedWarning(isDirty, onDirtyChange)
 
   useEffect(() => {
     let active = true

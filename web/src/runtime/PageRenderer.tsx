@@ -1,4 +1,4 @@
-import { Fragment, type JSX } from 'react'
+import { Fragment, useCallback, useEffect, useState, type JSX } from 'react'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { ThemeTokens } from '../forms/themeTokens'
 import type { Locale } from '../i18n/strings'
@@ -13,7 +13,14 @@ export interface PageComponentContext {
   /** Absent until the Runtime knows its Application. */
   applicationId?: string
   theme?: ThemeTokens
+  /** Goes up when a Form on the Page was submitted: Components that show data load it again. */
+  refreshKey?: number
+  /** A Form calls this after a submit. Starting a Workflow creates its task a little later. */
+  onSubmitted?: (started: boolean) => void
 }
+
+// The worker creates the first task of a started Workflow, usually within a second or two.
+const startedRefreshDelays = [2000, 6000]
 
 export type PageComponentRenderer = (
   props: Record<string, unknown>,
@@ -42,6 +49,17 @@ function safeProps(props: Record<string, unknown>): Record<string, unknown> {
 
 export default function PageRenderer({ schema, pageKey = '', renderers = defaultRenderers, applicationId, theme }: PageRendererProps) {
   const { locale } = useLocale()
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [starts, setStarts] = useState(0)
+  useEffect(() => {
+    if (starts === 0) return
+    const timers = startedRefreshDelays.map((delay) => setTimeout(() => setRefreshKey((key) => key + 1), delay))
+    return () => timers.forEach(clearTimeout)
+  }, [starts])
+  const onSubmitted = useCallback((started: boolean) => {
+    setRefreshKey((key) => key + 1)
+    if (started) setStarts((count) => count + 1)
+  }, [])
   const seen = new Set<string>()
   const renderNode = (id: string): JSX.Element | null => {
     if (seen.has(id)) return null
@@ -56,7 +74,7 @@ export default function PageRenderer({ schema, pageKey = '', renderers = default
       console.warn('Unknown page component: ' + type)
       body = <div role="note">Unknown component: {String(type)}</div>
     } else {
-      body = Renderer(safeProps(component.props ?? {}), { id, pageKey, locale, applicationId, theme })
+      body = Renderer(safeProps(component.props ?? {}), { id, pageKey, locale, applicationId, theme, refreshKey, onSubmitted })
     }
     const children = (component.children ?? [])
       .map(renderNode)

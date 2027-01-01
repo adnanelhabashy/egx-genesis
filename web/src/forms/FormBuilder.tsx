@@ -35,6 +35,13 @@ export interface FormBuilderProps {
 
 const NO_PLUGINS: readonly string[] = []
 
+// Form.io copies a Data Grid's columns when its settings open and forgets the copy only on Save, so
+// after a Cancel the next Save of any grid would put the old columns back (#530). It calls this hook
+// as the builder, before each settings dialog opens.
+function forgetGridColumns(this: { originalDefaultValue?: unknown }): void {
+  this.originalDefaultValue = null
+}
+
 /** Mounts the builder once per schema; edits report through `onChange`. */
 export default function FormBuilder({ schema, onChange, theme = defaultTheme,
   enabledComponents = NO_PLUGINS }: FormBuilderProps) {
@@ -64,6 +71,7 @@ export default function FormBuilder({ schema, onChange, theme = defaultTheme,
       language: localeRef.current,
       builder: builderPaletteFor(localeRef.current, enabledComponents),
       editForm: builderEditFormLockdown,
+      hooks: { editComponentParentInstance: forgetGridColumns },
       dialogAttr: { class: 'egx-form-dialog form-area', dir: localeDir(localeRef.current), lang: localeRef.current, style: `${dialogStyle};font-family:${theme.font}` },
     })).then((created: unknown) => {
       if (cancelled) {
