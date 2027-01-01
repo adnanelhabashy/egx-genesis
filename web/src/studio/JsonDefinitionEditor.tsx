@@ -11,7 +11,7 @@ import { Button } from '../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
 import { Skeleton } from '../ui/components/skeleton'
 import { Textarea } from '../ui/components/textarea'
-import { fetchDefinitionJson, listAppDefinitions } from './definitionDraft'
+import { fetchDefinitionJson, listAppDefinitions, useUnsavedWarning } from './definitionDraft'
 import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
 import { LookupEditor } from './LookupEditor'
 
@@ -21,6 +21,7 @@ export interface JsonDefinitionEditorProps {
   definitionKey: string
   onSaved?: () => void
   onDeleted?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 const templates: Record<string, string> = {
@@ -81,10 +82,11 @@ function problemMessages(body: unknown): string[] {
   return []
 }
 
-export default function JsonDefinitionEditor({ application, kind, definitionKey, onSaved, onDeleted }: JsonDefinitionEditorProps) {
+export default function JsonDefinitionEditor({ application, kind, definitionKey, onSaved, onDeleted, onDirtyChange }: JsonDefinitionEditorProps) {
   const { t } = useLocale()
   const url = `/api/design/applications/${encodeURIComponent(application)}/definitions/${encodeURIComponent(kind)}/${encodeURIComponent(definitionKey)}`
   const [content, setContent] = useState('')
+  const [savedContent, setSavedContent] = useState('')
   const [revision, setRevision] = useState(0)
   const [canEdit, setCanEdit] = useState(false)
   const [hasActive, setHasActive] = useState(false)
@@ -98,6 +100,8 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
   const [lookupFormKey, setLookupFormKey] = useState('')
   const actionButtonRef = useRef<HTMLButtonElement | null>(null)
 
+  useUnsavedWarning(loaded && canEdit && content !== savedContent, onDirtyChange)
+
   useEffect(() => {
     let active = true
     void (async () => {
@@ -107,6 +111,7 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
         if (response.status === 404) {
           // A new Definition has no Draft yet: start from a template; the server still checks the Creator on save.
           setContent(templates[kind] ?? '{}')
+          setSavedContent(templates[kind] ?? '{}')
           setRevision(0)
           setCanEdit(true)
           setHasActive(false)
@@ -120,7 +125,9 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
         const body: unknown = await response.json()
         const editable = typeof body === 'object' && body !== null && 'canEdit' in body && body.canEdit === true
         if (typeof body === 'object' && body !== null) {
-          setContent('content' in body && typeof body.content === 'string' ? body.content : '')
+          const draft = 'content' in body && typeof body.content === 'string' ? body.content : ''
+          setContent(draft)
+          setSavedContent(draft)
           setRevision('revision' in body && typeof body.revision === 'number' ? body.revision : 0)
           setCanEdit(editable)
         }
@@ -217,6 +224,7 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
       }
       const saved: unknown = await response.json()
       setContent(activeContent)
+      setSavedContent(activeContent)
       if (typeof saved === 'object' && saved !== null && 'revision' in saved && typeof saved.revision === 'number')
         setRevision(saved.revision)
       setNotice(t('studio.saved'))
@@ -287,6 +295,7 @@ export default function JsonDefinitionEditor({ application, kind, definitionKey,
       const body: unknown = await response.json()
       if (typeof body === 'object' && body !== null && 'revision' in body && typeof body.revision === 'number')
         setRevision(body.revision)
+      setSavedContent(content)
       setNotice(t('studio.saved'))
       onSaved?.()
     } finally {
