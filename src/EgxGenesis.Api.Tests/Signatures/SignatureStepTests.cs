@@ -176,6 +176,29 @@ public sealed class SignatureStepTests
     }
 
     [Fact]
+    public async Task Signing_reuses_the_existing_mayan_document_type_without_reposting_it()
+    {
+        await using var harness = await StartAsync();
+        var taskId = await SeedTaskAsync(harness, SignatureTestData.Pdf(1));
+        harness.Mayan.SeedDocumentType(harness.ApplicationId, 1);
+        await using var admin = new NpgsqlConnection(harness.Db.AdminConnectionString);
+        await admin.OpenAsync();
+        await ExecuteAsync(admin,
+            """
+            INSERT INTO records.mayan_document_types (application_id, document_type_id)
+            VALUES ($1, 1) ON CONFLICT (application_id) DO NOTHING
+            """, harness.ApplicationId);
+        var intentId = (await PreviewAsync(harness, taskId)).IntentId!.Value;
+        var completed = await harness.Workflows.CompleteTask(harness.ApplicationId, taskId,
+            harness.ActorId, [], 1, HumanTaskOutcomes.Accept,
+            signature: new SignatureSubmission(SignatureMethods.Draw,
+                Convert.ToBase64String(SignatureTestData.ValidPng()), IntentId: intentId),
+            actorDisplayName: "Sara Adel");
+        Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
+        Assert.Equal(0, harness.Mayan.EnsureDocumentTypeCalls);
+    }
+
+    [Fact]
     public async Task Three_placement_modes_produce_a_new_signed_document_and_keep_the_original()
     {
         await using var harness = await StartAsync();

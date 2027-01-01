@@ -1072,7 +1072,8 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
         var uploadMayHaveHappened = claim.UploadForwarded;
         try
         {
-            var documentTypeId = (await mayan.EnsureDocumentTypeAsync(request.ApplicationId, cancellationToken)).Id;
+            var documentTypeId = await MayanDocumentTypeResolver.EnsureAsync(ConnectionString(), mayan,
+                request.ApplicationId, cancellationToken);
             MayanDocumentInfo? document = null;
             if (claim.SignedDocumentId is { } knownDocumentId)
                 document = await mayan.GetDocumentAsync(knownDocumentId, cancellationToken);

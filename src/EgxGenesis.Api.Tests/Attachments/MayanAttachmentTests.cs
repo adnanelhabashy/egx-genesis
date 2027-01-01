@@ -1073,6 +1073,7 @@ internal sealed class FakeMayanClient : IMayanClient
     public TaskCompletionSource? OcrGate { get; set; }
     public IReadOnlyList<MayanSearchHit> LeadingSearchHits { get; set; } = [];
     public int UploadCalls { get; private set; }
+    public int EnsureDocumentTypeCalls { get; private set; }
     public int DownloadCalls { get; private set; }
     public List<(long DocumentId, long VersionId)> PagePreviewCalls { get; } = [];
     public int StoredDocuments { get { lock (gate) return documents.Count; } }
@@ -1092,9 +1093,23 @@ internal sealed class FakeMayanClient : IMayanClient
         Check();
         lock (gate)
         {
+            EnsureDocumentTypeCalls++;
+            var label = $"Genesis {applicationId:N}";
+            // Pinned Mayan rejects a second POST for the same label with HTTP 400 (T24/#137).
+            if (types.Values.Any(type => type.Label == label))
+                throw new MayanUnavailableException("Document type with this Label already exists.");
             var id = nextType++;
-            types[id] = new DocType(id, $"Genesis {applicationId:N}");
+            types[id] = new DocType(id, label);
             return Task.FromResult(new MayanDocumentType(id, types[id].Label, !DriftRetention));
+        }
+    }
+
+    public void SeedDocumentType(Guid applicationId, long id)
+    {
+        lock (gate)
+        {
+            types[id] = new DocType(id, $"Genesis {applicationId:N}");
+            nextType = Math.Max(nextType, id + 1);
         }
     }
 
