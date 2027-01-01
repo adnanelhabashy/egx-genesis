@@ -197,3 +197,21 @@ test('Page_without_roles_warns_before_publish', async () => {
   expect(within(await screen.findByRole('region', { name: 'Page · closed' })).getByText(warning)).toBeTruthy()
   expect(within(screen.getByRole('region', { name: 'Page · open' })).queryByText(warning)).toBeNull()
 })
+
+// #338: the Reviewer approves code (ADR-0026), so the code itself is on the screen, as text.
+test.each([
+  ['en', 'Publish', 'Before', 'Now', 'Changed'],
+  ['ar', 'نشر', 'قبل', 'الآن', 'معدّل'],
+] as const)('A changed Workflow expression shows its code before and now in %s', async (locale, button, before, now, changed) => {
+  const flow = (value: string) => JSON.stringify({ root: { id: 'r', activities: [
+    { id: 'a1', type: 'HumanTask', name: 'Approve', amount: { expression: { type: 'JavaScript', value } } }], connections: [] } })
+  vi.stubGlobal('fetch', vi.fn(async () => json({ role: 'reviewer', returns: [], submittedBy: null, submittedAt: null,
+    definitions: [{ kind: 'Workflow', key: '3f2a', name: 'Approval', active: flow('x > 1'), draft: flow('<img src=x>\u202E') }] })))
+  render(<ReviewScreen application="hr" lang={locale} />)
+  const row = await screen.findByRole('region', { name: 'Workflow · Approval' })
+  expect(await screen.findByRole('button', { name: button })).toBeTruthy()
+  for (const word of [before, now, changed, 'JavaScript']) expect(within(row).getByText(word)).toBeTruthy()
+  expect([...row.querySelectorAll('pre')].map((code) => [code.textContent, code.dir]))
+    .toEqual([['x > 1', 'ltr'], ['<img src=x>⟨U+202E⟩', 'ltr']])
+  expect(row.querySelector('img')).toBeNull()
+})
