@@ -8,11 +8,14 @@ import Grid, {
   type GridSortSpec,
 } from './Grid'
 import { KpiCard } from './KpiCard'
+import TaskInbox from './TaskInbox'
 import type { PageComponentRenderer } from './PageRenderer'
 import { isRecord, readerText } from './pageSchema'
 import type { Locale } from '../i18n/strings'
 
 const ReportViewer = lazy(() => import('./ReportViewer'))
+// Form.io is large; a Page without a Form does not load it.
+const PageForm = lazy(() => import('./PageForm'))
 
 const reportViewer: PageComponentRenderer = ({ report }) => (
   <Suspense fallback={null}>
@@ -74,9 +77,13 @@ function toGridFilter(value: unknown): GridFilterSpec {
     : refusedFilter
 }
 
-function openRecord(entity: string, id: string) {
-  history.pushState(null, '', `/records/${encodeURIComponent(entity)}/${encodeURIComponent(id)}`)
+function navigate(path: string) {
+  history.pushState(null, '', path)
   window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
+function openRecord(entity: string, id: string) {
+  navigate(`/records/${encodeURIComponent(entity)}/${encodeURIComponent(id)}`)
 }
 
 // #101: Grid row actions. Start uses #178's EntryPoint start route because there is no
@@ -138,7 +145,18 @@ const grid: PageComponentRenderer = (props, { locale }) => {
   )
 }
 
-const placeholder = (name: string): PageComponentRenderer => () => <div role="note">{name}</div>
+// #542: submitting starts the Form's Workflow, or saves the record when it has none.
+const form: PageComponentRenderer = ({ form }, { theme }) => typeof form === 'string' && form.length > 0
+  ? <Suspense fallback={null}><PageForm formKey={form} theme={theme} onOpenRecord={openRecord} /></Suspense>
+  : <div role="note">form</div>
+
+const taskInbox: PageComponentRenderer = (_, { applicationId }) => (
+  <TaskInbox
+    applicationId={applicationId}
+    onOpenTask={(id) => navigate(`/tasks/${encodeURIComponent(id)}${applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : ''}`)}
+    onOpenRecord={openRecord}
+  />
+)
 
 const kpi: PageComponentRenderer = (props, { id, pageKey, locale }) => (
   <KpiCard
@@ -158,10 +176,10 @@ const defaultRenderers: Record<string, PageComponentRenderer> = {
   text,
   action,
   grid,
-  form: placeholder('form'),
+  form,
   kpi,
   chart,
-  taskInbox: placeholder('taskInbox'),
+  taskInbox,
   reportViewer,
 }
 

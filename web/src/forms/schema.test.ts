@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { formFields, inputKeys } from './schema'
+import { formFields, inputKeys, withoutButtons } from './schema'
 
 describe('inputKeys', () => {
   test('collects data components and skips layout containers and buttons', () => {
@@ -33,5 +33,19 @@ describe('Detail List fields', () => {
     expect(formFields(components)[2].localKey).toBe('amount')
     expect(formFields(components)[2].label).toBe('Line amount')
     expect(formFields(components)[3].dayFirst).toBe(true)
+  })
+
+  test('withoutButtons drops buttons at any depth and keeps everything else', () => {
+    const field = { type: 'textfield', key: 'name' }
+    const button = { type: 'button', key: 'submit', action: 'submit' }
+    expect(withoutButtons({ entity: 'Claim', components: [
+      field, button,
+      { type: 'panel', key: 'p', components: [button, field] },
+      { type: 'columns', key: 'c', columns: [{ width: 6, components: [field] }, { width: 6, components: [button] }] },
+    ] })).toEqual({ entity: 'Claim', components: [
+      field,
+      { type: 'panel', key: 'p', components: [field] },
+      { type: 'columns', key: 'c', columns: [{ width: 6, components: [field] }, { width: 6, components: [] }] },
+    ] })
   })
 })

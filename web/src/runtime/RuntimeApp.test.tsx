@@ -33,6 +33,32 @@ async function expectState(status: number, key: StringKey, path = '/runtime.html
   }
 }
 
+// #542: Home falls back to the Release's default Form, which saves a record by itself.
+test('Home_refuses_a_default_Form_whose_Workflow_the_reader_may_not_start', async () => {
+  window.history.replaceState(null, '', '/runtime.html')
+  let startDenied = true
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/api/runtime/context') return Response.json({
+      applicationId: 'a', userId: 'u', slug: 'hr', name: 'HR', partnerMode: 'internal',
+    })
+    if (url === '/api/runtime/entry-points') return Response.json({ items: [] })
+    if (url.startsWith('/api/runtime/forms/')) return Response.json({
+      content: JSON.stringify({ display: 'form', entity: 'Claim', components: [] }),
+      submission: { entryPoints: [], startDenied },
+    })
+    return new Response('{}')
+  }))
+  const { unmount } = render(<LocaleProvider initialLocale="en"><RuntimeApp /></LocaleProvider>)
+  expect(await screen.findByText(t('en', 'runtime.formStartDenied'))).toBeTruthy()
+  expect(screen.queryByTestId('form-renderer')).toBeNull()
+  unmount()
+
+  startDenied = false
+  render(<LocaleProvider initialLocale="en"><RuntimeApp /></LocaleProvider>)
+  expect(await screen.findByTestId('form-renderer')).toBeTruthy()
+})
+
 test('Page_link_text_follows_the_language_without_a_reload', async () => {
   const pagesUrl = '/api/runtime/pages'
   const fetched: string[] = []

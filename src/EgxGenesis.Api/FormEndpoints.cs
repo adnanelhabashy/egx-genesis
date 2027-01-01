@@ -1,6 +1,7 @@
 using EgxGenesis.Forms;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Workflows;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 
@@ -19,7 +20,7 @@ public static class FormEndpoints
             .RequireAuthenticatedUser().Build();
 
         app.MapGet("/api/runtime/forms/{key}", async (string key, HttpContext context,
-            IApplications applications, IAccess access) =>
+            IApplications applications, IAccess access, IEntryPointStarts starts) =>
         {
             if (ApplicationHost.SlugOf(context) is not { } slug)
                 return Results.BadRequest(new { error = "no_application" });
@@ -62,6 +63,10 @@ public static class FormEndpoints
                     lookups[lookup.Key] = new { inputs = Array.Empty<object>(), search = (object?)null };
                 }
             }
+            // #542: a Page submits the Form through its Entry Point, and refuses when the caller may
+            // start none. The start itself checks the permission again.
+            var submission = await starts.FormSubmissionAsync(application.Id, actorId, groups, form.Key,
+                context.RequestAborted);
             return Results.Ok(new
             {
                 kind = form.Kind.ToString(),
@@ -69,6 +74,11 @@ public static class FormEndpoints
                 version = form.Version,
                 content = form.Content,
                 lookups,
+                submission = new
+                {
+                    entryPoints = submission.EntryPoints.Select(point => new { key = point.Key, recordEntity = point.RecordEntity }),
+                    startDenied = submission.StartDenied,
+                },
             });
         }).RequireAuthorization(sessionRequired);
 
