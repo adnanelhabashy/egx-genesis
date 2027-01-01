@@ -9,6 +9,8 @@ import Grid, {
 } from './Grid'
 import { KpiCard } from './KpiCard'
 import type { PageComponentRenderer } from './PageRenderer'
+import { isRecord, readerText } from './pageSchema'
+import type { Locale } from '../i18n/strings'
 
 const ReportViewer = lazy(() => import('./ReportViewer'))
 
@@ -30,25 +32,27 @@ function safeHref(value: unknown): string | undefined {
   return undefined
 }
 
-const text: PageComponentRenderer = ({ text, headingLevel }) => {
-  const content = typeof text === 'string' ? text : ''
+const text: PageComponentRenderer = ({ text, headingLevel }, { locale }) => {
+  const content = readerText(text, locale)
   const level = typeof headingLevel === 'number' && Number.isInteger(headingLevel)
     && headingLevel >= 1 && headingLevel <= 6 ? headingLevel : 0
   return level > 0 ? createElement(`h${level}`, null, content) : <p>{content}</p>
 }
 
-const action: PageComponentRenderer = ({ label, url }) => {
-  const content = typeof label === 'string' ? label : ''
+const action: PageComponentRenderer = ({ label, url }, { locale }) => {
+  const content = readerText(label, locale)
   const href = safeHref(url)
   return href
     ? <a href={href} className="text-primary underline-offset-4 hover:underline">{content}</a>
     : <span>{content}</span>
 }
 
-function isGridColumn(value: unknown): value is GridColumn {
-  return typeof value === 'object' && value !== null
-    && 'field' in value && typeof value.field === 'string'
-    && 'header' in value && typeof value.header === 'string'
+// A column without a header is not shown, as before (#101).
+function toGridColumns(value: unknown, locale: Locale): GridColumn[] {
+  return (Array.isArray(value) ? value : []).flatMap((column: unknown): GridColumn[] =>
+    isRecord(column) && typeof column.field === 'string' && (typeof column.header === 'string' || isRecord(column.header))
+      ? [{ ...column, field: column.field, header: readerText(column.header, locale) || column.field }]
+      : [])
 }
 
 function isGridSort(value: unknown): value is GridSortSpec {
@@ -112,9 +116,9 @@ async function startWorkflow(entity: string, id: string) {
     openRecord(entity, started.recordId)
 }
 
-const grid: PageComponentRenderer = (props) => {
+const grid: PageComponentRenderer = (props, { locale }) => {
   const entity = typeof props.entity === 'string' ? props.entity : ''
-  const columns = Array.isArray(props.columns) ? props.columns.filter(isGridColumn) : []
+  const columns = toGridColumns(props.columns, locale)
   const sort = Array.isArray(props.sort) ? props.sort.filter(isGridSort) : []
   const filters = props.filters === undefined ? []
     : Array.isArray(props.filters) ? props.filters.map(toGridFilter) : [refusedFilter]
@@ -136,17 +140,17 @@ const grid: PageComponentRenderer = (props) => {
 
 const placeholder = (name: string): PageComponentRenderer => () => <div role="note">{name}</div>
 
-const kpi: PageComponentRenderer = (props, { id, pageKey }) => (
+const kpi: PageComponentRenderer = (props, { id, pageKey, locale }) => (
   <KpiCard
     pageKey={pageKey}
-    component={{ id, ...props } as unknown as Parameters<typeof KpiCard>[0]['component']}
+    component={{ id, ...props, label: readerText(props.label, locale) } as unknown as Parameters<typeof KpiCard>[0]['component']}
   />
 )
 
-const chart: PageComponentRenderer = (props, { id, pageKey }) => (
+const chart: PageComponentRenderer = (props, { id, pageKey, locale }) => (
   <ChartCard
     pageKey={pageKey}
-    component={{ id, ...props } as unknown as Parameters<typeof ChartCard>[0]['component']}
+    component={{ id, ...props, label: readerText(props.label, locale) } as unknown as Parameters<typeof ChartCard>[0]['component']}
   />
 )
 

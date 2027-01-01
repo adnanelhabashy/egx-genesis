@@ -63,21 +63,21 @@ public class PageSchemaTests
         var expected = new[]
         {
             ("action", 1, "page.action",
-                """{"type":"object","required":["label"],"properties":{"label":{"type":"string"},"url":{"type":"url"}}}"""),
+                """{"type":"object","required":["label"],"properties":{"label":{"type":"localisedText"},"url":{"type":"url"}}}"""),
             ("chart", 1, "page.chart",
-                """{"type":"object","required":["entity","groupBy","valueField","aggregate","chartType"],"properties":{"entity":{"type":"string"},"groupBy":{"type":"string"},"valueField":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"chartType":{"type":"string","enum":["bar","line","pie"]},"filters":{"type":"array"},"label":{"type":"string"}}}"""),
+                """{"type":"object","required":["entity","groupBy","valueField","aggregate","chartType"],"properties":{"entity":{"type":"string"},"groupBy":{"type":"string"},"valueField":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"chartType":{"type":"string","enum":["bar","line","pie"]},"filters":{"type":"array"},"label":{"type":"localisedText"}}}"""),
             ("form", 1, "page.form",
                 """{"type":"object","required":["form"],"properties":{"form":{"type":"string"}}}"""),
             ("grid", 1, "page.grid",
-                """{"type":"object","properties":{"entity":{"type":"string"},"columns":{"type":"array"},"sort":{"type":"array"},"filters":{"type":"array"},"pageSize":{"type":"number"},"label":{"type":"string"}}}"""),
+                """{"type":"object","properties":{"entity":{"type":"string"},"columns":{"type":"array","items":{"header":{"type":"localisedText"}}},"sort":{"type":"array"},"filters":{"type":"array"},"pageSize":{"type":"number"},"label":{"type":"localisedText"}}}"""),
             ("kpi", 1, "page.kpi",
-                """{"type":"object","required":["entity","aggregate"],"properties":{"entity":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"valueField":{"type":"string"},"filters":{"type":"array"},"label":{"type":"string"}}}"""),
+                """{"type":"object","required":["entity","aggregate"],"properties":{"entity":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"valueField":{"type":"string"},"filters":{"type":"array"},"label":{"type":"localisedText"}}}"""),
             ("reportViewer", 1, "page.reportViewer",
                 """{"type":"object","required":["report"],"properties":{"report":{"type":"string"}}}"""),
             ("taskInbox", 1, "page.taskInbox",
                 """{"type":"object","properties":{}}"""),
             ("text", 1, "page.text",
-                """{"type":"object","properties":{"text":{"type":"string"},"url":{"type":"url"},"headingLevel":{"type":"number","enum":[1,2,3,4,5,6]}}}"""),
+                """{"type":"object","properties":{"text":{"type":"localisedText"},"url":{"type":"url"},"headingLevel":{"type":"number","enum":[1,2,3,4,5,6]}}}"""),
         };
 
         var actual = ComponentRegistry.BuiltIn.All
@@ -101,6 +101,33 @@ public class PageSchemaTests
              "roles":[]}
             """));
     }
+
+    private static IReadOnlyList<string> ValidateComponent(string component, string props) => PageSchema.Validate(
+        $$$"""
+        {"root":{"component":"page","props":{}},
+         "components":{"c":{"component":"{{{component}}}","version":1,"props":{{{props}}},"children":[]}},"roles":[]}
+        """);
+
+    [Theory]
+    [InlineData("action", """{"label":"Open"}""")]
+    [InlineData("action", """{"label":{"ar":"فتح","en":"Open"}}""")]
+    [InlineData("text", """{"text":{"ar":"مرحبا","en":""}}""")]
+    [InlineData("kpi", """{"entity":"Claim","aggregate":"count","label":{"en":"Claims","ar":"المطالبات"}}""")]
+    [InlineData("grid", """{"columns":[{"field":"a","header":"A"},{"field":"b","header":{"ar":"ب","en":"B"}},{"field":"c"}]}""")]
+    public void Labels_and_headers_hold_one_text_or_both_languages(string component, string props) =>
+        Assert.Empty(ValidateComponent(component, props));
+
+    [Theory]
+    [InlineData("action", """{"label":{"ar":"فتح"}}""", "label")]
+    [InlineData("action", """{"label":{"ar":"فتح","en":"Open","fr":"Ouvrir"}}""", "label")]
+    [InlineData("action", """{"label":{"ar":"فتح","en":1}}""", "label")]
+    [InlineData("text", """{"text":["Hello"]}""", "text")]
+    [InlineData("grid", """{"columns":[{"field":"a","header":"A"},{"field":"b","header":{"ar":"ب"}}]}""", "columns[1].header")]
+    [InlineData("grid", """{"columns":[{"field":"a","header":7}]}""", "columns[0].header")]
+    public void Any_other_label_or_header_is_refused(string component, string props, string prop) =>
+        Assert.Equal(
+            $"component \"c\": prop \"{prop}\" must be a text or an object with the texts ar and en",
+            Assert.Single(ValidateComponent(component, props)));
 
     [Fact]
     public void Javascript_url_rejected()

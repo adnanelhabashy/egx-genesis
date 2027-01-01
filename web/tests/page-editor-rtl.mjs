@@ -142,7 +142,7 @@ try {
 
       // Property panel + accessibility gate.
       await page.getByTestId("canvas-t2").click();
-      await page.getByLabel("النص", { exact: true }).fill("إجمالي الأرباح المعدل");
+      await page.getByLabel("النص بالعربية", { exact: true }).fill("إجمالي الأرباح المعدل");
       await page.getByLabel("مستوى العنوان", { exact: true }).selectOption("4");
       await page.getByTestId("a11y-issues").waitFor();
       assert.equal(await page.getByRole("button", { name: "حفظ المسودة" }).isDisabled(), true);
@@ -165,7 +165,7 @@ try {
       const ltrCanvas = await page.getByTestId("preview-canvas").boundingBox();
       if (!ltrDrawer || !ltrCanvas) throw new Error("LTR drawer or canvas missing");
       assert.equal(ltrDrawer.x < ltrCanvas.x, true, "LTR drawer must sit on the left of the canvas");
-      assert.equal(await page.getByLabel("Text", { exact: true }).inputValue(), "إجمالي الأرباح المعدل");
+      assert.equal(await page.getByLabel("Text in Arabic", { exact: true }).inputValue(), "إجمالي الأرباح المعدل");
       await page.getByRole("button", { name: /Language/ }).click();
       await page.getByRole("menuitemradio", { name: /العربية/ }).click();
       await page.waitForFunction(() => document.querySelector("[data-testid='page-editor']")?.getAttribute("dir") === "rtl");
@@ -176,10 +176,10 @@ try {
       assert.equal(puts.length, 1);
       assert.equal(puts[0].expectedRevision, 3);
       assert.deepEqual(JSON.parse(puts[0].content).roles, ["examiner"]);
-      assert.equal(JSON.parse(puts[0].content).components.t2.props.text, "إجمالي الأرباح المعدل");
+      assert.equal(JSON.parse(puts[0].content).components.t2.props.text.ar, "إجمالي الأرباح المعدل");
 
       await page.getByTestId("canvas-t1").click();
-      await page.getByLabel("النص", { exact: true }).fill("تغيير غير محفوظ");
+      await page.getByLabel("النص بالعربية", { exact: true }).fill("تغيير غير محفوظ");
       await page.getByRole("button", { name: "تجاهل التغييرات" }).click();
       await page.getByRole("button", { name: "تأكيد التجاهل" }).click();
       await page.getByText("الإصدار النشط", { exact: true }).first().waitFor();

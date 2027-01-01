@@ -1,10 +1,14 @@
 import { Fragment, type JSX } from 'react'
+import { useLocale } from '../i18n/LocaleProvider'
+import type { Locale } from '../i18n/strings'
 import defaultRenderers from './defaultRenderers'
 import { topLevelIds, type PageDefinition } from './pageSchema'
 
 export interface PageComponentContext {
   id: string
   pageKey: string
+  /** The reader's language, for texts stored in both. */
+  locale: Locale
 }
 
 export type PageComponentRenderer = (
@@ -31,6 +35,7 @@ function safeProps(props: Record<string, unknown>): Record<string, unknown> {
 }
 
 export default function PageRenderer({ schema, pageKey = '', renderers = defaultRenderers }: PageRendererProps) {
+  const { locale } = useLocale()
   const seen = new Set<string>()
   const renderNode = (id: string): JSX.Element | null => {
     if (seen.has(id)) return null
@@ -45,7 +50,7 @@ export default function PageRenderer({ schema, pageKey = '', renderers = default
       console.warn('Unknown page component: ' + type)
       body = <div role="note">Unknown component: {String(type)}</div>
     } else {
-      body = Renderer(safeProps(component.props ?? {}), { id, pageKey })
+      body = Renderer(safeProps(component.props ?? {}), { id, pageKey, locale })
     }
     const children = (component.children ?? [])
       .map(renderNode)

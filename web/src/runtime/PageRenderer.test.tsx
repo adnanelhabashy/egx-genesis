@@ -109,6 +109,50 @@ function renderGrid(props: Record<string, unknown>, locale: Locale = 'en') {
   return calls
 }
 
+test.each<[Locale, string[]]>([
+  ['ar', ['السبب', 'المبلغ', 'Old', 'Only English', 'blank']],
+  ['en', ['Reason', 'Amount', 'Old', 'Only English', 'blank']],
+])('Grid_headers_follow_the_reader_in_%s', async (locale, headers) => {
+  renderGrid({ columns: [
+    { field: 'reason', header: { ar: 'السبب', en: 'Reason' } },
+    { field: 'amount', header: { ar: 'المبلغ', en: 'Amount' } },
+    { field: 'old', header: 'Old' },
+    { field: 'english', header: { ar: '', en: 'Only English' } },
+    { field: 'blank', header: { ar: '', en: '' } },
+    { field: 'none' },
+  ] }, locale)
+
+  const shown = (await screen.findAllByRole('columnheader')).map((cell) => cell.textContent)
+  expect(shown.slice(0, headers.length)).toEqual(headers)
+  // The last column holds the row actions; a column without a header is still not shown.
+  expect(shown).toHaveLength(headers.length + 1)
+})
+
+test.each<[Locale, string]>([['ar', 'مرحبا'], ['en', 'Hello']])('Labels_follow_the_reader_in_%s', async (locale, shown) => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ value: 3, categories: [], series: [] })))
+  const both = { ar: 'مرحبا', en: 'Hello' }
+  const component = (name: string, props: Record<string, unknown>) => ({ component: name, version: 1, props, children: [] })
+  render(
+    <LocaleProvider initialLocale={locale}>
+      <PageRenderer renderers={defaultRenderers} schema={{
+        root: { component: 'page', props: {} },
+        components: {
+          heading: component('text', { text: both, headingLevel: 1 }),
+          link: component('action', { label: both, url: '/claims' }),
+          kpi: component('kpi', { label: both, entity: 'Claim', aggregate: 'count' }),
+          chart: component('chart', { label: both, entity: 'Claim', groupBy: 'a', valueField: 'b', aggregate: 'sum', chartType: 'bar' }),
+        },
+        roles: [],
+      }} />
+    </LocaleProvider>,
+  )
+
+  expect(screen.getByRole('heading', { level: 1, name: shown })).toBeTruthy()
+  expect(screen.getByRole('link', { name: shown })).toBeTruthy()
+  expect(screen.getAllByRole('region', { name: shown })).toHaveLength(2)
+  expect(await screen.findByText('3')).toBeTruthy()
+})
+
 const sentFilters = (calls: URL[], path: string) =>
   calls.filter((url) => url.pathname === path).map((url) => url.searchParams.getAll('filter'))
 

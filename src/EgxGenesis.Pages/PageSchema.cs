@@ -246,13 +246,23 @@ public static class PageSchema
             "array" => value is JsonArray,
             "object" => value is JsonObject,
             "url" => value is JsonValue scalar && scalar.GetValueKind() == JsonValueKind.String,
+            "localisedText" => IsLocalisedText(value),
             _ => true,
         };
         if (!valid)
         {
-            errors.Add($"{path}: prop \"{name}\" must be a {type}");
+            errors.Add(type == "localisedText"
+                ? $"{path}: prop \"{name}\" must be a text or an object with the texts ar and en"
+                : $"{path}: prop \"{name}\" must be a {type}");
             return;
         }
+
+        // `items` types the named keys of each object in an array; other keys are left alone.
+        if (schema["items"] is JsonObject items && value is JsonArray entries)
+            for (var index = 0; index < entries.Count; index++)
+                foreach (var (key, itemSchema) in items)
+                    if (entries[index] is JsonObject entry && entry[key] is { } entryValue && itemSchema is JsonObject typed)
+                        CheckValue(path, $"{name}[{index}].{key}", entryValue, typed, registry, errors);
 
         if (type == "url"
             && (value is not JsonValue urlValue || !urlValue.TryGetValue<string>(out var url)
@@ -273,6 +283,16 @@ public static class PageSchema
             && !Regex.IsMatch(candidate, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)))
             errors.Add($"{path}: prop \"{name}\" must match {pattern}");
     }
+
+    // Either text may be empty: the Runtime then shows the other language.
+    private static bool IsLocalisedText(JsonNode? value) => value switch
+    {
+        JsonValue single => single.GetValueKind() == JsonValueKind.String,
+        JsonObject pair => pair.Count == 2
+            && pair["ar"]?.GetValueKind() == JsonValueKind.String
+            && pair["en"]?.GetValueKind() == JsonValueKind.String,
+        _ => false,
+    };
 
     private static void WalkForbidden(JsonNode? node, string path, List<string> errors)
     {

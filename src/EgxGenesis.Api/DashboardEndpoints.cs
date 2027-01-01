@@ -78,7 +78,7 @@ public static class DashboardEndpoints
                         {
                             id,
                             type = "kpi",
-                            label = ReadString(props, "label") ?? "",
+                            label = props["label"]?.DeepClone() ?? "",
                             value = rows.Count > 0 ? rows[0].Value : null,
                         }
                         : new
