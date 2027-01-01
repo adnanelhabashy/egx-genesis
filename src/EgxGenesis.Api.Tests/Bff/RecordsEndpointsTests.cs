@@ -346,14 +346,14 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         var hr = await AdminScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
 
         using var created = await SendAsync(clerk, HttpMethod.Post,
-            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 500, reason = "fees" });
+            new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}"), new { amount = 500.25m, reason = "fees" });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var id = JsonDocument.Parse(await created.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetGuid();
         var url = new Uri(BffLoginFixture.HrOrigin, $"/api/records/{entity}/{id}");
 
         // "amount" is resubmitted unchanged; only "reason" changes.
         using var updated = await SendAsync(clerk, HttpMethod.Put, url,
-            new { revision = 1, data = new { amount = 500, reason = "dues" } });
+            new { revision = 1, data = new { amount = 500.25m, reason = "dues" } });
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
 
         var row = await AdminQuerySingleAsync(
@@ -373,7 +373,8 @@ public sealed class RecordsEndpointsTests(BffLoginFixture fixture) : IClassFixtu
         Assert.Equal("reason", details.GetProperty("fields").EnumerateArray().Single().GetString());
         Assert.Equal("api", details.GetProperty("path").GetString());
         Assert.DoesNotContain("dues", row.Details);
-        Assert.DoesNotContain("500", row.Details);
+        // The decimal point keeps this from matching the random hex in the entity name and ids.
+        Assert.DoesNotContain("500.25", row.Details);
     }
 
     private static async Task LoginAsync(HttpClient browser, Uri origin, string username, string password)
