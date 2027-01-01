@@ -91,6 +91,55 @@ test("Language_switch_keeps_state", async (t) => {
       await page.close();
     });
 
+    // #493: only the right-to-left Bootstrap is bundled, so these icons need their own place in English.
+    await t.test("The Lookup arrow and the error icon stay at the end of the field, clear of the text", async () => {
+      for (const [language, mode] of [["en", "light"], ["ar", "light"], ["en", "dark"], ["ar", "dark"]]) {
+        const page = await browser.newPage();
+        const answer = (url, body) => page.route(url, (route) => route.fulfill({
+          status: 200, contentType: "application/json", body: JSON.stringify(body),
+        }));
+        await answer("**/bff/preferences", { language });
+        await answer("**/bff/csrf", { token: "test-token" });
+        await answer("**/bff/user", { groups: [] });
+        await answer("**/api/runtime/context", {
+          applicationId: "5eed0000-0000-4000-8000-000000000001", slug: "hr", name: "HR", partnerMode: "internal",
+        });
+        await answer("**/api/runtime/pages", { items: [] });
+        await answer("**/api/runtime/navigation", { theme: null, menu: [], landingPage: null });
+        await answer("**/api/lookups/**", { items: [{ value: "b", label: "Building materials" }] });
+        await answer("**/api/runtime/forms/main", { kind: "Form", key: "main", version: 1, content: JSON.stringify({
+          ...schema, components: [
+            { type: "select", key: "material", label: "Material", input: true, dataSrc: "values", lookup: "material" },
+            { type: "textfield", key: "code", label: "Code", input: true, defaultValue: "ABCDEF", validate: { maxLength: 3 } },
+            { type: "button", key: "submit", label: "Submit", action: "submit" },
+          ],
+        }) });
+        await page.goto(`${origin}/runtime.html`);
+        await page.locator("[data-lookup-input]").selectOption("b");
+        await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), mode === "dark");
+        await page.locator(".egx-renderer button[name*=submit]").click();
+        await page.locator("input.is-invalid").waitFor();
+
+        const icons = await page.evaluate(() => ["[data-lookup-input]", "input.is-invalid"].map((selector) => {
+          const style = getComputedStyle(document.querySelector(selector));
+          const rtl = style.direction === "rtl";
+          const [x] = style.backgroundPositionX.split(",");
+          const width = parseFloat(style.backgroundSize);
+          // "calc(100% - 12px)" counts from the right, "12px" from the left.
+          const side = x.includes("100%") ? "right" : "left";
+          return { side, end: rtl ? "left" : "right", arrow: style.backgroundImage,
+            reach: Math.abs(parseFloat(x.replace("calc(100% ", "").replace(" ", ""))) + width,
+            kept: parseFloat(rtl ? style.paddingLeft : style.paddingRight) };
+        }));
+        for (const icon of icons) {
+          assert.equal(icon.side, icon.end, `${language} ${mode}: the icon is at the end of the field`);
+          assert.ok(icon.kept >= icon.reach, `${language} ${mode}: ${icon.kept}px kept for ${icon.reach}px`);
+        }
+        assert.match(icons[0].arrow, mode === "dark" ? /dee2e6/ : /343a40/);
+        await page.close();
+      }
+    });
+
     await t.test("Studio keeps unsaved Entity and URL without reload", async () => {
       const page = await browser.newPage({ locale: "en-US" });
       await page.route("**/bff/preferences", (route) => route.fulfill({
