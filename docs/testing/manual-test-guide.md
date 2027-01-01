@@ -1,79 +1,29 @@
-# Manual test guide — Mayan document store and e-signature (draft for T12)
+# Mayan Attachments, Signature Steps and Email Approval
 
-Simple steps a tester can follow by hand. Each step says what should happen and what is built today. Tags: **[T6]**, **[T7]** built; **[T8]**, **[T9]**, **[T11]** not built yet.
+Use this guide on an isolated test stack. The results for the frozen integration build are in [T25 verification](../research/mayan-esignature-t25-verification.md). Record each check as pass, fail or blocked with the commit, local time, test identity and a redacted screenshot or log reference. Keep link tokens, cookies, authenticator seeds and codes out of evidence.
 
-## 1. Start the stack
+## English
 
-1. Run `docker compose up -d`. Wait for all services to be healthy. **[T6/T7]**
+1. **Prepare the run.** Use a fresh Compose project and database with the pinned images. Stage the verified Arabic OCR model described in the [deployment guide](../deployment.md), configure Mailpit as the only SMTP relay, and wait for PostgreSQL, Keycloak, SeaweedFS, ClamAV, Mayan and Mailpit. Check the Mayan provisioning job exited successfully. On Windows, use Git Bash and Git OpenSSL. Confirm fixture ports before running the suite and check PostgreSQL connection capacity if the suite reports exhausted slots. Start from an empty database and verify email schema access using the regular runtime roles after normal bootstrap and migrations. Confirm that automated tests are targeting the disposable PostgreSQL and Keycloak, including tests that default to ports 5432 and 8080. Run `scripts/test.sh` once on the test commit and capture its exit status.
+2. **Create the fixtures.** Use synthetic Records only. A Creator submits a Form with an Attachment field and a Workflow with named Approver assignments. A reviewer publishes the release. Include Draw and Saved Signature Image, tap placement, a fixed location and last-page placement. Enable Email Approval on separate tasks, with a required Reject Outcome Comment. Use a Platform Admin, an authorized uploader, a named approver, a user denied Record access and a user denied only field access. Use a searchable English PDF, a visibly readable Arabic PDF, image-only Arabic and English scans, a benign unsupported file, and the repository's inert infected-fixture path in a disposable scanner test.
+3. **Verify the Attachment pipeline.** Upload each clean fixture through Genesis. Observe Quarantined, Clean and Stored. Bind the Attachment to its Record using the Form and compare the original SHA-256 with the downloaded Genesis and stored Mayan files. Inspect the dedicated `mayan` bucket with the test storage identity. The unsupported file should return 415. The scanner's infected fixture should remain unavailable and have no Mayan document. For the two denied identities, test download, preview and search on the same Record and field. Expect no bytes and no hits. An ordinary Mayan account must not see Genesis-owned documents.
+4. **Verify the Mayan experience.** Log in via Keycloak with an authorized Mayan test account. Check the Genesis overlay and login in English LTR and Arabic RTL. If the callback fails, record its status and compare the Keycloak issuer from the browser and from the Mayan container. Keep callback query values out of the record. Use the [Mayan feature list](../research/mayan-feature-list.md) to check available features in each locale. For OCR, record fixture hash, OCR language, exact query, OCR text presence and elapsed search time separately. Check search, preview, versions, types, metadata, tags, retention and file signature status. Use Mayan-native documents for Mayan-only functionality such as cabinets and document workflows.
+5. **Sign in Genesis.** Use the assigned approver for each placement. Wait for the page preview, draw a mark, approve, then repeat with a self-owned Saved Signature Image. Verify the mark placement visually on all three placement modes and confirm recognizable Arabic letters, shaping and page order. Compare original and signed SHA-256 values against the Signature Record, check that the original hash is unchanged and that the Signed Copy is a separate file. Recheck access after revoking the assignee's Record or field read permission. Replace an Attachment while an older review is open and confirm the old review is refused. Try a DOCX Attachment and expect a localized refusal that leaves the task open. Check one completion and one Elsa resume for each approved step. Record any first-attempt 503 and retry the same decision. Compare the copy and audit counts before and after retry.
+6. **Set up an authenticator.** For self-service, sign in as the named test approver and open **Authenticator**. Add the displayed seed or URI to a test authenticator, enter a current code and confirm the enrolled state. For assisted setup, start setup as the authorized Admin, have the intended approver open the Mailpit setup email and enter a code from their own authenticator, then hand the resulting activation code to the Admin through the agreed independent channel. Verify activation, one-use setup, and reset or re-enrollment revocation. Keep both identities distinct in the test. Wait for the next authenticator code after self-service confirmation before verifying an approval link. The code used during confirmation is already spent.
+7. **Check the Email Designer.** As the Platform Admin, open **Email designer** from Admin and try a direct reload. In both locales, place exactly one **Review and sign** block, with localized text and acceptable contrast. Save the draft, reopen it, publish, and send a test for each language. In Mailpit check the test recipient is the signed-in Admin, the link is a placeholder, the plain-text alternative is usable and there is no Record content or document. Verify audit events for save, publish and test send. Exercise the editor with both LTR and RTL layouts. Check that HTML entered in a plain-text block remains text, and that validation refuses a missing or duplicate button, low contrast and an oversized image.
+8. **Decide from email.** Trigger a published Workflow as the authorized requester and retrieve the English or Arabic delivery from Mailpit. Check its one button and absence of document or business data. Use a fresh browser context with no Genesis login. Keep an ordinary logged request as a positive control, and check the API, ingress and CSP logs with synthetic approval and setup URL markers. Open the link and confirm the task is still Pending and the document is absent. Enter the named recipient's authenticator code and review the exact PDF. Approve with Draw or Saved Signature Image. Repeat on a separate task using Reject and verify that an empty comment is refused and a nonempty one produces a receipt. Compare receipt, audit, hashes and Elsa state with the in-app results. Repeat in the other UI language.
+9. **Verify refusals and expiry.** Use fresh test tasks and the project's existing negative test paths for an expired link, a replayed decision, an invalid link, a wrong approver, a wrong Application host, reassignment, Record replacement and ticket expiry or rotation. An unauthorized or invalid session must not return a document or change the task. A retried successful decision from its valid receipt session should yield the same receipt and leave one audit outcome, one Signed Copy and one Elsa resume. Run the same checks in Arabic and English and verify localized dates and readable errors.
 
-## 2. Upload and scan — العربية below each step
+## العربية
 
-2. Sign in to Genesis and open a Form with an Attachment field. Upload a clean PDF. **[T6]**
-   Expected: upload finishes and the file can be downloaded after a short wait.
-   بالعربية: سجّل الدخول، افتح نموذجاً فيه حقل مرفقات، ارفع ملف PDF سليماً. يجب أن يكتمل الرفع ويصبح الملف قابلاً للتنزيل بعد لحظات.
-3. In Mayan (service identity view), the same PDF appears with the same content. **[T6]**
-   Expected: byte-identical file, searchable in Mayan's index.
-   بالعربية: يظهر الملف نفسه في Mayan بنفس المحتوى وقابل للبحث.
-4. Upload an EICAR test file renamed to `file.pdf`. **[T6]**
-   Expected: rejected (415) or quarantined forever; it never appears in Mayan.
-   بالعربية: ارفع ملف اختبار خبيث متنكراً في اسم PDF. المتوقع: يرفض أو يبقى محجوباً، ولا يظهر في Mayan أبداً.
-5. Upload a `.exe` or a macro DOCX renamed to `.pdf`. **[T6]**
-   Expected: rejected by type check; never reaches Mayan.
-   بالعربية: ارفع ملفاً من نوع خاطئ متنكراً في صيغة PDF. المتوقع: يرفض ولا يصل إلى Mayan.
+1. **تهيئة الاختبار.** استخدم مشروع Compose وقاعدة بيانات منفصلين وصور الحاويات المثبّتة. جهّز نموذج OCR العربي الموثّق في [دليل النشر](../deployment.md)، واجعل Mailpit وجهة البريد الوحيدة. تحقّق من جاهزية PostgreSQL وKeycloak وSeaweedFS وClamAV وMayan وMailpit ومن نجاح تهيئة Mayan. على Windows، استخدم Git Bash وOpenSSL المرفق مع Git. تحقّق من منافذ الاختبار قبل التشغيل ومن سعة اتصالات PostgreSQL إذا أبلغت الاختبارات عن نفادها. ابدأ بقاعدة فارغة وتحقّق من وصول أدوار التشغيل المعتادة إلى مخطط البريد بعد التهيئة والترحيلات المعتادة. تحقّق من أن الاختبارات تتصل ببيئة الاختبار وحدها، بما في ذلك الاختبارات التي تستخدم المنفذين 5432 و8080 افتراضياً. شغّل `scripts/test.sh` مرة كاملة وسجّل رمز الخروج.
+2. **إعداد بيانات تجريبية.** يقدّم منشئ التطبيق نموذجاً بحقل مرفق وسير عمل يسند المهمة إلى معتمِد معيّن بالاسم، ثم ينشر المراجع الإصدار. أضف الرسم وصورة التوقيع المحفوظة، واضبط مواضع النقر والموضع الثابت والصفحة الأخيرة. فعّل الموافقة بالبريد لمهام مستقلة وألزم بتعليق عند الرفض. جهّز مدير المنصة ورافع الملف والمعتمِد ومستخدماً ممنوعاً من قراءة السجل وآخر ممنوعاً من قراءة الحقل فقط. استخدم ملفات تجريبية عربية وإنجليزية قابلة للبحث، ونسخاً ممسوحة ضوئياً، وملفاً سليماً بنوع غير مدعوم، وبيانات اختبار الفاحص الخاملة في بيئة معزولة.
+3. **الرفع والفحص والصلاحيات.** ارفع الملفات السليمة عبر Genesis وراقب الانتقال من الحجر إلى سليم ثم مخزّن. اربط المرفق بالسجل بالنموذج وقارن SHA-256 للأصل مع التنزيل من Genesis والملف المحفوظ في Mayan. افحص حاوية `mayan` المخصصة بهوية التخزين الاختبارية. يجب أن يُرفض النوع غير المدعوم برمز 415، وألا يصل ملف اختبار الفاحص المصنّف كمصاب إلى Mayan. تحقّق من منع التنزيل والمعاينة ونتائج البحث للمستخدمين الممنوعين. مستخدم Mayan العادي لا يرى مستندات Genesis.
+4. **Mayan والبحث.** سجّل الدخول عبر Keycloak وافحص مظهر Genesis واتجاه الواجهة بالعربية والإنجليزية. إذا فشلت العودة من Keycloak، سجّل رمز الاستجابة وقارن عنوان الجهة المصدرة بين المتصفح وحاوية Mayan. احجب قيم معاملات رابط العودة. استخدم [قائمة ميزات Mayan](../research/mayan-feature-list.md). سجّل بصمة ملف المسح ولغة OCR وكلمة البحث ووجود النص ومدة ظهور النتيجة كلّاً على حدة. افحص المعاينة والإصدارات والأنواع والبيانات الوصفية والوسوم والاحتفاظ وحالة توقيع الملف. اختبر خزائن Mayan وسير عمله على مستندات Mayan الأصلية.
+5. **التوقيع داخل Genesis.** افتح المهمة بحساب المعتمِد. انتظر المعاينة، وارسم التوقيع ثم وافق. كرّر بصورة توقيع يملكها المعتمِد وبالمواضع الثلاثة. افحص موضع التوقيع وشكل الحروف العربية وترتيب الصفحات في النسخة الموقعة. طابق بصمتي الأصل والنسخة مع سجل التوقيع وتحقّق من بقاء الأصل كما هو ومن حفظ النسخة في ملف مستقل. اسحب صلاحية قراءة السجل أو الحقل وأعد محاولة التنزيل. بدّل المرفق أثناء مراجعة قديمة وتحقّق من رفض الموافقة القديمة. جرّب مرفق DOCX وتحقّق من رسالة رفض باللغة المختارة ومن بقاء المهمة مفتوحة. تحقّق من قرار واحد واستئناف واحد في Elsa لكل مهمة. إذا أُعيد رمز 503 في المحاولة الأولى، فسجّله وأعد القرار نفسه، ثم قارن عدد النسخ وأحداث التدقيق قبل الإعادة وبعدها.
+6. **إعداد تطبيق المصادقة.** في الإعداد الذاتي، يسجّل المعتمِد الدخول ويفتح **تطبيق المصادقة**، ويضيف المفتاح أو الرابط إلى تطبيق الاختبار ويدخل رمزاً سارياً. في الإعداد بمساعدة المدير، يبدأ المدير العملية ويفتح المعتمِد المقصود رسالة الإعداد في Mailpit ويؤكّد الرمز من تطبيقه، ثم يسلّم رمز التفعيل الناتج إلى المدير عبر القناة المستقلة المتفق عليها. تحقّق من التفعيل ومن عدم إعادة استخدام رابط الإعداد ومن إلغاء الروابط والجلسات عند إعادة الضبط أو التسجيل. استخدم شخصيتين اختباريتين منفصلتين. انتظر الرمز التالي بعد التأكيد الذاتي قبل التحقق من رابط الموافقة؛ فقد استُخدم رمز التأكيد بالفعل.
+7. **مصمم البريد.** افتح **مصمم البريد** من واجهة مدير المنصة وجرّب إعادة تحميل الصفحة مباشرة. ضع زر **المراجعة والتوقيع** مرة واحدة مع نص محلي وتباين مناسب. احفظ المسودة وأعد فتحها ثم انشرها وأرسل رسالة تجربة بالعربية وأخرى بالإنجليزية. في Mailpit تحقّق من وصول التجربة إلى عنوان المدير نفسه، ومن أن الرابط تجريبي والنسخة النصية قابلة للاستخدام، ومن غياب المرفق وبيانات السجل. راجع أحداث الحفظ والنشر والإرسال في التدقيق واتجاهي الكتابة في المحرر. تحقّق من عرض HTML كنص في كتلة النص العادي، ومن رفض النشر عند غياب الزر أو تكراره أو ضعف التباين أو تجاوز حجم الصورة الحد المسموح.
+8. **القرار من البريد.** ابدأ سير العمل المنشور ثم افتح رسالة Mailpit بالعربية أو الإنجليزية. افحص الزر الوحيد وغياب المستند وبيانات العمل. افتح الرابط في سياق متصفح جديد بلا جلسة Genesis وتحقّق من بقاء المهمة قيد الانتظار وعدم ظهور المستند. أدخل رمز المصادقة للمعتمِد، وراجع ملف PDF نفسه، ثم وافق بتوقيع مرسوم أو بصورة محفوظة. في مهمة أخرى جرّب الرفض دون تعليق ثم أضف تعليقاً وتحقّق من الإيصال. طابق الإيصال والتدقيق والبصمات وحالة Elsa مع نتائج التوقيع الداخلي، ثم كرّر باللغة الأخرى.
+9. **الرفض الآمن وانتهاء الصلاحية.** تحقّق أيضاً من سجلات التطبيق والبوابة باستخدام علامات اختبار اصطناعية في روابط الموافقة والإعداد. استخدم مهام مستقلة ومسارات الاختبار القائمة لفحص رابط منتهي أو غير صالح أو معاد الاستخدام، ومعتمِد مختلف، ومضيف تطبيق آخر، وإعادة الإسناد، وتبديل المرفق، وانتهاء جلسة التحقق أو تدويرها. يجب ألا يظهر المستند أو تتغير المهمة في الجلسة المرفوضة. عند إعادة إرسال قرار ناجح من جلسة إيصال صالحة، يجب أن يبقى الإيصال نفسه ويُسجّل قرار واحد ونسخة واحدة واستئناف واحد في Elsa. افحص وضوح الرسائل والتواريخ باللغتين.
 
-## 3. Permissions
-
-6. As a user with no rights on the Record, try: file download, preview, search for its text. **[T6]**
-   Expected: all refused (403/404); the same user's Mayan login also sees nothing (no ACL grant).
-   بالعربية: كمستخدم بلا صلاحية على السجل، جرّب التنزيل والمعاينة والبحث عن نصه. المتوقع: يرفض كلها، ولا يراه في Mayan أيضاً.
-7. As a user with Record rights but a hidden field, repeat. **[T6]**
-   Expected: still nothing through that field.
-   بالعربية: كمستخدم له حق على السجل لكن الحقل مخفي عنه، كرّر المحاولة. المتوقع: لا شيء.
-
-## 4. Arabic OCR and search
-
-8. Upload an Arabic scanned PDF. Search for a word from it in Arabic. **[T6]**
-   Expected: found. If it misses, record the fixture and the words tried (measured limit per T3's working configurations: `tessdata_best` Arabic model, PNG rendering).
-   بالعربية: ارفع ملف PDF ممسوحاً بالعربية وابحث عن كلمة منه. المتوقع: يعثر عليها.
-
-## 5. Look and language
-
-9. Open Mayan login and the document list in Arabic and in English. **[T7]**
-   Expected: Genesis logo, colours and fonts; the layout flips to RTL in Arabic and LTR in English; login shows the Genesis look.
-   بالعربية: افتح صفحة الدخول وقائمة المستندات بالعربية وبالإنجليزية. المتوقع: شكل Genesis نفسه، واتجاه RTL بالعربية وLTR بالإنجليزية.
-
-## 6. Signature step
-
-10. As a Creator, add a Signature Step to a Workflow and publish. **[T8 — not built yet]**
-11. As the approver, open the task and sign by drawing with a finger/mouse; then repeat with your saved signature image. **[T8 — not built yet]**
-12. Open the Signed Copy. **[T8 — not built yet]**
-    Expected: new file; the original is unchanged; Arabic names/dates on the signature area are readable; the Signature Record (signer, time, method, SHA-256 pair) is in the audit.
-    بالعربية: افتح النسخة الموقعة. المتوقع: ملف جديد والأصل كما هو، والنص العربي فيه واضح، وسجل التوقيع موجود في التدقيق.
-13. Try the step on a DOCX attachment. **[T8 — not built yet]**
-    Expected: clear refusal message; nothing signed or converted.
-    بالعربية: جرّب التوقيع على مرفق DOCX. المتوقع: رسالة رفض واضحة دون تحويل أو توقيع.
-
-## 7. Email approval
-
-14. Configure a step for email approval and trigger it. **[T9 — not built yet]**
-15. Open Mailpit and find the email. **[T9 — not built yet]**
-    Expected: one "Review and sign" button, no document, no record data; the page asks for the approver's authenticator code before showing anything.
-    بالعربية: افتح البريد وابحث عن الرسالة. المتوقع: زر مراجعة وتوقيع واحد فقط، بلا مستند ولا بيانات، وتطلب الصفحة رمز التحقق قبل العرض.
-16. Approve with a drawn signature; check the receipt page and the audit row. **[T9 — not built yet]**
-17. Negative tests, each expected to refuse with an audit row: use the same link twice; open an expired link; forge a token; forward the link to another user. **[T9 — not built yet]**
-    بالعربية: اختبارات الرفض: الرابط مرتين، رابط منتهٍ، رمز مزوّر، تحويل الرابط لمستخدم آخر — يجب أن يرفضها جميعاً ويسجلها.
-18. Reject with a comment; check the comment appears on the task. **[T9 — not built yet]**
-
-## 8. Email designer
-
-19. As an Admin, open the email designer, build an Arabic and an English layout, preview both, and send a test send. **[T11 — not built yet]**
-    Expected: the test email arrives to your own address only; the approval button is visible text (not an image) in both languages.
-    بالعربية: كمسؤول، افتح مصمم البريد وابنِ تخطيطاً بالعربية وآخر بالإنجليزية وعاينهما وأرسل بريد تجربة. المتوقع: يصل البريد لعنوانك أنت فقط، وزر الموافقة نص ظاهر في اللغتين.
-20. Try to break the rules: paste HTML into a text block, delete the button block, add a second button, use a low-contrast colour, upload a 5 MB image. **[T11 — not built yet]**
-    Expected: each is refused with a clear message naming the block.
-    بالعربية: حاول كسر القواعد: لصق HTML، حذف زر الموافقة، زر ثانٍ، لون ضعيف التباين، صورة 5 ميغا — يرفضها كلها برسالة واضحة.
-
-## 9. Full suite
-
-21. Run `scripts/test.sh` and report the pass/fail/skip counts. **[T12]**
-    بالعربية: شغّل حزمة الاختبارات وسجّل الأعداد.
+احفظ نتائج الاختبار بعد حجب الرموز والروابط السرية ومفاتيح المصادقة. سجّل الخطوات المتعذرة مع السبب، وأوقف موارد مشروع الاختبار المعزول فقط.
