@@ -211,14 +211,14 @@ async function build(page) {
   await page.getByLabel("English title", { exact: true }).fill("Purchase overview");
   await addComponent(page, "grid", {
     Entity: "PurchaseRequest", Columns: columns, Sort: [{ field: "amount", descending: true }],
-    Filters: [{ field: "amount", op: "gte", value: 1000 }], pageSize: 50, Label: "Purchase requests",
+    Filters: [{ field: "amount", op: "gte", value: 1000 }], pageSize: 50, "Label in English": "Purchase requests",
   });
   await addComponent(page, "kpi", {
-    Entity: "PurchaseRequest", Aggregate: "sum", "Value field": "amount", Filters: pending, Label: "Total amount",
+    Entity: "PurchaseRequest", Aggregate: "sum", "Value field": "amount", Filters: pending, "Label in English": "Total amount",
   });
   await addComponent(page, "chart", {
     Entity: "PurchaseRequest", "Group by": "reason", "Value field": "amount", Aggregate: "sum",
-    "Chart type": "bar", Filters: pending, Label: "Amount by reason",
+    "Chart type": "bar", Filters: pending, "Label in English": "Amount by reason",
   });
   await addComponent(page, "reportViewer", { Report: "PurchaseRequests" });
   await saveDraft(page);
@@ -227,7 +227,7 @@ async function build(page) {
   await openPageEditor(page, "requests", ["operations", "viewer"]);
   await addComponent(page, "grid", {
     Entity: "PurchaseRequest", Columns: columns, Sort: [{ field: "amount", descending: true }],
-    Label: "All purchase requests",
+    "Label in English": "All purchase requests",
   });
   await saveDraft(page);
 
@@ -374,7 +374,7 @@ async function storageSwitch(reviewer, admin) {
   await openPageEditor(reviewer, "requests", ["operations"]);
   await addComponent(reviewer, "grid", {
     Entity: "PurchaseRequest", Columns: columns, Sort: [{ field: "amount", descending: true }],
-    Label: "All purchase requests",
+    "Label in English": "All purchase requests",
   });
   await saveDraft(reviewer);
   await publish(reviewer, 1);

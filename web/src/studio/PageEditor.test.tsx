@@ -156,17 +156,17 @@ test('Save_revision_and_discard', async () => {
   await waitFor(() => expect(save.disabled).toBe(false))
 
   fireEvent.click(screen.getByTestId('canvas-t1'))
-  fireEvent.change(screen.getByLabelText('Text', { exact: true }), { target: { value: 'صافي الأرباح المعدل' } })
+  fireEvent.change(screen.getByLabelText('Text in English'), { target: { value: 'صافي الأرباح المعدل' } })
   fireEvent.click(save)
   await waitFor(() => expect(puts).toHaveLength(1))
   expect(puts[0].expectedRevision).toBe(3)
   expect(JSON.parse(puts[0].content).roles).toEqual(['examiner'])
-  expect(JSON.parse(puts[0].content).components.t1.props.text).toBe('صافي الأرباح المعدل')
+  expect(JSON.parse(puts[0].content).components.t1.props.text).toEqual({ ar: 'صافي الأرباح', en: 'صافي الأرباح المعدل' })
 
   failNext = true
   fireEvent.click(save)
   await screen.findByText('This page changed (current revision 4).')
-  expect((screen.getByLabelText('Text', { exact: true }) as HTMLInputElement).value).toBe('صافي الأرباح المعدل')
+  expect((screen.getByLabelText('Text in English') as HTMLInputElement).value).toBe('صافي الأرباح المعدل')
 
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
   fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
@@ -218,6 +218,51 @@ test('Array_props_are_edited_as_json', async () => {
   fireEvent.click(save)
   await waitFor(() => expect(onSave).toHaveBeenCalled())
   expect(onSave.mock.calls[0][0].components.g1.props).toEqual({ entity: 'Claim', columns, filters })
+})
+
+test('Labels_and_grid_headers_are_edited_in_both_languages', async () => {
+  const onSave = vi.fn(async (_page: PageDefinition, _expectedRevision: number) => ({ revision: 4 }))
+  renderEditor({
+    onSave,
+    page: {
+      ...samplePage,
+      components: {
+        ...samplePage.components,
+        g1: {
+          component: 'grid',
+          version: 1,
+          props: { entity: 'Claim', label: 'Claims', columns: [{ field: 'amount', header: 'Amount' }, { field: 'reason' }] },
+          children: [],
+        },
+      },
+    },
+  }, 'en')
+  fireEvent.click(screen.getByTestId('canvas-g1'))
+
+  // An older single text fills both languages until one of them is changed.
+  const arabic = screen.getByLabelText('Label in Arabic') as HTMLInputElement
+  expect([arabic.value, arabic.dir, arabic.lang]).toEqual(['Claims', 'rtl', 'ar'])
+  fireEvent.change(arabic, { target: { value: 'المطالبات' } })
+
+  fireEvent.change(screen.getByLabelText('Header of amount in Arabic'), { target: { value: 'المبلغ' } })
+  fireEvent.change(screen.getByLabelText('Header of reason in English'), { target: { value: 'Reason' } })
+  const columns = [
+    { field: 'amount', header: { ar: 'المبلغ', en: 'Amount' } },
+    { field: 'reason', header: { ar: '', en: 'Reason' } },
+  ]
+  const json = screen.getByLabelText('Columns') as HTMLTextAreaElement
+  expect(JSON.parse(json.value)).toEqual(columns)
+
+  // Broken JSON cannot be overwritten by a header edit.
+  const valid = json.value
+  fireEvent.change(json, { target: { value: '[' } })
+  expect((screen.getByLabelText('Header of amount in Arabic') as HTMLInputElement).disabled).toBe(true)
+  fireEvent.change(json, { target: { value: valid } })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(onSave).toHaveBeenCalled())
+  expect(onSave.mock.calls[0][0].components.g1.props)
+    .toEqual({ entity: 'Claim', label: { ar: 'المطالبات', en: 'Claims' }, columns })
 })
 
 test('Array_prop_error_is_arabic_in_arabic', () => {
@@ -450,11 +495,11 @@ test('Title_is_typed_saved_reloaded_and_discarded', async () => {
   typeTitle('English title', 'Requests')
   // A change on the canvas goes through Puck and must not lose the title or `order`.
   fireEvent.click(screen.getByTestId('canvas-t1'))
-  fireEvent.change(screen.getByLabelText('Text', { exact: true }), { target: { value: 'جديد' } })
+  fireEvent.change(screen.getByLabelText('Text in English'), { target: { value: 'جديد' } })
   saveDraft()
   await waitFor(() => expect(saved).toHaveLength(1))
   expect(saved[0].root).toEqual({ ...samplePage.root, props: { order: 7, title: { ar: 'الطلبات', en: 'Requests' } } })
-  expect(saved[0].components.t1.props.text).toBe('جديد')
+  expect(saved[0].components.t1.props.text).toEqual({ ar: 'صافي الأرباح', en: 'جديد' })
   first.unmount()
 
   const reloaded = stubDesignApi({ page: saved[0], published: withRootProps({ title: { ar: 'منشور', en: 'Published' } }) })

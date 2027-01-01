@@ -53,21 +53,22 @@ public sealed class ComponentRegistry
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToHashSet(StringComparer.OrdinalIgnoreCase));
 
-    // The exact table in issue #203; keep it in step with web/src/runtime/pageSchema.ts.
+    // The table in issue #203; keep it in step with web/src/runtime/pageSchema.ts. A
+    // localisedText prop is {ar, en}, or one text for both languages as in older Pages (#541).
     private static IEnumerable<ComponentDescriptor> Descriptors() =>
     [
         new("text", 1, "page.text", Schema(
-            """{"type":"object","properties":{"text":{"type":"string"},"url":{"type":"url"},"headingLevel":{"type":"number","enum":[1,2,3,4,5,6]}}}""")),
+            """{"type":"object","properties":{"text":{"type":"localisedText"},"url":{"type":"url"},"headingLevel":{"type":"number","enum":[1,2,3,4,5,6]}}}""")),
         new("action", 1, "page.action", Schema(
-            """{"type":"object","required":["label"],"properties":{"label":{"type":"string"},"url":{"type":"url"}}}""")),
+            """{"type":"object","required":["label"],"properties":{"label":{"type":"localisedText"},"url":{"type":"url"}}}""")),
         new("grid", 1, "page.grid", Schema(
-            """{"type":"object","properties":{"entity":{"type":"string"},"columns":{"type":"array"},"sort":{"type":"array"},"filters":{"type":"array"},"pageSize":{"type":"number"},"label":{"type":"string"}}}""")),
+            """{"type":"object","properties":{"entity":{"type":"string"},"columns":{"type":"array","items":{"header":{"type":"localisedText"}}},"sort":{"type":"array"},"filters":{"type":"array"},"pageSize":{"type":"number"},"label":{"type":"localisedText"}}}""")),
         new("form", 1, "page.form", Schema(
             """{"type":"object","required":["form"],"properties":{"form":{"type":"string"}}}""")),
         new("kpi", 1, "page.kpi", Schema(
-            """{"type":"object","required":["entity","aggregate"],"properties":{"entity":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"valueField":{"type":"string"},"filters":{"type":"array"},"label":{"type":"string"}}}""")),
+            """{"type":"object","required":["entity","aggregate"],"properties":{"entity":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"valueField":{"type":"string"},"filters":{"type":"array"},"label":{"type":"localisedText"}}}""")),
         new("chart", 1, "page.chart", Schema(
-            """{"type":"object","required":["entity","groupBy","valueField","aggregate","chartType"],"properties":{"entity":{"type":"string"},"groupBy":{"type":"string"},"valueField":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"chartType":{"type":"string","enum":["bar","line","pie"]},"filters":{"type":"array"},"label":{"type":"string"}}}""")),
+            """{"type":"object","required":["entity","groupBy","valueField","aggregate","chartType"],"properties":{"entity":{"type":"string"},"groupBy":{"type":"string"},"valueField":{"type":"string"},"aggregate":{"type":"string","enum":["count","sum","avg","min","max"]},"chartType":{"type":"string","enum":["bar","line","pie"]},"filters":{"type":"array"},"label":{"type":"localisedText"}}}""")),
         new("taskInbox", 1, "page.taskInbox", Schema("""{"type":"object","properties":{}}""")),
         new("reportViewer", 1, "page.reportViewer", Schema(
             """{"type":"object","required":["report"],"properties":{"report":{"type":"string"}}}""")),
