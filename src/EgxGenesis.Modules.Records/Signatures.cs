@@ -1163,11 +1163,9 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
         var deadline = DateTimeOffset.UtcNow.AddMilliseconds(timeoutMs);
         while (document.FileId is null)
         {
-            var remaining = deadline - DateTimeOffset.UtcNow;
-            if (remaining <= TimeSpan.Zero) break;
-            await Task.Delay(remaining < TimeSpan.FromMilliseconds(pollMs)
-                ? remaining
-                : TimeSpan.FromMilliseconds(pollMs), cancellationToken);
+            if (DateTimeOffset.UtcNow >= deadline) break;
+            // Always a full interval: a sub-millisecond remainder rounds to no delay and spins on Mayan.
+            await Task.Delay(pollMs, cancellationToken);
             var refreshed = await mayan.GetDocumentAsync(document.Id, cancellationToken);
             if (refreshed is null) return document;
             document = refreshed;
