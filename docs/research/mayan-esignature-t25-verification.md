@@ -43,3 +43,11 @@ The API skips were `Report_run_audited` and `Preview_reads_only_its_view`. The p
 ## Acceptance
 
 Hold acceptance for the tested Compose topology until the stock OIDC path signs in successfully and the first signature submission either succeeds or gives a supported pending state through committed completion. The live verification covers representative bilingual checks. Exhaustive Mayan feature coverage, CSP logging against the full stack, and a signed decision resuming an actual Elsa instance were outside the verified evidence of this run.
+
+## After this run
+
+The failures above were fixed afterwards (T26 and T28, up to `ac1b782`). On the final code: 1,826 API tests ran; 1,820 passed in one full run, 2 skipped, and the 6 failures were re-run and passed (5 were the isolated test setup, 1 was a real timing bug in the signing wait, fixed). Web 487, browser 3, script 40 and the Studio route check passed.
+
+Still open:
+- Setting up a signature step using only the screens, then publishing and starting it, is covered by automated tests (including the workflow file built on screen in T27) but was not repeated live in a browser.
+- A finished workflow can still show "Suspended" in the instance list. The marking code is unchanged by this work.
