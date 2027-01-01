@@ -356,21 +356,23 @@ export default function AppShell({
         </div>
       </header>
 
-      {menuOpen && (
-        <div
-          aria-hidden="true"
-          onClick={() => setMenuOpen(false)}
-          className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[2px] md:hidden"
-        />
-      )}
-
       <div
         data-layout={layout}
         className={cn(
           'relative z-10 flex-1',
           layout === 'sidebar' ? 'flex flex-col md:flex-row' : 'flex flex-col',
+          // Over the sticky header while the phone menu is open.
+          menuOpen && 'max-md:z-40',
         )}
       >
+        {/* Inside this container, or its stacking order would put the menu below the layer (#553). */}
+        {menuOpen && (
+          <div
+            aria-hidden="true"
+            onClick={() => setMenuOpen(false)}
+            className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[2px] md:hidden"
+          />
+        )}
         <nav
           ref={navRef}
           id="app-navigation"
