@@ -1188,22 +1188,47 @@ export const strings = {
     en: 'Enter the 6-digit code from your authenticator app.',
   },
   'sign.enrollFailed': {
-    ar: 'تعذّر تأكيد الإعداد. تحقق من الرمز وحاول مرة أخرى، أو اطلب من المسؤول رمز تسليم جديدًا.',
-    en: 'Setup could not be confirmed. Check the code and try again, or ask the administrator for a new handoff.',
+    ar: 'تعذّر تأكيد الإعداد. تحقق من الرمز وحاول مرة أخرى، أو اطلب من المسؤول رابط إعداد جديدًا.',
+    en: 'Setup could not be confirmed. Check the code and try again, or ask the administrator for a new setup link.',
   },
   'sign.enrollSuccess': {
-    ar: 'اكتمل إعداد تطبيق المصادقة. يمكنك الآن استخدام روابط الموافقة.',
-    en: 'Authenticator setup is complete. You can now use your approval links.',
+    ar: 'تم تأكيد الإعداد. يبقى تسجيلك معلّقًا حتى يفعّله المسؤول.',
+    en: 'Setup confirmed. Your enrollment stays pending until the administrator activates it.',
   },
-  // Admin-assisted TOTP enrollment start (#T22): handoff code only, never the seed.
+  'sign.enrollPendingTitle': {
+    ar: 'سلّم رمز التأكيد هذا إلى المسؤول',
+    en: 'Give this confirmation code to your administrator',
+  },
+  'sign.enrollPendingHelp': {
+    ar: 'اتصل بالمسؤول هاتفيًا وأخبره بهذا الرمز. لا يمكنك استخدام روابط الموافقة إلا بعد أن يفعّل حسابك.',
+    en: 'Call your administrator and read them this code. You cannot use approval links until they activate your enrollment.',
+  },
+  'sign.enrollConfirmationCode': { ar: 'رمز التأكيد', en: 'Confirmation code' },
+  // Admin-assisted TOTP enrollment (T23): setup link by email, activation only with the
+  // approver's phone confirmation code; the admin never receives a link, seed or code.
   'admin.totpEnroll': { ar: 'بدء إعداد المصادقة', en: 'Start authenticator setup' },
-  'admin.totpHandoffHeading': { ar: 'رمز تسليم إعداد المصادقة', en: 'Authenticator setup handoff' },
-  'admin.totpHandoffHelp': {
-    ar: 'شارك هذا الرمز لمرة واحدة مع الموافق. يفتح الموافق صفحة الإعداد على جهازه وينشئ مفتاحه الخاص؛ لا ترى المفتاح أبدًا.',
-    en: 'Share this one-time code with the approver. They open the setup page on their own device and generate their own secret; you never see it.',
+  'admin.totpSetupSentHeading': {
+    ar: 'تم إرسال رابط إعداد تطبيق المصادقة',
+    en: 'Authenticator setup link sent',
   },
-  'admin.totpHandoffCode': { ar: 'رمز التسليم لمرة واحدة', en: 'One-time handoff code' },
-  'admin.totpHandoffExpires': { ar: 'ينتهي في', en: 'Expires at' },
+  'admin.totpSetupSentHelp': {
+    ar: 'تلقّى الموافق رابط إعداد لمرة واحدة على بريده المسجّل. بعد أن يؤكّد الإعداد ويعطيك رمز التأكيد هاتفيًا، فعّل تطبيق المصادقة من هنا.',
+    en: 'The approver received a single-use setup link at their registered directory email. After they confirm setup and give you the confirmation code by phone, activate their authenticator here.',
+  },
+  'admin.totpSetupExpires': { ar: 'ينتهي رابط الإعداد في', en: 'Setup link expires at' },
+  'admin.totpActivate': { ar: 'تفعيل تطبيق المصادقة', en: 'Activate authenticator' },
+  'admin.totpActivateOpen': { ar: 'إدخال رمز التفعيل', en: 'Enter activation code' },
+  'admin.totpActivateHeading': { ar: 'تفعيل تطبيق المصادقة', en: 'Activate authenticator' },
+  'admin.totpActivateHelp': {
+    ar: 'أدخل رمز التأكيد الذي يعطيك إياه الموافق هاتفيًا.',
+    en: 'Enter the confirmation code the approver gives you by phone.',
+  },
+  'admin.totpActivateCode': { ar: 'رمز التأكيد', en: 'Confirmation code' },
+  'admin.totpActivated': { ar: 'تم تفعيل تطبيق المصادقة.', en: 'Authenticator activated.' },
+  'admin.totpActivateFailed': {
+    ar: 'رمز التأكيد غير صالح أو منتهي الصلاحية.',
+    en: 'The confirmation code is invalid or expired.',
+  },
   'admin.totpStartFailed': {
     ar: 'تعذّر بدء إعداد تطبيق المصادقة.',
     en: 'Could not start authenticator setup.',

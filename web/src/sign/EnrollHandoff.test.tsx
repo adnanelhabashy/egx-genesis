@@ -44,7 +44,10 @@ test('Enroll_handoff_generates_the_seed_locally_and_confirms_once', async () => 
       contentType: new Headers(init?.headers).get('Content-Type'),
       body: typeof init?.body === 'string' ? init.body : null,
     })
-    return new Response(null, { status: 204 })
+    return new Response(JSON.stringify({ confirmationCode: 'ABCD2345' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
   })
   vi.stubGlobal('fetch', fetchMock)
   const clipboard = stubClipboard()
@@ -78,7 +81,10 @@ test('Enroll_handoff_generates_the_seed_locally_and_confirms_once', async () => 
   expect(calls[0].contentType).toBe('application/json')
   expect(JSON.parse(calls[0].body!)).toEqual({ Secret: secret, Code: '123456' })
 
-  expect(await screen.findByText('Authenticator setup is complete. You can now use your approval links.')).toBeTruthy()
+  expect(await screen.findByText('Setup confirmed. Your enrollment stays pending until the administrator activates it.')).toBeTruthy()
+  expect(screen.getByText('Give this confirmation code to your administrator')).toBeTruthy()
+  expect(screen.getByText('ABCD2345')).toBeTruthy()
+  expect(screen.getByText('Confirmation code:')).toBeTruthy()
   expect(screen.queryByLabelText('Secret key')).toBeNull()
   expect(document.body.textContent).not.toContain(secret)
   expect(window.localStorage.length).toBe(0)
@@ -122,4 +128,20 @@ test('Enroll_handoff_is_bilingual_rtl_ltr_and_validates_the_code_field', async (
   fireEvent.click(screen.getByRole('button', { name: 'English' }))
   expect(await screen.findByText('Your setup secret (shown once)')).toBeTruthy()
   expect(document.documentElement.dir).toBe('ltr')
+})
+
+test('Enroll_handoff_shows_the_pending_confirmation_code_in_arabic', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(
+    JSON.stringify({ confirmationCode: 'WXYZ6789' }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  )))
+  render(<SignPage />)
+  fireEvent.click(screen.getByRole('button', { name: 'العربية' }))
+  expect(await screen.findByText('مفتاح الإعداد (يُعرض مرة واحدة)')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('الرمز المكوّن من 6 أرقام'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإعداد' }))
+  expect(await screen.findByText('سلّم رمز التأكيد هذا إلى المسؤول')).toBeTruthy()
+  expect(screen.getByText('WXYZ6789')).toBeTruthy()
+  expect(screen.getByText('رمز التأكيد:')).toBeTruthy()
+  expect(document.documentElement.dir).toBe('rtl')
 })

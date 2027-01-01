@@ -18,7 +18,7 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-test('Admin_starts_handoff_enrollment_and_shows_only_the_code_and_expiry', async () => {
+function stubAdmin(activate: () => Response) {
   const calls: { url: string; method: string; csrf: string | null; body: string | null }[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: string | Request, init?: RequestInit) => {
     const url = String(input)
@@ -42,35 +42,53 @@ test('Admin_starts_handoff_enrollment_and_shows_only_the_code_and_expiry', async
     if (url === `/api/admin/applications/${application.id}/plugins`) return json({ plugins: [] })
     if (url.startsWith(`/api/admin/applications/${application.id}/instances`)) return json({ items: [] })
     if (url === `/api/admin/applications/${application.id}/users/${memberId}/totp/enroll` && method === 'POST') {
-      return json({ revision: 3, handoffCode: 'HANDOFF-CODE-123', expiresAt })
+      return json({ revision: 3, expiresAt })
+    }
+    if (url === `/api/admin/applications/${application.id}/users/${memberId}/totp/activate` && method === 'POST') {
+      return activate()
     }
     return json({}, 404)
   }))
+  return calls
+}
+
+test('Admin_starts_setup_by_email_and_activates_with_the_approver_confirmation_code', async () => {
+  const calls = stubAdmin(() => new Response(null, { status: 204 }))
 
   render(<LocaleProvider initialLocale="en"><AdminApp /></LocaleProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
   expect(await screen.findByText('Sara Adel')).toBeTruthy()
 
   fireEvent.click(screen.getByRole('button', { name: 'Start authenticator setup' }))
-  const codeInput = await screen.findByLabelText('One-time handoff code') as HTMLInputElement
-  expect(codeInput.value).toBe('HANDOFF-CODE-123')
+  expect(await screen.findByText('Authenticator setup link sent')).toBeTruthy()
   expect(screen.getByText(formatDate('en', expiresAt))).toBeTruthy()
-  expect(screen.getByText(/you never see it/)).toBeTruthy()
+  expect(screen.getByText(/registered directory email/)).toBeTruthy()
+  // The Admin never receives a handoff code, token, seed or URI.
+  expect(screen.queryByLabelText(/handoff/i)).toBeNull()
+  expect(screen.queryByText(/otpauth:\/\//)).toBeNull()
+  expect(screen.queryByText(/^[A-Z2-7]{32}$/)).toBeNull()
 
   const enroll = calls.find((call) => call.url.includes('/totp/enroll'))!
   expect(enroll.method).toBe('POST')
   expect(enroll.csrf).toBe('admin-csrf')
   expect(enroll.url).toBe(`/api/admin/applications/${application.id}/users/${memberId}/totp/enroll`)
 
-  // Never the seed or URI, and no confirmation control on the Admin screen (ADR-0061).
-  expect(screen.queryByLabelText(/secret/i)).toBeNull()
-  expect(screen.queryByText(/otpauth:\/\//)).toBeNull()
-  expect(screen.queryByRole('button', { name: /confirm/i })).toBeNull()
-  expect(screen.queryByRole('button', { name: /verify/i })).toBeNull()
-  expect(codeInput.value).not.toMatch(/^[A-Z2-7]{32}$/)
+  const codeInput = await screen.findByLabelText('Confirmation code') as HTMLInputElement
+  const activate = screen.getByRole('button', { name: 'Activate authenticator' }) as HTMLButtonElement
+  expect(activate.disabled).toBe(true)
+  fireEvent.change(codeInput, { target: { value: 'ABCD2345' } })
+  expect(activate.disabled).toBe(false)
+  fireEvent.click(activate)
+
+  expect(await screen.findByText('Authenticator activated.')).toBeTruthy()
+  const activation = calls.find((call) => call.url.includes('/totp/activate'))!
+  expect(activation.method).toBe('POST')
+  expect(activation.csrf).toBe('admin-csrf')
+  expect(activation.url).toBe(`/api/admin/applications/${application.id}/users/${memberId}/totp/activate`)
+  expect(JSON.parse(activation.body!)).toEqual({ code: 'ABCD2345' })
 })
 
-test('Admin_handoff_start_failure_shows_an_error_without_a_code', async () => {
+test('Admin_setup_start_failure_shows_an_error_without_a_code_or_activation_form', async () => {
   vi.stubGlobal('fetch', vi.fn(async (input: string | Request, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
@@ -92,5 +110,20 @@ test('Admin_handoff_start_failure_shows_an_error_without_a_code', async () => {
   await waitFor(() => expect(screen.getByRole('button', { name: 'بدء إعداد المصادقة' })).toBeTruthy())
   fireEvent.click(screen.getByRole('button', { name: 'بدء إعداد المصادقة' }))
   expect(await screen.findByText('تعذّر بدء إعداد تطبيق المصادقة.')).toBeTruthy()
-  expect(screen.queryByLabelText('رمز التسليم لمرة واحدة')).toBeNull()
+  expect(screen.queryByText('تم إرسال رابط إعداد تطبيق المصادقة')).toBeNull()
+  expect(screen.queryByLabelText('رمز التأكيد')).toBeNull()
+})
+
+test('Admin_activation_rejects_a_wrong_confirmation_code_and_keeps_pending', async () => {
+  const calls = stubAdmin(() => json({ error: 'invalid_code' }, 400))
+  render(<LocaleProvider initialLocale="en"><AdminApp /></LocaleProvider>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
+  expect(await screen.findByText('Sara Adel')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Enter activation code' }))
+  const input = await screen.findByLabelText('Confirmation code') as HTMLInputElement
+  fireEvent.change(input, { target: { value: 'WRONG234' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Activate authenticator' }))
+  expect(await screen.findByText('The confirmation code is invalid or expired.')).toBeTruthy()
+  expect(calls.some((call) => call.url.includes('/totp/activate'))).toBe(true)
+  expect(screen.queryByText('Authenticator activated.')).toBeNull()
 })

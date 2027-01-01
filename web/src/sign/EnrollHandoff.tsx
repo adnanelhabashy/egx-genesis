@@ -21,7 +21,7 @@ export default function EnrollHandoff({ handoffCode }: { handoffCode: string }) 
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [errorKey, setErrorKey] = useState<StringKey | null>(null)
-  const [success, setSuccess] = useState(false)
+  const [confirmationCode, setConfirmationCode] = useState<string | null>(null)
   const [copied, setCopied] = useState<Copied>(null)
   const successRef = useRef<HTMLDivElement>(null)
   const codeRef = useRef<HTMLInputElement>(null)
@@ -33,8 +33,8 @@ export default function EnrollHandoff({ handoffCode }: { handoffCode: string }) 
   }, [locale])
 
   useEffect(() => {
-    if (success) successRef.current?.focus()
-  }, [success])
+    if (confirmationCode) successRef.current?.focus()
+  }, [confirmationCode])
 
   const copy = async (value: string, which: Copied) => {
     try {
@@ -63,15 +63,16 @@ export default function EnrollHandoff({ handoffCode }: { handoffCode: string }) 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ Secret: secret, Code: code.trim() }),
       })
-      if (!response.ok) {
+      const body = await response.json().catch(() => null) as { confirmationCode?: string } | null
+      if (!response.ok || !body?.confirmationCode) {
         setErrorKey('sign.enrollFailed')
         setCode('')
         codeRef.current?.focus()
         return
       }
       setCode('')
-      setSuccess(true)
-      // The one-time handoff code is consumed; keep it out of history and reloads.
+      setConfirmationCode(body.confirmationCode)
+      // The one-time setup link is consumed; keep it out of history and reloads.
       window.history.replaceState(null, '', '/sign')
     } catch {
       setErrorKey('sign.enrollFailed')
@@ -98,9 +99,17 @@ export default function EnrollHandoff({ handoffCode }: { handoffCode: string }) 
         </Alert>
       )}
 
-      {success ? (
+      {confirmationCode ? (
         <Alert variant="success" role="status" tabIndex={-1} ref={successRef}>
-          <AlertDescription>{t('sign.enrollSuccess')}</AlertDescription>
+          <AlertDescription className="space-y-2">
+            <p className="font-medium">{t('sign.enrollSuccess')}</p>
+            <p>{t('sign.enrollPendingTitle')}</p>
+            <p>
+              <span>{t('sign.enrollConfirmationCode')}: </span>
+              <strong className="font-mono text-lg tracking-widest">{confirmationCode}</strong>
+            </p>
+            <p>{t('sign.enrollPendingHelp')}</p>
+          </AlertDescription>
         </Alert>
       ) : (
         <>
