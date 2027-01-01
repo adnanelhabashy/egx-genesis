@@ -32,7 +32,8 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
     public const string ReviewEntryPointKey = "review";
 
     public BffLoginFixture Bff { get; } = new();
-    /// <summary>A started worker host: its own Elsa engine, Quartz scheduler and start poll.</summary>
+    /// <summary>A started worker host: its own Elsa engine and Quartz scheduler. Its start poll
+    /// and sweep are off, so a test that claims a start is the only claimer (#486).</summary>
     public WebApplication Worker { get; private set; } = null!;
     public ApplicationInfo Application { get; private set; } = null!;
     public Guid ActorId { get; private set; }
@@ -231,9 +232,14 @@ public sealed class EntryPointStartFixture : IAsyncLifetime
             $"--Access:ConnectionString={Pooled("access")}",
             $"--Records:ConnectionString={Pooled("records")}",
             $"--Audit:ConnectionString={Pooled("audit")}",
-            "--Workflows:StartPollInterval=00:00:00.2",
             "--Logging:LogLevel:Default=Warning",
-        ]);
+        ], services =>
+        {
+            foreach (var background in services.Where(service =>
+                         service.ImplementationType == typeof(EntryPointStartWorker)
+                         || service.ImplementationType == typeof(EntryPointStartReconcileWorker)).ToArray())
+                services.Remove(background);
+        });
     }
 
     private const string Model =
