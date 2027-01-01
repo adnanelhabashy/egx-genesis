@@ -33,8 +33,8 @@ interface WebformInstance {
   getValue?: () => Record<string, unknown>
 }
 
-type SubmissionError = { path?: string; message: string; fromServer: true }
-type SaveResult = { id: string } | { errors: SubmissionError[] }
+export type SubmissionError = { path?: string; message: string; fromServer: true }
+export type SaveResult = { id: string } | { errors: SubmissionError[] }
 
 function readId(body: unknown): string | undefined {
   return typeof body === 'object' && body !== null && 'id' in body && typeof body.id === 'string'
@@ -56,7 +56,7 @@ function readProblem(body: unknown): SubmissionError[] {
   return errors
 }
 
-async function postRecord(entity: string, data: unknown, locale: Locale): Promise<SaveResult> {
+export async function postRecord(entity: string, data: unknown, locale: Locale): Promise<SaveResult> {
   try {
     const response = await fetch(`/api/records/${encodeURIComponent(entity)}`, {
       method: 'POST',

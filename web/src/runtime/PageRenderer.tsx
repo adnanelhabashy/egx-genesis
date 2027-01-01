@@ -1,5 +1,6 @@
 import { Fragment, type JSX } from 'react'
 import { useLocale } from '../i18n/LocaleProvider'
+import type { ThemeTokens } from '../forms/themeTokens'
 import type { Locale } from '../i18n/strings'
 import defaultRenderers from './defaultRenderers'
 import { topLevelIds, type PageDefinition } from './pageSchema'
@@ -9,6 +10,9 @@ export interface PageComponentContext {
   pageKey: string
   /** The reader's language, for texts stored in both. */
   locale: Locale
+  /** Absent until the Runtime knows its Application. */
+  applicationId?: string
+  theme?: ThemeTokens
 }
 
 export type PageComponentRenderer = (
@@ -19,6 +23,8 @@ export type PageComponentRenderer = (
 export interface PageRendererProps {
   schema: PageDefinition
   pageKey?: string
+  applicationId?: string
+  theme?: ThemeTokens
   renderers?: Record<string, PageComponentRenderer>
 }
 
@@ -34,7 +40,7 @@ function safeProps(props: Record<string, unknown>): Record<string, unknown> {
   return picked
 }
 
-export default function PageRenderer({ schema, pageKey = '', renderers = defaultRenderers }: PageRendererProps) {
+export default function PageRenderer({ schema, pageKey = '', renderers = defaultRenderers, applicationId, theme }: PageRendererProps) {
   const { locale } = useLocale()
   const seen = new Set<string>()
   const renderNode = (id: string): JSX.Element | null => {
@@ -50,7 +56,7 @@ export default function PageRenderer({ schema, pageKey = '', renderers = default
       console.warn('Unknown page component: ' + type)
       body = <div role="note">Unknown component: {String(type)}</div>
     } else {
-      body = Renderer(safeProps(component.props ?? {}), { id, pageKey, locale })
+      body = Renderer(safeProps(component.props ?? {}), { id, pageKey, locale, applicationId, theme })
     }
     const children = (component.children ?? [])
       .map(renderNode)

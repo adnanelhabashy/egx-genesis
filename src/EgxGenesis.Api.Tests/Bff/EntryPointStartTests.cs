@@ -380,6 +380,48 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
             "SELECT (data->>'amount')::int FROM records.business_records WHERE id = $1", clerk.RecordId));
     }
 
+    // #542: a Page asks this before it offers a submit. Saving the record of a Form whose
+    // Workflow the caller may not start would skip that Workflow.
+    [Fact]
+    public async Task A_Form_says_which_Entry_Points_the_caller_may_submit_it_to()
+    {
+        await fixture.PublishNextAsync((DefinitionKind.Form, "loose", """
+            {"title":"Loose","name":"Loose","entity":"Disclosure","components":[{"type":"number","key":"amount","label":"Amount"}]}
+            """, 0));
+        var access = fixture.Bff.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantPermissionAsync(fixture.Application.Id, "clerk", "view", "Form");
+        using var browser = await LoginAsync();
+
+        async Task<(string[] EntryPoints, bool StartDenied)> SubmissionAsync(string formKey)
+        {
+            using var response = await browser.GetAsync(new Uri(HrOrigin, $"/api/runtime/forms/{formKey}"));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var submission = JsonDocument.Parse(await response.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("submission");
+            var points = submission.GetProperty("entryPoints").EnumerateArray().ToArray();
+            Assert.All(points, point => Assert.Equal(EntryPointStartFixture.Entity, point.GetProperty("recordEntity").GetString()));
+            return ([.. points.Select(point => point.GetProperty("key").GetString()!)],
+                submission.GetProperty("startDenied").GetBoolean());
+        }
+
+        // The sealed Entry Point uses the same Form and is not offered.
+        var some = await SubmissionAsync(EntryPointStartFixture.FormKey);
+        Assert.Equal([EntryPointStartFixture.EntryPointKey, EntryPointStartFixture.ReviewEntryPointKey], some.EntryPoints);
+        Assert.False(some.StartDenied);
+
+        // A Form of no Entry Point saves its record.
+        var loose = await SubmissionAsync("loose");
+        Assert.Empty(loose.EntryPoints);
+        Assert.False(loose.StartDenied);
+
+        await fixture.ExecuteAsync(
+            "DELETE FROM access.role_permissions WHERE application_id = $1 AND action = 'start'", fixture.Application.Id);
+        var none = await SubmissionAsync(EntryPointStartFixture.FormKey);
+        Assert.Empty(none.EntryPoints);
+        Assert.True(none.StartDenied);
+        Assert.False((await SubmissionAsync("loose")).StartDenied);
+    }
+
     [Fact]
     public async Task Entry_point_list_is_filtered()
     {

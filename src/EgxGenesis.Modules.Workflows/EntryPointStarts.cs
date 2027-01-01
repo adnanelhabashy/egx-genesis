@@ -29,6 +29,11 @@ public sealed record StartOutcome(Guid StartId, Guid RecordId);
 /// <summary>An Entry Point the caller may start (#178).</summary>
 public sealed record EntryPointInfo(string Key, string FormKey, string WorkflowKey, string RecordEntity);
 
+/// <summary>What submitting a Form outside the Start screen may do (#542): the Entry Points
+/// that use the Form and the caller may start, or that it has some but the caller may start none.
+/// With neither, the Form belongs to no Entry Point and only saves its record.</summary>
+public sealed record FormSubmission(IReadOnlyList<EntryPointInfo> EntryPoints, bool StartDenied);
+
 public enum StartRefusal
 {
     NotFound,
@@ -72,6 +77,8 @@ public interface IEntryPointStarts
     Task ReconcileStartsAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<EntryPointInfo>> ListAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
+    Task<FormSubmission> FormSubmissionAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string formKey, CancellationToken cancellationToken = default);
 }
 
 /// <summary>The worker's start path (#178): the single Reserved -> Starting claim decides who
@@ -237,22 +244,41 @@ internal sealed class EntryPointStarts(Func<string> connectionString, Func<strin
     }
 
     public async Task<IReadOnlyList<EntryPointInfo>> ListAsync(Guid applicationId, Guid actorId,
-        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default) =>
+        (await SplitByStartAsync(applicationId, actorId, groups, null, cancellationToken)).Allowed;
+
+    public async Task<FormSubmission> FormSubmissionAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, string formKey, CancellationToken cancellationToken = default)
+    {
+        var (allowed, denied) = await SplitByStartAsync(applicationId, actorId, groups, formKey, cancellationToken);
+        return new FormSubmission(allowed, allowed.Count == 0 && denied);
+    }
+
+    // The active Release's Entry Points, of one Form when formKey is given.
+    private async Task<(IReadOnlyList<EntryPointInfo> Allowed, bool Denied)> SplitByStartAsync(
+        Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups, string? formKey,
+        CancellationToken cancellationToken)
     {
         groups ??= [];
         var entryPoints = new List<EntryPointInfo>();
+        var denied = false;
         foreach (var definition in await Applications().GetActiveDefinitionsAsync(applicationId,
                      DefinitionKind.EntryPoint, cancellationToken))
         {
             if (!EntryPointDefinition.TryParse(definition.Content, out var entryPoint, out _))
                 continue;
+            if (formKey is not null && entryPoint!.FormKey != formKey)
+                continue;
             if (!await Access().CanAsync(applicationId, actorId, groups, "start",
                     $"Workflow.{entryPoint!.WorkflowKey}", cancellationToken))
+            {
+                denied = true;
                 continue;
+            }
             entryPoints.Add(new EntryPointInfo(definition.Key, entryPoint.FormKey,
                 entryPoint.WorkflowKey, entryPoint.RecordEntity));
         }
-        return entryPoints;
+        return (entryPoints, denied);
     }
 
     /// <summary>The sweep (#178): starts attempts a host missed or abandoned. A Starting row

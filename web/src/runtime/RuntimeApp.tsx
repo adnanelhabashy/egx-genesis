@@ -49,7 +49,8 @@ import PageNav, { type PageLink } from './PageNav'
 import PageRenderer from './PageRenderer'
 import Shell, { type MenuItem } from './Shell'
 import StartScreen, { type EntryPoint } from './StartScreen'
-import { startRefused } from './startError'
+import { readFormSubmission } from './formSubmission'
+import { startEntryPoint } from './startError'
 import TaskInbox from './TaskInbox'
 import TaskScreen from './TaskScreen'
 
@@ -110,7 +111,11 @@ function isPageLink(value: unknown): value is PageLink {
     && typeof item.title?.ar === 'string' && typeof item.title.en === 'string'
 }
 
-function PageView({ pageKey }: { pageKey: string }) {
+function PageView({ pageKey, applicationId, theme }: {
+  pageKey: string
+  applicationId?: string
+  theme: ThemeTokens
+}) {
   const { t } = useLocale()
   const [schema, setSchema] = useState<PageDefinition | null>(null)
   const [message, setMessage] = useState<StringKey | null>(null)
@@ -161,7 +166,8 @@ function PageView({ pageKey }: { pageKey: string }) {
     )
   }
   if (!schema) return <main><p role="status" aria-live="polite">{t('common.loading')}</p></main>
-  return <PageRenderer schema={schema} pageKey={pageKey} renderers={defaultRenderers} />
+  return <PageRenderer schema={schema} pageKey={pageKey} renderers={defaultRenderers}
+    applicationId={applicationId} theme={theme} />
 }
 
 function isMenuItem(value: unknown): value is MenuItem {
@@ -242,27 +248,14 @@ function StartSection({
       const content = readContent(body)
       const parsed: unknown = content === undefined ? undefined : JSON.parse(content)
       if (!isFormSchema(parsed)) { setMessage({ key: 'runtime.invalidSchema' }); return }
+      // #542: saving the record here would skip the Workflow the Form belongs to.
+      if (readFormSubmission(body)?.startDenied) { setMessage({ key: 'runtime.formStartDenied' }); return }
       setMessage(null)
       setLookups(readLookupMap(body))
       setForm(parsed)
     })().catch(() => { if (active) setMessage({ key: 'runtime.loadFailed' }) })
     return () => { active = false }
   }, [formKey, entryPoints])
-
-  const onStart = async (key: string, data: Record<string, unknown>, startId?: string) => {
-    startId ??= crypto.randomUUID()
-    const token = await csrfToken()
-    const response = await fetch(`/api/runtime/entry-points/${encodeURIComponent(key)}/start`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
-      body: JSON.stringify({ startId, data }),
-    })
-    const body: unknown = await response.json().catch(() => undefined)
-    if (!response.ok) throw startRefused(response.status, body)
-    const started = body as { startId: string; recordId: string }
-    return { startId: started.startId, recordId: started.recordId }
-  }
 
   const unreadCount = notifications.filter((item) => !item.readAt).length
   const recentNotifications = notifications.slice(0, 3)
@@ -349,7 +342,7 @@ function StartSection({
           <StartScreen
             entryPoints={entryPointKey ? entryPoints.filter((item) => item.key === entryPointKey) : entryPoints}
             theme={theme}
-            onStart={onStart}
+            onStart={startEntryPoint}
           />
         )}
         {message && (
@@ -623,7 +616,7 @@ export default function RuntimeApp({ formKey = 'main' }: RuntimeAppProps) {
       return <ReportViewer key={reportKey} reportKey={decodeURIComponent(reportKey)} lang={locale} />
     if (pageKey) {
       const key = decodeURIComponent(pageKey)
-      return <PageView key={key} pageKey={key} />
+      return <PageView key={key} pageKey={key} applicationId={context?.applicationId} theme={activeTheme} />
     }
     if (path === '/admin') return <AdminApp />
     if (path === '/admin/offboard') return <AdminOffboard />

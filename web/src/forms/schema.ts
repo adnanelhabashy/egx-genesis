@@ -89,3 +89,19 @@ export function formFields(components: unknown[] | undefined): FormFieldInfo[] {
 export function inputKeys(components: unknown[] | undefined): Set<string> {
   return new Set(formFields(components).filter((field) => field.parent === undefined).map((field) => field.key))
 }
+
+/** The Form without its own buttons, for a screen that submits with its own (#542). A Form.io
+ * Submit button saves the record by itself, so beside a Start button it would skip the Workflow. */
+export function withoutButtons(schema: FormSchema): FormSchema {
+  const walk = (nodes: unknown[]): unknown[] => nodes.flatMap((node) => {
+    const component = asNode(node)
+    if (!component) return [node]
+    if (component.type === 'button') return []
+    return [{
+      ...component,
+      ...(Array.isArray(component.components) ? { components: walk(component.components) } : {}),
+      ...(Array.isArray(component.columns) ? { columns: walk(component.columns) } : {}),
+    }]
+  })
+  return { ...schema, components: walk(schema.components ?? []) }
+}

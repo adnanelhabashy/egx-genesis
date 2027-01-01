@@ -4,8 +4,13 @@ import { LocaleProvider } from '../i18n/LocaleProvider'
 import StartScreen from './StartScreen'
 import { StartRefusedError } from './startError'
 
+let shownKeys: string[] = []
 vi.mock('../forms/FormRenderer', () => ({
-  default: ({ onReady }: { onReady?: (handle: { data: () => Record<string, unknown> }) => void }) => {
+  default: ({ onReady, schema: shown }: {
+    onReady?: (handle: { data: () => Record<string, unknown> }) => void
+    schema: { components: { key: string }[] }
+  }) => {
+    shownKeys = shown.components.map((component) => component.key)
     onReady?.({ data: () => ({ incidentDate: '12/14/2026' }) })
     return <div data-testid="form-renderer" />
   },
@@ -19,7 +24,10 @@ afterEach(() => {
 const schema = {
   display: 'form',
   entity: 'Disclosure',
-  components: [{ type: 'day', key: 'incidentDate', label: 'Incident date' }],
+  components: [
+    { type: 'day', key: 'incidentDate', label: 'Incident date' },
+    { type: 'button', key: 'submit', action: 'submit', label: 'Submit' },
+  ],
 }
 
 const entryPoint = {
@@ -51,4 +59,6 @@ test('Start_shows_the_server_field_error_and_sends_the_form_io_value', async () 
 
   expect(await screen.findByText(/Incident date: Must be a date in YYYY-MM-DD format\./)).toBeTruthy()
   expect(onStart).toHaveBeenCalledWith('disclosure', { incidentDate: '12/14/2026' }, expect.any(String))
+  // #542: the Form's own Submit button would save the record without starting the Workflow.
+  expect(shownKeys).toEqual(['incidentDate'])
 })
