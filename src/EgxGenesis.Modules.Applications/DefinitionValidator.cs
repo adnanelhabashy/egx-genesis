@@ -171,6 +171,18 @@ public static class DefinitionValidator
                                 $"Storage Mode cannot change for Entity \"{draft.Key}\" (only #100).");
                         changes.AddRange(DataModelChanges.Validate(previous, draft.Content));
                     }
+                    // #539: a live Form this Publish does not change would go on filling the hidden field.
+                    if (parsed.Any(field => field.Retired))
+                        foreach (var form in await applications.GetActiveDefinitionsAsync(
+                                     applicationId, DefinitionKind.Form, cancellationToken))
+                        {
+                            if (drafts.Any(other => other.Kind == DefinitionKind.Form && other.Key == form.Key))
+                                continue;
+                            var bound = FormioSchema.Binding(form.Content);
+                            if (string.Equals(bound.Entity, draft.Key, StringComparison.Ordinal))
+                                errors.AddRange(RetiredFormKeys(bound.Keys, draft.Key, parsed)
+                                    .Select(error => new DefinitionError(DefinitionKind.Form, form.Key, error)));
+                        }
                     break;
                 }
                 case DefinitionKind.RolePermissions:
@@ -372,6 +384,9 @@ public static class DefinitionValidator
                 if (fields is null)
                     return [$"""entity: no published Data Model Version for "{binding.Entity}" """];
             }
+            var retired = RetiredFormKeys(binding.Keys, binding.Entity, fields);
+            if (retired.Length > 0)
+                return retired;
             var known = fields.ToDictionary(
                 field => field.Name,
                 ToFormModelField,
@@ -387,6 +402,13 @@ public static class DefinitionValidator
 
         return FormRules.Validate(content, allowedFunctions).Select(error => $"rules: {error}").ToArray();
     }
+
+    private static string[] RetiredFormKeys(IEnumerable<string> keys, string entity,
+        IReadOnlyList<DataModelField> fields) =>
+        keys.Distinct(StringComparer.Ordinal)
+            .Where(key => fields.Any(field => field.Retired && field.Name == key))
+            .Select(key => $"""component key "{key}" is a Retired Field of Entity "{entity}"; use the field that replaces it, or remove the component""")
+            .ToArray();
 
     // #233: every Lookup in the Release binds a read-only Data Operation whose typed output
     // Names include the value and both label columns.

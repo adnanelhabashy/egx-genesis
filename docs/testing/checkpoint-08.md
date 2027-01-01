@@ -8,7 +8,7 @@
 >
 > | Step | What is missing |
 > |---|---|
-> | A5 | The Studio cannot retire a field or copy one |
+> | A5 | The Studio could not retire a field or copy one; #539 adds both. Not walked again yet |
 > | B1 | Right-to-left and paging work, but headers hold one language only |
 > | B2 | Sorting works; the search box was missing and is added by #538. Not walked again yet |
 > | G1 | The Detail List works; the Rule editor cannot build `sum(lines.amount)` |
@@ -36,7 +36,7 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 | A2 | Make an Entity Examiner (name) and add to Disclosure a reference field "examiner" to Examiner.name; publish | Published | ☐ |
 | A3 | In the Runtime Form, type in the examiner picker, choose one and submit | Saved; reopening shows the name, not an id | ☐ |
 | A4 | As a Partner user, pick another Partner's Examiner | "not available"; no id shown | ☐ |
-| A5 | Rename a field (retire the old one, add a new one copied from it); publish | Old records still show their value; the old field is not offered in the Form builder | ☐ |
+| A5 | In the Data Model designer press **Rename** on a published field and type the new name; publish. Then use the new name in the Form, give your role access to it, and publish again | The first Publish is refused while the live Form uses the old name, and says which Form. After the fix, old records show their value under the new name | ☐ |
 
 ## B. Grids (#101, #102)
 

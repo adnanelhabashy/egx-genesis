@@ -141,6 +141,26 @@ public sealed class ManagedMigrationTests : IClassFixture<SharedTablesFixture>
         Assert.Equal(RecordOutcome.Ok, next.Outcome);
     }
 
+    // #539: retiring a field stops asking for it, whatever its type or Storage Mode.
+    [Fact]
+    public async Task Retired_required_localised_text_is_no_longer_demanded()
+    {
+        await db.ResetDataAsync();
+        await SaveModelAsync(AppA, "Disclosure", 1, """
+            {"fields":[{"name":"title","type":"localisedText","requiredLanguages":"both"},{"name":"note","type":"string"}]}
+            """);
+        await SeedClerkAsync(AppA, "title", "note");
+        var refused = await records.CreateAsync(AppA, Actor, [], "Disclosure", 1, """{"note": "a"}""");
+        Assert.Equal(RecordOutcome.Invalid, refused.Outcome);
+
+        await SaveModelAsync(AppA, "Disclosure", 2, """
+            {"fields":[{"name":"title","type":"localisedText","requiredLanguages":"both","retired":true},{"name":"note","type":"string"}]}
+            """);
+
+        var created = await records.CreateAsync(AppA, Actor, [], "Disclosure", 2, """{"note": "a"}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+    }
+
     [Fact]
     public async Task Bad_row_quarantined()
     {
@@ -465,6 +485,43 @@ public sealed class ManagedMigrationRouteTests(BffLoginFixture fixture) : IClass
                 new Uri(PlatformOrigin, $"/api/admin/applications/{applicationId}/entities/Disclosure/drift"));
             using (var body = JsonDocument.Parse(await missing.Content.ReadAsStringAsync()))
                 Assert.True(body.RootElement.GetProperty("tableMissing").GetBoolean());
+        }
+        finally
+        {
+            await worker.StopAsync();
+            await worker.DisposeAsync();
+            await host.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Managed_table_accepts_records_after_a_required_field_is_retired()
+    {
+        await new SharedTablesFixture().ResetDataAsync();
+        var (worker, host, admin) = await StartHostAndWorkerAsync();
+        try
+        {
+            var slug = "c" + Guid.NewGuid().ToString("N")[..12];
+            var applicationId = await CreateAppAsync(admin, slug);
+            await SaveDraftAndPublishAsync(admin, slug,
+                """{"storage":"managed","fields":[{"name":"amount_egp","type":"number","required":true}]}""", 0);
+            await SaveDraftAndPublishAsync(admin, slug, """
+                {"storage":"managed","fields":[
+                  {"name":"amount_egp","type":"number","required":true,"retired":true},
+                  {"name":"amount","type":"number","copyFrom":"amount_egp"}
+                ]}
+                """, 1);
+
+            var adminId = await fixture.Realm.GetUserIdAsync("sara.adel");
+            var grants = fixture.Factory.Services.GetRequiredService<IAccess>();
+            await grants.GrantMembershipAsync(applicationId, adminId, creator: false, reviewer: false);
+            await grants.DefineRoleAsync(applicationId, "clerk");
+            await grants.GrantPermissionAsync(applicationId, "clerk", "create", "Disclosure");
+            await grants.GrantPermissionAsync(applicationId, "clerk", "write", "Disclosure", "amount");
+            await grants.GrantRoleToUserAsync(applicationId, "clerk", adminId);
+            var created = await host.Services.GetRequiredService<IRecords>()
+                .CreateAsync(applicationId, adminId, [], "Disclosure", 2, """{"amount": 10}""");
+            Assert.Equal(RecordOutcome.Ok, created.Outcome);
         }
         finally
         {

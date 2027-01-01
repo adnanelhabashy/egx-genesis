@@ -365,3 +365,88 @@ test('Delete_draft_404_and_other_error_keep_editor', async () => {
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Could not delete the Draft (500)'))
   expect((screen.getByLabelText('Field 1 name') as HTMLInputElement).value).toBe('amount')
 })
+
+// #539: a published field is renamed by retiring it and adding a field that copies its data.
+function publishedModel(fields: unknown[], draft: unknown[] = fields) {
+  const send = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/bff/csrf') return respond(200, { token: 't' })
+    if (options?.method === 'PUT') return respond(200, { revision: 2 })
+    return url.endsWith('/active')
+      ? respond(200, { content: JSON.stringify({ fields }) })
+      : respond(200, { content: JSON.stringify({ fields: draft }), revision: 1, canEdit: true })
+  })
+  vi.stubGlobal('fetch', send)
+  return async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+    const put = () => send.mock.calls.filter(([, options]) => options?.method === 'PUT').at(-1)
+    await waitFor(() => expect(put()).toBeTruthy())
+    return JSON.parse(JSON.parse(String(put()![1]!.body)).content).fields
+  }
+}
+
+test('Rename_retires_the_field_and_copies_it_to_an_optional_one', async () => {
+  const save = publishedModel([
+    { name: 'reason', type: 'string', required: true, maxLength: 200, format: 'email', default: 'x' },
+    { name: 'amount', type: 'number', required: false },
+  ])
+  render(<DataModelDesigner application="hr" entity="Disclosure" />)
+  await waitForSave()
+  // Typing over a published name would remove the field, which Publish refuses.
+  expect((screen.getByLabelText('Field 1 name') as HTMLInputElement).readOnly).toBe(true)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Rename field reason' }))
+  const name = screen.getByLabelText('Field 1 name') as HTMLInputElement
+  expect(name.value).toBe('')
+  expect(document.activeElement).toBe(name)
+  expect(screen.getByRole('region', { name: 'Retired fields' }).textContent).toContain('reason')
+  expect(screen.getByText('Copies the data of "reason" at Publish. Starts optional.')).toBeTruthy()
+  fireEvent.change(name, { target: { value: 'motive' } })
+  expect((screen.getByLabelText('Field 2 name') as HTMLInputElement).value).toBe('amount')
+
+  expect(await save()).toEqual([
+    { name: 'reason', type: 'string', required: true, maxLength: 200, format: 'email', default: 'x', retired: true },
+    { name: 'motive', type: 'string', required: false, maxLength: 200, format: 'email', copyFrom: 'reason' },
+    { name: 'amount', type: 'number', required: false },
+  ])
+})
+
+test('Restore_undoes_an_unpublished_rename', async () => {
+  const fields = [{ name: 'reason', type: 'string', required: true }]
+  const save = publishedModel(fields)
+  render(<DataModelDesigner application="hr" entity="Disclosure" />)
+  await waitForSave()
+  fireEvent.click(screen.getByRole('button', { name: 'Rename field reason' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Restore field reason' }))
+  expect(screen.queryByRole('region', { name: 'Retired fields' })).toBeNull()
+  expect(await save()).toEqual(fields)
+})
+
+test('Changing_a_renamed_fields_type_keeps_the_copy_only_when_the_server_can_copy', async () => {
+  const save = publishedModel([{ name: 'amount', type: 'string', required: false }])
+  render(<DataModelDesigner application="hr" entity="Disclosure" />)
+  await waitForSave()
+  fireEvent.click(screen.getByRole('button', { name: 'Rename field amount' }))
+  fireEvent.change(screen.getByLabelText('Field 1 name'), { target: { value: 'total' } })
+  fireEvent.change(screen.getByLabelText('Field 1 type'), { target: { value: 'number' } })
+  expect((await save())[1]).toEqual({ name: 'total', type: 'number', required: false, copyFrom: 'amount' })
+  fireEvent.change(screen.getByLabelText('Field 1 type'), { target: { value: 'list' } })
+  expect(screen.queryByText(/Copies the data of/)).toBeNull()
+})
+
+test('Only_copyable_published_fields_can_be_renamed_and_a_published_retire_stays', async () => {
+  const save = publishedModel([
+    { name: 'title', type: 'localisedText', required: false },
+    { name: 'lines', type: 'list', required: false, fields: [] },
+    { name: 'old', type: 'string', required: false, retired: true },
+  ])
+  render(<DataModelDesigner application="hr" entity="Disclosure" />)
+  await waitForSave()
+  expect(screen.queryByRole('button', { name: /^Rename field/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Restore field old' })).toBeNull()
+  // A field that is not published yet is simply edited.
+  addField('fresh', 'string')
+  expect(screen.queryByRole('button', { name: 'Retire field fresh' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Retire field title' }))
+  expect((await save()).map((field: { name: string; retired?: boolean }) => [field.name, field.retired]))
+    .toEqual([['title', true], ['lines', undefined], ['old', true], ['fresh', undefined]])
+})

@@ -1612,18 +1612,19 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             {
                 var missing = merged is null
                     || !merged.TryGetPropertyValue(field.Name, out var existing) || existing is null;
-                if (!missing) continue;
+                if (!missing || field.Retired) continue;
                 if (field.Type == "localisedText")
                     ValidateLocalised(errors, field, null, field.Name);
-                else if (field.Required && !field.Retired)
+                else if (field.Required)
                     errors.Add(new RecordError(field.Name, "Required."));
                 continue;
             }
             if (value.ValueKind == JsonValueKind.Null)
             {
+                if (field.Retired) continue;
                 if (field.Type == "localisedText")
                     ValidateLocalised(errors, field, null, field.Name);
-                else if (field.Required && !field.Retired)
+                else if (field.Required)
                     errors.Add(new RecordError(field.Name, "Required."));
                 continue;
             }
