@@ -62,7 +62,6 @@ About 45 minutes. First do "Start the system" in the [README](README.md). This c
 ## Known limits: do not report these
 
 - The Releases publisher and the Membership list show user ids, not names.
-- The Review screen lists a Workflow change as `content`; open it in Elsa Studio to read the expressions.
 - No record page with history yet (#239, checkpoint 4).
 - Partners, Attachments and Notifications come in Phase 3.
 

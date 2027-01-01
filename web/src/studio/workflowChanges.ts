@@ -52,9 +52,38 @@ function emptied(value: Json): Json {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, Array.isArray(item) ? [] : item]))
 }
 
-export function workflowChanges(active: unknown, draft: unknown): string[] {
+export interface Change {
+  path: string
+  kind?: 'added' | 'changed' | 'removed'
+  /** The expression's language, when it is code. */
+  language?: string
+  /** What it was and what it is now; null is empty, undefined is nothing to show. */
+  before?: string | null
+  after?: string | null
+}
+
+/** Elsa keeps every activity input as { type: 'JavaScript', value: '…' }. */
+function expressionType(value: unknown): string | undefined {
+  return isObject(value) && typeof value.type === 'string' && 'value' in value && typeof value.id !== 'string'
+    ? value.type : undefined
+}
+
+function codeLanguage(type: string | undefined): string | undefined {
+  return type === 'Literal' || type === 'Object' ? undefined : type
+}
+
+function isEmpty(value: unknown): boolean {
+  return value === null || value === undefined || value === ''
+}
+
+function text(value: unknown): string | null {
+  if (isEmpty(value)) return null
+  return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+}
+
+export function workflowChanges(active: unknown, draft: unknown): Change[] {
   if (JSON.stringify(active) === JSON.stringify(draft)) return []
-  if (!isObject(draft)) return ['removed']
+  if (!isObject(draft)) return [{ path: 'removed', kind: 'removed' }]
   // A new Workflow lists everything in it, as if it had started from an empty one.
   const before = isObject(active) ? active
     : { ...emptied(draft), root: isObject(draft.root) ? emptied(draft.root) : null }
@@ -69,17 +98,50 @@ export function workflowChanges(active: unknown, draft: unknown): string[] {
     return item && typeof item.type !== 'string' && typeof item.name === 'string' && item.name ? item.name : id
   }
 
-  const changes = new Set<string>()
-  const walk = (from: unknown, to: unknown, path: string): void => {
+  const changes: Change[] = []
+  /** Every filled expression inside an item that is new or gone: its name alone would hide its code. */
+  const expressions = (value: unknown, path: string, kind: 'added' | 'removed'): void => {
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => expressions(item, `${path}.${label(isObject(item) ? item : undefined, identity(item) ?? String(index + 1))}`, kind))
+      return
+    }
+    if (!isObject(value)) return
+    const type = expressionType(value)
+    if (type !== undefined) {
+      if (!isEmpty(value.value))
+        changes.push({ path: `${path}.value`, kind, language: codeLanguage(type),
+          [kind === 'added' ? 'after' : 'before']: text(value.value) })
+      return
+    }
+    for (const key of Object.keys(value).sort()) expressions(value[key], `${path}.${key}`, kind)
+  }
+  const whole = (item: Json, path: string, kind: 'added' | 'removed'): void => {
+    const side = kind === 'added' ? 'after' : 'before'
+    if (isObject(item.source) && isObject(item.target)) {
+      changes.push({ path, kind })
+      return
+    }
+    if (typeof item.id === 'string' && typeof item.type === 'string') {
+      changes.push({ path, kind, [side]: item.type })
+      if (kind === 'added') expressions(item, path, kind)
+      return
+    }
+    const listed = changes.length
+    expressions(item, path, kind)
+    if (changes.length === listed) changes.push({ path, kind, [side]: text(item) })
+  }
+  const walk = (from: unknown, to: unknown, path: string, language?: string): void => {
     if (JSON.stringify(from ?? null) === JSON.stringify(to ?? null)) return
     if (isObject(from) && isObject(to)) {
+      const type = codeLanguage(expressionType(to) ?? expressionType(from))
       for (const key of [...new Set([...Object.keys(from), ...Object.keys(to)])].sort()) {
         // Where a box or a line is drawn changes nothing that runs.
         if (key === 'nodeId' || key === 'vertices' || (key === 'designer' && path.endsWith('metadata'))) continue
         // Outside a flowchart the order of the list is the order the activities run in.
         if (key === 'activities' && !Array.isArray(to.connections) && reordered(from[key], to[key]))
-          changes.add(path ? `${path}.activities.order` : 'activities.order')
-        walk(from[key], to[key], path ? `${path}.${key}` : key === 'root' ? '' : key)
+          changes.push({ path: path ? `${path}.activities.order` : 'activities.order', kind: 'changed',
+            before: order(from[key]), after: order(to[key]) })
+        walk(from[key], to[key], path ? `${path}.${key}` : key === 'root' ? '' : key, key === 'value' ? type : undefined)
       }
       return
     }
@@ -92,11 +154,28 @@ export function workflowChanges(active: unknown, draft: unknown): string[] {
         return
       }
     }
-    changes.add(path || 'content')
+    if (isEmpty(from) && isObject(to)) whole(to, path || 'content', 'added')
+    else if (isEmpty(to) && isObject(from)) whole(from, path || 'content', 'removed')
+    else changes.push({ path: path || 'content', kind: 'changed', language, before: text(from), after: text(to) })
   }
+  const order = (list: unknown): string => (list as unknown[])
+    .map((item) => label(isObject(item) ? item : undefined, identity(item) ?? '?')).join('\n')
+
   walk(before, draft, '')
-  if (changes.size > 0) return [...changes].sort()
-  return [isObject(active) ? 'layout' : 'content']
+  // The first activity itself is not in any list, so its own inputs would stay unseen.
+  if (!isObject(active) && isObject(draft.root)) {
+    for (const key of Object.keys(draft.root).filter((name) => !Array.isArray((draft.root as Json)[name])))
+      expressions(draft.root[key], key, 'added')
+  }
+  if (changes.length > 0) return changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  return [{ path: isObject(active) ? 'layout' : 'content' }]
+}
+
+/** Characters that are invisible or reorder the text around them can make code read differently
+ *  from what runs, so they are written out. */
+export function visible(value: string): string {
+  return value.replace(/[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g,
+    (character) => `⟨U+${character.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`)
 }
 
 function reordered(from: unknown, to: unknown): boolean {
