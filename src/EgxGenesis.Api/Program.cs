@@ -28,6 +28,9 @@ var builder = WebApplication.CreateBuilder(args);
 // timers can log after shutdown, which crashed the test process on Windows. Nothing reads it.
 if (OperatingSystem.IsWindows())
     builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);
+// T24/#138: ASP.NET's Hosting.Diagnostics logs the raw request path (including /sign/{token}
+// and /sign/enroll/{code}); suppress those lines and log a redacted request line instead.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 builder.Services.AddPlatformTelemetry(builder.Configuration, "egx-api");
 
 // Behind the load balancer (ADR-0044) the browser's scheme and client address arrive in
@@ -350,6 +353,7 @@ app.Use((context, next) =>
 });
 // Before anything reads the scheme or the client address (the CSRF origin check, the audit).
 app.UseForwardedHeaders();
+app.UseMiddleware<SanitizedRequestLogging>();
 app.UseMiddleware<SecurityHeaders>();
 
 var platformDomain = builder.Configuration["Platform:Domain"]
@@ -367,7 +371,7 @@ app.UseRequestLocalization("en", "ar");
 // answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
 // its normal headers.
 var runtimeShellRoute = new Regex(
-    @"^/(tasks(/[^/]+)?|disclosures|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources|incidents))?|delegations|account/(tokens|totp)|records/[^/]+/[^/]+|reports/[^/]+)$",
+    @"^/(tasks(/[^/]+)?|disclosures|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/email-designer|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources|incidents))?|delegations|account/(tokens|totp)|records/[^/]+/[^/]+|reports/[^/]+)$",
     RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {

@@ -20,7 +20,7 @@ vi.mock('@puckeditor/core', async () => {
     }) => (
       <div data-testid="puck-canvas">
         {(data.content ?? []).map((item, index) => (
-          <div key={index}>
+          <div key={index} data-puck-id={String(item.props.id ?? '')}>
             {config.components[item.type]?.render?.(item.props as never)}
           </div>
         ))}
@@ -76,8 +76,12 @@ test('Designer_loads_the_published_design_and_saves_the_draft', async () => {
 
   renderScreen()
 
-  // The Puck canvas renders the English blocks of the published design.
+  // The Puck canvas renders the English blocks of the published design, each with the
+  // stable id Puck needs (T24/#138: missing ids crashed the real editor on loaded drafts).
   expect(await screen.findByText('Approval requested')).toBeTruthy()
+  const items = document.querySelectorAll('[data-puck-id]')
+  expect(items.length).toBeGreaterThan(0)
+  for (const item of items) expect(item.getAttribute('data-puck-id')).toMatch(/^en-\d+$/)
   expect(screen.getByText('Review and sign')).toBeTruthy()
 
   // Saving the draft PUTs the document with the CSRF header.
