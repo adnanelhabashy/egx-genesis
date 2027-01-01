@@ -1435,7 +1435,8 @@
           "EgxGenesis.Rules": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Npgsql": "[10.0.3, )",
-          "PDFsharp": "[6.2.4, )"
+          "PDFsharp": "[6.2.4, )",
+          "System.Security.Cryptography.Pkcs": "[10.0.16, )"
         }
       },
       "egxgenesis.modules.rules": {
