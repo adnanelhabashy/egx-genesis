@@ -137,6 +137,36 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 1px 2px rgba(2, 6, 23, 0.4);
 }
 
+/* Bootstrap is bundled right to left only (bootstrap-layer.css), so its arrow and error icons sit at
+ * the left. The padding above removes the room it keeps for them, and left to right they belong at
+ * the right (#493). */
+.form-area .form-select:not([multiple]),
+.form-area .form-control.is-invalid {
+  padding-inline-end: 2.25rem;
+}
+
+.form-area .form-select.is-invalid:not([multiple]) {
+  padding-inline-end: 4.125rem;
+}
+
+.form-area[dir='ltr'] .form-select {
+  background-position: right 0.75rem center, center right 2.25rem;
+}
+
+.form-area[dir='ltr'] .form-control.is-invalid {
+  background-position: right calc(0.375em + 0.1875rem) center;
+}
+
+.form-area[dir='ltr'] textarea.form-control.is-invalid {
+  background-position: top calc(0.375em + 0.1875rem) right calc(0.375em + 0.1875rem);
+}
+
+/* Bootstrap's own light arrow for dark surfaces; its selector expects the mode on a parent. */
+.dark .form-area .form-select,
+.form-area[data-bs-theme='dark'] .form-select {
+  --bs-form-select-bg-img: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23dee2e6' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
+}
+
 .form-area .form-control::placeholder {
   color: var(--egx-muted-text);
   opacity: 0.72;
