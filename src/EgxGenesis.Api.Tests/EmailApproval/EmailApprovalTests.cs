@@ -308,6 +308,37 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         return (token, mail.Url, deliveryId);
     }
 
+    private static async Task<(string SetupToken, string SetupUrl, Guid DeliveryId)> ReadEnrollmentDeliveryAsync(
+        Harness harness, Guid userId)
+    {
+        await using var admin = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await admin.OpenAsync();
+        var deliveryId = await ScalarAsync<Guid>(admin,
+            """
+            SELECT id FROM email.email_deliveries
+            WHERE user_id = $1 AND purpose = 'enrollment' AND state = 'Pending'
+            ORDER BY created_at DESC LIMIT 1
+            """, userId);
+        var deliveries = new ApprovalEmailDeliveries(
+            () => SharedTablesFixture.ConnectionStringFor("audit"),
+            new ConfigurationSecretStore(harness.Configuration), DeliveryKey);
+        var mail = await deliveries.ReadPendingAsync(deliveryId, default);
+        Assert.NotNull(mail);
+        var token = mail!.Url[(mail.Url.LastIndexOf('/') + 1)..];
+        return (token, mail.Url, deliveryId);
+    }
+
+    private static async Task RunOutboxAsync(Harness harness, IRelaySender relay, IDirectory directory)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(directory);
+        services.AddSingleton(relay);
+        await using var provider = services.BuildServiceProvider();
+        var worker = new OutboxWorker(provider.GetRequiredService<IServiceScopeFactory>(),
+            harness.Configuration, Microsoft.Extensions.Logging.Abstractions.NullLogger<OutboxWorker>.Instance);
+        await worker.RunOnceAsync(default);
+    }
+
     private static async Task<HttpResponseMessage> SendAsync(Harness harness, HttpMethod method, string path,
         object? body = null, string? cookie = null, string? csrf = null, string? origin = null,
         string? user = null, bool admin = false, string? host = null)
@@ -1402,51 +1433,229 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
     }
 
     [Fact]
-    public async Task Admin_cannot_confirm_enrollment_and_approver_handoff_is_required()
+    public async Task Admin_start_sends_setup_link_only_to_approver_directory_email_and_reveals_nothing()
     {
         await using var harness = await StartAsync(db);
         var adminId = Guid.NewGuid().ToString();
-        string handoffCode;
         using (var adminEnroll = await SendAsync(harness, HttpMethod.Post,
                    $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/enroll",
                    new { }, user: adminId, admin: true))
         {
             Assert.Equal(HttpStatusCode.OK, adminEnroll.StatusCode);
             var body = await adminEnroll.Content.ReadFromJsonAsync<JsonElement>();
-            Assert.False(body.TryGetProperty("secret", out _), "admin got the raw seed");
-            Assert.False(body.TryGetProperty("uri", out _), "admin got the enrollment URI");
-            handoffCode = body.GetProperty("handoffCode").GetString()!;
+            Assert.True(body.TryGetProperty("revision", out _));
+            Assert.True(body.TryGetProperty("expiresAt", out _));
+            foreach (var forbidden in new[] { "handoffCode", "setupToken", "secret", "uri", "confirmationCode" })
+                Assert.False(body.TryGetProperty(forbidden, out _), $"admin received {forbidden}");
+            var raw = await adminEnroll.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("sign/enroll", raw);
         }
+        Assert.False(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
+        Assert.False(await harness.Approvals.IsSetupPendingAsync(harness.OtherId));
+
+        var (setupToken, setupUrl, deliveryId) = await ReadEnrollmentDeliveryAsync(harness, harness.OtherId);
+        Assert.StartsWith($"https://{harness.Slug}.egx.test/sign/enroll/", setupUrl);
+        Assert.DoesNotContain(setupToken, await AuditDumpAsync(harness));
+        Assert.DoesNotContain(setupToken, await DeliveryDumpAsync(harness));
+        Assert.Equal(0L, await CountAsync(harness,
+            "SELECT count(*) FROM audit.outbox_messages WHERE payload::text LIKE '%' || $1 || '%'",
+            setupToken));
+
+        var relay = new FakeRelaySender();
+        await RunOutboxAsync(harness, relay, new FakeDirectory(
+            new Dictionary<Guid, string> { [harness.OtherId] = "approver@egx.test" }));
+        var email = Assert.Single(relay.Emails);
+        Assert.Equal("approver@egx.test", email.To);
+        Assert.Contains(setupUrl, email.Body);
+        Assert.Contains("Set up your authenticator", email.HtmlBody!);
+        Assert.Equal(1L, await CountAsync(harness,
+            "SELECT count(*) FROM email.email_deliveries WHERE id = $1 AND state = 'Sent' AND url_cipher IS NULL",
+            deliveryId));
+        Assert.Equal(1L, await CountAsync(harness,
+            """
+            SELECT count(*) FROM email.approver_totp_credentials
+            WHERE user_id = $1 AND setup_hash IS NOT NULL AND secret_cipher IS NULL
+              AND pending_secret_cipher IS NULL AND confirmed_at IS NULL
+            """, harness.OtherId));
+
+        // Admin alone cannot activate before the approver completes device setup.
+        using (var activate = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/activate",
+                   new { code = "ABCD2345" }, user: adminId, admin: true))
+            Assert.Equal(HttpStatusCode.BadRequest, activate.StatusCode);
         using (var adminConfirm = await SendAsync(harness, HttpMethod.Post,
                    $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/confirm",
                    new { code = "123456" }, user: adminId, admin: true))
             Assert.False(adminConfirm.IsSuccessStatusCode, "admin still has a confirmation route");
         Assert.False(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
+    }
+
+    [Fact]
+    public async Task Approver_setup_stays_pending_until_admin_activation_and_email_alone_cannot_make_eligible()
+    {
+        await using var harness = await StartAsync(db);
+        var adminId = Guid.NewGuid().ToString();
+        using (var adminEnroll = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/enroll",
+                   new { }, user: adminId, admin: true))
+            Assert.Equal(HttpStatusCode.OK, adminEnroll.StatusCode);
+        var (setupToken, _, _) = await ReadEnrollmentDeliveryAsync(harness, harness.OtherId);
 
         var approverSecret = Totp.NewSecret();
         var approverBytes = Totp.Base32Decode(approverSecret);
         var step = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / Totp.PeriodSeconds;
         using (var wrong = await SendAsync(harness, HttpMethod.Post,
-                   $"/api/sign/enroll/{handoffCode}/confirm",
+                   $"/api/sign/enroll/{setupToken}/confirm",
                    new { secret = approverSecret, code = Totp.Compute(approverBytes, step - 2) }))
             Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
+        Assert.Equal(1L, await CountAsync(harness,
+            "SELECT count(*) FROM email.approver_totp_credentials WHERE user_id = $1 AND setup_hash IS NOT NULL",
+            harness.OtherId));
+
+        string confirmationCode;
+        using (var setup = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/sign/enroll/{setupToken}/confirm",
+                   new { secret = approverSecret, code = Totp.Compute(approverBytes, step) }))
+        {
+            Assert.Equal(HttpStatusCode.OK, setup.StatusCode);
+            var body = await setup.Content.ReadFromJsonAsync<JsonElement>();
+            confirmationCode = body.GetProperty("confirmationCode").GetString()!;
+            Assert.Matches("^[A-Z2-9]{8}$", confirmationCode);
+        }
+        Assert.False(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
+        Assert.True(await harness.Approvals.IsSetupPendingAsync(harness.OtherId));
+        Assert.Equal(1L, await CountAsync(harness,
+            """
+            SELECT count(*) FROM email.approver_totp_credentials
+            WHERE user_id = $1 AND secret_cipher IS NULL AND pending_secret_cipher IS NOT NULL
+              AND confirmed_at IS NULL AND setup_hash IS NULL AND activation_code_hash IS NOT NULL
+            """, harness.OtherId));
+
+        // Mailbox access alone cannot make the approver eligible: token issuance refuses and
+        // the signed-in confirm route cannot approve the pending admin-assisted setup.
+        var (taskId, _, _) = await SeedTaskAsync(harness, assignee: harness.OtherId);
+        var issued = await harness.Workflows.IssueEmailApprovalAsync(harness.ApplicationId, taskId,
+            harness.OtherId, []);
+        Assert.False(issued.Issued);
+        Assert.Equal("totp_not_enrolled", issued.ErrorCode);
+        using (var selfConfirm = await SendAsync(harness, HttpMethod.Post, "/api/account/totp/confirm",
+                   new { code = Totp.Compute(approverBytes, step) }, user: harness.OtherId.ToString()))
+            Assert.Equal(HttpStatusCode.BadRequest, selfConfirm.StatusCode);
         Assert.False(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
 
-        using (var handoff = await SendAsync(harness, HttpMethod.Post,
-                   $"/api/sign/enroll/{handoffCode}/confirm",
-                   new { secret = approverSecret, code = Totp.Compute(approverBytes, step) }))
-            Assert.Equal(HttpStatusCode.NoContent, handoff.StatusCode);
-        Assert.True(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
+        // Single-use setup link.
         using (var reused = await SendAsync(harness, HttpMethod.Post,
-                   $"/api/sign/enroll/{handoffCode}/confirm",
+                   $"/api/sign/enroll/{setupToken}/confirm",
                    new { secret = approverSecret, code = Totp.Compute(approverBytes, step) }))
             Assert.Equal(HttpStatusCode.BadRequest, reused.StatusCode);
+
+        // Wrong confirmation code, and a code presented for the wrong user, change nothing.
+        using (var wrongCode = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/activate",
+                   new { code = "ZZZZZZZZ" }, user: adminId, admin: true))
+            Assert.Equal(HttpStatusCode.BadRequest, wrongCode.StatusCode);
+        using (var wrongUser = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/admin/applications/{harness.ApplicationId}/users/{harness.ApproverId}/totp/activate",
+                   new { code = confirmationCode }, user: adminId, admin: true))
+            Assert.Equal(HttpStatusCode.BadRequest, wrongUser.StatusCode);
+        Assert.False(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
+        Assert.False(await harness.Approvals.IsConfirmedAsync(harness.ApproverId));
+
+        using (var activate = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/activate",
+                   new { code = confirmationCode }, user: adminId, admin: true))
+            Assert.Equal(HttpStatusCode.NoContent, activate.StatusCode);
+        Assert.True(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
+        Assert.False(await harness.Approvals.IsSetupPendingAsync(harness.OtherId));
+        Assert.Equal(1L, await CountAsync(harness,
+            """
+            SELECT count(*) FROM email.approver_totp_credentials
+            WHERE user_id = $1 AND secret_cipher IS NOT NULL AND pending_secret_cipher IS NULL
+              AND confirmed_at IS NOT NULL AND activation_code_hash IS NULL
+              AND setup_application_id IS NULL
+            """, harness.OtherId));
+
+        // The activated authenticator now works for an approval link.
+        await RewindTotpAsync(harness, harness.OtherId);
+        var (token, _, _) = await IssueAndReadAsync(harness, taskId, harness.OtherId);
+        await VerifyOkAsync(harness, token, approverBytes);
+
         var audit = await AuditEventsAsync(harness);
-        Assert.Contains(audit, row => row.Event == "email_approval.totp_enrolled"
-            && row.Details.Contains("\"path\": \"admin-assisted-handoff\""));
+        Assert.Contains(audit, row => row.Event == "email_approval.totp_setup_completed"
+            && row.Details.Contains("\"path\": \"admin-assisted-setup\""));
+        Assert.Contains(audit, row => row.Event == "email_approval.totp_activated"
+            && row.Details.Contains("\"path\": \"admin-assisted-activation\""));
         var dump = await AuditDumpAsync(harness);
         Assert.DoesNotContain(approverSecret, dump);
-        Assert.DoesNotContain(handoffCode, dump);
+        Assert.DoesNotContain(setupToken, dump);
+        Assert.DoesNotContain(confirmationCode, dump);
+    }
+
+    [Fact]
+    public async Task Setup_link_is_application_bound_expiring_and_activation_is_application_bound()
+    {
+        await using var harness = await StartAsync(db);
+        var adminId = Guid.NewGuid().ToString();
+        using (var adminEnroll = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/enroll",
+                   new { }, user: adminId, admin: true))
+            Assert.Equal(HttpStatusCode.OK, adminEnroll.StatusCode);
+        var (setupToken, _, _) = await ReadEnrollmentDeliveryAsync(harness, harness.OtherId);
+
+        var otherAppId = Guid.NewGuid();
+        var otherSlug = $"other-{otherAppId:N}";
+        await ExecuteAdminAsync(harness,
+            "INSERT INTO applications.applications (id, slug, name) VALUES ($1, $2, 'Other application')",
+            otherAppId, otherSlug);
+        var approverSecret = Totp.NewSecret();
+        var approverBytes = Totp.Base32Decode(approverSecret);
+        var step = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / Totp.PeriodSeconds;
+        using (var wrongHost = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/sign/enroll/{setupToken}/confirm",
+                   new { secret = approverSecret, code = Totp.Compute(approverBytes, step) },
+                   host: $"{otherSlug}.egx.test"))
+            Assert.Equal(HttpStatusCode.BadRequest, wrongHost.StatusCode);
+        Assert.Equal(1L, await CountAsync(harness,
+            "SELECT count(*) FROM email.approver_totp_credentials WHERE user_id = $1 AND setup_hash IS NOT NULL",
+            harness.OtherId));
+
+        string confirmationCode;
+        using (var setup = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/sign/enroll/{setupToken}/confirm",
+                   new { secret = approverSecret, code = Totp.Compute(approverBytes, step) }))
+        {
+            Assert.Equal(HttpStatusCode.OK, setup.StatusCode);
+            confirmationCode = (await setup.Content.ReadFromJsonAsync<JsonElement>())
+                .GetProperty("confirmationCode").GetString()!;
+        }
+        using (var wrongApp = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/admin/applications/{otherAppId}/users/{harness.OtherId}/totp/activate",
+                   new { code = confirmationCode }, user: adminId, admin: true))
+            Assert.Equal(HttpStatusCode.BadRequest, wrongApp.StatusCode);
+        Assert.False(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
+        using (var activate = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/activate",
+                   new { code = confirmationCode }, user: adminId, admin: true))
+            Assert.Equal(HttpStatusCode.NoContent, activate.StatusCode);
+        Assert.True(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
+
+        // Expired setup link: start for the other approver, expire it, and confirm refuses.
+        using (var expiring = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/admin/applications/{harness.ApplicationId}/users/{harness.ApproverId}/totp/enroll",
+                   new { }, user: adminId, admin: true))
+            Assert.Equal(HttpStatusCode.OK, expiring.StatusCode);
+        var (expiredToken, _, _) = await ReadEnrollmentDeliveryAsync(harness, harness.ApproverId);
+        await ExecuteAdminAsync(harness,
+            "UPDATE email.approver_totp_credentials SET setup_expires_at = clock_timestamp() - interval '1 minute' WHERE user_id = $1",
+            harness.ApproverId);
+        var expiredSecret = Totp.NewSecret();
+        var expiredBytes = Totp.Base32Decode(expiredSecret);
+        using (var expired = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/sign/enroll/{expiredToken}/confirm",
+                   new { secret = expiredSecret, code = Totp.Compute(expiredBytes, step) }))
+            Assert.Equal(HttpStatusCode.BadRequest, expired.StatusCode);
+        Assert.False(await harness.Approvals.IsConfirmedAsync(harness.ApproverId));
+        Assert.False(await harness.Approvals.IsSetupPendingAsync(harness.ApproverId));
     }
 
     [Fact]
@@ -1454,6 +1663,8 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
     {
         await using var harness = await StartAsync(db);
         static Task FailingAudit(NpgsqlConnection _, NpgsqlTransaction __) =>
+            throw new InvalidOperationException("audit store down");
+        static Task FailingUserAudit(NpgsqlConnection _, NpgsqlTransaction __, Guid ___, Guid? ____) =>
             throw new InvalidOperationException("audit store down");
 
         // Self enrollment: audit failure rolls back the pending secret and revision.
@@ -1487,34 +1698,58 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
             "SELECT count(*) FROM email.approver_totp_credentials WHERE user_id = $1 AND confirmed_at IS NOT NULL",
             harness.ApproverId));
 
-        // Admin-assisted enrollment start: audit failure leaves no pending credential behind.
+        // Admin-assisted start: audit failure rolls back the credential, delivery and outbox.
         var adminId = Guid.NewGuid();
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            harness.Approvals.StartAdminEnrollmentAsync(harness.OtherId, harness.ApplicationId,
+            harness.Workflows.StartAdminTotpEnrollmentAsync(harness.ApplicationId, harness.OtherId,
                 adminId, default, FailingAudit));
         Assert.Equal(0L, await CountAsync(harness,
             "SELECT count(*) FROM email.approver_totp_credentials WHERE user_id = $1", harness.OtherId));
+        Assert.Equal(0L, await CountAsync(harness,
+            "SELECT count(*) FROM email.email_deliveries WHERE user_id = $1 AND purpose = 'enrollment'",
+            harness.OtherId));
 
-        // Admin-assisted confirmation: audit failure leaves the handoff pending and seed unset.
-        var handoff = await harness.Approvals.StartAdminEnrollmentAsync(harness.OtherId,
-            harness.ApplicationId, adminId);
+        // Admin-assisted setup confirmation: audit failure leaves the setup link pending and
+        // no pending secret or confirmation code recorded.
+        var started = await harness.Workflows.StartAdminTotpEnrollmentAsync(harness.ApplicationId,
+            harness.OtherId, adminId);
+        Assert.True(started.Revision > 0);
+        var (setupToken, _, _) = await ReadEnrollmentDeliveryAsync(harness, harness.OtherId);
         var approverSecret = Totp.NewSecret();
         var approverBytes = Totp.Base32Decode(approverSecret);
         var approverStep = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / Totp.PeriodSeconds;
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            harness.Approvals.ConfirmAdminEnrollmentAsync(handoff.HandoffCode, approverSecret,
+            harness.Approvals.ConfirmAdminEnrollmentSetupAsync(setupToken, approverSecret,
                 Totp.Compute(approverBytes, approverStep), harness.ApplicationId, default,
-                (_, _, _, _) => throw new InvalidOperationException("audit store down")));
-        Assert.Equal("0:0:1", await ScalarAsync<string>(harness,
+                FailingUserAudit));
+        Assert.Equal("0:0:1:0", await ScalarAsync<string>(harness,
             """
             SELECT (CASE WHEN secret_cipher IS NULL THEN 0 ELSE 1 END) || ':' ||
-                   (CASE WHEN confirmed_at IS NULL THEN 0 ELSE 1 END) || ':' ||
-                   (CASE WHEN handoff_hash IS NULL THEN 0 ELSE 1 END)
+                   (CASE WHEN pending_secret_cipher IS NULL THEN 0 ELSE 1 END) || ':' ||
+                   (CASE WHEN setup_hash IS NULL THEN 0 ELSE 1 END) || ':' ||
+                   (CASE WHEN confirmed_at IS NULL THEN 0 ELSE 1 END)
             FROM email.approver_totp_credentials WHERE user_id = $1
             """, harness.OtherId));
-        var confirmed = await harness.Approvals.ConfirmAdminEnrollmentAsync(handoff.HandoffCode,
+        var setup = await harness.Approvals.ConfirmAdminEnrollmentSetupAsync(setupToken,
             approverSecret, Totp.Compute(approverBytes, approverStep), harness.ApplicationId);
-        Assert.Equal(TotpConfirmStatus.Confirmed, confirmed.Status);
+        Assert.Equal(TotpConfirmStatus.Confirmed, setup.Status);
+        Assert.NotNull(setup.ConfirmationCode);
+
+        // Activation: audit failure rolls back the confirmed credential.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            harness.Approvals.ActivateAdminEnrollmentAsync(harness.OtherId, setup.ConfirmationCode,
+                harness.ApplicationId, adminId, default, FailingUserAudit));
+        Assert.Equal("0:1:1:0", await ScalarAsync<string>(harness,
+            """
+            SELECT (CASE WHEN secret_cipher IS NULL THEN 0 ELSE 1 END) || ':' ||
+                   (CASE WHEN pending_secret_cipher IS NULL THEN 0 ELSE 1 END) || ':' ||
+                   (CASE WHEN activation_code_hash IS NULL THEN 0 ELSE 1 END) || ':' ||
+                   (CASE WHEN confirmed_at IS NULL THEN 0 ELSE 1 END)
+            FROM email.approver_totp_credentials WHERE user_id = $1
+            """, harness.OtherId));
+        Assert.Equal(TotpConfirmStatus.Confirmed,
+            await harness.Approvals.ActivateAdminEnrollmentAsync(harness.OtherId, setup.ConfirmationCode,
+                harness.ApplicationId, adminId));
         Assert.True(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
     }
 
@@ -1557,7 +1792,6 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         // Admin-assisted enrollment for an approver who will not log in: admin gets only a
         // handoff code, and the approver confirms with their own generated seed; then reset.
         var adminId = Guid.NewGuid().ToString();
-        string handoffCode;
         using (var adminEnroll = await SendAsync(harness, HttpMethod.Post,
                    $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/enroll",
                    new { }, user: adminId, admin: true))
@@ -1566,15 +1800,26 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
             var body = await adminEnroll.Content.ReadFromJsonAsync<JsonElement>();
             Assert.False(body.TryGetProperty("secret", out _));
             Assert.False(body.TryGetProperty("uri", out _));
-            handoffCode = body.GetProperty("handoffCode").GetString()!;
+            Assert.False(body.TryGetProperty("handoffCode", out _));
         }
+        var (setupToken, _, _) = await ReadEnrollmentDeliveryAsync(harness, harness.OtherId);
         var otherSecret = Totp.NewSecret();
         var otherBytes = Totp.Base32Decode(otherSecret);
         var handoffStep = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / Totp.PeriodSeconds;
-        using (var handoff = await SendAsync(harness, HttpMethod.Post,
-                   $"/api/sign/enroll/{handoffCode}/confirm",
+        string confirmationCode;
+        using (var setup = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/sign/enroll/{setupToken}/confirm",
                    new { secret = otherSecret, code = Totp.Compute(otherBytes, handoffStep) }))
-            Assert.Equal(HttpStatusCode.NoContent, handoff.StatusCode);
+        {
+            Assert.Equal(HttpStatusCode.OK, setup.StatusCode);
+            confirmationCode = (await setup.Content.ReadFromJsonAsync<JsonElement>())
+                .GetProperty("confirmationCode").GetString()!;
+        }
+        Assert.False(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
+        using (var activate = await SendAsync(harness, HttpMethod.Post,
+                   $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/activate",
+                   new { code = confirmationCode }, user: adminId, admin: true))
+            Assert.Equal(HttpStatusCode.NoContent, activate.StatusCode);
         Assert.True(await harness.Approvals.IsConfirmedAsync(harness.OtherId));
         using (var reset = await SendAsync(harness, HttpMethod.Post,
                    $"/api/admin/applications/{harness.ApplicationId}/users/{harness.OtherId}/totp/reset",
@@ -1588,13 +1833,19 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         var audit = await AuditEventsAsync(harness);
         Assert.Contains(audit, row => row.Event == "email_approval.totp_enroll_started"
             && row.Details.Contains("\"path\": \"self\""));
-        Assert.Contains(audit, row => row.Event == "email_approval.totp_enrolled"
-            && row.Details.Contains("\"path\": \"admin-assisted-handoff\""));
+        Assert.Contains(audit, row => row.Event == "email_approval.totp_enroll_started"
+            && row.Details.Contains("\"path\": \"admin-assisted\""));
+        Assert.Contains(audit, row => row.Event == "email_approval.totp_setup_completed"
+            && row.Details.Contains("\"path\": \"admin-assisted-setup\""));
+        Assert.Contains(audit, row => row.Event == "email_approval.totp_activated"
+            && row.Details.Contains("\"path\": \"admin-assisted-activation\""));
         Assert.Contains(audit, row => row.Event == "email_approval.totp_reset"
             && row.Details.Contains("\"path\": \"admin-assisted\""));
         var dump = await AuditDumpAsync(harness);
         Assert.DoesNotContain(secret, dump);
         Assert.DoesNotContain(otherSecret, dump);
+        Assert.DoesNotContain(setupToken, dump);
+        Assert.DoesNotContain(confirmationCode, dump);
         Assert.DoesNotContain("otpauth://", dump);
     }
 

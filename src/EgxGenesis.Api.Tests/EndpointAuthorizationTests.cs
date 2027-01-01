@@ -48,7 +48,7 @@ public sealed class EndpointAuthorizationTests : IClassFixture<WebApplicationFac
         // T9 (ADR-0061): the public Email Approval confirm/sign/receipt API uses its own
         // single-use ticket cookie + CSRF and shares no session with the BFF sign-in.
         ("POST", "api/sign/{token}/verify"),
-        ("POST", "api/sign/enroll/{handoffCode}/confirm"), // T16: approver completes the admin-assisted TOTP handoff on their own device
+        ("POST", "api/sign/enroll/{setupToken}/confirm"), // T23: approver completes the emailed TOTP setup link on their own device
         ("GET", "api/sign/session"),
         ("GET", "api/sign/session/pages/{page:int}"),
         ("POST", "api/sign/session/decision"),

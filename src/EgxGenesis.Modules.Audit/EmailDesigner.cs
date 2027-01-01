@@ -16,6 +16,7 @@ namespace EgxGenesis.Modules.Audit;
 public static class EmailDesigner
 {
     public const string ApprovalKind = "email.approval";
+    public const string EnrollmentKind = "email.enrollment";
     public const int MaxBlocksPerLanguage = 12;
     public const int MaxImageBytes = 256 * 1024;
     public const int MaxImagesBytesPerLanguage = 1024 * 1024;
@@ -24,6 +25,10 @@ public static class EmailDesigner
     public const string ApprovalSubjectAr = "طلب موافقة على مستند";
     public const string ApprovalNotificationEn = "You have an approval request waiting.";
     public const string ApprovalNotificationAr = "لديك طلب موافقة بانتظارك.";
+    public const string EnrollmentSubjectEn = "Set up your document approval authenticator";
+    public const string EnrollmentSubjectAr = "إعداد تطبيق المصادقة للموافقة على المستندات";
+    public const string EnrollmentNotificationEn = "Your administrator started authenticator setup.";
+    public const string EnrollmentNotificationAr = "بدأ مديرك إعداد تطبيق المصادقة.";
     public const string TestApprovalUrl = "https://example.invalid/approval";
 
     public static readonly string[] BlockTypes = ["logo", "heading", "text", "button", "divider", "footer"];
@@ -407,6 +412,66 @@ public sealed class ApprovalEmailSender(
         await outbox.Enqueue(EmailDesigner.ApprovalKind, new { userId = approverUserId, deliveryId }, null);
     }
 
+    /// <summary>T23 (ADR-0061): seal the admin-assisted authenticator setup link (the approver's
+    /// directory email is resolved only by the outbox worker) and enqueue it like an approval
+    /// delivery. The link is single-use, expiring and bound to this enrollment revision.</summary>
+    public async Task SendEnrollmentEmailAsync(Guid approverUserId, string setupUrl, string language,
+        int setupRevision, CancellationToken cancellationToken = default)
+    {
+        if (approverUserId == Guid.Empty)
+            throw new ArgumentException("An approver is required.", nameof(approverUserId));
+        if (!Uri.TryCreate(setupUrl, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps)
+            throw new ArgumentException("An absolute https setup URL is required.", nameof(setupUrl));
+        if (language is not ("ar" or "en"))
+            throw new ArgumentException("Language must be 'ar' or 'en'.", nameof(language));
+        var scope = ApplicationScope.Current ?? throw new InvalidOperationException(
+            "SendEnrollmentEmailAsync joins the caller's Application transaction (ADR-0053); " +
+            "there is no active ApplicationScope.");
+        var key = Convert.FromBase64String(
+            (await secrets.ResolveAsync(deliveryKeySecret, cancellationToken)).Trim());
+        if (key.Length != 32)
+            throw new InvalidOperationException("The email delivery key secret must be 32 bytes (base64).");
+        var (html, text) = EnrollmentContent(language, setupUrl);
+        var deliveryId = Guid.NewGuid();
+        await using (var command = new NpgsqlCommand(
+            """
+            INSERT INTO email.email_deliveries
+                (id, user_id, language, html_cipher, text_cipher, url_cipher, images_cipher,
+                 purpose, setup_revision)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, 'enrollment', $8)
+            """, scope.Connection, scope.Transaction))
+        {
+            command.Parameters.AddWithValue(deliveryId);
+            command.Parameters.AddWithValue(approverUserId);
+            command.Parameters.AddWithValue(language);
+            command.Parameters.AddWithValue(Sealed.Seal(key, html));
+            command.Parameters.AddWithValue(Sealed.Seal(key, text));
+            command.Parameters.AddWithValue(Sealed.Seal(key, setupUrl));
+            command.Parameters.AddWithValue(Sealed.Seal(key, "[]"));
+            command.Parameters.AddWithValue(setupRevision);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await outbox.Enqueue(EmailDesigner.ApprovalKind, new { userId = approverUserId, deliveryId }, null);
+    }
+
+    private static (string Html, string Text) EnrollmentContent(string language, string setupUrl)
+    {
+        var ar = language == "ar";
+        var direction = ar ? "rtl" : "ltr";
+        var heading = ar ? "إعداد تطبيق المصادقة" : "Set up your authenticator";
+        var body = ar
+            ? "استخدم هذا الرابط لمرة واحدة لإعداد تطبيق المصادقة للموافقة على المستندات. لا تشارك هذا الرابط مع أحد."
+            : "Use this single-use link to set up your authenticator for document approvals. Do not share this link.";
+        var button = ar ? "إعداد تطبيق المصادقة" : "Set up authenticator";
+        var encodedUrl = WebUtility.HtmlEncode(setupUrl);
+        var html = $"<!doctype html><html lang=\"{language}\" dir=\"{direction}\"><body>" +
+                   $"<h1>{WebUtility.HtmlEncode(heading)}</h1>" +
+                   $"<p>{WebUtility.HtmlEncode(body)}</p>" +
+                   $"<p><a href=\"{encodedUrl}\">{WebUtility.HtmlEncode(button)}</a></p></body></html>";
+        var text = $"{heading}\n\n{body}\n\n{button}: {setupUrl}";
+        return (html, text);
+    }
+
     private async Task<EmailDesigner.EmailDesignDocument?> LoadPublishedAsync(
         CancellationToken cancellationToken)
     {
@@ -432,7 +497,8 @@ public sealed class ApprovalEmailDeliveries(
 {
     public sealed record ApprovalMail(
         Guid DeliveryId, string Language, string Html, string Text, string Url,
-        IReadOnlyList<RelayImage> Images, Guid? TokenId = null);
+        IReadOnlyList<RelayImage> Images, Guid? TokenId = null, string Purpose = "approval",
+        int? SetupRevision = null);
 
     public async Task<ApprovalMail?> ReadPendingAsync(Guid deliveryId, CancellationToken cancellationToken)
     {
@@ -440,7 +506,8 @@ public sealed class ApprovalEmailDeliveries(
         await connection.OpenAsync(cancellationToken);
         await using var command = new NpgsqlCommand(
             """
-            SELECT language, html_cipher, text_cipher, url_cipher, images_cipher, token_id
+            SELECT language, html_cipher, text_cipher, url_cipher, images_cipher, token_id,
+                   purpose, setup_revision
             FROM email.email_deliveries
             WHERE id = $1 AND state = 'Pending'
             """, connection);
@@ -451,6 +518,8 @@ public sealed class ApprovalEmailDeliveries(
         string urlCipher;
         string imagesCipher;
         Guid? tokenId;
+        string purpose;
+        int? setupRevision;
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
             if (!await reader.ReadAsync(cancellationToken)) return null;
@@ -460,6 +529,8 @@ public sealed class ApprovalEmailDeliveries(
             urlCipher = reader.GetString(3);
             imagesCipher = reader.GetString(4);
             tokenId = reader.IsDBNull(5) ? null : reader.GetGuid(5);
+            purpose = reader.GetString(6);
+            setupRevision = reader.IsDBNull(7) ? null : reader.GetInt32(7);
         }
         var key = Convert.FromBase64String((await secrets.ResolveAsync(deliveryKeySecret, cancellationToken)).Trim());
         return new ApprovalMail(
@@ -467,7 +538,7 @@ public sealed class ApprovalEmailDeliveries(
             Sealed.Open(key, htmlCipher), Sealed.Open(key, textCipher),
             Sealed.Open(key, urlCipher),
             JsonSerializer.Deserialize<IReadOnlyList<RelayImage>>(Sealed.Open(key, imagesCipher))!,
-            tokenId);
+            tokenId, purpose, setupRevision);
     }
 
     /// <summary>T23 (T21 item 7): lock the bound token row FIRST, then the delivery row, in the
@@ -475,9 +546,37 @@ public sealed class ApprovalEmailDeliveries(
     /// same token row with its UPDATE, so a send and a reissue are serialized: either the
     /// reissue commits first (this returns false and nothing is sent) or the send completes
     /// while the link is still current and the reissue waits for it.</summary>
-    public async Task<bool> LockForSendAsync(NpgsqlConnection connection, Guid deliveryId, Guid? tokenId,
-        CancellationToken cancellationToken)
+    public async Task<bool> LockForSendAsync(NpgsqlConnection connection, Guid deliveryId, Guid userId,
+        Guid? tokenId, string purpose, int? setupRevision, CancellationToken cancellationToken)
     {
+        if (purpose == "enrollment")
+        {
+            await using (var credential = new NpgsqlCommand(
+                """
+                SELECT user_id FROM email.approver_totp_credentials
+                WHERE user_id = $1 AND enrollment_revision = $2
+                  AND setup_hash IS NOT NULL AND setup_expires_at > clock_timestamp()
+                  AND pending_secret_cipher IS NULL AND confirmed_at IS NULL
+                  AND secret_cipher IS NULL
+                FOR UPDATE
+                """, connection))
+            {
+                credential.Parameters.AddWithValue(userId);
+                credential.Parameters.AddWithValue(setupRevision ?? 0);
+                if (await credential.ExecuteScalarAsync(cancellationToken) is not Guid) return false;
+            }
+            await using var setupDelivery = new NpgsqlCommand(
+                """
+                SELECT id FROM email.email_deliveries
+                WHERE id = $1 AND user_id = $2 AND purpose = 'enrollment'
+                  AND setup_revision = $3 AND state = 'Pending'
+                FOR UPDATE
+                """, connection);
+            setupDelivery.Parameters.AddWithValue(deliveryId);
+            setupDelivery.Parameters.AddWithValue(userId);
+            setupDelivery.Parameters.AddWithValue(setupRevision ?? 0);
+            return await setupDelivery.ExecuteScalarAsync(cancellationToken) is Guid;
+        }
         if (tokenId is { } id)
         {
             await using (var token = new NpgsqlCommand(
@@ -494,7 +593,7 @@ public sealed class ApprovalEmailDeliveries(
             await using var delivery = new NpgsqlCommand(
                 """
                 SELECT id FROM email.email_deliveries
-                WHERE id = $1 AND token_id = $2 AND state = 'Pending'
+                WHERE id = $1 AND token_id = $2 AND purpose = 'approval' AND state = 'Pending'
                 FOR UPDATE
                 """, connection);
             delivery.Parameters.AddWithValue(deliveryId);
@@ -504,7 +603,7 @@ public sealed class ApprovalEmailDeliveries(
         await using var freeDelivery = new NpgsqlCommand(
             """
             SELECT id FROM email.email_deliveries
-            WHERE id = $1 AND token_id IS NULL AND state = 'Pending'
+            WHERE id = $1 AND token_id IS NULL AND purpose = 'approval' AND state = 'Pending'
               AND created_at > clock_timestamp() - interval '72 hours'
             FOR UPDATE
             """, connection);
@@ -540,7 +639,7 @@ public sealed class ApprovalEmailDeliveries(
     /// The connection is the worker's scoped one; Npgsql enlists the commands on its current
     /// transaction.</summary>
     public async Task MarkSentAsync(Guid outboxMessageId, Guid applicationId, Guid userId, Guid deliveryId,
-        NpgsqlConnection connection, CancellationToken cancellationToken)
+        NpgsqlConnection connection, CancellationToken cancellationToken, string purpose = "approval")
     {
         await using (var wipe = new NpgsqlCommand(
             """
@@ -554,6 +653,7 @@ public sealed class ApprovalEmailDeliveries(
             if (await wipe.ExecuteNonQueryAsync(cancellationToken) == 0)
                 throw new InvalidOperationException($"Approval delivery {deliveryId} is not pending.");
         }
+        var enrollment = purpose == "enrollment";
         await using (var notify = new NpgsqlCommand(
             """
             INSERT INTO audit.notifications
@@ -564,9 +664,12 @@ public sealed class ApprovalEmailDeliveries(
             notify.Parameters.AddWithValue(applicationId);
             notify.Parameters.AddWithValue(userId);
             notify.Parameters.AddWithValue(outboxMessageId);
-            notify.Parameters.AddWithValue(EmailDesigner.ApprovalKind);
-            notify.Parameters.AddWithValue(EmailDesigner.ApprovalNotificationAr);
-            notify.Parameters.AddWithValue(EmailDesigner.ApprovalNotificationEn);
+            notify.Parameters.AddWithValue(enrollment
+                ? EmailDesigner.EnrollmentKind : EmailDesigner.ApprovalKind);
+            notify.Parameters.AddWithValue(enrollment
+                ? EmailDesigner.EnrollmentNotificationAr : EmailDesigner.ApprovalNotificationAr);
+            notify.Parameters.AddWithValue(enrollment
+                ? EmailDesigner.EnrollmentNotificationEn : EmailDesigner.ApprovalNotificationEn);
             await notify.ExecuteNonQueryAsync(cancellationToken);
         }
         await using var sent = new NpgsqlCommand(

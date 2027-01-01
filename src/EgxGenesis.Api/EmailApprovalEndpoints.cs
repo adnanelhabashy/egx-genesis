@@ -28,9 +28,10 @@ public static class EmailApprovalEndpoints
         // Public, anonymous confirm/sign/receipt API. Never uses the BFF session cookie.
         app.MapPost("/api/sign/{token}/verify", VerifyAsync).AllowAnonymous()
             .RequireRateLimiting(VerifyPolicy);
-        // Admin-assisted enrollment handoff: the approver supplies their own generated seed
-        // and a current code on their device; an Admin cannot confirm for them (ADR-0061).
-        app.MapPost("/api/sign/enroll/{handoffCode}/confirm", ConfirmAdminHandoffAsync).AllowAnonymous()
+        // Admin-assisted enrollment setup link: the approver supplies their own generated seed
+        // and a current code on their device; the seed stays pending until an Admin enters the
+        // short confirmation code returned here after phone confirmation (ADR-0061, T23).
+        app.MapPost("/api/sign/enroll/{setupToken}/confirm", ConfirmSetupAsync).AllowAnonymous()
             .RequireRateLimiting(VerifyPolicy);
         app.MapGet("/api/sign/session", SessionAsync).AllowAnonymous();
         app.MapGet("/api/sign/session/pages/{page:int}", PageAsync).AllowAnonymous();
@@ -104,34 +105,51 @@ public static class EmailApprovalEndpoints
             return Results.NoContent();
         });
 
-        // Admin-assisted enrollment for an approver who will not log in: the Admin initiates
-        // a pending enrollment and receives only a one-time handoff code, never the seed. The
-        // approver generates the TOTP seed on their own device and confirms possession through
-        // the handoff; the Admin has no confirmation route (ADR-0061).
+        // Admin-assisted enrollment for an approver who will not log in (T23, ADR-0061): the
+        // Admin starts a pending enrollment and the system emails a setup link only to the
+        // approver's directory email. The Admin receives no link, seed or code; after the
+        // approver's phone confirmation the Admin activates the pending seed with the short
+        // confirmation code the approver reads to them.
         var admin = app.MapGroup("/api/admin/applications/{applicationId:guid}/users/{userId:guid}/totp")
             .RequireAuthorization(AdminEndpoints.PlatformAdminPolicy);
         admin.MapGet("", async (Guid applicationId, Guid userId, EmailApprovals approvals,
             HttpContext context) => Results.Ok(new
             {
                 confirmed = await approvals.IsConfirmedAsync(userId, context.RequestAborted),
+                pending = await approvals.IsSetupPendingAsync(userId, context.RequestAborted),
                 revision = await approvals.CurrentEnrollmentRevisionAsync(userId, context.RequestAborted),
             }));
-        admin.MapPost("/enroll", async (Guid applicationId, Guid userId, EmailApprovals approvals,
+        admin.MapPost("/enroll", async (Guid applicationId, Guid userId, IWorkflows workflows,
             IAudit audit, HttpContext context) =>
         {
             if (ActorAuthorization.ActorId(context) is not { } adminId) return Results.Forbid();
-            var enrollment = await approvals.StartAdminEnrollmentAsync(userId, applicationId, adminId,
+            var started = await workflows.StartAdminTotpEnrollmentAsync(applicationId, userId, adminId,
                 context.RequestAborted,
                 (conn, tx) => audit.RecordAsync(conn, tx,
                     new AuditEvent("email_approval.totp_enroll_started", adminId.ToString(),
                         Details(applicationId, adminId, userId, "admin-assisted", "enroll")),
                     context.RequestAborted));
-            return Results.Ok(new
+            return Results.Ok(new { started.Revision, started.ExpiresAt });
+        });
+        admin.MapPost("/activate", async (Guid applicationId, Guid userId, TotpCodeRequest body,
+            EmailApprovals approvals, IAudit audit, HttpContext context) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } adminId) return Results.Forbid();
+            var status = await approvals.ActivateAdminEnrollmentAsync(userId, body.Code,
+                applicationId, adminId, context.RequestAborted,
+                (conn, tx, activatedUserId, actingAdminId) => audit.RecordAsync(conn, tx,
+                    new AuditEvent("email_approval.totp_activated", activatedUserId.ToString(),
+                        Details(applicationId, actingAdminId ?? adminId, activatedUserId,
+                            "admin-assisted-activation", "activate")),
+                    context.RequestAborted));
+            if (status != TotpConfirmStatus.Confirmed)
             {
-                enrollment.Revision,
-                handoffCode = enrollment.HandoffCode,
-                expiresAt = enrollment.ExpiresAt,
-            });
+                await SafeAuditAsync(audit, new AuditEvent("email_approval.totp_activation_failed",
+                    adminId.ToString(),
+                    Details(applicationId, adminId, userId, "admin-assisted-activation", "activate")));
+                return Results.BadRequest(new { error = "invalid_code" });
+            }
+            return Results.NoContent();
         });
         admin.MapPost("/reset", async (Guid applicationId, Guid userId, EmailApprovals approvals,
             IAudit audit, HttpContext context) =>
@@ -151,27 +169,31 @@ public static class EmailApprovalEndpoints
     public sealed record VerifyRequest(string? Code);
     public sealed record TotpCodeRequest(string? Code);
     public sealed record TotpEnrollRequest(string? Secret);
-    public sealed record HandoffConfirmRequest(string? Secret, string? Code);
+    public sealed record SetupConfirmRequest(string? Secret, string? Code);
     public sealed record RejectRequest(string? Outcome, string? Comment, SignSignature? Signature);
     public sealed record SignSignature(string? Method, string? ImageBase64, string? SavedImageId,
         int? Page, double? X, double? Y, string? IntentId);
 
-    private static async Task<IResult> ConfirmAdminHandoffAsync(string handoffCode, HandoffConfirmRequest body,
+    private static async Task<IResult> ConfirmSetupAsync(string setupToken, SetupConfirmRequest body,
         HttpContext context, EmailApprovals approvals, IAudit audit)
     {
         if (ApplicationHost.ApplicationOf(context) is not { } application)
             return GenericFailure();
-        var result = await approvals.ConfirmAdminEnrollmentAsync(handoffCode, body.Secret, body.Code,
+        var result = await approvals.ConfirmAdminEnrollmentSetupAsync(setupToken, body.Secret, body.Code,
             application.Id, context.RequestAborted,
             (conn, tx, userId, adminId) => audit.RecordAsync(conn, tx,
-                new AuditEvent("email_approval.totp_enrolled", userId.ToString(),
-                    Details(application.Id, adminId, userId, "admin-assisted-handoff", "confirm")),
+                new AuditEvent("email_approval.totp_setup_completed", userId.ToString(),
+                    Details(application.Id, adminId, userId, "admin-assisted-setup", "setup")),
                 context.RequestAborted));
-        if (result.Status == TotpConfirmStatus.Confirmed) return Results.NoContent();
+        if (result.Status == TotpConfirmStatus.Confirmed)
+        {
+            context.Response.Headers["Cache-Control"] = "no-store";
+            return Results.Ok(new { confirmationCode = result.ConfirmationCode });
+        }
         if (result.Status == TotpConfirmStatus.InvalidCode)
             await SafeAuditAsync(audit, new AuditEvent("email_approval.totp_failed",
                 result.UserId == Guid.Empty ? "anonymous" : result.UserId.ToString(),
-                Details(application.Id, result.AdminId, result.UserId, "admin-assisted-handoff", "confirm")));
+                Details(application.Id, result.AdminId, result.UserId, "admin-assisted-setup", "setup")));
         return GenericFailure();
     }
 

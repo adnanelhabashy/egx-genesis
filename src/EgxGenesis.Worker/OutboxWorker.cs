@@ -171,22 +171,25 @@ internal sealed class OutboxWorker(
                 "the recipient has no directory email", cancellationToken);
             return;
         }
-        var subject = mail.Language == "ar"
-            ? EmailDesigner.ApprovalSubjectAr : EmailDesigner.ApprovalSubjectEn;
+        var enrollment = mail.Purpose == "enrollment";
+        var subject = enrollment
+            ? (mail.Language == "ar" ? EmailDesigner.EnrollmentSubjectAr : EmailDesigner.EnrollmentSubjectEn)
+            : (mail.Language == "ar" ? EmailDesigner.ApprovalSubjectAr : EmailDesigner.ApprovalSubjectEn);
         var email = new RelayEmail(to, subject, mail.Text, mail.Html, mail.Images);
         // T23 (T21 item 7): lock and revalidate the token + delivery, send, and mark sent in
         // one transaction. A concurrent reissue/withdrawal waits on the token row, so a
         // withdrawn link can never be sent as current; if it won first, nothing is sent.
         var sent = await WorkerScopeAsync(async conn =>
         {
-            if (!await deliveries.LockForSendAsync(conn, deliveryId, mail.TokenId, cancellationToken))
+            if (!await deliveries.LockForSendAsync(conn, deliveryId, userId, mail.TokenId,
+                    mail.Purpose, mail.SetupRevision, cancellationToken))
             {
                 await deliveries.FailSendAsync(messageId, deliveryId, conn, cancellationToken);
                 return false;
             }
             await sender.SendAsync(email, cancellationToken);
             await deliveries.MarkSentAsync(messageId, applicationId, userId, deliveryId, conn,
-                cancellationToken);
+                cancellationToken, mail.Purpose);
             return true;
         }, cancellationToken);
         if (!sent)
@@ -313,11 +316,24 @@ internal sealed class OutboxWorker(
                 SET state = 'Failed', html_cipher = NULL, text_cipher = NULL, url_cipher = NULL,
                     images_cipher = NULL
                 WHERE d.state = 'Pending'
-                  AND NOT EXISTS (
-                    SELECT 1 FROM email.approval_tokens t
-                    WHERE t.id = d.token_id AND t.consumed_at IS NULL
-                      AND t.invalidated_at IS NULL AND t.expires_at > now())
-                  AND (d.token_id IS NOT NULL OR d.created_at < now() - interval '72 hours')
+                  AND (
+                    (d.purpose = 'approval' AND d.token_id IS NOT NULL
+                     AND NOT EXISTS (
+                       SELECT 1 FROM email.approval_tokens t
+                       WHERE t.id = d.token_id AND t.consumed_at IS NULL
+                         AND t.invalidated_at IS NULL AND t.expires_at > clock_timestamp()))
+                    OR (d.purpose = 'approval' AND d.token_id IS NULL
+                        AND d.created_at <= clock_timestamp() - interval '72 hours')
+                    OR (d.purpose = 'enrollment'
+                        AND NOT EXISTS (
+                          SELECT 1 FROM email.approver_totp_credentials c
+                          WHERE c.user_id = d.user_id
+                            AND c.enrollment_revision = d.setup_revision
+                            AND c.setup_hash IS NOT NULL
+                            AND c.setup_expires_at > clock_timestamp()
+                            AND c.pending_secret_cipher IS NULL
+                            AND c.confirmed_at IS NULL AND c.secret_cipher IS NULL))
+                  )
                 """, conn);
             await cmd.ExecuteNonQueryAsync(cancellationToken);
             return 0;

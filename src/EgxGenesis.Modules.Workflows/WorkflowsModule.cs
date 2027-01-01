@@ -48,6 +48,10 @@ public sealed record EmailApprovalReceipt(Guid ApplicationId, Guid HumanTaskId, 
     string? OriginalSha256, string? SignedSha256, long? SignedDocumentId, long? SignedFileId,
     string? CommentRef);
 
+/// <summary>T23 (ADR-0061): the Admin started a pending enrollment; the setup link went only
+/// to the approver's directory email, so no code, token or seed is returned here.</summary>
+public sealed record AdminEnrollmentStarted(int Revision, DateTimeOffset ExpiresAt);
+
 /// <summary>T9: the decision context passed into CompleteTask so the token is consumed and
 /// the ticket invalidated in the same transaction as the outcome and resume outbox.</summary>
 public sealed record EmailApprovalDecision(Guid TokenId, string TokenHash, Guid TicketId,
@@ -259,6 +263,12 @@ public interface IWorkflows
     Task<EmailApprovalSourceStatus> ValidateEmailApprovalAsync(Guid applicationId, Guid taskId,
         Guid approverId, int assignmentRevision, EmailApprovalBinding binding,
         CancellationToken cancellationToken = default);
+
+    /// <summary>T23: Admin starts a two-party enrollment; the system sends a single-use setup
+    /// link to the approver's directory email through the outbox and returns no secret/code.</summary>
+    Task<AdminEnrollmentStarted> StartAdminTotpEnrollmentAsync(Guid applicationId, Guid userId,
+        Guid adminId, CancellationToken cancellationToken = default,
+        Func<NpgsqlConnection, NpgsqlTransaction, Task>? audit = null);
 
     /// <summary>T9: the completed task's receipt for the named approver (no document bytes).</summary>
     Task<EmailApprovalReceipt?> GetEmailApprovalReceiptAsync(Guid applicationId, Guid taskId,
@@ -2525,6 +2535,41 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                     _ => EmailApprovalSourceStatus.SourceChanged,
                 };
             });
+    }
+
+    public async Task<AdminEnrollmentStarted> StartAdminTotpEnrollmentAsync(Guid applicationId,
+        Guid userId, Guid adminId, CancellationToken cancellationToken = default,
+        Func<NpgsqlConnection, NpgsqlTransaction, Task>? audit = null)
+    {
+        var service = EmailService();
+        if (service is null || approvalEmailSender is null)
+            throw new InvalidOperationException("Email approval enrollment is not configured.");
+        var baseUrl = await ApprovalBaseUrlForAsync(applicationId, cancellationToken);
+        if (string.IsNullOrWhiteSpace(baseUrl)
+            || !Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri)
+            || baseUri.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException(
+                "EmailApproval:BaseUrl must be an absolute https base URL.");
+        var language = "en";
+        var preferenceStore = preferences?.Invoke();
+        if (preferenceStore is not null)
+        {
+            var stored = await preferenceStore.GetLanguageAsync(userId, cancellationToken);
+            if (stored is "ar" or "en") language = stored;
+        }
+        var started = await ApplicationScope.RunAsync(ConnectionString(), applicationId, null,
+            PartnerScope.Internal, async conn =>
+            {
+                var tx = ApplicationScope.Current?.Transaction
+                    ?? throw new InvalidOperationException("The enrollment transaction is missing.");
+                var enrollment = await service.StartAdminEnrollmentTxAsync(conn, tx, userId,
+                    applicationId, adminId, cancellationToken, audit);
+                var setupUrl = $"{baseUrl.Trim().TrimEnd('/')}/sign/enroll/{enrollment.SetupToken}";
+                await approvalEmailSender.SendEnrollmentEmailAsync(userId, setupUrl, language,
+                    enrollment.Revision, cancellationToken);
+                return enrollment;
+            });
+        return new AdminEnrollmentStarted(started.Revision, started.ExpiresAt);
     }
 
     public async Task<EmailApprovalReceipt?> GetEmailApprovalReceiptAsync(Guid applicationId, Guid taskId,

@@ -836,6 +836,11 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         Guid approverId, CancellationToken cancellationToken = default) =>
         inner.GetEmailApprovalReceiptAsync(applicationId, taskId, approverId, cancellationToken);
 
+    public Task<AdminEnrollmentStarted> StartAdminTotpEnrollmentAsync(Guid applicationId, Guid userId,
+        Guid adminId, CancellationToken cancellationToken = default,
+        Func<NpgsqlConnection, NpgsqlTransaction, Task>? audit = null) =>
+        inner.StartAdminTotpEnrollmentAsync(applicationId, userId, adminId, cancellationToken, audit);
+
     public Task<EgxGenesis.Modules.Workflows.SignaturePageResult> GetSignaturePageAsync(
         Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,
         int pageNumber, CancellationToken cancellationToken = default,
