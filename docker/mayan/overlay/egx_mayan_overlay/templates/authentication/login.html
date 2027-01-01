@@ -16,19 +16,16 @@
 
     <div class="egx-login-shell">
         <aside class="egx-login-brand" aria-hidden="true">
-            <span class="egx-login-mark"></span>
-            <p class="egx-login-brand-name">{% trans 'Mayan EDMS' %}</p>
-            <p class="egx-login-brand-tagline">{% trans 'Document management' %}</p>
+            <div class="egx-login-lockup"><span class="egx-login-mark"></span><span class="egx-login-brand-name">Genesis</span></div>
+            <p class="egx-login-brand-tagline">{% trans 'Store, find and sign your documents.' %}</p>
             <p class="egx-login-brand-org">{% trans 'Egyptian Exchange' %}</p>
         </aside>
 
         <main class="egx-login-panel">
-            <div class="card border-primary egx-login-card">
+            <div class="card egx-login-card">
                 <div class="card-body">
-                    <div class="egx-login-header">
-                        <span class="egx-login-wordmark" role="img" aria-label="Genesis"></span>
-                        <h1 class="egx-login-title">{% trans 'Login' %}</h1>
-                    </div>
+                    <h1 class="egx-login-title">{% trans 'Sign in to Genesis Documents' %}</h1>
+                    <p class="egx-login-subtitle">{% trans 'Continue with your Genesis account.' %}</p>
 
                     <div class="content login">
                         {% if form.is_multipart %}
@@ -61,50 +58,12 @@
                                 <input type="hidden" name="next" value="{{ next|escape }}" />
 
                                 <div class="form-group">
-                                    {% for button in form_button_overrides %}
-                                        <button class="btn btn-primary {{ button.css_classes }}{% if button.is_primary %}btn-hotkey-default{% endif %}" {% if button.disabled %}disabled="disabled"{% endif %} name="{% if button.name_override %}{{ button.name_override }}{% else %}{% if form.prefix %}{{ form.prefix }}-{{ button.name }}{% else %}{{ button.name }}{% endif %}{% endif %}" type="submit" value="{{ button.value }}">
-                                            {% if button.icon %}
-                                                {{ button.icon.render }}
-                                            {% else %}
-                                                {% icons_get_icon 'mayan.apps.views.icons.icon_confirm_form_submit' %}
-                                            {% endif %}
-                                            {% if button.label %}{{ button.label }}{% else %}{% if object %}{% trans 'Save' %}{% else %}{% trans 'Confirm' %}{% endif %}{% endif %}
-                                        </button>
-                                        &nbsp;
-                                    {% empty %}
-                                        <button class="{{ submit_button_css_classes|default:'btn btn-primary btn-hotkey-default' }} {{ submit_button_css_extra_classes }}" name="{% if form.prefix %}{{ form.prefix }}-submit{% else %}submit{% endif %}" type="submit">
-                                            {% if submit_icon %}
-                                                {{ submit_icon.render }}
-                                            {% else %}
-                                                {% icons_get_icon 'mayan.apps.views.icons.icon_confirm_form_submit' %}
-                                            {% endif %}
-                                            {% if submit_label %}{{ submit_label }}{% else %}{% if form.instance %}{% trans 'Save' %}{% else %}{% trans 'Confirm' %}{% endif %}{% endif %}
-                                        </button>
-                                        {% if previous %}
-                                              &nbsp;<a class="btn btn-secondary" onclick='history.back();'>
-                                                {% icons_get_icon 'mayan.apps.views.icons.icon_confirm_form_cancel' %} {% if cancel_label %}{{ cancel_label }}{% else %}{% trans 'Cancel' %}{% endif %}
-                                              </a>
-                                        {% endif %}
-
-                                        {% for button in extra_buttons %}
-                                            &nbsp;
-                                            <button class="btn btn-secondary" name="{% if form.prefix %}{{ form.prefix }}-{{ button.name }}{% else %}{{ button.name }}{% endif %}" type="submit">
-                                                {% if button.icon %}
-                                                    {{ button.icon.render }}
-                                                {% endif %}
-                                                {% if button.label %}{{ button.label }}{% else %}{% if object %}{% trans 'Save' %}{% else %}{% trans 'Confirm' %}{% endif %}{% endif %}
-                                            </button>
-                                        {% endfor %}
-                                    {% endfor %}
+                                    <button class="btn btn-primary btn-hotkey-default" name="{% if form.prefix %}{{ form.prefix }}-submit{% else %}submit{% endif %}" type="submit">{% trans 'Sign in' %}</button>
                                 </div>
                             </div>
                         </form>
 
-                        <hr>
-
-                        <p class="text-center small">
-                            {% common_project_information '__copyright__' %}
-                        </p>
+                        <p class="egx-login-note">{% trans 'Secure sign-in' %}</p>
 
                         {% smart_setting global_name="AUTHENTICATION_DISABLE_PASSWORD_RESET" as setting_disable_password_reset %}
                         {% if not setting_disable_password_reset %}

@@ -299,6 +299,7 @@ services:
       # T7 Genesis-look overlay: local templates, static assets and Arabic catalog (no fork).
       PYTHONPATH: /opt/egx-overlay
       MAYAN_COMMON_EXTRA_APPS_PRE: "[egx_mayan_overlay]"
+      MAYAN_COMMON_PROJECT_TITLE: Genesis Documents
     depends_on:
       mayan-postgres:
         condition: service_healthy

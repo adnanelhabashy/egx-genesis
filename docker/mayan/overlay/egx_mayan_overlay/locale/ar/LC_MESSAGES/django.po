@@ -2074,3 +2074,18 @@ msgstr "إدارة المستندات"
 
 msgid "Egyptian Exchange"
 msgstr "البورصة المصرية"
+
+msgid "Store, find and sign your documents."
+msgstr "احفظ مستنداتك وابحث فيها ووقّعها."
+
+msgid "Sign in to Genesis Documents"
+msgstr "تسجيل الدخول إلى مستندات جينيسيس"
+
+msgid "Continue with your Genesis account."
+msgstr "تابع باستخدام حسابك في جينيسيس."
+
+msgid "Sign in"
+msgstr "تسجيل الدخول"
+
+msgid "Secure sign-in"
+msgstr "تسجيل دخول آمن"
