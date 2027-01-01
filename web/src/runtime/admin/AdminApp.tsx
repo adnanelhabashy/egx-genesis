@@ -48,6 +48,8 @@ type Membership = {
   displayName?: string | null
   username?: string | null
   department?: string | null
+  /** The key of the Workflow this Membership belongs to, when it is not a person's. */
+  workflow?: string | null
   creator: boolean
   reviewer: boolean
 }
@@ -253,7 +255,7 @@ function ApplicationsTable({ onOpen }: { onOpen: (application: AdminApplication)
 }
 
 /** #319: the users, groups and Workflows an Application Role is granted to; the Admin's own grant says so. */
-function RoleHolders({ role }: { role: Role }) {
+function RoleHolders({ role, onRevoke }: { role: Role; onRevoke: (grant: RoleGrant) => void }) {
   const { t } = useLocale()
   if (role.grants.length === 0)
     return <p className="mt-2 text-xs text-muted-foreground">{t('admin.roleNoHolders')}</p>
@@ -273,6 +275,14 @@ function RoleHolders({ role }: { role: Role }) {
           {grant.granteeType === 'group' && <Badge variant="secondary">{t('admin.roleGroup')}</Badge>}
           {grant.workflow && <Badge variant="secondary">{t('admin.roleWorkflow')}</Badge>}
           {grant.self && <Badge variant="info">{t('admin.roleSelf')}</Badge>}
+          {/* A Workflow's roles come from the Release, which would grant them again. */}
+          {!grant.workflow && (
+            <Button size="sm" variant="outline" type="button" className="ms-auto" onClick={() => onRevoke(grant)}
+              aria-label={t('admin.revokeRoleFrom').replace('{role}', () => role.name)
+                .replace('{name}', () => grant.displayName ?? grant.grantee)}>
+              {t('admin.revoke')}
+            </Button>
+          )}
         </li>
       ))}
     </ul>
@@ -373,16 +383,16 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
     }
   }
 
-  const changeRole = async (role: string, grant: boolean) => {
-    if (!picked) return
+  const changeRole = async (role: string, grant: boolean, holder = picked) => {
+    if (!holder) return
     setError(null)
     setRoleNotice(null)
     const url = `/api/admin/applications/${encodeURIComponent(slug)}/roles/${encodeURIComponent(role)}`
-      + `/grants/${picked.kind}/${encodeURIComponent(picked.id)}`
+      + `/grants/${holder.kind}/${encodeURIComponent(holder.id)}`
     try {
       const response = await adminWrite(grant ? 'PUT' : 'DELETE', url)
       if (!response.ok) { setError('admin.grantFailed'); return }
-      setRoleNotice({ key: grant ? 'admin.roleGranted' : 'admin.roleRevoked', role, name: picked.displayName })
+      setRoleNotice({ key: grant ? 'admin.roleGranted' : 'admin.roleRevoked', role, name: holder.displayName })
       await loadRoles()
     } catch {
       setError('admin.grantFailed')
@@ -462,11 +472,14 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
               {memberships.memberships.map(membership => (
                 <TableRow key={membership.userId}>
                   <TableCell>
-                    {membership.displayName ? (
+                    {membership.displayName || membership.workflow ? (
                       <>
-                        <span className="block text-sm font-semibold">{membership.displayName}</span>
+                        <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                          {membership.displayName ?? membership.workflow}
+                          {membership.workflow && <Badge variant="secondary">{t('admin.roleWorkflow')}</Badge>}
+                        </span>
                         <span className="block text-xs text-muted-foreground">
-                          {[membership.username, membership.department].filter(Boolean).join(' · ')}
+                          {[membership.username, membership.department, membership.displayName && membership.workflow].filter(Boolean).join(' · ')}
                         </span>
                       </>
                     ) : <span className="font-mono text-xs font-medium">{membership.userId}</span>}
@@ -486,7 +499,7 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
                       onClick={() => setPicked({
                         kind: 'user',
                         id: membership.userId,
-                        displayName: membership.displayName ?? membership.userId,
+                        displayName: membership.displayName ?? membership.workflow ?? membership.userId,
                       })}>
                       {t('admin.manageRoles')}
                     </Button>
@@ -582,7 +595,11 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
                       </Button>
                     </div>
                   </div>
-                  <RoleHolders role={role} />
+                  <RoleHolders role={role} onRevoke={grant => void changeRole(role.name, false, {
+                    kind: grant.granteeType,
+                    id: grant.grantee,
+                    displayName: grant.displayName ?? grant.grantee,
+                  })} />
                 </li>
               ))}
             </ul>

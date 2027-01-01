@@ -135,6 +135,17 @@ public sealed class AccessRolesAdminTests(BffLoginFixture fixture) : IClassFixtu
         Assert.Equal("intake", workflowHolder.GetProperty("workflow").GetString());
         Assert.Equal("Intake review", workflowHolder.GetProperty("displayName").GetString());
 
+        // #568: the Workflow's Membership is named the same way.
+        await access.GrantMembershipAsync(applicationId, WorkflowActor.For("intake"), false, false);
+        using var members = await admin.GetAsync(
+            new Uri(PlatformOrigin, $"/api/admin/applications/{slug}/memberships"));
+        var workflowMember = Assert.Single(JsonDocument.Parse(await members.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("memberships").EnumerateArray());
+        Assert.Equal("intake", workflowMember.GetProperty("workflow").GetString());
+        Assert.Equal("Intake review", workflowMember.GetProperty("displayName").GetString());
+        await AdminScalarAsync<Guid>(
+            "DELETE FROM access.application_memberships WHERE application_id = $1 RETURNING user_id", applicationId);
+
         // Another Application's role of the same name shows none of them (ADR-0012).
         var (otherSlug, _) = await CreateWithRoleAsync(admin);
         using var otherRoles = await admin.GetAsync(

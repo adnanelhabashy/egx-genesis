@@ -227,10 +227,7 @@ public static class AdminEndpoints
 
             var roles = await access.ListRolesAsync(application.Id, context.RequestAborted);
             var actorId = ActorAuthorization.ActorId(context);
-            // A Release grants roles to its Workflows too, under an id derived from the key (#249).
-            var workflows = (await definitions.ListPublishedNamesAsync(application.Id, DefinitionKind.Workflow,
-                    context.RequestAborted))
-                .ToDictionary(workflow => WorkflowActor.For(workflow.Key));
+            var workflows = await FindWorkflowsAsync(definitions, application.Id, context.RequestAborted);
             var people = await FindPeopleAsync(context, roles.SelectMany(role => role.Grants)
                 .Where(grant => grant.GranteeType == "user").Select(grant => UserIdOf(grant.Grantee))
                 .Where(id => id is { } userId && !workflows.ContainsKey(userId)));
@@ -308,26 +305,31 @@ public static class AdminEndpoints
                 applications, access, audit, sessions));
 
         admin.MapGet("/applications/{slug}/memberships", async (
-            string slug, HttpContext context, IApplications applications, IAccess access) =>
+            string slug, HttpContext context, IApplications applications, IDefinitions definitions,
+            IAccess access) =>
         {
             var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
             if (application is null)
                 return Results.NotFound(new { error = "unknown_application" });
 
             var list = await access.ListMembershipsAsync(application.Id, context.RequestAborted);
-            var people = await FindPeopleAsync(context,
-                list.Memberships.Select(membership => (Guid?)membership.UserId));
+            var workflows = await FindWorkflowsAsync(definitions, application.Id, context.RequestAborted);
+            var people = await FindPeopleAsync(context, list.Memberships
+                .Where(membership => !workflows.ContainsKey(membership.UserId))
+                .Select(membership => (Guid?)membership.UserId));
             return Results.Ok(new
             {
                 memberships = list.Memberships.Select(membership =>
                 {
                     var person = people.GetValueOrDefault(membership.UserId);
+                    var workflow = workflows.GetValueOrDefault(membership.UserId);
                     return new
                     {
                         userId = membership.UserId,
-                        displayName = person?.Name ?? person?.Username,
+                        displayName = workflow.Value ?? person?.Name ?? person?.Username,
                         username = person?.Username,
                         department = person?.Department,
+                        workflow = workflow.Key,
                         creator = membership.Creator,
                         reviewer = membership.Reviewer,
                     };
@@ -684,6 +686,12 @@ public static class AdminEndpoints
             details["elsa_studio_uri"] = KeycloakRedirects.RedirectUri(slug, elsaHost);
         return details;
     }
+
+    // A Release gives its Workflows a Membership and roles under an id derived from the key (#249).
+    private static async Task<Dictionary<Guid, KeyValuePair<string, string?>>> FindWorkflowsAsync(
+        IDefinitions definitions, Guid applicationId, CancellationToken cancellationToken) =>
+        (await definitions.ListPublishedNamesAsync(applicationId, DefinitionKind.Workflow, cancellationToken))
+            .ToDictionary(workflow => WorkflowActor.For(workflow.Key));
 
     private static Guid? UserIdOf(string grantee) => Guid.TryParse(grantee, out var id) ? id : null;
 
