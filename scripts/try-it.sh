@@ -80,6 +80,8 @@ export Platform__RuntimeAudience=egx-api Platform__WorkerUrl=http://127.0.0.1:52
 export Audit__ReaderConnectionString="Host=127.0.0.1;Port=5432;Username=egx_audit_reader;Password=egx-audit-reader-dev-only;Database=$db"
 # Attachments (#79): the file store (SeaweedFS) and the virus scanner (ClamAV) from compose.yml. The worker only runs the scan job when the endpoint is set.
 export Attachments__Endpoint=http://127.0.0.1:8333 Attachments__ClamAvHost=127.0.0.1 Attachments__ClamAvPort=3310
+# SeaweedFS refuses unsigned requests; the Worker has no dev default for these (the Api does).
+export Attachments__AccessKey=egx-attachments-dev-only Attachments__SecretKey=egx-attachments-dev-secret
 
 echo "3/4 Workflow tables"
 dll() { echo "$root/src/EgxGenesis.$1/bin/Debug/net10.0/EgxGenesis.$1.dll"; }
