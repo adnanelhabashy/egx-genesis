@@ -23,11 +23,13 @@ import { Input } from '../ui/components/input'
 import { Skeleton } from '../ui/components/skeleton'
 import { StatusBadge } from '../ui/components/status-badge'
 import { cn } from '../ui/lib/utils'
+import { useUnsavedWarning } from './definitionDraft'
 
 export interface ThemeEditorProps {
   initial: ThemeTokens
   bundledFonts: readonly string[]
   onSave: (theme: ThemeTokens) => Promise<void>
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 const MAX_LOGO_BYTES = 512 * 1024
@@ -118,13 +120,15 @@ function InlineContrastBadge({ ratio, minimum }: { ratio: number | null; minimum
   )
 }
 
-export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEditorProps) {
+export function ThemeEditor({ initial, bundledFonts: fonts, onSave, onDirtyChange }: ThemeEditorProps) {
   const { t, dir } = useLocale()
   const [theme, setTheme] = useState<ResolvedThemeTokens>(() => resolveThemeTokens(initial))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // The tokens of the last successful save: any later change makes `theme` a different object.
   const [savedTheme, setSavedTheme] = useState<ResolvedThemeTokens | null>(null)
+  const [savedTokens, setSavedTokens] = useState(() => JSON.stringify(theme))
+  useUnsavedWarning(JSON.stringify(theme) !== savedTokens, onDirtyChange)
 
   const textRatio = contrastRatio(theme.text, theme.background)
   const surfaceTextRatio = contrastRatio(theme.text, theme.surface)
@@ -166,6 +170,7 @@ export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEdito
     try {
       await onSave(theme)
       setSavedTheme(theme)
+      setSavedTokens(JSON.stringify(theme))
     } catch (cause) {
       setError(cause instanceof Error && !cause.message.startsWith('save_failed_')
         ? cause.message
@@ -598,9 +603,10 @@ export interface ThemeDefinitionEditorProps {
   application: string
   definitionKey: string
   onSaved?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
-export function ThemeDefinitionEditor({ application, definitionKey, onSaved }: ThemeDefinitionEditorProps) {
+export function ThemeDefinitionEditor({ application, definitionKey, onSaved, onDirtyChange }: ThemeDefinitionEditorProps) {
   const { t } = useLocale()
   const url = `/api/design/applications/${encodeURIComponent(application)}/definitions/Theme/${encodeURIComponent(definitionKey)}`
   const [loaded, setLoaded] = useState<{ theme: ThemeTokens; revision: number; generation: number } | null>(null)
@@ -665,7 +671,8 @@ export function ThemeDefinitionEditor({ application, definitionKey, onSaved }: T
 
   if (loadError) return <Alert variant="destructive"><AlertDescription>{t(loadError.key)}{loadError.detail ? ` (${loadError.detail})` : ''}</AlertDescription></Alert>
   if (!loaded) return <div role="status" aria-label={t('common.loading')} className="space-y-3"><Skeleton aria-hidden="true" className="h-64 w-full" /></div>
-  return <ThemeEditor key={loaded.generation} initial={loaded.theme} bundledFonts={bundledFonts} onSave={save} />
+  return <ThemeEditor key={loaded.generation} initial={loaded.theme} bundledFonts={bundledFonts} onSave={save}
+    onDirtyChange={onDirtyChange} />
 }
 
 function isThemeTokens(value: unknown): value is ThemeTokens {

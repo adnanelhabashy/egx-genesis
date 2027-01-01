@@ -17,11 +17,13 @@ import { Button } from '../ui/components/button'
 import { Card, CardContent } from '../ui/components/card'
 import { Input } from '../ui/components/input'
 import { Skeleton } from '../ui/components/skeleton'
+import { useUnsavedWarning } from './definitionDraft'
 import RuleEditor from './RuleEditor'
 
 export interface StudioAppProps {
   application: string
   definitionKey: string
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 type Notice = { key: StringKey; detail?: string }
@@ -43,7 +45,7 @@ function parseForm(content: string): FormSchema {
   return parsed
 }
 
-export default function StudioApp({ application, definitionKey }: StudioAppProps) {
+export default function StudioApp({ application, definitionKey, onDirtyChange }: StudioAppProps) {
   const { t } = useLocale()
   const url = `/api/design/applications/${encodeURIComponent(application)}/definitions/Form/${encodeURIComponent(definitionKey)}`
   const [status, setStatus] = useState<Status>({ kind: 'loading' })
@@ -56,6 +58,11 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
   const [saving, setSaving] = useState(false)
   const [enabledPlugins, setEnabledPlugins] = useState<readonly string[]>([])
   const latest = useRef<FormSchema>(emptyForm)
+  // Form.io changes its schema object in place, so edits are found by comparing texts (#555).
+  const [components, setComponents] = useState('')
+  const current = JSON.stringify([components, entity.trim(), rules])
+  const [savedSnapshot, setSavedSnapshot] = useState(current)
+  useUnsavedWarning(status.kind === 'ready' && current !== savedSnapshot, onDirtyChange)
   const builderDocument = useMemo(() => {
     if (status.kind !== 'ready') return emptyForm
     const { rules: _, ...rest } = status.schema
@@ -94,8 +101,10 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
       latest.current = schema
       setRevision(typeof body === 'object' && body !== null && 'revision' in body && typeof body.revision === 'number'
         ? body.revision : 0)
-      setEntity(typeof schema.entity === 'string' ? schema.entity : '')
+      const loadedEntity = typeof schema.entity === 'string' ? schema.entity : ''
+      setEntity(loadedEntity)
       const loadedRules = readRuleSet(schema)
+      setSavedSnapshot(JSON.stringify(['', loadedEntity.trim(), loadedRules ?? []]))
       if (loadedRules === null) {
         setRulesInvalid(true)
         setNotice({ key: 'studio.unknownRules' })
@@ -134,6 +143,7 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
       return
     }
     setSaving(true)
+    const sent = current
     try {
       const response = await fetch(url, {
         method: 'PUT',
@@ -152,6 +162,7 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
       const body: unknown = await response.json().catch(() => undefined)
       if (typeof body === 'object' && body !== null && 'revision' in body && typeof body.revision === 'number')
         setRevision(body.revision)
+      setSavedSnapshot(sent)
       setNotice({ key: 'studio.saved' })
     } finally {
       setSaving(false)
@@ -200,8 +211,14 @@ export default function StudioApp({ application, definitionKey }: StudioAppProps
         <>
           <Card className="overflow-hidden">
             <CardContent className="pt-6">
-              <FormBuilder schema={builderDocument} enabledComponents={enabledPlugins} onChange={(schema) => {
+              <FormBuilder schema={builderDocument} enabledComponents={enabledPlugins} onLoaded={(schema) => {
+                const text = JSON.stringify(schema)
+                setComponents(text)
+                // Keeps an Entity or a Rule edited before the builder was ready an unsaved edit.
+                setSavedSnapshot((saved) => JSON.stringify([text, ...(JSON.parse(saved) as unknown[]).slice(1)]))
+              }} onChange={(schema) => {
                 latest.current = schema
+                setComponents(JSON.stringify(schema))
                 setFields(formFields(schema.components))
               }} />
             </CardContent>

@@ -22,9 +22,10 @@ import {
   TableRow,
 } from '../ui/components/table'
 import { cn } from '../ui/lib/utils'
-import { listAppDefinitions } from './definitionDraft'
+import { listAppDefinitions, useUnsavedWarning } from './definitionDraft'
 import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
 import { StorageSwitchSection } from './StorageSwitchSection'
+import { UnsavedChangesDialog } from './UnsavedChangesDialog'
 
 export interface DataModelDesignerProps {
   application: string
@@ -32,6 +33,7 @@ export interface DataModelDesignerProps {
   /** The Application's id, given only when the user may request and approve a switch (#503). */
   switchApplicationId?: string
   onDeleted?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 // The server's field types (DataModelDefinition); a type this list lacks is kept, never replaced.
@@ -183,7 +185,12 @@ function firstErrors(body: unknown): Record<string, string> | null {
   return errors
 }
 
-export default function DataModelDesigner({ application, entity, switchApplicationId, onDeleted }: DataModelDesignerProps) {
+// What a save would store, in one comparable text.
+function snapshot(key: string, fields: FieldRow[], storage: StorageMode): string {
+  return JSON.stringify([key.trim(), toDefinition(fields, storage)])
+}
+
+export default function DataModelDesigner({ application, entity, switchApplicationId, onDeleted, onDirtyChange }: DataModelDesignerProps) {
   const { t } = useLocale()
   const [key, setKey] = useState(entity)
   const [status, setStatus] = useState<Status>({ kind: 'loading' })
@@ -204,6 +211,11 @@ export default function DataModelDesigner({ application, entity, switchApplicati
   const [switchEntity, setSwitchEntity] = useState<string | null>(null)
   const [pendingAction, setPendingAction] = useState<DraftActionMode | null>(null)
   const actionButtonRef = useRef<HTMLButtonElement | null>(null)
+  const [savedSnapshot, setSavedSnapshot] = useState(() => snapshot(entity, [], 'record_store'))
+  const dirty = status.kind === 'ready' && canEdit && snapshot(key, fields, storage) !== savedSnapshot
+  useUnsavedWarning(dirty, onDirtyChange)
+  // What replaces the open Data Model once the Creator agrees to lose the edits (#555).
+  const [pendingReplace, setPendingReplace] = useState<{ open: string } | 'new' | null>(null)
 
   const url = (target: string) =>
     `/api/design/applications/${encodeURIComponent(application)}/definitions/DataModel/${encodeURIComponent(target)}`
@@ -237,6 +249,7 @@ export default function DataModelDesigner({ application, entity, switchApplicati
     }
     setFields(rows)
     setStorage(storageFrom(content))
+    setSavedSnapshot(snapshot(target, rows, storageFrom(content)))
     setRevision(typeof body === 'object' && body !== null
       && 'revision' in body && typeof body.revision === 'number' ? body.revision : 0)
     const editable = typeof body === 'object' && body !== null && 'canEdit' in body && body.canEdit === true
@@ -266,7 +279,6 @@ export default function DataModelDesigner({ application, entity, switchApplicati
         setHasActive(false)
         return
       }
-      setStorage(storageFrom(content))
       const response = await fetch(url(key), {
         method: 'PUT',
         credentials: 'same-origin',
@@ -284,7 +296,9 @@ export default function DataModelDesigner({ application, entity, switchApplicati
       const saved: unknown = await response.json()
       if (typeof saved === 'object' && saved !== null && 'revision' in saved && typeof saved.revision === 'number')
         setRevision(saved.revision)
+      setStorage(storageFrom(content))
       setFields(rows)
+      setSavedSnapshot(snapshot(key, rows, storageFrom(content)))
       setNotice(t('studio.saved'))
     } finally {
       setSaving(false)
@@ -395,10 +409,21 @@ export default function DataModelDesigner({ application, entity, switchApplicati
     }))
   }
 
+  function replaceWith(next: { open: string } | 'new') {
+    if (next === 'new') startNew()
+    else void load(next.open)
+  }
+
+  function askToReplace(next: { open: string } | 'new') {
+    if (dirty) setPendingReplace(next)
+    else replaceWith(next)
+  }
+
   function startNew() {
     setKey('')
     setFields([])
     setStorage('record_store')
+    setSavedSnapshot(snapshot('', [], 'record_store'))
     setRevision(0)
     setHasActive(false)
     setPublished([])
@@ -443,6 +468,7 @@ export default function DataModelDesigner({ application, entity, switchApplicati
       const body: unknown = await response.json()
       if (typeof body === 'object' && body !== null && 'revision' in body && typeof body.revision === 'number')
         setRevision(body.revision)
+      setSavedSnapshot(snapshot(key, fields, storage))
       setNotice(t('studio.saved'))
       const name = key.trim()
       if (name !== '') setSaved((keys) => keys?.includes(name) ? keys : [...keys ?? [], name])
@@ -537,14 +563,14 @@ export default function DataModelDesigner({ application, entity, switchApplicati
             <DatabaseIcon className="size-4 text-primary" aria-hidden="true" />
             <span>{t('designer.nav')}</span>
           </CardTitle>
-          {canEdit && <Button type="button" size="sm" variant="outline" onClick={startNew}>{t('designer.new')}</Button>}
+          {canEdit && <Button type="button" size="sm" variant="outline" onClick={() => askToReplace('new')}>{t('designer.new')}</Button>}
         </CardHeader>
         <CardContent>
           <nav aria-label={t('designer.nav')}>
             {saved === null ? null : saved.length === 0
               ? <p className="text-sm text-muted-foreground">{t('designer.empty')}</p>
               : <ul className="flex flex-wrap gap-2">{saved.map((name) => (
-                  <li key={name}><Button size="sm" variant={name === key ? 'default' : 'outline'} type="button" onClick={() => void load(name)}>{name}</Button></li>
+                  <li key={name}><Button size="sm" variant={name === key ? 'default' : 'outline'} type="button" onClick={() => askToReplace({ open: name })}>{name}</Button></li>
                 ))}</ul>}
           </nav>
         </CardContent>
@@ -809,6 +835,11 @@ export default function DataModelDesigner({ application, entity, switchApplicati
               </Button>
             </div>
           </div>
+          <UnsavedChangesDialog open={pendingReplace !== null} onStay={() => setPendingReplace(null)}
+            onLeave={() => {
+              setPendingReplace(null)
+              if (pendingReplace) replaceWith(pendingReplace)
+            }} />
           <DeleteDraftDialog
             open={pendingAction !== null}
             mode={pendingAction ?? 'delete'}
