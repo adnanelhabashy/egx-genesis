@@ -121,7 +121,10 @@ scan; Mayan is never the authorization point for a Business Record. The services
   `Mayan__Token`), `Mayan__SourceId`, `Mayan__OcrLanguage`; an empty `Mayan__BaseUrl`
   disables the integration and keeps the original S3 behaviour. `deploy/.env.example` lists
   every key. Mayan's S3 credentials and OIDC client secret are separate Secret References;
-  the service-token volume is rotated by re-running `mayan-setup`. Mayan's OIDC client in the
+  the service-token volume is rotated by re-running `mayan-setup`. Signing waits briefly for
+  Mayan's asynchronous file creation before failing (optional `Signatures__FileReadyTimeoutMs`,
+  default 10000, and `Signatures__FileReadyPollMs`, default 300; a timeout keeps the claim
+  retry-safe and never uploads a second signed copy). Mayan's OIDC client in the
   Keycloak realm redirects to `http://localhost:8001/oidc/callback/` in dev (T7 verified the
   live Keycloak OIDC login and screens against the pinned image).
   **Split public/internal Keycloak (T26/#146).** `MAYAN_OIDC_INTERNAL_AUTHORITY` lets Mayan's
