@@ -60,6 +60,20 @@ test('Error_next_to_definition puts publish errors in the failing row', async ()
   expect(within(workflowRow).getByText('expressions.amount')).toBeTruthy()
 })
 
+test('A refused Publish names a Definition that did not change, and so has no row', async () => {
+  const live = '{"components":[{"key":"title","type":"textfield"}]}'
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    return url.endsWith('/review')
+      ? review('reviewer', { definitions: [...definitions, { kind: 'Form', key: 'invoice', active: live, draft: live }] })
+      : json({ error: 'invalid_form', kind: 'Form', key: 'invoice', errors: ['"title" is a Retired Field'] }, 400)
+  }))
+  render(<ReviewScreen application="hr" lang={lang} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Publish' }))
+  expect(await screen.findByText('Publish failed: Form · invoice: "title" is a Retired Field')).toBeTruthy()
+})
+
 test.each([
   ['en', 'Publish', 'The Storage Mode switch of Entity “Disclosure” has started'],
   ['ar', 'نشر', 'بدأ تحويل وضع التخزين للكيان «Disclosure»'],
