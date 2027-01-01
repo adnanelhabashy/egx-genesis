@@ -238,7 +238,10 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
-        echo "s3.bucket.create -name egx-attachments" | weed shell -master=seaweedfs:9333 && echo "s3.bucket.create -name mayan" | weed shell -master=seaweedfs:9333
+        for b in egx-attachments mayan; do
+        echo s3.bucket.list | weed shell -master=seaweedfs:9333 | grep -qw "$$b" ||
+        echo "s3.bucket.create -name $$b" | weed shell -master=seaweedfs:9333 || exit 1;
+        done
 
   # Mayan EDMS document store (ADR-0059): its own PostgreSQL 14.15 and Redis 7.4.5, files
   # in the SeaweedFS bucket `mayan`. No Mailpit here: Mayan's mailer points at the EGX relay.
