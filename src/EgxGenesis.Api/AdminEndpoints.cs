@@ -218,13 +218,22 @@ public static class AdminEndpoints
         });
 
         admin.MapGet("/applications/{slug}/roles", async (
-            string slug, HttpContext context, IApplications applications, IAccess access) =>
+            string slug, HttpContext context, IApplications applications, IDefinitions definitions,
+            IAccess access) =>
         {
             var application = await applications.FindBySlugAsync(slug, context.RequestAborted);
             if (application is null)
                 return Results.NotFound(new { error = "unknown_application" });
 
             var roles = await access.ListRolesAsync(application.Id, context.RequestAborted);
+            var actorId = ActorAuthorization.ActorId(context);
+            // A Release grants roles to its Workflows too, under an id derived from the key (#249).
+            var workflows = (await definitions.ListPublishedNamesAsync(application.Id, DefinitionKind.Workflow,
+                    context.RequestAborted))
+                .ToDictionary(workflow => WorkflowActor.For(workflow.Key));
+            var people = await FindPeopleAsync(context, roles.SelectMany(role => role.Grants)
+                .Where(grant => grant.GranteeType == "user").Select(grant => UserIdOf(grant.Grantee))
+                .Where(id => id is { } userId && !workflows.ContainsKey(userId)));
             return Results.Ok(new
             {
                 roles = roles.Select(role => new
@@ -237,6 +246,23 @@ public static class AdminEndpoints
                         field = permission.Field,
                     }),
                     crossPartner = role.CrossPartner,
+                    // #319: who holds the role; an Admin's grant to themselves is marked.
+                    grants = role.Grants.Select(grant =>
+                    {
+                        var userId = grant.GranteeType == "user" ? UserIdOf(grant.Grantee) : null;
+                        var person = userId is { } id ? people.GetValueOrDefault(id) : null;
+                        var workflow = userId is { } actor ? workflows.GetValueOrDefault(actor) : default;
+                        return new
+                        {
+                            granteeType = grant.GranteeType,
+                            grantee = grant.Grantee,
+                            displayName = workflow.Value ?? person?.Name ?? person?.Username,
+                            username = person?.Username,
+                            department = person?.Department,
+                            workflow = workflow.Key,
+                            self = userId is not null && userId == actorId,
+                        };
+                    }),
                 }),
             });
         });
@@ -289,29 +315,22 @@ public static class AdminEndpoints
                 return Results.NotFound(new { error = "unknown_application" });
 
             var list = await access.ListMembershipsAsync(application.Id, context.RequestAborted);
-            // Names are display sugar: a directory outage must never hide who holds access.
-            var people = await Task.WhenAll(list.Memberships.Select(async membership =>
-            {
-                // Resolved inside the try: a host without Directory:* settings throws on resolve.
-                try
-                {
-                    var directory = context.RequestServices.GetService<IDirectory>();
-                    return directory is null
-                        ? null
-                        : await directory.FindUserByIdAsync(membership.UserId, context.RequestAborted);
-                }
-                catch (Exception) when (!context.RequestAborted.IsCancellationRequested) { return null; }
-            }));
+            var people = await FindPeopleAsync(context,
+                list.Memberships.Select(membership => (Guid?)membership.UserId));
             return Results.Ok(new
             {
-                memberships = list.Memberships.Select((membership, index) => new
+                memberships = list.Memberships.Select(membership =>
                 {
-                    userId = membership.UserId,
-                    displayName = people[index]?.Name ?? people[index]?.Username,
-                    username = people[index]?.Username,
-                    department = people[index]?.Department,
-                    creator = membership.Creator,
-                    reviewer = membership.Reviewer,
+                    var person = people.GetValueOrDefault(membership.UserId);
+                    return new
+                    {
+                        userId = membership.UserId,
+                        displayName = person?.Name ?? person?.Username,
+                        username = person?.Username,
+                        department = person?.Department,
+                        creator = membership.Creator,
+                        reviewer = membership.Reviewer,
+                    };
                 }),
                 groups = list.Groups.Select(membership => new
                 {
@@ -664,6 +683,30 @@ public static class AdminEndpoints
         if (KeycloakRedirects.ElsaStudioHost(configuration) is { } elsaHost)
             details["elsa_studio_uri"] = KeycloakRedirects.RedirectUri(slug, elsaHost);
         return details;
+    }
+
+    private static Guid? UserIdOf(string grantee) => Guid.TryParse(grantee, out var id) ? id : null;
+
+    // Names are display sugar: a directory outage must never hide who holds access.
+    private static async Task<Dictionary<Guid, DirectoryUser?>> FindPeopleAsync(HttpContext context,
+        IEnumerable<Guid?> userIds)
+    {
+        var found = await Task.WhenAll(userIds.OfType<Guid>().Distinct().Select(async id =>
+        {
+            // Resolved inside the try: a host without Directory:* settings throws on resolve.
+            try
+            {
+                var directory = context.RequestServices.GetService<IDirectory>();
+                return (Id: id, User: directory is null
+                    ? null
+                    : await directory.FindUserByIdAsync(id, context.RequestAborted));
+            }
+            catch (Exception) when (!context.RequestAborted.IsCancellationRequested)
+            {
+                return (Id: id, User: (DirectoryUser?)null);
+            }
+        }));
+        return found.ToDictionary(person => person.Id, person => person.User);
     }
 
     // PUT and DELETE share one handler: a grant or revocation on an undefined role is 404.

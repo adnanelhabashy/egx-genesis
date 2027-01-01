@@ -108,7 +108,8 @@ public interface IAccess
     Task<bool> SetRoleCrossPartnerAsync(ApplicationTransaction tx, Guid applicationId, string roleName,
         bool crossPartner, CancellationToken cancellationToken = default);
 
-    /// <summary>Every role of one Application with the permissions it holds (issue #174).</summary>
+    /// <summary>Every role of one Application with the permissions it holds (issue #174) and
+    /// the users and groups it is granted to (#319).</summary>
     Task<IReadOnlyList<RoleSummary>> ListRolesAsync(Guid applicationId,
         CancellationToken cancellationToken = default);
 
@@ -123,8 +124,12 @@ public sealed record Membership(bool Creator, bool Reviewer);
 /// it when <paramref name="Field"/> is non-empty (ADR-0047).</summary>
 public sealed record RolePermission(string Action, string Entity, string Field);
 
+/// <summary>One user or directory group that holds an Application Role;
+/// <paramref name="GranteeType"/> is <c>user</c> (a user id) or <c>group</c> (a name).</summary>
+public sealed record RoleGrant(string GranteeType, string Grantee);
+
 public sealed record RoleSummary(string Name, IReadOnlyList<RolePermission> Permissions,
-    bool CrossPartner = false);
+    IReadOnlyList<RoleGrant> Grants, bool CrossPartner = false);
 
 public sealed record MembershipSummary(Guid UserId, bool Creator, bool Reviewer);
 
@@ -547,6 +552,24 @@ internal sealed class AccessModule(Func<string> connectionString, IUserStatusCac
         ApplicationScope.RunAsync<IReadOnlyList<RoleSummary>>(ConnectionString(), applicationId, null,
             PartnerScope.Internal, async conn =>
             {
+                var grants = new Dictionary<string, List<RoleGrant>>(StringComparer.Ordinal);
+                await using (var grantRows = new NpgsqlCommand(
+                    """
+                    SELECT role_name, grantee_type, grantee FROM access.role_grants
+                    WHERE application_id = $1 ORDER BY role_name, grantee_type, grantee
+                    """, conn))
+                {
+                    grantRows.Parameters.AddWithValue(applicationId);
+                    await using var grantReader = await grantRows.ExecuteReaderAsync(cancellationToken);
+                    while (await grantReader.ReadAsync(cancellationToken))
+                    {
+                        var role = grantReader.GetString(0);
+                        if (!grants.TryGetValue(role, out var held))
+                            grants[role] = held = [];
+                        held.Add(new RoleGrant(grantReader.GetString(1), grantReader.GetString(2)));
+                    }
+                }
+
                 await using var cmd = new NpgsqlCommand(
                     """
                     SELECT r.role_name, r.cross_partner, p.action, p.entity, p.field
@@ -567,7 +590,8 @@ internal sealed class AccessModule(Func<string> connectionString, IUserStatusCac
                         ? null
                         : new RolePermission(reader.GetString(2), reader.GetString(3), reader.GetString(4));
                     if (roles.Count == 0 || roles[^1].Name != name)
-                        roles.Add(new RoleSummary(name, new List<RolePermission>(), crossPartner));
+                        roles.Add(new RoleSummary(name, new List<RolePermission>(),
+                            grants.GetValueOrDefault(name) ?? [], crossPartner));
                     if (permission is not null)
                         ((List<RolePermission>)roles[^1].Permissions).Add(permission);
                 }

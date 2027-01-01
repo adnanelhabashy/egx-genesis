@@ -56,6 +56,11 @@ public interface IDefinitions
     Task<IReadOnlyList<DefinitionSummary>> ListDraftsAsync(Guid applicationId, DefinitionKind? kind,
         CancellationToken ct = default);
 
+    /// <summary>Every key of one kind ever published here with the <c>name</c> in its newest
+    /// Version, if it has one. Includes imported Releases, which write Versions but no Draft.</summary>
+    Task<IReadOnlyDictionary<string, string?>> ListPublishedNamesAsync(Guid applicationId, DefinitionKind kind,
+        CancellationToken ct = default);
+
     /// <summary>The highest published Version of the Definition, or null when none is published.</summary>
     // shortcut: "active" is the highest Version until #210 pins each Definition's Version in the Release Manifest.
     Task<DefinitionVersion?> GetActiveVersionAsync(Guid applicationId, DefinitionKey key, CancellationToken ct = default);
@@ -131,6 +136,24 @@ internal sealed class DefinitionsModule(Func<string> connectionString) : IDefini
                     activeVersion is not null && !reader.GetBoolean(5), reader.GetFieldValue<DateTimeOffset>(3)));
             }
             return (IReadOnlyList<DefinitionSummary>)summaries;
+        });
+
+    public Task<IReadOnlyDictionary<string, string?>> ListPublishedNamesAsync(Guid applicationId, DefinitionKind kind,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT DISTINCT ON (key) key, content->>'name' FROM applications.definition_versions
+                WHERE application_id = $1 AND kind = $2 ORDER BY key, version DESC
+                """, conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            cmd.Parameters.AddWithValue(kind.ToString());
+            var names = new Dictionary<string, string?>(StringComparer.Ordinal);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                names[reader.GetString(0)] = reader.IsDBNull(1) ? null : reader.GetString(1);
+            return (IReadOnlyDictionary<string, string?>)names;
         });
 
     public Task<DefinitionVersion?> GetActiveVersionAsync(Guid applicationId, DefinitionKey key,
