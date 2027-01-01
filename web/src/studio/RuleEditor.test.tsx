@@ -1,7 +1,9 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, test } from 'vitest'
-import { group, condition, conditionToExpression } from '../rules/condition'
+import {
+  group, condition, conditionToExpression, expressionToRowsCalculation, rowsCalculationToExpression,
+} from '../rules/condition'
 import type { RuleDefinition } from '../rules/definition'
 import type { FormFieldInfo } from '../forms/schema'
 import RuleEditor from './RuleEditor'
@@ -11,11 +13,18 @@ const fields: FormFieldInfo[] = [
   { key: 'amount', label: 'Amount', type: 'number' },
 ]
 
-function Harness({ initial }: { initial: RuleDefinition[] }) {
+const invoiceFields: FormFieldInfo[] = [
+  { key: 'total', label: 'Total', type: 'number' },
+  { key: 'lines', label: 'Lines', type: 'datagrid' },
+  { key: 'lines.item', label: 'Item', type: 'textfield', parent: 'lines', localKey: 'item' },
+  { key: 'lines.amount', label: 'Amount', type: 'number', parent: 'lines', localKey: 'amount' },
+]
+
+function Harness({ initial, fields: formFields = fields }: { initial: RuleDefinition[]; fields?: FormFieldInfo[] }) {
   const [rules, setRules] = useState(initial)
   return (
     <>
-      <RuleEditor rules={rules} fields={fields} onChange={setRules} />
+      <RuleEditor rules={rules} fields={formFields} onChange={setRules} />
       <output data-testid="json">{JSON.stringify(rules)}</output>
     </>
   )
@@ -162,4 +171,86 @@ describe('Rule editor', () => {
     })
     expect(screen.getByText('Expected: true')).toBeTruthy()
   })
+
+  test('builds the total of a column and tests it with rows', () => {
+    render(<Harness initial={[]} fields={invoiceFields} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add Rule' }))
+    fireEvent.change(screen.getByLabelText(/Kind/, { selector: 'select' }), { target: { value: 'calculation' } })
+
+    // The only number field is the target, so the calculation starts from the rows.
+    expect((screen.getByLabelText('Calculate from') as HTMLSelectElement).value).toBe('rows')
+    expect(savedRules()[0]).toMatchObject({ target: 'total', expression: { op: 'if', args: [
+      { op: 'is_null', args: [{ field: 'lines' }] },
+      { lit: { t: 'decimal', v: '0' } },
+      { op: 'sum', args: [{ field: 'lines.amount' }] },
+    ] } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add row' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add row' }))
+    const row = (number: number) => within(screen.getByRole('group', { name: `Lines Row ${number}` }))
+    fireEvent.change(row(1).getByLabelText('Test value lines.amount'), { target: { value: '10.5' } })
+    fireEvent.change(row(2).getByLabelText('Test value lines.amount'), { target: { value: '2' } })
+
+    expect(savedRules()[0].tests[0]).toEqual({
+      name: 'case 1',
+      data: { lines: { t: 'list', v: [
+        { t: 'row', v: { amount: { t: 'decimal', v: '10.5' } } },
+        { t: 'row', v: { amount: { t: 'decimal', v: '2' } } },
+      ] } },
+      expect: { value: { t: 'decimal', v: '12.5' } },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove row 1' }))
+    expect(screen.getByText('Expected: 2')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  test('count reads the list itself, and sum goes back to a number column', () => {
+    render(<Harness initial={[totalRule('lines.amount')]} fields={invoiceFields} />)
+    const source = screen.getByLabelText('List or column') as HTMLSelectElement
+    expect([...source.options].map((option) => option.value)).toEqual(['lines.amount'])
+
+    fireEvent.change(screen.getByLabelText('Calculation over rows'), { target: { value: 'count' } })
+    fireEvent.change(source, { target: { value: 'lines' } })
+    expect(expressionToRowsCalculation(savedRules()[0].expression)).toEqual({ op: 'count', field: 'lines' })
+
+    fireEvent.change(screen.getByLabelText('Calculation over rows'), { target: { value: 'sum' } })
+    expect(expressionToRowsCalculation(savedRules()[0].expression)).toEqual({ op: 'sum', field: 'lines.amount' })
+  })
+
+  test('a list without a number column can only be counted', () => {
+    render(<Harness initial={[]} fields={invoiceFields.filter((field) => field.key !== 'lines.amount')} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add Rule' }))
+    fireEvent.change(screen.getByLabelText(/Kind/, { selector: 'select' }), { target: { value: 'calculation' } })
+
+    expect(expressionToRowsCalculation(savedRules()[0].expression)).toEqual({ op: 'count', field: 'lines' })
+    expect((screen.getByRole('option', { name: 'sum' }) as HTMLOptionElement).disabled).toBe(true)
+  })
+
+  test('a total over a removed column says so', () => {
+    render(<Harness initial={[totalRule('lines.price')]} fields={invoiceFields} />)
+
+    expect(screen.getByRole('alert').textContent).toContain('"price" is not a column of "lines" on this Form')
+    expect((screen.getByLabelText('List or column') as HTMLSelectElement).value).toBe('lines.price')
+  })
+
+  test('editing rows drops the one-value-per-column data of an older Draft', () => {
+    const rule = totalRule('lines.amount')
+    rule.tests[0].data = { 'lines.amount': { t: 'decimal', v: '3' } }
+    render(<Harness initial={[rule]} fields={invoiceFields} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add row' }))
+
+    expect(savedRules()[0].tests[0].data).toEqual({ lines: { t: 'list', v: [{ t: 'row', v: {} }] } })
+  })
 })
+
+function totalRule(field: string): RuleDefinition {
+  return {
+    key: 'total',
+    kind: 'calculation',
+    target: 'total',
+    expression: rowsCalculationToExpression({ op: 'sum', field }),
+    tests: [{ name: 'case 1', data: {}, expect: { value: { t: 'decimal', v: '0' } } }],
+  }
+}

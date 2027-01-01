@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'vitest'
-import { calculationToExpression, condition, conditionToExpression, expressionToCalculation, expressionToCondition, group, type RuleCalculation } from './condition'
+import {
+  calculationToExpression, condition, conditionToExpression, expressionToCalculation, expressionToCondition,
+  expressionToRowsCalculation, group, rowsCalculationToExpression, type RowsCalculation, type RuleCalculation,
+} from './condition'
+import { canonicalRuleValue } from './definition'
 import { evaluateRule } from './evaluator'
+import type { TaggedValue } from './rule-format'
 
 describe('visual condition JSON', () => {
   test('ordered comparisons are wrapped in a null guard so a Creator cannot build a crash', () => {
@@ -64,5 +69,39 @@ describe('visual condition JSON', () => {
     })
     expect(expressionToCalculation(expression)).toEqual(calculation)
     expect(evaluateRule(expression, { amount: { t: 'decimal', v: '1' } })).toEqual({ ok: true, value: { t: 'null' } })
+  })
+
+  test.each([
+    [{ op: 'sum', field: 'lines.amount' }, { t: 'decimal', v: '0' }],
+    [{ op: 'count', field: 'lines' }, { t: 'decimal', v: '0' }],
+    [{ op: 'min', field: 'lines.amount' }, { t: 'null' }],
+    [{ op: 'max', field: 'lines.amount' }, { t: 'null' }],
+  ] as [RowsCalculation, TaggedValue][])('%o over rows round-trips and an unfilled list never blocks the Form', (calculation, empty) => {
+    const expression = rowsCalculationToExpression(calculation)
+
+    expect(expression).toEqual({
+      op: 'if',
+      args: [
+        { op: 'is_null', args: [{ field: 'lines' }] },
+        { lit: empty },
+        { op: calculation.op, args: [{ field: calculation.field }] },
+      ],
+    })
+    expect(expressionToRowsCalculation(expression)).toEqual(calculation)
+    expect(expressionToCalculation(expression)).toBeNull()
+    for (const data of [{}, { lines: { t: 'list', v: [] } }]) {
+      const result = evaluateRule(expression, data)
+      expect(result.ok && canonicalRuleValue(result.value)).toEqual(empty)
+    }
+  })
+
+  test('a rows calculation reads bare, but a hand-written guard is left alone', () => {
+    const sum = { op: 'sum', args: [{ field: 'lines.amount' }] }
+    const guarded = (field: string, lit: TaggedValue) =>
+      ({ op: 'if', args: [{ op: 'is_null', args: [{ field }] }, { lit }, sum] })
+
+    expect(expressionToRowsCalculation(sum)).toEqual({ op: 'sum', field: 'lines.amount' })
+    expect(expressionToRowsCalculation(guarded('lines', { t: 'decimal', v: '5' }))).toBeNull()
+    expect(expressionToRowsCalculation(guarded('other', { t: 'decimal', v: '0' }))).toBeNull()
   })
 })

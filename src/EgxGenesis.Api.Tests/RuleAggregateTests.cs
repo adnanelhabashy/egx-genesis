@@ -138,6 +138,69 @@ public class RuleAggregateMappingTests
             JsonNode.Parse("""{"op":"all","args":[{"field":"lines"},{"lit":{"t":"string","v":"flagged"}}]}""")!, data);
         Assert.Equal("""{"t":"bool","v":false}""", RuleValues.Canonical(all.Value!));
     }
+
+    // The JSON the Studio's Rule editor writes for a total over rows (#540).
+    private const string TotalForm = """
+        {
+          "display": "form",
+          "components": [
+            {"type": "datagrid", "key": "lines", "components": [
+              {"type": "textfield", "key": "item"},
+              {"type": "number", "key": "amount"}
+            ]},
+            {"type": "number", "key": "total"}
+          ],
+          "rules": [{
+            "key": "total", "kind": "calculation", "target": "total",
+            "expression": {"op": "if", "args": [
+              {"op": "is_null", "args": [{"field": "lines"}]},
+              {"lit": {"t": "decimal", "v": "0"}},
+              {"op": "sum", "args": [{"field": "lines.amount"}]}
+            ]},
+            "tests": [
+              {"name": "rows", "data": {"lines": {"t": "list", "v": [
+                {"t": "row", "v": {"item": {"t": "string", "v": "a"}, "amount": {"t": "decimal", "v": "10.5"}}},
+                {"t": "row", "v": {}},
+                {"t": "row", "v": {"amount": {"t": "decimal", "v": "2"}}}
+              ]}}, "expect": {"value": {"t": "decimal", "v": "12.5"}}},
+              {"name": "blank", "data": {}, "expect": {"value": {"t": "decimal", "v": "0"}}}
+            ]
+          }]
+        }
+        """;
+
+    [Fact]
+    public void Publish_re_runs_test_cases_that_hold_rows()
+    {
+        Assert.Empty(FormRules.Validate(TotalForm));
+
+        var stale = TotalForm.Replace("\"12.5\"", "\"13\"");
+        Assert.Contains(FormRules.Validate(stale), error => error.Contains("evaluator disagreement") && error.Contains("rows"));
+    }
+
+    [Fact]
+    public void A_total_over_rows_is_recomputed_and_an_unfilled_list_totals_zero()
+    {
+        var filled = FormRules.Apply(TotalForm, (JsonObject)JsonNode.Parse(
+            """{"lines": [{"item": "a", "amount": 10.5}, {"item": "b", "amount": 2}], "total": 999}""")!);
+        Assert.Empty(filled.Errors);
+        Assert.Equal(12.5m, filled.Data["total"]!.GetValue<decimal>());
+
+        var unfilled = FormRules.Apply(TotalForm, new JsonObject());
+        Assert.Empty(unfilled.Errors);
+        Assert.Equal(0m, unfilled.Data["total"]!.GetValue<decimal>());
+    }
+
+    [Fact]
+    public void Publish_refuses_a_total_over_a_column_that_is_gone()
+    {
+        var renamed = TotalForm.Replace("{\"type\": \"number\", \"key\": \"amount\"}", "{\"type\": \"number\", \"key\": \"price\"}");
+
+        Assert.Equal("rule \"total\": \"amount\" is not a column of \"lines\" on this Form",
+            Assert.Single(FormRules.Validate(renamed)));
+        // A live Release is not affected: submissions keep working.
+        Assert.Empty(FormRules.Apply(renamed, new JsonObject()).Errors);
+    }
 }
 
 [Collection("Postgres")]
