@@ -94,7 +94,7 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 |---|---|---|---|
 | G1 | As Amira, add to an Entity `Invoice` a Detail List `lines` (sub-fields `item` text, `amount` decimal required; max rows 50) and a computed `total` = `sum(lines.amount)`; publish | Published; the designer shows the list and its sub-fields | ☐ |
 | G2 | Remove the `amount` sub-field and publish | "Publish failed: lines.amount is not additive: removed (ADR-0018)." | ☐ |
-| G3 | Build a Form with the key `main` and a Data Grid bound to `lines` (it shows on the Runtime home). In the roles editor give your role **Read** and **Write** on `lines`, `lines.item` and `lines.amount`; publish. Add three rows; in one, type an `amount` and clear it | "amount is required" on that row's cell only; **Submit** is off, so nothing is saved | ☐ |
+| G3 | Build a Form with the key `main` and a Data Grid bound to `lines` (it shows on the Runtime home). In the roles editor give your role **Read** and **Write** on `lines`, `lines.item` and `lines.amount`; publish. Add three rows; fill two, leave the `amount` of the third empty and press **Submit** | "amount is required" on that row's cell only, and in the list at the top; nothing is saved | ☐ |
 | G4 | Fill the row, submit; open the record page | One record, three lines in a table, total correct; Arabic shows the table right to left | ☐ |
 | G5 | Edit one line and remove one; open History | One new revision: one row changed, one row removed | ☐ |
 | G6 | As Mona (no read on `lines.amount`) open the record and the records Endpoint | The amount column is absent in both | ☐ |
@@ -108,7 +108,6 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 - #513: the Report designer says "Draft saved." as soon as you press Save, even if the save then fails. Reload to check.
 - #518 and #522: known gaps in the storage switch.
 - A Workflow where every step has an incoming arrow (send-back loops) needs a **Start** activity, connected to its first step. Without it Publish is refused and says so (#526).
-- #530: small display problems found in the walk.
 - A Workflow published before #526 was fixed is not checked again until it changes. It can therefore still start at the wrong step; add a **Start** activity in Elsa Studio and publish it.
 
 ## If a step fails

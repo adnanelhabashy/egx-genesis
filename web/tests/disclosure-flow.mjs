@@ -743,7 +743,8 @@ after(async () => {
 
 test("Disclosure_application_is_created", async () => {
   await preparerPage.goto(runtimeHome);
-  await expect(preparerPage.getByRole("heading", { name: "الإفصاح" })).toBeVisible();
+  // No Theme is published, so the Runtime shows the Application's own name (#530).
+  await expect(preparerPage.getByRole("heading", { name: "Disclosure", exact: true })).toBeVisible();
   await expect(preparerPage.getByRole("button", { name: "submit", exact: true })).toBeVisible();
 });
 

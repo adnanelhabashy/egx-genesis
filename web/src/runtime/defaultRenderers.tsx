@@ -123,7 +123,7 @@ async function startWorkflow(entity: string, id: string) {
     openRecord(entity, started.recordId)
 }
 
-const grid: PageComponentRenderer = (props, { locale }) => {
+const grid: PageComponentRenderer = (props, { locale, refreshKey }) => {
   const entity = typeof props.entity === 'string' ? props.entity : ''
   const columns = toGridColumns(props.columns, locale)
   const sort = Array.isArray(props.sort) ? props.sort.filter(isGridSort) : []
@@ -139,6 +139,7 @@ const grid: PageComponentRenderer = (props, { locale }) => {
       sort={sort}
       filters={filters}
       pageSize={pageSize}
+      refreshKey={refreshKey}
       onOpenRecord={(id) => openRecord(entity, id)}
       onStartWorkflow={(id) => startWorkflow(entity, id)}
     />
@@ -146,27 +147,30 @@ const grid: PageComponentRenderer = (props, { locale }) => {
 }
 
 // #542: submitting starts the Form's Workflow, or saves the record when it has none.
-const form: PageComponentRenderer = ({ form }, { theme }) => typeof form === 'string' && form.length > 0
-  ? <Suspense fallback={null}><PageForm formKey={form} theme={theme} onOpenRecord={openRecord} /></Suspense>
+const form: PageComponentRenderer = ({ form }, { theme, onSubmitted }) => typeof form === 'string' && form.length > 0
+  ? <Suspense fallback={null}><PageForm formKey={form} theme={theme} onOpenRecord={openRecord} onSubmitted={onSubmitted} /></Suspense>
   : <div role="note">form</div>
 
-const taskInbox: PageComponentRenderer = (_, { applicationId }) => (
+const taskInbox: PageComponentRenderer = (_, { applicationId, refreshKey }) => (
   <TaskInbox
     applicationId={applicationId}
+    refreshKey={refreshKey}
     onOpenTask={(id) => navigate(`/tasks/${encodeURIComponent(id)}${applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : ''}`)}
     onOpenRecord={openRecord}
   />
 )
 
-const kpi: PageComponentRenderer = (props, { id, pageKey, locale }) => (
+const kpi: PageComponentRenderer = (props, { id, pageKey, locale, refreshKey }) => (
   <KpiCard
+    refreshKey={refreshKey}
     pageKey={pageKey}
     component={{ id, ...props, label: readerText(props.label, locale) } as unknown as Parameters<typeof KpiCard>[0]['component']}
   />
 )
 
-const chart: PageComponentRenderer = (props, { id, pageKey, locale }) => (
+const chart: PageComponentRenderer = (props, { id, pageKey, locale, refreshKey }) => (
   <ChartCard
+    refreshKey={refreshKey}
     pageKey={pageKey}
     component={{ id, ...props, label: readerText(props.label, locale) } as unknown as Parameters<typeof ChartCard>[0]['component']}
   />

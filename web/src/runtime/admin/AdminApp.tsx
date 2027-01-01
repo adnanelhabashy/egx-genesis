@@ -243,6 +243,7 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
   const { t } = useLocale()
   const directory = useDirectorySearch()
   const [picked, setPicked] = useState<DirectoryItem | null>(null)
+  const [roleNotice, setRoleNotice] = useState<{ key: StringKey; role: string; name: string } | null>(null)
   const [creator, setCreator] = useState(false)
   const [reviewer, setReviewer] = useState(false)
   const [memberships, setMemberships] = useState<MembershipList | null>(null)
@@ -334,11 +335,13 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
   const changeRole = async (role: string, grant: boolean) => {
     if (!picked) return
     setError(null)
+    setRoleNotice(null)
     const url = `/api/admin/applications/${encodeURIComponent(slug)}/roles/${encodeURIComponent(role)}`
       + `/grants/${picked.kind}/${encodeURIComponent(picked.id)}`
     try {
       const response = await adminWrite(grant ? 'PUT' : 'DELETE', url)
-      if (!response.ok) setError('admin.grantFailed')
+      if (!response.ok) { setError('admin.grantFailed'); return }
+      setRoleNotice({ key: grant ? 'admin.roleGranted' : 'admin.roleRevoked', role, name: picked.displayName })
     } catch {
       setError('admin.grantFailed')
     }
@@ -506,6 +509,15 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
               ? t('admin.rolesFor').replace('{name}', picked.displayName)
               : t('admin.rolesPickFirst')}
           </p>
+          <div role="status" aria-live="polite">
+            {roleNotice && (
+              <Alert variant="success" className="mb-3">
+                <AlertDescription>
+                  {t(roleNotice.key).replace('{role}', () => roleNotice.role).replace('{name}', () => roleNotice.name)}
+                </AlertDescription>
+              </Alert>
+            )}
+          </div>
           {roles === null && !error && <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>}
           {roles?.length === 0 && (
             <EmptyState

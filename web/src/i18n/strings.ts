@@ -483,6 +483,8 @@ export const strings = {
   'admin.grant': { ar: 'منح', en: 'Grant' },
   'admin.revoke': { ar: 'سحب', en: 'Revoke' },
   'admin.grantFailed': { ar: 'تعذّر تحديث المنح.', en: 'Could not update the grant.' },
+  'admin.roleGranted': { ar: 'مُنح الدور «{role}» إلى {name}.', en: 'Granted the role {role} to {name}.' },
+  'admin.roleRevoked': { ar: 'سُحب الدور «{role}» من {name}.', en: 'Revoked the role {role} from {name}.' },
   'admin.roles': { ar: 'أدوار التطبيق', en: 'Application Roles' },
   'admin.noRoles': { ar: 'لا توجد أدوار معرّفة.', en: 'No Application Roles defined.' },
   'admin.manageRoles': { ar: 'إدارة الأدوار', en: 'Manage roles' },

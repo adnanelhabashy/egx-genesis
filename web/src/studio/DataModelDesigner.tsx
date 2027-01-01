@@ -22,6 +22,7 @@ import {
   TableRow,
 } from '../ui/components/table'
 import { cn } from '../ui/lib/utils'
+import { listAppDefinitions } from './definitionDraft'
 import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
 import { StorageSwitchSection } from './StorageSwitchSection'
 
@@ -193,7 +194,8 @@ export default function DataModelDesigner({ application, entity, switchApplicati
   const [focusNew, setFocusNew] = useState<number | null>(null)
   const [revision, setRevision] = useState(0)
   const [canEdit, setCanEdit] = useState(false)
-  const [saved, setSaved] = useState<string[]>([])
+  // null until the Application's Data Models are known (#530).
+  const [saved, setSaved] = useState<string[] | null>(null)
   const [notice, setNotice] = useState('')
   const [validation, setValidation] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
@@ -312,7 +314,7 @@ export default function DataModelDesigner({ application, entity, switchApplicati
         setNotice(`${t('studio.deleteFailed')} (${response.status})`)
         return
       }
-      setSaved((keys) => keys.filter((name) => name !== target))
+      setSaved((keys) => keys?.filter((name) => name !== target) ?? null)
       setNotice(t('studio.deleteSuccess'))
       onDeleted?.()
     } catch {
@@ -330,6 +332,16 @@ export default function DataModelDesigner({ application, entity, switchApplicati
     void load(entity).catch((error: unknown) => setStatus({ kind: 'error', message: String(error) }))
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void listAppDefinitions(application, controller.signal)
+      .then((definitions) => definitions.filter((item) => item.kind === 'DataModel').map((item) => item.key))
+      // One saved while the list was loading stays in it.
+      .then((keys) => setSaved((current) => [...new Set([...keys, ...current ?? []])].sort()))
+      .catch(() => { /* the list stays hidden; the editor itself reports what it cannot load */ })
+    return () => controller.abort()
+  }, [application])
 
   // A rename reuses the table row below it, so autoFocus would not fire: move the focus here.
   useEffect(() => {
@@ -433,7 +445,7 @@ export default function DataModelDesigner({ application, entity, switchApplicati
         setRevision(body.revision)
       setNotice(t('studio.saved'))
       const name = key.trim()
-      if (name !== '') setSaved((keys) => keys.includes(name) ? keys : [...keys, name])
+      if (name !== '') setSaved((keys) => keys?.includes(name) ? keys : [...keys ?? [], name])
     } finally {
       setSaving(false)
     }
@@ -529,7 +541,7 @@ export default function DataModelDesigner({ application, entity, switchApplicati
         </CardHeader>
         <CardContent>
           <nav aria-label={t('designer.nav')}>
-            {saved.length === 0
+            {saved === null ? null : saved.length === 0
               ? <p className="text-sm text-muted-foreground">{t('designer.empty')}</p>
               : <ul className="flex flex-wrap gap-2">{saved.map((name) => (
                   <li key={name}><Button size="sm" variant={name === key ? 'default' : 'outline'} type="button" onClick={() => void load(name)}>{name}</Button></li>

@@ -20,6 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from '../ui/components/table'
+import { cn } from '../ui/lib/utils'
 import SubmissionPanel from './SubmissionPanel'
 
 export type RecordPageProps = {
@@ -40,6 +41,8 @@ export interface RecordHistoryEntry {
   at: string
   step: string
   actor: string | null
+  /** The person's name; null when unknown, or when the reader may not see it (#530). */
+  actorName?: string | null
   outcome: string | null
   comment: string | null
 }
@@ -170,7 +173,7 @@ export default function RecordPage({ entity, id, lang }: RecordPageProps) {
                     {entries.map((entry, index) => (
                       <TableRow key={`${entry.at}-${index}`}>
                         <TableCell className="font-semibold">{entry.step}</TableCell>
-                        <TableCell dir="auto" className="font-mono text-xs text-muted-foreground">{entry.actor ?? '—'}</TableCell>
+                        <TableCell dir="auto" className={cn('text-muted-foreground', !entry.actorName && 'font-mono text-xs')}>{entry.actorName ?? entry.actor ?? '—'}</TableCell>
                         <TableCell>
                           {entry.outcome ? <StatusBadge tone="info">{entry.outcome}</StatusBadge> : '—'}
                         </TableCell>
