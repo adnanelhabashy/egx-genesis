@@ -269,46 +269,8 @@ internal sealed class MayanAttachments : IMayanAttachments
             return value is long id ? id : (long?)null;
         }, cancellationToken);
 
-    private async Task<long> EnsureDocumentTypeAsync(Guid applicationId, CancellationToken cancellationToken)
-    {
-        var existing = await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
-        {
-            await using var select = new NpgsqlCommand(
-                "SELECT document_type_id FROM records.mayan_document_types WHERE application_id = $1",
-                conn, tx);
-            select.Parameters.AddWithValue(applicationId);
-            var value = await select.ExecuteScalarAsync(cancellationToken);
-            return value is long id ? id : (long?)null;
-        }, cancellationToken);
-        if (existing is { } documentTypeId)
-        {
-            // Read-back fails closed: a drift is an Incident and no push uses a drifted type.
-            var type = await client.GetDocumentTypeAsync(documentTypeId, cancellationToken)
-                ?? throw new MayanUnavailableException("Genesis-owned Mayan document type is missing.");
-            if (!type.RetentionIsNull)
-                throw new RetentionDriftException(applicationId, documentTypeId);
-            return documentTypeId;
-        }
-        var created = await client.EnsureDocumentTypeAsync(applicationId, cancellationToken);
-        var stored = await ApplicationScope.RunAsMayanWorkerAsync(ConnectionString(), async (conn, tx) =>
-        {
-            await using var insert = new NpgsqlCommand(
-                """
-                INSERT INTO records.mayan_document_types (application_id, document_type_id)
-                VALUES ($1, $2)
-                ON CONFLICT (application_id) DO NOTHING
-                """, conn, tx);
-            insert.Parameters.AddWithValue(applicationId);
-            insert.Parameters.AddWithValue(created.Id);
-            await insert.ExecuteNonQueryAsync(cancellationToken);
-            await using var select = new NpgsqlCommand(
-                "SELECT document_type_id FROM records.mayan_document_types WHERE application_id = $1",
-                conn, tx);
-            select.Parameters.AddWithValue(applicationId);
-            return (long)(await select.ExecuteScalarAsync(cancellationToken))!;
-        }, cancellationToken);
-        return stored;
-    }
+    private async Task<long> EnsureDocumentTypeAsync(Guid applicationId, CancellationToken cancellationToken) =>
+        await MayanDocumentTypeResolver.EnsureAsync(ConnectionString(), client, applicationId, cancellationToken);
 
     private async Task SetCorrelationMetadataAsync(long documentTypeId, long documentId, Claim claim,
         CancellationToken cancellationToken)
@@ -472,12 +434,6 @@ internal sealed class MayanAttachments : IMayanAttachments
             return 0;
         }, cancellationToken);
 
-    private sealed class RetentionDriftException(Guid applicationId, long documentTypeId)
-        : Exception($"Mayan document type {documentTypeId} has non-null retention.")
-    {
-        public Guid ApplicationId { get; } = applicationId;
-        public long DocumentTypeId { get; } = documentTypeId;
-    }
 
     private async Task RetryAsync(Claim claim, string errorCode, string message,
         CancellationToken cancellationToken)
@@ -1038,4 +994,60 @@ internal sealed class MayanAttachments : IMayanAttachments
 
     private static string Truncate(string value, int max) =>
         value.Length <= max ? value : value[..max];
+}
+
+internal sealed class RetentionDriftException(Guid applicationId, long documentTypeId)
+    : Exception($"Mayan document type {documentTypeId} has non-null retention.")
+{
+    public Guid ApplicationId { get; } = applicationId;
+    public long DocumentTypeId { get; } = documentTypeId;
+}
+
+/// <summary>The single per-Application Mayan document type resolver (ADR-0059, T24): reads the
+/// stored type, verifies it still exists with null retention, and only creates one when no
+/// stored type exists. Shared by the Attachment push worker and the signing pipeline so
+/// signing never re-POSTs an existing type (which Mayan rejects with "label already exists").</summary>
+internal static class MayanDocumentTypeResolver
+{
+    public static async Task<long> EnsureAsync(string connectionString, IMayanClient client,
+        Guid applicationId, CancellationToken cancellationToken = default)
+    {
+        var existing = await ApplicationScope.RunAsMayanWorkerAsync(connectionString, async (conn, tx) =>
+        {
+            await using var select = new NpgsqlCommand(
+                "SELECT document_type_id FROM records.mayan_document_types WHERE application_id = $1",
+                conn, tx);
+            select.Parameters.AddWithValue(applicationId);
+            var value = await select.ExecuteScalarAsync(cancellationToken);
+            return value is long id ? id : (long?)null;
+        }, cancellationToken);
+        if (existing is { } documentTypeId)
+        {
+            // Read-back fails closed: a drift is an Incident and no push uses a drifted type.
+            var type = await client.GetDocumentTypeAsync(documentTypeId, cancellationToken)
+                ?? throw new MayanUnavailableException("Genesis-owned Mayan document type is missing.");
+            if (!type.RetentionIsNull)
+                throw new RetentionDriftException(applicationId, documentTypeId);
+            return documentTypeId;
+        }
+        var created = await client.EnsureDocumentTypeAsync(applicationId, cancellationToken);
+        var stored = await ApplicationScope.RunAsMayanWorkerAsync(connectionString, async (conn, tx) =>
+        {
+            await using var insert = new NpgsqlCommand(
+                """
+                INSERT INTO records.mayan_document_types (application_id, document_type_id)
+                VALUES ($1, $2)
+                ON CONFLICT (application_id) DO NOTHING
+                """, conn, tx);
+            insert.Parameters.AddWithValue(applicationId);
+            insert.Parameters.AddWithValue(created.Id);
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+            await using var select = new NpgsqlCommand(
+                "SELECT document_type_id FROM records.mayan_document_types WHERE application_id = $1",
+                conn, tx);
+            select.Parameters.AddWithValue(applicationId);
+            return (long)(await select.ExecuteScalarAsync(cancellationToken))!;
+        }, cancellationToken);
+        return stored;
+    }
 }

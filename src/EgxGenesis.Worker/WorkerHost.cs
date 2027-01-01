@@ -52,10 +52,21 @@ public static class WorkerHost
         }
         await using var conn = new NpgsqlConnection(ddlConnection);
         await conn.OpenAsync();
+        // T24/#136: the schema stays owned by egx_ddl on databases that predate the fixed
+        // bootstrap (fresh bootstrap owns it by egx_migrator). Grant runtime USAGE directly
+        // here because the migration runner cannot grant on a schema it does not own; the
+        // conditional keeps a re-run safe when a fresh bootstrap already owns it by migrator.
         await using var ensure = new NpgsqlCommand(
             """
             CREATE SCHEMA IF NOT EXISTS email AUTHORIZATION egx_ddl;
-            GRANT ALL ON SCHEMA email TO egx_migrator;
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM pg_namespace
+                           WHERE nspname = 'email' AND nspowner = 'egx_ddl'::regrole) THEN
+                    EXECUTE 'GRANT ALL ON SCHEMA email TO egx_migrator WITH GRANT OPTION';
+                    EXECUTE 'GRANT USAGE ON SCHEMA email TO egx_audit, egx_workflows';
+                END IF;
+            END $$;
             """, conn);
         await ensure.ExecuteNonQueryAsync();
     }

@@ -129,6 +129,37 @@ public class SecurityHeadersTests
         Assert.Contains("csrf_required", otherBody);
     }
 
+    [Theory]
+    [InlineData("/admin/email-designer", true)]
+    [InlineData("/admin/audit", true)]
+    [InlineData("/admin/email-designer/", false)]
+    [InlineData("/api/admin/email-designer", false)]
+    [InlineData("/tasks", true)]
+    public void Runtime_shell_routes_include_the_email_designer(string path, bool expected) =>
+        Assert.Equal(expected, RuntimeShellRoutes.IsShellRoute(path));
+
+    [Fact]
+    public async Task Api_request_logs_never_contain_sign_or_enrollment_credentials()
+    {
+        var logs = new List<string>();
+        using var factory = LoggedHost(logs);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Host = "dev.localhost";
+
+        const string token = "SYNTHETIC-API-REQUEST-TOKEN-24";
+        const string handoff = "SYNTHETIC-API-HANDOFF-CODE-24";
+        using (await client.GetAsync($"/sign/{token}")) { }
+        using (await client.GetAsync($"/sign/enroll/{handoff}")) { }
+        using (await client.GetAsync($"/api/sign/{token}/verify")) { }
+
+        var written = string.Join("\n", logs);
+        Assert.DoesNotContain(token, written);
+        Assert.DoesNotContain(handoff, written);
+        Assert.Contains("HTTP GET /sign/[redacted] started", written);
+        Assert.Contains("HTTP GET /sign/enroll/[redacted] started", written);
+        Assert.Contains("HTTP GET /api/sign/[redacted]/verify started", written);
+    }
+
     [Fact]
     public async Task Csp_report_rejects_an_oversized_body()
     {

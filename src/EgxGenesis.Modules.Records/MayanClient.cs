@@ -281,6 +281,16 @@ public sealed class MayanClient : IMayanClient
         CancellationToken cancellationToken = default)
     {
         var label = $"Genesis {applicationId:N}";
+        // T24/#137: Mayan rejects a second POST for an existing label (400 "label already
+        // exists"), so resolve the exact label before creating (the DB resolver should have
+        // found it already; this covers a type created remotely or by an interrupted push).
+        var existing = await FindDocumentTypeByLabelAsync(label, cancellationToken);
+        if (existing is { } found)
+        {
+            if (!found.RetentionIsNull)
+                throw new MayanUnavailableException("Mayan document type was found with non-null retention.");
+            return found;
+        }
         // Exactly the four retention fields, all null (Mayan defaults delete period/unit to 30 days).
         object body = new
         {
@@ -295,6 +305,35 @@ public sealed class MayanClient : IMayanClient
         if (!type.RetentionIsNull)
             throw new MayanUnavailableException("Mayan document type was created with non-null retention.");
         return type;
+    }
+
+    private async Task<MayanDocumentType?> FindDocumentTypeByLabelAsync(string label,
+        CancellationToken cancellationToken)
+    {
+        // Bounded scan of the small document-type catalog avoids relying on an unverified
+        // server-side label filter (T24); Mayan's default page size is 25.
+        for (var page = 1; page <= 20; page++)
+        {
+            using var body = await GetJsonAsync(
+                $"document_types/?page={page}&page_size=100", cancellationToken);
+            if (body is null) return null;
+            if (!body.RootElement.TryGetProperty("results", out var results)
+                || results.ValueKind != JsonValueKind.Array)
+                return null;
+            var count = 0;
+            foreach (var element in results.EnumerateArray())
+            {
+                count++;
+                if (!element.TryGetProperty("label", out var value)
+                    || !string.Equals(value.GetString(), label, StringComparison.Ordinal))
+                    continue;
+                return ParseDocumentType(element);
+            }
+            if (!body.RootElement.TryGetProperty("next", out var next)
+                || next.ValueKind == JsonValueKind.Null || count == 0)
+                return null;
+        }
+        return null;
     }
 
     public async Task<MayanDocumentType?> GetDocumentTypeAsync(long documentTypeId,

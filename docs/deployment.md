@@ -429,13 +429,19 @@ psql -h 127.0.0.1 -U egx_admin -d egx_genesis -v ON_ERROR_STOP=1 \
 
 | Role | Purpose |
 |---|---|
-| `egx_migrator` | `NOLOGIN INHERIT`; member of every module role; owns the `platform` and `audit` schemas and every migrated table |
+| `egx_migrator` | `NOLOGIN INHERIT`; member of every module role; owns the `platform`, `audit` and `email` schemas and every migrated table |
 | `egx_deploy` | `LOGIN NOINHERIT`; member of `egx_migrator` with `INHERIT FALSE, SET TRUE`, so the migration runner must `SET ROLE egx_migrator` |
 | `egx_<module>` | runtime logins (`applications`, `access`, `records`, `workflows`, `rules`, `integrations`, `endpoints`); each reaches only its own schema. `egx_audit` has `INSERT` on `audit.audit_records` only — no `SELECT`, `UPDATE`, `DELETE` or `DROP` |
 | `egx_app` | `LOGIN NOINHERIT`, member of the seven appending module roles with `INHERIT FALSE, SET TRUE` (#220); never a member of `egx_audit` or `egx_migrator` |
 | `egx_ddl` | `LOGIN NOINHERIT NOBYPASSRLS`, owns `reports` (and later `app_*` schemas), has `CREATE` on the database and `USAGE` on `records` |
 | `egx_reporting`, `egx_audit_reader` | read-only reporting login and audit-chain verifier/forwarder login |
 | `egx_retention` | `LOGIN NOINHERIT NOBYPASSRLS`; deletes expired idempotency rows across Applications (#87) |
+
+Upgrading a database that predates T24 needs no manual GRANT: `worker migrate` calls
+`EnsureModuleSchemasAsync`, which keeps an existing `email` schema owned by `egx_ddl`, grants `egx_migrator` ALL with
+grant option (so migration 055 can create tables and grant) and grants `USAGE` to `egx_audit`
+and `egx_workflows`; a fresh bootstrap owns `email` by `egx_migrator` and grants the same
+runtime roles.
 
 **2. Versioned migrations on every deploy.** `scripts/deploy.sh` runs
 `docker compose run --rm --no-deps worker migrate` once on the first host before draining any

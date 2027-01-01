@@ -68,9 +68,13 @@ function BlockView({ block, colours, locale }: { block: Block; colours: Design['
 function toPuck(blocks: Block[], colours: Design['colours'], locale: Locale): Data {
   return {
     root: { props: {} },
-    content: blocks.map((block) => ({
+    content: blocks.map((block, index) => ({
       type: block.type,
       props: {
+        // Puck requires every content item to carry an id; without it the editor crashes
+        // when the loaded draft is mounted (T24/#138). Derived per locale/index so it is
+        // stable across renders; fromPuck strips it before saving.
+        id: `${locale}-${index}`,
         text: block.text,
         image: block.image ?? undefined,
         colours,
