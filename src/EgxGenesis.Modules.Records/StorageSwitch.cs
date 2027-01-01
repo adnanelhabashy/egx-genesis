@@ -27,11 +27,21 @@ public sealed class StorageSwitchException(string code, string message, int stat
     public int StatusCode { get; } = statusCode;
 }
 
+/// <summary>#503: until the Managed Table follows a new Data Model Version (#518), storing one for
+/// an Entity whose switch has started would break its reads and writes, so it is refused.</summary>
+public sealed class StorageSwitchStartedException(string entity)
+    : Exception($"The Storage Mode switch of Entity \"{entity}\" has started, so its Data Model cannot be changed "
+        + "for now. Discard the changes to its Data Model, then publish again.")
+{
+    public string Entity { get; } = entity;
+}
+
 public interface IStorageSwitches
 {
     Task<StorageSwitchStatus> RequestAsync(Guid applicationId, Guid actorId, string entity, CancellationToken cancellationToken = default);
     Task<StorageSwitchStatus> ApproveAsync(Guid applicationId, Guid actorId, string entity, CancellationToken cancellationToken = default);
     Task<StorageSwitchStatus?> GetAsync(Guid applicationId, string entity, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<StorageSwitchStatus>> ListAsync(Guid applicationId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<Guid>> GetMismatchedIdsAsync(Guid applicationId, string entity, CancellationToken cancellationToken = default);
     Task<StorageSwitchStatus> StartAsync(Guid applicationId, Guid actorId, string entity, CancellationToken cancellationToken = default);
     Task<StorageSwitchStatus> ResumeAsync(Guid applicationId, Guid actorId, string entity, CancellationToken cancellationToken = default);
@@ -124,6 +134,20 @@ public sealed class StorageSwitch(
             return await ReadOptionalAsync(cmd, cancellationToken);
         });
 
+    public Task<IReadOnlyList<StorageSwitchStatus>> ListAsync(Guid applicationId,
+        CancellationToken cancellationToken = default) =>
+        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                $"SELECT {Columns} FROM records.storage_switches WHERE application_id = $1 ORDER BY entity", conn);
+            cmd.Parameters.AddWithValue(applicationId);
+            var switches = new List<StorageSwitchStatus>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                switches.Add(Read(reader));
+            return (IReadOnlyList<StorageSwitchStatus>)switches;
+        });
+
     public async Task<IReadOnlyList<Guid>> GetMismatchedIdsAsync(Guid applicationId, string entity,
         CancellationToken cancellationToken = default) =>
         await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
@@ -190,6 +214,11 @@ public sealed class StorageSwitch(
                 forUpdate: true, cancellationToken);
             if (current is { State: StorageSwitchState.Approved })
             {
+                // A Publish may have committed between the DDL call and this lock (#503).
+                if ((await RecordsModule.LatestVersionAsync(scope.Connection, applicationId, entity,
+                        cancellationToken, scope.Transaction))?.Version != dataModelVersion)
+                    throw new StorageSwitchException("data_model_changed",
+                        "A new Data Model Version was published while the switch was starting. Start it again.");
                 await using var cmd = new NpgsqlCommand(
                     $"""
                     UPDATE records.storage_switches SET state = 'Backfilling', started_at = coalesce(started_at, now())
@@ -498,6 +527,29 @@ public sealed class StorageSwitch(
         cmd.Parameters.AddWithValue(entity);
         var state = await cmd.ExecuteScalarAsync(cancellationToken);
         return state is string text ? Enum.Parse<StorageSwitchState>(text) : null;
+    }
+
+    // #503: Requested and Approved do not block; Start provisions the table from the latest Version.
+    // A Draft saved back to the published fields still counts as changed at Publish; its Version has
+    // the same columns, so it passes and the Application stays publishable.
+    // With forShare the row stays locked, so a Start waits for this transaction and then sees its
+    // new Version (StartAsync compares it before it leaves Approved).
+    internal static async Task RefuseStartedAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
+        Guid applicationId, string entity, string content, bool forShare, CancellationToken cancellationToken)
+    {
+        if (await LockStateAsync(conn, transaction, applicationId, entity, forShare, cancellationToken)
+            is null or StorageSwitchState.Requested or StorageSwitchState.Approved)
+            return;
+        await using var same = new NpgsqlCommand(
+            """
+            SELECT definition = $3::jsonb FROM records.data_model_versions
+            WHERE application_id = $1 AND entity = $2 ORDER BY version DESC LIMIT 1
+            """, conn, transaction);
+        same.Parameters.AddWithValue(applicationId);
+        same.Parameters.AddWithValue(entity);
+        same.Parameters.AddWithValue(content);
+        if (await same.ExecuteScalarAsync(cancellationToken) is not true)
+            throw new StorageSwitchStartedException(entity);
     }
 
     internal static async Task AppendMismatchAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,

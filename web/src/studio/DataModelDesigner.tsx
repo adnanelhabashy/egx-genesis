@@ -23,10 +23,13 @@ import {
 } from '../ui/components/table'
 import { cn } from '../ui/lib/utils'
 import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
+import { StorageSwitchSection } from './StorageSwitchSection'
 
 export interface DataModelDesignerProps {
   application: string
   entity: string
+  /** The Application's id, given only when the user may request and approve a switch (#503). */
+  switchApplicationId?: string
   onDeleted?: () => void
 }
 
@@ -172,7 +175,7 @@ function firstErrors(body: unknown): Record<string, string> | null {
   return errors
 }
 
-export default function DataModelDesigner({ application, entity, onDeleted }: DataModelDesignerProps) {
+export default function DataModelDesigner({ application, entity, switchApplicationId, onDeleted }: DataModelDesignerProps) {
   const { t } = useLocale()
   const [key, setKey] = useState(entity)
   const [status, setStatus] = useState<Status>({ kind: 'loading' })
@@ -185,6 +188,8 @@ export default function DataModelDesigner({ application, entity, onDeleted }: Da
   const [validation, setValidation] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [hasActive, setHasActive] = useState(false)
+  // The loaded Entity, when its published Version uses the Record Store (#503).
+  const [switchEntity, setSwitchEntity] = useState<string | null>(null)
   const [pendingAction, setPendingAction] = useState<DraftActionMode | null>(null)
   const actionButtonRef = useRef<HTMLButtonElement | null>(null)
 
@@ -223,8 +228,11 @@ export default function DataModelDesigner({ application, entity, onDeleted }: Da
     setRevision(typeof body === 'object' && body !== null
       && 'revision' in body && typeof body.revision === 'number' ? body.revision : 0)
     const editable = typeof body === 'object' && body !== null && 'canEdit' in body && body.canEdit === true
-    const published = editable ? await fetch(`${url(target)}/active`, { credentials: 'same-origin' }).catch(() => undefined) : undefined
+    const published = await fetch(`${url(target)}/active`, { credentials: 'same-origin' }).catch(() => undefined)
+    const active: unknown = published?.ok ? await published.json().catch(() => undefined) : undefined
     setHasActive(published?.ok === true)
+    setSwitchEntity(typeof active === 'object' && active !== null && 'content' in active
+      && typeof active.content === 'string' && storageFrom(active.content) === 'record_store' ? target : null)
     setCanEdit(editable)
     setStatus({ kind: 'ready' })
   }
@@ -331,6 +339,7 @@ export default function DataModelDesigner({ application, entity, onDeleted }: Da
     setStorage('record_store')
     setRevision(0)
     setHasActive(false)
+    setSwitchEntity(null)
     setValidation({})
     setNotice('')
     setStatus({ kind: 'ready' })
@@ -509,6 +518,11 @@ export default function DataModelDesigner({ application, entity, onDeleted }: Da
           {validation.content && <Alert variant="destructive"><AlertDescription>{validation.content}</AlertDescription></Alert>}
         </CardContent>
       </Card>
+
+      {switchApplicationId && switchEntity !== null && (
+        <StorageSwitchSection key={switchEntity} application={application}
+          applicationId={switchApplicationId} entity={switchEntity} />
+      )}
 
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">

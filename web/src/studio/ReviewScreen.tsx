@@ -175,7 +175,15 @@ function opensToNobody(definition: ReviewDefinition): boolean {
 
 function problemErrors(body: unknown): string[] {
   if (!isObject(body) || !Array.isArray(body.errors)) return []
-  return body.errors.filter((error): error is string => typeof error === 'string')
+  return body.errors.flatMap((error) => typeof error === 'string' ? [error]
+    : isObject(error) && typeof error.message === 'string' ? [error.message] : [])
+}
+
+/** The server's reasons for a refusal that names no Definition. */
+function refusalReasons(body: unknown): string[] {
+  const errors = problemErrors(body)
+  if (errors.length > 0 || !isObject(body)) return errors
+  return [body.message, body.detail].filter((text): text is string => typeof text === 'string').slice(0, 1)
 }
 
 function rowId(definition: { kind: string; key: string }): string {
@@ -262,10 +270,17 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
     const errors = problemErrors(body)
     if (response.status === 400 && isObject(body) && typeof body.kind === 'string'
       && typeof body.key === 'string' && errors.length > 0) {
-      setRowErrors((previous) => ({ ...previous, [`${body.kind}/${body.key}`]: errors }))
+      const shown = body.error === 'storage_switch_started'
+        ? [t(lang, 'review.switchStarted').replace('{entity}', body.key)] : errors
+      setRowErrors((previous) => ({ ...previous, [`${body.kind}/${body.key}`]: shown }))
       return
     }
-    setStatus(t(lang, 'review.publishFailed'))
+    if (isObject(body) && body.error === 'workflow_start_step_unclear' && typeof body.workflow === 'string') {
+      // The Workflow has no row here when it changed only in Elsa Studio (#527), so say it in the status.
+      setStatus(t(lang, 'review.startStepUnclear').replace('{workflow}', body.workflow))
+      return
+    }
+    setStatus([t(lang, 'review.publishFailed'), refusalReasons(body).join(' ')].filter(Boolean).join(': '))
   }
 
   async function submit() {

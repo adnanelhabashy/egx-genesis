@@ -566,7 +566,9 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
             {route.kind === 'Form' ? (
               <StudioApp key={`${slug}/${route.key}`} application={slug} definitionKey={route.key} />
             ) : route.kind === 'DataModel' ? (
-              <DataModelDesigner application={slug} entity={route.key} onDeleted={handleDefinitionDeleted} />
+              <DataModelDesigner application={slug} entity={route.key} onDeleted={handleDefinitionDeleted}
+                switchApplicationId={selectedApp?.roles.some((role) => role === 'reviewer' || role === 'admin')
+                  ? selectedApp.id : undefined} />
             ) : route.kind === 'Page' ? (
               <PageDefinitionEditor key={`${slug}/${route.key}`}
                 application={slug} definitionKey={route.key}

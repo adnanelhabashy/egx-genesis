@@ -132,7 +132,7 @@ public static class RecordQueryBuilder
                     Error: "invalid_aggregate", ErrorField: groupField.Name));
         }
 
-        if (builder.TryWhere(applicationId, entity, aggregate.Filters, null, null,
+        if (builder.TryWhere(applicationId, entity, aggregate.Filters, null, aggregate.Search,
                 out var where, out var filterError) is false)
             return (null, new RecordAggregateResult(RecordOutcome.Invalid,
                 Error: filterError!.Error, ErrorField: filterError.ErrorField));
@@ -261,11 +261,7 @@ public static class RecordQueryBuilder
             }
 
             if (search is not null && !string.IsNullOrWhiteSpace(search))
-            {
-                var predicate = SearchPredicate(search.Trim());
-                if (predicate is not null)
-                    parts.Add($"({predicate})");
-            }
+                parts.Add($"({SearchPredicate(search.Trim())})");
 
             where = string.Join(" AND ", parts);
             return true;
@@ -352,8 +348,11 @@ public static class RecordQueryBuilder
             return $"{scalar} {comparison} {parameter}";
         }
 
-        private string? SearchPredicate(string search)
+        private string SearchPredicate(string search)
         {
+            // No text field the caller may read: nothing can match. Dropping the search would show every row.
+            if (!fields.Any(field => readable.Contains(field.Name) && IsText(field)))
+                return "false";
             var parameter = Add(NpgsqlDbType.Text, search);
             var normalizedSearch = $"lower(records.arabic_normalize({parameter}))";
             var predicates = new List<string>();
@@ -364,7 +363,7 @@ public static class RecordQueryBuilder
                 foreach (var text in SearchTextExpressions(field))
                     predicates.Add($"strpos(lower(records.arabic_normalize({text})), {normalizedSearch}) > 0");
             }
-            return predicates.Count == 0 ? null : string.Join(" OR ", predicates);
+            return string.Join(" OR ", predicates);
         }
 
         private IEnumerable<string> SearchTextExpressions(DataModelField field)

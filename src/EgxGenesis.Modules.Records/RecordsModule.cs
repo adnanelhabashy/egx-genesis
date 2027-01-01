@@ -88,6 +88,12 @@ public interface IRecords
     Task<string?> GetLatestDefinitionAsync(Guid applicationId, string entity,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Throws <see cref="StorageSwitchStartedException"/> when the Entity's Storage Mode
+    /// switch has started and the content differs from its latest Version (#503). The pre-Publish pass asks before Elsa or DDL runs;
+    /// <see cref="SaveDataModelVersionAsync"/> asks again under the row lock.</summary>
+    Task RefuseStartedSwitchAsync(Guid applicationId, string entity, string content,
+        CancellationToken cancellationToken = default);
+
     /// <summary>The Partner Owner of a Business Record (null for an internal record), so
     /// Workflows can snapshot it onto the Human Task without touching business tables (#77).</summary>
     Task<Guid?> GetPartnerOwnerAsync(Guid applicationId, Guid recordId,
@@ -176,6 +182,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         // The pre-Publish pass collects every error; this is the append that cannot skip it.
         string? table = null;
         IReadOnlyList<PlanStep>? plan = null;
+        await StorageSwitch.RefuseStartedAsync(transaction.Connection, transaction.Transaction, applicationId,
+            entity, definition, forShare: true, cancellationToken);
         var previous = await LatestDefinitionJsonAsync(transaction.Connection, applicationId, entity,
             cancellationToken, transaction.Transaction);
         if (previous is not null)
@@ -1492,6 +1500,15 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         CancellationToken cancellationToken = default)
         => ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, conn =>
             LatestDefinitionJsonAsync(conn, applicationId, entity, cancellationToken));
+
+    public Task RefuseStartedSwitchAsync(Guid applicationId, string entity, string content,
+        CancellationToken cancellationToken = default)
+        => ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        {
+            await StorageSwitch.RefuseStartedAsync(conn, null, applicationId, entity, content, forShare: false,
+                cancellationToken);
+            return true;
+        });
 
     public Task<Guid?> GetPartnerOwnerAsync(Guid applicationId, Guid recordId,
         CancellationToken cancellationToken = default)

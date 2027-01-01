@@ -243,8 +243,11 @@ function buildWorkflowSpecs(elsa) {
     makeTask("l1", TASKS.l1, "disclosure.reviewL1", ["Accept", "Return"], { role: ROLES.l1, submission: false }),
     makeUpdate("markReturned", "Returned"),
     { id: "end", name: "Done", type: "Elsa.Finish", version: 1, ...(elsa ? { nodeId: null, metadata: {}, customProperties: custom } : {}) },
+    // Every step has an inbound arrow, so the flowchart must say where it starts (#526).
+    { id: "start", name: "Start", type: "Elsa.Start", version: 1, ...(elsa ? { nodeId: null, metadata: {}, customProperties: custom } : {}) },
   ];
   const wiring = [
+    ["start", "Done", "submit"],
     ["submit", "Submit", "markSubmitted"],
     ["markSubmitted", "Done", "l1"],
     ["l1", "Accept", "end"],
@@ -308,7 +311,7 @@ async function openAndWriteElsaWorkflow(page, elsaUrl) {
       const next = {
         ...current,
         Name: "Disclosure",
-        Root: { ...current.Root, start: "submit", activities, connections },
+        Root: { ...current.Root, activities, connections },
       };
       await page.evaluate((value) => {
         const models = globalThis.monaco.editor.getModels();

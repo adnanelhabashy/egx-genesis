@@ -1,18 +1,26 @@
 # Checkpoint 8: after #107 (end of Phase 5)
 
-> **Reached on 2026-12-30 (#107 merged, PR #500), not yet run.** Steps A1, B4, B6, C5, F2, F3, F5 and F6 were corrected from the code and from the automated browser test. Nobody has walked this guide by hand, so other button names may still differ.
+> **Walked in a browser on 2026-12-31, not passed yet.** Claude walked every step that can be reached, on this machine with the real stack (Chromium driven by a script). 29 steps pass, 4 pass only in part or cannot be done, and 13 wait for other work. No person has walked it yet.
 >
-> **Cannot be done yet:**
+> **Pass:** A1, B3 to B6, C1 to C8, D1 to D3, E1 to E5, F5 to F7, G2, G3, G7 to G9. A1, C2, C5, D2, G2, G3 and G8 failed at first; #524 fixed them, and each was walked again after its fix.
+>
+> **Pass in part, or cannot be done (#529):**
+>
+> | Step | What is missing |
+> |---|---|
+> | A5 | The Studio cannot retire a field or copy one |
+> | B1 | Right-to-left and paging work, but headers hold one language only |
+> | B2 | Sorting works; the search box was missing and is added by #538. Not walked again yet |
+> | G1 | The Detail List works; the Rule editor cannot build `sum(lines.amount)` |
+>
+> **Waiting for other work:**
 >
 > | Steps | Waiting for |
 > |---|---|
-> | E1 to E3 | #503: no screen requests the storage switch |
 > | A2 to A4 | #183 references between Entities (open) |
 > | D4 to D6 | #106 custom domains (open) |
 > | G4 to G6 (record page, history, Endpoint) | #379 (open) |
 > | F1, F3, F4 and the Report in F2 | A machine with the Telerik mirror and licence. Automated tests never checked that a Report displays (AC-20) |
->
-> #501 (who may open a Page) was fixed on 2026-12-30 (PR #507), so section B, C5, C7, F5 and the Page part of F2 can be walked now. #504 (Grid filters, PR #510), #508 (Page title, PR #511) and #505 (save messages, PR #512) were fixed by 2026-12-31; steps C5, C8 and D1 include them.
 >
 > #381 (Detail Lists in a Managed Table) is also open; section G uses the Record Store.
 
@@ -69,9 +77,9 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
-| E1 | As the Reviewer, approve the switch of a Record Store Entity to Managed Table; as Sara, start it | States move: Backfilling, DualWrite, then Cut over | ☐ |
+| E1 | As Amira, open a Record Store Entity's Data Model. Under **Storage Mode switch** press **Request switch** and confirm. As the Reviewer, press **Approve switch** there. As Sara, open the Admin area, **Manage** on the Application, **Open switch** under **Storage Mode switches**, then **Start switch** and, when the state is **Dual-write**, **Cut over to Managed Table** | The badge moves from **Requested** to **Approved**; the Admin state moves to **Dual-write**, then **Done** | ☐ |
 | E2 | Open the records before and after | The same records | ☐ |
-| E3 | Try to switch back | Not offered | ☐ |
+| E3 | Open the Data Model again and try to switch back | "The switch is finished. This Entity is now a Managed Table." and no button | ☐ |
 | E4 | As a user with the Reporting View's role, open /api/reporting/views/<key> | Only the fields that role may read | ☐ |
 | E5 | As a user without the role | 403 | ☐ |
 
@@ -92,19 +100,24 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 | # | Do this | You should see | Pass? |
 |---|---|---|---|
 | G1 | As Amira, add to an Entity `Invoice` a Detail List `lines` (sub-fields `item` text, `amount` decimal required; max rows 50) and a computed `total` = `sum(lines.amount)`; publish | Published; the designer shows the list and its sub-fields | ☐ |
-| G2 | Remove the `amount` sub-field and publish | Rejected, naming `lines.amount` | ☐ |
-| G3 | Build a Form with a Data Grid bound to `lines`; add three rows, leave one `amount` empty, submit | Error on that row's amount cell only; nothing saved | ☐ |
+| G2 | Remove the `amount` sub-field and publish | "Publish failed: lines.amount is not additive: removed (ADR-0018)." | ☐ |
+| G3 | Build a Form with the key `main` and a Data Grid bound to `lines` (it shows on the Runtime home). In the roles editor give your role **Read** and **Write** on `lines`, `lines.item` and `lines.amount`; publish. Add three rows; in one, type an `amount` and clear it | "amount is required" on that row's cell only; **Submit** is off, so nothing is saved | ☐ |
 | G4 | Fill the row, submit; open the record page | One record, three lines in a table, total correct; Arabic shows the table right to left | ☐ |
 | G5 | Edit one line and remove one; open History | One new revision: one row changed, one row removed | ☐ |
 | G6 | As Mona (no read on `lines.amount`) open the record and the records Endpoint | The amount column is absent in both | ☐ |
 | G7 | Use only the keyboard to add, move and remove a row | Works; a screen reader names each cell by column and row | ☐ |
-| G8 | In Elsa Studio set a Human Task's comment-required outcomes to Return and Reject; publish; as the assignee choose Reject with no comment | Refused: a comment is required; the task stays open | ☐ |
+| G8 | In Elsa Studio set a Human Task's **Comment required outcomes** to its Return and Reject outcomes (type each name and press Enter); publish; as the assignee choose Reject with no comment | "A comment is required for this outcome."; the task stays open | ☐ |
 | G9 | Choose Return with the comment "Wrong amount" | The task goes back to the earlier step; its assignee and the record page history show the comment | ☐ |
 
 ## Known limits: do not report these
 
 - Production servers, backups and failover come in Phase 6 (checkpoint 9).
 - #513: the Report designer says "Draft saved." as soon as you press Save, even if the save then fails. Reload to check.
+- #518 and #522: known gaps in the storage switch.
+- A Workflow where every step has an incoming arrow (send-back loops) needs a **Start** activity, connected to its first step. Without it Publish is refused and says so (#526).
+- #527: Review does not list a change made only in Elsa Studio.
+- #528: an attachment left empty stops a Workflow start. Choose a file.
+- #529 and #530: missing Studio features, and small display problems found in the walk.
 
 ## If a step fails
 

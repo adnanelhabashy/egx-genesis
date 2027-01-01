@@ -1,6 +1,6 @@
 import { contrastRatio, type ThemeTokens } from '../forms/themeTokens'
 import { t, type Locale } from '../i18n/strings'
-import type { PageDefinition } from '../runtime/pageSchema'
+import { topLevelIds, type PageDefinition } from '../runtime/pageSchema'
 
 export { contrastRatio }
 
@@ -11,7 +11,6 @@ export interface A11yIssue {
 
 export function checkPage(page: PageDefinition, theme: ThemeTokens, locale: Locale = 'en'): A11yIssue[] {
   const issues: A11yIssue[] = []
-  const nested = new Set(Object.values(page.components).flatMap((component) => component.children))
   let previousHeading = 1
 
   function visit(id: string) {
@@ -33,7 +32,7 @@ export function checkPage(page: PageDefinition, theme: ThemeTokens, locale: Loca
     component.children.forEach(visit)
   }
 
-  Object.keys(page.components).filter((id) => !nested.has(id)).forEach(visit)
+  topLevelIds(page).forEach(visit)
 
   const ratio = contrastRatio(theme.primary, '#ffffff')
   if (ratio === null || ratio < 4.5) {

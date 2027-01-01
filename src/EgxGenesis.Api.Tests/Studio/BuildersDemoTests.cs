@@ -37,7 +37,8 @@ public sealed class BuildersDemoTests(BuildersDemoFixture fixture, ITestOutputHe
     [Fact]
     public async Task Full_flow()
     {
-        using var summary = JsonDocument.Parse(await RunBrowserAsync(fixture.ApplicationA));
+        using var summary = JsonDocument.Parse(await RunBrowserAsync(fixture.ApplicationA, "build",
+            () => fixture.SeedRecordsAsync(fixture.ApplicationA)));
         var root = summary.RootElement;
 
         Assert.Equal(1, root.GetProperty("grid").GetProperty("rows").GetInt32());
@@ -122,8 +123,43 @@ public sealed class BuildersDemoTests(BuildersDemoFixture fixture, ITestOutputHe
         Assert.Equal([1, 2], await fixture.ReleasesAsync(application));
     }
 
-    private static string Model(bool notes) =>
-        """{"storage":"managed","fields":[{"name":"amount","type":"number","required":true,"min":0},{"name":"reason","type":"string","required":true,"maxLength":200},{"name":"status","type":"string","required":true}"""
+    /// <summary>#503, checkpoint 8 E1 to E3: request, approve, start and cut over, by screens only.</summary>
+    [Fact]
+    public async Task Storage_switch()
+    {
+        var application = await fixture.CreateApplicationAsync("Storage switch demo");
+        var design = new Uri(fixture.PlatformOrigin, $"/api/design/applications/{application.Slug}/");
+        using var studio = await fixture.LoginAsync(fixture.PlatformOrigin,
+            KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        await SaveAsync(studio, design, "DataModel/PurchaseRequest", Model(notes: false, "record_store"), 0);
+        await SaveAsync(studio, design, "RolePermissions/operations", Role(notes: false), 0);
+        await SaveAsync(studio, design, "RolePermissions/viewer", """{"permissions":[]}""", 0);
+
+        using var summary = JsonDocument.Parse(await RunBrowserAsync(application, "storage-switch", async () =>
+        {
+            var records = new Uri(fixture.RuntimeOrigin(application), "/api/records/PurchaseRequest");
+            using var runtime = await fixture.LoginAsync(fixture.RuntimeOrigin(application),
+                KeycloakRealm.Username, KeycloakRealm.UserPassword);
+            await CreateRecordAsync(runtime, records,
+                new { amount = 1000, reason = "Disclosure request", status = "pending" });
+            await CreateRecordAsync(runtime, records,
+                new { amount = 250, reason = "Office chairs", status = "approved" });
+        }));
+
+        string[] Rows(string name) => [.. summary.RootElement.GetProperty("records").GetProperty(name)
+            .EnumerateArray().Select(row => row.GetString()!)];
+        var before = Rows("before");
+        Assert.Equal(2, before.Length);
+        Assert.Contains("Disclosure request", before[0]);
+        Assert.Contains("Office chairs", before[1]);
+        Assert.Equal(before, Rows("after"));
+        Assert.Equal(before, Rows("published"));
+        Assert.Equal(2, await fixture.CountPurchaseRequestsAsync(application));
+        Assert.Equal([1, 2], await fixture.ReleasesAsync(application));
+    }
+
+    private static string Model(bool notes, string storage = "managed") =>
+        $$"""{"storage":"{{storage}}","fields":[{"name":"amount","type":"number","required":true,"min":0},{"name":"reason","type":"string","required":true,"maxLength":200},{"name":"status","type":"string","required":true}"""
         + (notes ? """,{"name":"notes","type":"string"}]}""" : "]}");
 
     private static string Role(bool notes)
@@ -184,7 +220,7 @@ public sealed class BuildersDemoTests(BuildersDemoFixture fixture, ITestOutputHe
         return text.ToString();
     }
 
-    private async Task<string> RunBrowserAsync(ApplicationInfo application)
+    private async Task<string> RunBrowserAsync(ApplicationInfo application, string flow, Func<Task> seedAsync)
     {
         var start = new ProcessStartInfo("node")
         {
@@ -209,6 +245,9 @@ public sealed class BuildersDemoTests(BuildersDemoFixture fixture, ITestOutputHe
                 password = KeycloakRealm.UserPassword,
                 secondUsername = KeycloakRealm.ViewerUsername,
                 secondPassword = KeycloakRealm.ViewerPassword,
+                adminUsername = "sara.adel",
+                adminPassword = "sara-dev-only",
+                flow,
                 application = new { id = application.Id, slug = application.Slug, name = application.Name },
                 reportLayout = Layout,
                 telerik = ReportingFixture.MirrorAvailable,
@@ -220,7 +259,7 @@ public sealed class BuildersDemoTests(BuildersDemoFixture fixture, ITestOutputHe
                 last = line;
                 if (line != """{"event":"release-published"}""")
                     continue;
-                await fixture.SeedRecordsAsync(application);
+                await seedAsync();
                 await browser.StandardInput.WriteLineAsync("seeded".AsMemory(), timeout.Token);
                 await browser.StandardInput.FlushAsync(timeout.Token);
             }

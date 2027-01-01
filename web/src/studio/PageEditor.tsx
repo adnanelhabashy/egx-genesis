@@ -137,6 +137,8 @@ function useSelectedItemPosition() {
   const move = (delta: number) => {
     if (!selector?.zone || index < 0) return
     dispatch({ type: 'reorder', sourceIndex: index, destinationIndex: index + delta, destinationZone: selector.zone })
+    // Puck selects by position, so the selection has to follow the moved Component (#524).
+    dispatch({ type: 'setUi', ui: { itemSelector: { index: index + delta, zone: selector.zone } } })
   }
 
   return { selectedItem, selector, index, zoneLength, dispatch, move }

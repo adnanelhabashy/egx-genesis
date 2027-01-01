@@ -23,6 +23,15 @@ internal static class WorkflowReleaseEndpoints
             {
                 return Results.BadRequest(new { error = "workflow_timer_trigger_not_allowed", errors = new[] { exception.Message } });
             }
+            catch (WorkflowStartStepException exception)
+            {
+                return Results.BadRequest(new
+                {
+                    error = "workflow_start_step_unclear",
+                    workflow = exception.Workflow,
+                    errors = new[] { exception.Message },
+                });
+            }
             catch (InvalidOperationException exception)
             {
                 return Results.BadRequest(new { error = "invalid_workflow", errors = new[] { exception.Message } });

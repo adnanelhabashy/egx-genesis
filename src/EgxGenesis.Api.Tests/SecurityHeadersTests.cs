@@ -135,6 +135,7 @@ public class SecurityHeadersTests
     [InlineData("/admin/email-designer/", false)]
     [InlineData("/api/admin/email-designer", false)]
     [InlineData("/tasks", true)]
+    [InlineData("/admin/applications/7d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6/entities/Disclosure/storage-switch", true)]
     public void Runtime_shell_routes_include_the_email_designer(string path, bool expected) =>
         Assert.Equal(expected, RuntimeShellRoutes.IsShellRoute(path));
 

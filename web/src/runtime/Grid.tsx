@@ -1,14 +1,15 @@
 // #101: a Grid Definition rendered with TanStack Table on the headless table and own RTL
 // markup. Every page, sort, filter and row action goes through the Records query route;
 // this component never builds SQL and keeps unreadable fields out because the server strips them.
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-table'
-import { FileTextIcon } from 'lucide-react'
+import { FileTextIcon, SearchIcon } from 'lucide-react'
 import { formatDate, formatNumber } from '../i18n/format'
 import { useLocale } from '../i18n/LocaleProvider'
 import { dir as direction, type Locale, type StringKey } from '../i18n/strings'
 import { Alert, AlertDescription } from '../ui/components/alert'
 import { Button } from '../ui/components/button'
+import { Input } from '../ui/components/input'
 import { EmptyState } from '../ui/components/page-header'
 import { Skeleton } from '../ui/components/skeleton'
 import {
@@ -150,6 +151,7 @@ function buildUrl(
   skip: number,
   sort: GridSortSpec[],
   filters: GridFilterSpec[],
+  search: string,
 ): string {
   const params = new URLSearchParams()
   params.set('take', String(pageSize))
@@ -158,6 +160,7 @@ function buildUrl(
     params.append('sort', spec.descending ? `${spec.field}:desc` : spec.field)
   for (const filter of filters)
     params.append('filter', `${filter.field}:${filter.op}:${filter.value}`)
+  if (search) params.set('q', search)
   return `/api/records/${encodeURIComponent(entity)}?${params.toString()}`
 }
 
@@ -175,6 +178,9 @@ export function Grid({
   const [total, setTotal] = useState(0)
   const [skip, setSkip] = useState(0)
   const [sortState, setSortState] = useState<GridSortSpec[]>(sort)
+  // #538: the typed text applies on Enter or the button, so one search is one query.
+  const [searchText, setSearchText] = useState('')
+  const [search, setSearch] = useState('')
   const [status, setStatus] = useState<Status>('loading')
   const [actionError, setActionError] = useState(false)
   const [groupBy, setGroupBy] = useState('')
@@ -197,7 +203,7 @@ export function Grid({
     setStatus('loading')
     void (async () => {
       try {
-        const response = await fetch(buildUrl(entity, pageSize, skip, sortState, parsedFilters), {
+        const response = await fetch(buildUrl(entity, pageSize, skip, sortState, parsedFilters, search), {
           credentials: 'same-origin',
           signal: controller.signal,
         })
@@ -226,7 +232,7 @@ export function Grid({
       active = false
       controller.abort()
     }
-  }, [entity, pageSize, skip, sortState, filterKey])
+  }, [entity, pageSize, skip, sortState, filterKey, search])
 
   useEffect(() => {
     setSkip(0)
@@ -247,6 +253,7 @@ export function Grid({
       params.set('valueField', effectiveValueField)
     for (const filter of parsedFilters)
       params.append('filter', `${filter.field}:${filter.op}:${filter.value}`)
+    if (search) params.set('q', search)
     void (async () => {
       try {
         const response = await fetch(
@@ -269,7 +276,7 @@ export function Grid({
       active = false
       controller.abort()
     }
-  }, [entity, groupBy, aggregateFunction, effectiveValueField, filterKey])
+  }, [entity, groupBy, aggregateFunction, effectiveValueField, filterKey, search])
 
   const activeSort = (field: string) => sortState.find((spec) => spec.field === field)
   const toggleSort = (field: string) => {
@@ -279,6 +286,11 @@ export function Grid({
       if (!active) return [{ field, descending: false }]
       return [{ field, descending: !active.descending }]
     })
+  }
+
+  const applySearch = (text: string) => {
+    setSkip(0)
+    setSearch(text.trim())
   }
 
   const startWorkflow = (id: string) => {
@@ -336,6 +348,33 @@ export function Grid({
   return (
     <section aria-label={entity} dir={direction(locale)} className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
+        <form
+          role="search"
+          className="flex items-center gap-2"
+          onSubmit={(event: FormEvent) => {
+            event.preventDefault()
+            applySearch(searchText)
+          }}
+        >
+          <Input
+            type="search"
+            dir="auto"
+            maxLength={200}
+            className="h-8 w-56"
+            aria-label={t('grid.search')}
+            placeholder={t('grid.search')}
+            value={searchText}
+            onChange={(event) => {
+              setSearchText(event.target.value)
+              // Emptying the box, also with the browser's clear button, shows every row again.
+              if (event.target.value === '') applySearch('')
+            }}
+          />
+          <Button type="submit" size="sm" variant="outline">
+            <SearchIcon className="size-3.5" aria-hidden="true" />
+            <span>{t('grid.searchButton')}</span>
+          </Button>
+        </form>
         <label className="flex items-center gap-2 text-sm">
           <span>{t('grid.groupBy')}</span>
           <select
@@ -386,6 +425,7 @@ export function Grid({
             filters,
             sort: sortState.map((spec) => ({ field: spec.field, descending: spec.descending ?? false })),
             take: pageSize,
+            search,
           }}
         />
       </div>
@@ -415,7 +455,7 @@ export function Grid({
       {status === 'empty' && (
         <EmptyState
           icon={<FileTextIcon className="size-6" aria-hidden="true" />}
-          title={t('grid.empty')}
+          title={t(search ? 'grid.noMatches' : 'grid.empty')}
         />
       )}
       {status === 'ready' && (

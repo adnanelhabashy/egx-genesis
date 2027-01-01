@@ -325,8 +325,10 @@ function workflowActivityDocument(current) {
       customProperties: custom,
     })),
     { id: "end", name: "Done", type: "Elsa.Finish", nodeId: null, version: 1, metadata: {}, customProperties: custom },
+    // Every step has an inbound arrow, so the flowchart must say where it starts (#526).
+    { id: "start", name: "Start", type: "Elsa.Start", nodeId: null, version: 1, metadata: {}, customProperties: custom },
   ];
-  const connections = Object.entries(WORKFLOW_WIRING).flatMap(([from, ports]) =>
+  const connections = Object.entries({ start: { Done: "approve" }, ...WORKFLOW_WIRING }).flatMap(([from, ports]) =>
     Object.entries(ports).map(([port, to]) => ({
       source: { port, activity: from }, target: { activity: to }, vertices: [],
     })));
@@ -336,7 +338,6 @@ function workflowActivityDocument(current) {
     Description: null,
     Root: {
       ...current.Root,
-      start: "approve",
       activities,
       connections,
       customProperties: { ...(current.Root.customProperties ?? {}), ...custom, notFoundConnections: [] },

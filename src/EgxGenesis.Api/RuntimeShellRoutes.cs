@@ -8,7 +8,7 @@ namespace EgxGenesis.Api;
 public static partial class RuntimeShellRoutes
 {
     [GeneratedRegex(
-        @"^/(tasks(/[^/]+)?|disclosures|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/email-designer|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources|incidents))?|delegations|account/(tokens|totp)|records/[^/]+/[^/]+|reports/[^/]+)$",
+        @"^/(tasks(/[^/]+)?|disclosures|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/email-designer|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources|incidents|entities/[^/]+/storage-switch))?|delegations|account/(tokens|totp)|records/[^/]+/[^/]+|reports/[^/]+)$",
         RegexOptions.CultureInvariant)]
     private static partial Regex ShellPath();
 

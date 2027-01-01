@@ -4,8 +4,10 @@ using System.Text.RegularExpressions;
 
 namespace EgxGenesis.Pages;
 
-/// <summary>The Page container: a Component name and its props.</summary>
-public sealed record PageNode(string Component, JsonObject Props);
+/// <summary>The Page container: a Component name and its props. <c>Children</c> is the order of
+/// the top-level Components (#524): the <c>components</c> object cannot carry it, because
+/// PostgreSQL's jsonb sorts object keys. Empty in Pages saved before it existed.</summary>
+public sealed record PageNode(string Component, JsonObject Props, IReadOnlyList<string> Children);
 
 /// <summary>One Component placed on the Page; <c>Children</c> names the components nested in it.</summary>
 public sealed record PageComponent(string Component, int Version, JsonObject Props, IReadOnlyList<string> Children);
@@ -61,6 +63,8 @@ public static class PageSchema
             {
                 ["component"] = page.Root.Component,
                 ["props"] = page.Root.Props.DeepClone(),
+                ["children"] = new JsonArray(page.Root.Children
+                    .Select(child => (JsonNode?)JsonValue.Create(child)).ToArray()),
             },
             ["components"] = components,
             ["roles"] = new JsonArray(page.Roles.Select(role => (JsonNode?)JsonValue.Create(role)).ToArray()),
@@ -130,7 +134,7 @@ public static class PageSchema
         else if (!NonEmptyString(rootNode["component"], out var rootComponent))
             errors.Add("root.component must be a non-empty string");
         else if (Props(rootNode, "root", errors) is { } rootProps)
-            pageRoot = new PageNode(rootComponent, rootProps);
+            pageRoot = new PageNode(rootComponent, rootProps, ReadChildren(rootNode["children"], "root", errors));
 
         var components = new Dictionary<string, PageComponent>(StringComparer.Ordinal);
         if (root["components"] is { } componentValue && componentValue is not JsonObject)
@@ -151,7 +155,7 @@ public static class PageSchema
                 if (!positive)
                     errors.Add($"""component "{id}": version must be a positive integer""");
                 var props = Props(component, $"component \"{id}\"", errors) ?? new JsonObject();
-                var children = ReadChildren(component["children"], id, errors);
+                var children = ReadChildren(component["children"], $"component \"{id}\"", errors);
                 if (named && positive)
                     components[id] = new PageComponent(name, version, props, children);
             }
@@ -171,6 +175,9 @@ public static class PageSchema
         CheckProps("page", page.Root.Props, null, registry, errors);
 
         var ids = page.Components.Keys.ToHashSet(StringComparer.Ordinal);
+        foreach (var child in page.Root.Children)
+            if (!ids.Contains(child))
+                errors.Add($"root: child \"{child}\" does not exist");
         foreach (var (id, component) in page.Components.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
             var path = $"component \"{id}\"";
@@ -296,13 +303,13 @@ public static class PageSchema
         return null;
     }
 
-    private static IReadOnlyList<string> ReadChildren(JsonNode? node, string id, List<string> errors)
+    private static IReadOnlyList<string> ReadChildren(JsonNode? node, string path, List<string> errors)
     {
         if (node is null)
             return [];
         if (node is not JsonArray array)
         {
-            errors.Add($"""component "{id}": children must be an array of component ids""");
+            errors.Add($"{path}: children must be an array of component ids");
             return [];
         }
         var children = new List<string>();
@@ -311,7 +318,7 @@ public static class PageSchema
             if (item is JsonValue value && value.TryGetValue<string>(out var child) && child.Length > 0)
                 children.Add(child);
             else
-                errors.Add($"""component "{id}": children must be an array of component ids""");
+                errors.Add($"{path}: children must be an array of component ids");
         }
         return children;
     }

@@ -163,6 +163,7 @@ public static class DefinitionValidator
                     var storage = DataModelDefinition.StorageMode(draft.Content);
                     if (storage == ManagedTables.ManagedStorage)
                         ManagedTables.ValidateManagedTypes(parsed);
+                    await records.RefuseStartedSwitchAsync(applicationId, draft.Key, draft.Content, cancellationToken);
                     if (await records.GetLatestDefinitionAsync(applicationId, draft.Key, cancellationToken) is { } previous)
                     {
                         if (DataModelDefinition.StorageMode(previous) != storage)

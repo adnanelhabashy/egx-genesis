@@ -26,6 +26,16 @@ public static class StorageSwitchEndpoints
                         await switches.RequestAsync(application.Id, actorId, entity, context.RequestAborted)));
             });
 
+        // #503: the Admin area lists an Application's switches; a Reviewer reads one at a time, below.
+        app.MapGet("/api/admin/storage-switches/{applicationId:guid}", async (Guid applicationId,
+            HttpContext context, IApplications applications, IStorageSwitches switches) =>
+        {
+            if (await applications.GetAsync(applicationId, context.RequestAborted) is null)
+                return Results.NotFound(new { error = "unknown_application" });
+            var items = await switches.ListAsync(applicationId, context.RequestAborted);
+            return Results.Ok(new { items = items.Select(item => new { item.Entity, item.State }) });
+        }).RequireAuthorization(AdminEndpoints.PlatformAdminPolicy);
+
         var admin = app.MapGroup("/api/admin/storage-switches/{applicationId:guid}/{entity}");
         admin.MapPost("/approve", async (Guid applicationId, string entity, HttpContext context,
             IApplications applications, IAccess access, IStorageSwitches switches) =>

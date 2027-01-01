@@ -60,6 +60,55 @@ test('Error_next_to_definition puts publish errors in the failing row', async ()
   expect(within(workflowRow).getByText('expressions.amount')).toBeTruthy()
 })
 
+test.each([
+  ['en', 'Publish', 'The Storage Mode switch of Entity “Disclosure” has started'],
+  ['ar', 'نشر', 'بدأ تحويل وضع التخزين للكيان «Disclosure»'],
+] as const)('A started storage switch refuses Publish with a sentence in %s', async (locale, button, sentence) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    if (url.endsWith('/review'))
+      return review('reviewer', { definitions: [{ kind: 'DataModel', key: 'Disclosure', draft: '{"fields":[{"name":"note"}]}', active: '{"fields":[]}' }] })
+    return json({ error: 'storage_switch_started', kind: 'DataModel', key: 'Disclosure', errors: ['server text'] }, 400)
+  }))
+  render(<ReviewScreen application="hr" lang={locale} />)
+  fireEvent.click(await screen.findByRole('button', { name: button }))
+  const row = await screen.findByRole('region', { name: 'DataModel · Disclosure' })
+  expect((await within(row).findByRole('alert')).textContent).toContain(sentence)
+  expect(within(row).queryByText('server text')).toBeNull()
+})
+
+test.each([
+  [{ error: 'invalid_data_model_change', errors: [{ field: 'lines.amount', rule: 'removed', message: 'lines.amount is not additive.' }] }, 'lines.amount is not additive.'],
+  [{ error: 'invalid_page', errors: ['page: role "x" does not exist'] }, 'page: role "x" does not exist'],
+  [{ error: 'invalid_permission', detail: 'field "lines" is unknown' }, 'field "lines" is unknown'],
+])('A refused Publish that names no Definition still says why: %o', async (body, reason) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    return url.endsWith('/review') ? review() : json(body, 400)
+  }))
+  render(<ReviewScreen application="hr" lang={lang} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Publish' }))
+  expect(await screen.findByText(`Publish failed: ${reason}`)).toBeTruthy()
+})
+
+test.each([
+  ['en', 'Publish', 'Not published: the first step of Workflow “Approval” is not clear.'],
+  ['ar', 'نشر', 'لم يتم النشر: الخطوة الأولى في سير العمل «Approval» غير واضحة.'],
+] as const)('A Workflow with no clear first step is explained in %s', async (locale, button, sentence) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    return url.endsWith('/review') ? review()
+      : json({ error: 'workflow_start_step_unclear', workflow: 'Approval', errors: ['server text'] }, 400)
+  }))
+  render(<ReviewScreen application="hr" lang={locale} />)
+  fireEvent.click(await screen.findByRole('button', { name: button }))
+  expect(await screen.findByText((text) => text.includes(sentence))).toBeTruthy()
+  expect(screen.queryByText(/server text/)).toBeNull()
+})
+
 test('Review_screen_is_keyboard_accessible', async () => {
   const send = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
     const url = String(input)

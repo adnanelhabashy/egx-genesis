@@ -73,6 +73,8 @@ test('AdminApp_states', async () => {
       pluginEnabled = body?.enabled === true
       return new Response(null, { status: 204 })
     }
+    if (url === `/api/admin/storage-switches/${application.id}`)
+      return json({ items: [{ entity: 'Disclosure', state: 'Approved' }] })
     if (url.startsWith('/api/admin/directory?'))
       return json({ items: [{ kind: 'user', id: adminUserId, displayName: 'Sara Adel', username: 'sara.adel' }] })
     if (url === `/api/admin/applications/hr/memberships/${adminUserId}` && method === 'PUT') {
@@ -101,6 +103,7 @@ test('AdminApp_states', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
   expect(await screen.findByText('examiner')).toBeTruthy()
   expect(screen.getByText('No memberships yet.')).toBeTruthy()
+  expect(await screen.findByRole('link', { name: 'Open switch: Disclosure' })).toBeTruthy()
 
   // Search the directory and grant Creator+Reviewer to the Admin themselves.
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search users and groups' }), { target: { value: 'ad' } })
