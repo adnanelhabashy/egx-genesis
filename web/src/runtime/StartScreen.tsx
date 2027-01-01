@@ -10,6 +10,7 @@ import { formFields, isFormSchema, withoutButtons, type FormSchema } from '../fo
 import type { ThemeTokens } from '../forms/themeTokens'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import { fieldMessage } from '../forms/fieldMessage'
 import { submissionValues } from '../forms/formValues'
 import { Alert, AlertDescription, AlertTitle } from '../ui/components/alert'
 import { Button } from '../ui/components/button'
@@ -35,7 +36,7 @@ function readContent(body: unknown): string | undefined {
 }
 
 export function StartScreen({ entryPoints, theme, onStart }: StartScreenProps) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const [chosen, setChosen] = useState<EntryPoint | null>(null)
   const [form, setForm] = useState<FormSchema | null>(null)
   const [lookups, setLookups] = useState<LookupMap>({})
@@ -167,7 +168,7 @@ export function StartScreen({ entryPoints, theme, onStart }: StartScreenProps) {
             <ul className="list-disc space-y-1 ps-5">
               {fieldErrors.map((error) => (
                 <li key={`${error.field}:${error.message}`}>
-                  {labels.get(error.field) ?? error.field}: {error.message}
+                  {labels.get(error.field) ?? error.field}: {fieldMessage(locale, error.message)}
                 </li>
               ))}
             </ul>

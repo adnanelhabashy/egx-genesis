@@ -8,6 +8,7 @@ import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import { t, type Locale } from '../i18n/strings'
 import { readRuleSet } from '../rules/definition'
+import { fieldMessage } from './fieldMessage'
 import { displayValues, submissionValues } from './formValues'
 import { normalizeGridSchema, registerAccessibleGridComponent } from './accessibleGrid'
 import { registerAttachmentComponent } from './attachment'
@@ -43,7 +44,7 @@ function readId(body: unknown): string | undefined {
 }
 
 // RFC 9457 ValidationProblem: { errors: { field: [messages] } }.
-function readProblem(body: unknown): SubmissionError[] {
+function readProblem(body: unknown, locale: Locale): SubmissionError[] {
   if (typeof body !== 'object' || body === null || !('errors' in body)
     || typeof body.errors !== 'object' || body.errors === null)
     return []
@@ -51,7 +52,7 @@ function readProblem(body: unknown): SubmissionError[] {
   for (const [field, messages] of Object.entries(body.errors)) {
     if (!Array.isArray(messages)) continue
     for (const message of messages)
-      if (typeof message === 'string') errors.push({ path: field, message, fromServer: true })
+      if (typeof message === 'string') errors.push({ path: field, message: fieldMessage(locale, message), fromServer: true })
   }
   return errors
 }
@@ -75,7 +76,7 @@ export async function postRecord(entity: string, data: unknown, locale: Locale):
         : { id }
     }
 
-    const problem = readProblem(body)
+    const problem = readProblem(body, locale)
     if (problem.length > 0) return { errors: problem }
     return {
       errors: [{
