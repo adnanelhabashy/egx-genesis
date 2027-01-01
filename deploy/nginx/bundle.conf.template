@@ -25,9 +25,9 @@ server {
     root /usr/share/nginx/html;
     index ${EGX_BUNDLE_ENTRY};
     access_log /dev/stdout egx_bundle_redacted;
-    # nginx's error log prints the request line; keep it at crit so a credential URL never
-    # reaches stderr through an upstream/static error.
-    error_log /dev/stderr crit;
+    # nginx's error log prints the raw request line and Referer and has no redaction format. Even
+    # crit leaks the token (a stat() refused with EACCES), so only emerg, which names no request.
+    error_log /dev/stderr emerg;
 
     # Probe target for Compose and the load balancer. It answers even while the API is down,
     # so a host is only marked unhealthy when the bundle itself cannot be served.
