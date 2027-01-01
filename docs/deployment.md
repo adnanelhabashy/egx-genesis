@@ -55,7 +55,8 @@ scan; Mayan is never the authorization point for a Business Record. The services
 
 - **Services.** `mayan` (Mayan 4.12.2), `mayan-postgres` (PostgreSQL 14.15), `mayan-redis`
   (Redis 7.4.5), `seaweedfs-init` (idempotent bucket creation) and the one-shot `mayan-setup`
-  provisioning job. `mailpit` exists in `compose.yml` only (dev/test SMTP sink); the production
+  provisioning job. `deploy/deploy-host.sh` runs the two one-shot jobs after the services are
+  healthy. `mailpit` exists in `compose.yml` only (dev/test SMTP sink); the production
   `deploy/compose.yml` has no Mailpit and points Mayan's mailer at the internal EGX relay.
 - **Buckets and identities.** SeaweedFS renders two S3 identities from the environment at
   start (`docker/seaweedfs/entrypoint.sh`): the Genesis key can only read/write/list
