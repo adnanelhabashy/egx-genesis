@@ -53,9 +53,12 @@ public sealed class MigrationsTests
         // login (the only deploy-path identity that can create schemas on an existing
         // database) and the migration runner converges — no manual step anywhere.
         var current = await File.ReadAllTextAsync("bootstrap.sql");
+        // T24/#136: the fixed bootstrap owns email by egx_migrator and grants runtime USAGE;
+        // simulate a pre-T24 database by dropping those new lines.
         var mainBootstrap = current
-            .Replace("CREATE SCHEMA IF NOT EXISTS email AUTHORIZATION egx_ddl;", "")
-            .Replace("GRANT ALL ON SCHEMA email TO egx_migrator;", "");
+            .Replace("CREATE SCHEMA IF NOT EXISTS email AUTHORIZATION egx_migrator;", "")
+            .Replace("ALTER SCHEMA email OWNER TO egx_migrator;", "")
+            .Replace("GRANT USAGE ON SCHEMA email TO egx_audit, egx_workflows;", "");
         Assert.NotEqual(current, mainBootstrap);
 
         await using var db = await ThrowawayDatabase.CreateAsync(mainBootstrap);
@@ -71,6 +74,10 @@ public sealed class MigrationsTests
             "SELECT to_regclass('email.email_designs')::text"));
         Assert.Equal("email.email_deliveries", await db.ScalarAsync<string>(
             "SELECT to_regclass('email.email_deliveries')::text"));
+        Assert.True(await db.ScalarAsync<bool>(
+            "SELECT has_schema_privilege('egx_audit', 'email', 'usage')"));
+        Assert.True(await db.ScalarAsync<bool>(
+            "SELECT has_schema_privilege('egx_workflows', 'email', 'usage')"));
     }
 
     [Theory]

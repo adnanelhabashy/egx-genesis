@@ -437,9 +437,11 @@ psql -h 127.0.0.1 -U egx_admin -d egx_genesis -v ON_ERROR_STOP=1 \
 | `egx_reporting`, `egx_audit_reader` | read-only reporting login and audit-chain verifier/forwarder login |
 | `egx_retention` | `LOGIN NOINHERIT NOBYPASSRLS`; deletes expired idempotency rows across Applications (#87) |
 
-Re-run this bootstrap (idempotent) when upgrading a database that predates T24: the `email`
-schema is now owned by `egx_migrator` and grants `USAGE` to `egx_audit` and `egx_workflows`
-(migration 055 cannot grant on a schema owned by `egx_ddl`).
+Upgrading a database that predates T24 needs no manual GRANT: `worker migrate` calls
+`EnsureModuleSchemasAsync`, which keeps an existing `email` schema owned by `egx_ddl`, grants `egx_migrator` ALL with
+grant option (so migration 055 can create tables and grant) and grants `USAGE` to `egx_audit`
+and `egx_workflows`; a fresh bootstrap owns `email` by `egx_migrator` and grants the same
+runtime roles.
 
 **2. Versioned migrations on every deploy.** `scripts/deploy.sh` runs
 `docker compose run --rm --no-deps worker migrate` once on the first host before draining any
