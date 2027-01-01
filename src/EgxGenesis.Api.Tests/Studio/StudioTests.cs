@@ -546,6 +546,9 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
         Assert.False(await ScalarAsync<bool>(
             "SELECT \"IsPublished\" FROM \"Elsa\".\"WorkflowDefinitions\" WHERE \"DefinitionId\" = $1 AND \"IsLatest\"",
             definitionId));
+        Assert.Equal(1L, await ScalarAsync<long>(
+            "SELECT count(*) FROM applications.definitions WHERE application_id = $1 AND kind = 'Workflow' AND key = $2",
+            fixture.ApplicationA.Id, definitionId));
     }
 
     [Fact]

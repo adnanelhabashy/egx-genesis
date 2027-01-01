@@ -215,6 +215,7 @@ public static class StudioHostFactory
         builder.Services.Replace(ServiceDescriptor.Scoped<IRemoteBackendAccessor, ApplicationRemoteBackend>());
         builder.Services.AddDashboardModule();
         builder.Services.AddStudioWorkflows();
+        builder.Services.AddSingleton<SyncSavedWorkflowDraft>();
         configureServices?.Invoke(builder.Services);
 
         var app = builder.Build();
@@ -273,7 +274,10 @@ public static class StudioHostFactory
         app.Services.GetRequiredService<Config>().Endpoints.Configurator = endpoint =>
         {
             if (endpoint.ReqDtoType == typeof(Elsa.Workflows.Management.Models.SaveWorkflowDefinitionRequest))
+            {
                 endpoint.PreProcessor<RequirePublishPermission>(Order.Before);
+                endpoint.PostProcessor<SyncSavedWorkflowDraft>(Order.After);
+            }
         };
         app.UseMiddleware<PluginDescriptorFilter>();
         app.UseWorkflowsApi();

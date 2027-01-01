@@ -57,6 +57,68 @@ public sealed class SignaturePublishTests(SharedTablesFixture db) : IClassFixtur
         Assert.Empty(errors);
     }
 
+    [Fact]
+    public async Task Publish_accepts_the_unchanged_elsa_graphical_task_with_signature_and_email_approval()
+    {
+        await db.ResetDataAsync();
+        await SeedReleaseAsync();
+        var applications = Applications();
+        const string graphical = """
+            {"type":"Elsa.Flowchart","id":"flow","activities":[
+              {"type":"EgxGenesis.Modules.Workflows.HumanTaskActivity","id":"task-1",
+               "taskName":{"typeName":"String","expression":{"type":"Literal","value":"T27 Signature Review"}},
+               "formKey":{"typeName":"String","expression":{"type":"Literal","value":"review"}},
+               "assigneeId":{"typeName":"Guid","expression":{"type":"Literal","value":"17617617-0000-0000-0000-0000000000b0"}},
+               "assignmentRule":{"typeName":"String","expression":{"type":"Literal","value":"user"}},
+               "requireSignature":{"typeName":"Boolean","expression":{"type":"Literal","value":"True"}},
+               "signatureField":{"typeName":"String","expression":{"type":"Literal","value":"document"}},
+               "signaturePlacement":{"typeName":"String","expression":{"type":"Literal","value":"last-page"}},
+               "emailApproval":{"typeName":"Boolean","expression":{"type":"Literal","value":"True"}},
+               "emailApprovalTokenHours":{"typeName":"Int32","expression":{"type":"Literal","value":"24"}},
+               "allowedOutcomes":{"typeName":"String[]","expression":{"type":"Object","value":"[\"Accept\",\"Reject\"]"}},
+               "fieldAccess":null},
+              {"type":"Elsa.Finish","id":"end"}],
+             "connections":[
+              {"source":{"activity":"task-1","port":"Accept"},"target":{"activity":"end","port":"In"}},
+              {"source":{"activity":"task-1","port":"Reject"},"target":{"activity":"end","port":"In"}}]}
+            """;
+        await applications.SaveDraftAsync(App, Actor, DefinitionKind.Workflow, "graphical", graphical, 0);
+        var saved = await applications.GetDraftAsync(App, new DefinitionKey(DefinitionKind.Workflow, "graphical"));
+        Assert.NotNull(saved);
+        using var normalized = JsonDocument.Parse(saved!.Content);
+        var task = normalized.RootElement.GetProperty("activities")[0];
+        Assert.Equal("Literal", task.GetProperty("allowedOutcomes").GetProperty("expression").GetProperty("type").GetString());
+        Assert.False(task.TryGetProperty("fieldAccess", out _));
+        var drafts = await applications.GetChangedDraftsAsync(App);
+        var errors = await DefinitionValidator.ValidateAsync(App, drafts, Records(), applications);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task Normalized_elsa_graph_still_refuses_an_unwired_reject_outcome()
+    {
+        await db.ResetDataAsync();
+        await SeedReleaseAsync();
+        var applications = Applications();
+        const string graphical = """
+            {"type":"Elsa.Flowchart","id":"flow","activities":[
+              {"type":"EgxGenesis.Modules.Workflows.HumanTaskActivity","id":"task-1",
+               "formKey":{"typeName":"String","expression":{"type":"Literal","value":"review"}},
+               "assigneeId":{"typeName":"Guid","expression":{"type":"Literal","value":"17617617-0000-0000-0000-0000000000b0"}},
+               "assignmentRule":{"typeName":"String","expression":{"type":"Literal","value":"user"}},
+               "requireSignature":{"typeName":"Boolean","expression":{"type":"Literal","value":"True"}},
+               "signatureField":{"typeName":"String","expression":{"type":"Literal","value":"document"}},
+               "emailApproval":{"typeName":"Boolean","expression":{"type":"Literal","value":"True"}},
+               "allowedOutcomes":{"typeName":"String[]","expression":{"type":"Object","value":"[\"Accept\",\"Reject\"]"}},
+               "fieldAccess":null}],
+             "connections":[{"source":{"activity":"task-1","port":"Accept"},"target":{"activity":"end","port":"In"}}]}
+            """;
+        await applications.SaveDraftAsync(App, Actor, DefinitionKind.Workflow, "graphical", graphical, 0);
+        var drafts = await applications.GetChangedDraftsAsync(App);
+        var errors = await DefinitionValidator.ValidateAsync(App, drafts, Records(), applications);
+        Assert.Contains(errors, error => error.Message.Contains("Outcome \"Reject\" has no connection", StringComparison.Ordinal));
+    }
+
     private IApplications Applications() => Provider().GetRequiredService<IApplications>();
     private IRecords Records() => Provider().GetRequiredService<IRecords>();
 

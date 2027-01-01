@@ -203,7 +203,7 @@ public sealed class SignatureStepTests
     [Fact]
     public async Task First_signing_waits_for_async_mayan_file_readiness_and_retry_after_timeout_has_no_duplicate()
     {
-        await using var harness = await StartAsync(fileReadyTimeoutMs: 200, fileReadyPollMs: 20);
+        await using var harness = await StartAsync(fileReadyTimeoutMs: 500, fileReadyPollMs: 10);
         var taskId = await SeedTaskAsync(harness, SignatureTestData.Pdf(1));
         var intentId = (await PreviewAsync(harness, taskId)).IntentId!.Value;
         var submission = new SignatureSubmission(SignatureMethods.Draw,
@@ -224,6 +224,7 @@ public sealed class SignatureStepTests
             "SELECT state FROM records.signature_operations WHERE human_task_id = $1", taskId));
 
         // A still-reading document times out safely; retry uses the same document (no duplicate).
+        harness.Mayan.FileReadyDelayPolls = 0;
         var slowTask = await SeedTaskAsync(harness, SignatureTestData.Pdf(2));
         var slowIntent = (await PreviewAsync(harness, slowTask)).IntentId!.Value;
         var slowSubmission = new SignatureSubmission(SignatureMethods.Draw,

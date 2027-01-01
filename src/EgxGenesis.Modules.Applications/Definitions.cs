@@ -156,8 +156,12 @@ internal sealed class DefinitionsModule(Func<string> connectionString) : IDefini
         });
 
     public Task<Draft> SaveDraftAsync(Guid applicationId, Guid actorId, DefinitionKind kind, string key,
-        string content, int expectedRevision, CancellationToken cancellationToken = default) =>
-        ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        string content, int expectedRevision, CancellationToken cancellationToken = default)
+    {
+        // T27: the platform validation copy of an Elsa graphical Workflow is canonical JSON.
+        if (kind == DefinitionKind.Workflow)
+            content = WorkflowDraftNormalizer.Normalize(content);
+        return ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             var definitionKey = new DefinitionKey(kind, key);
             // Revision 0 means "create": a create that loses the race must not overwrite the
@@ -214,6 +218,7 @@ internal sealed class DefinitionsModule(Func<string> connectionString) : IDefini
                 throw new RevisionConflictException(currentRevision);
             throw new DefinitionNotFoundException(key);
         });
+    }
 
     public Task<int> DeleteDraftAsync(Guid applicationId, Guid actorId, DefinitionKind kind, string key,
         CancellationToken cancellationToken = default) =>
