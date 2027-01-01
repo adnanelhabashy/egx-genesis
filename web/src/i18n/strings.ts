@@ -241,6 +241,8 @@ export const strings = {
   'attachment.rejected': { ar: 'رُفض الملف: النوع أو الحجم أو المحتوى غير مسموح.', en: 'The file was refused: its type, size or content is not allowed.' },
   'attachment.rateLimited': { ar: 'عدد كبير من المحاولات. انتظر دقيقة.', en: 'Too many uploads. Wait a minute.' },
   'attachment.uploadFailed': { ar: 'تعذّر رفع الملف.', en: 'The upload failed.' },
+  'field.required': { ar: 'هذا الحقل مطلوب.', en: 'This field is required.' },
+  'field.invalidAttachment': { ar: 'لا يمكن استخدام هذا الملف. اختر الملف مرة أخرى.', en: 'This file cannot be used. Choose the file again.' },
   'attachment.unavailable': { ar: 'لا يمكن الرفع: لا يوجد سجل أو بداية مرتبطة بالنموذج.', en: 'Upload is unavailable: this Form has no record or start binding.' },
   'lookup.loading': { ar: 'جارٍ تحميل الخيارات…', en: 'Loading options…' },
   'lookup.empty': { ar: 'لا توجد خيارات.', en: 'No options.' },

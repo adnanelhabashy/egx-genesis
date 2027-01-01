@@ -330,6 +330,29 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
     }
 
     [Fact]
+    public async Task Start_without_an_optional_file_succeeds()
+    {
+        using var browser = await LoginAsync();
+        Assert.Equal(2, await fixture.PublishNextAsync(
+            (DefinitionKind.DataModel, EntryPointStartFixture.Entity,
+                """{"fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string"},{"name":"incidentDate","type":"date"},{"name":"occurredAt","type":"datetime"},{"name":"quotation","type":"attachment"}]}""", 1),
+            (DefinitionKind.Form, EntryPointStartFixture.FormKey,
+                """
+                {"title":"Disclosure","name":"Disclosure","entity":"Disclosure","components":[
+                  {"type":"number","key":"amount","label":"Amount","validate":{"required":true}},
+                  {"type":"attachment","key":"quotation","label":"Quotation"}
+                ]}
+                """, 1)));
+
+        // #528: what the browser sends when nobody chose a file.
+        using var response = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId = Guid.NewGuid(), data = new { amount = 100, quotation = "" } });
+
+        Assert.True(response.StatusCode == HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        Assert.False(await fixture.ScalarAsync<bool>("SELECT data ? 'quotation' FROM records.business_records"));
+    }
+
+    [Fact]
     public async Task Builder_saved_validate_settings_answer_400_not_500()
     {
         using var browser = await LoginAsync();

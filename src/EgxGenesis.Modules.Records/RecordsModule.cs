@@ -287,6 +287,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             payload = filtered.RootElement.Clone();
         }
 
+        payload = WithoutEmptyAttachments(fields, payload);
+
         // Entity-level create never opens a field: every written field needs its own
         // write grant, and one unwritable field rejects the whole record.
         var unwritable = new List<string>();
@@ -828,6 +830,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             payload = completed.RootElement.Clone();
         }
 
+        payload = WithoutEmptyAttachments(model.Fields, payload, stored);
+
         var unwritable = new List<string>();
         foreach (var property in payload.EnumerateObject())
         {
@@ -1305,6 +1309,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             payload = completed.RootElement.Clone();
         }
 
+        payload = WithoutEmptyAttachments(versionFields, payload, stored);
+
         var unwritable = new List<string>();
         foreach (var property in payload.EnumerateObject())
             if (versionFields.Any(field => field.Name == property.Name)
@@ -1595,6 +1601,27 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 errors.Add(new RecordError(fieldName, "lookup_unavailable"));
         }
         return errors;
+    }
+
+    // #528: Form.io sends "" for an Attachment nobody chose. That is no value: the field is not
+    // written, unless the record holds a file, which "" then clears like an explicit null.
+    private static JsonElement WithoutEmptyAttachments(IReadOnlyList<DataModelField> fields,
+        JsonElement payload, JsonObject? stored = null)
+    {
+        var empty = fields.Where(field => field.Type == "attachment"
+                && payload.TryGetProperty(field.Name, out var value)
+                && value.ValueKind == JsonValueKind.String && value.GetString()!.Length == 0)
+            .Select(field => field.Name).ToList();
+        if (empty.Count == 0)
+            return payload;
+        var data = JsonNode.Parse(payload.GetRawText())!.AsObject();
+        foreach (var name in empty)
+            if (stored?[name] is null)
+                data.Remove(name);
+            else
+                data[name] = null;
+        using var document = JsonDocument.Parse(data.ToJsonString());
+        return document.RootElement.Clone();
     }
 
     private static List<RecordError> Validate(

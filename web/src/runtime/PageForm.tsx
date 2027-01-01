@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLinkIcon, RotateCcwIcon } from 'lucide-react'
 import FormRenderer, { postRecord, type FormRendererHandle } from '../forms/FormRenderer'
+import { fieldMessage } from '../forms/fieldMessage'
 import { submissionValues } from '../forms/formValues'
 import { readLookupMap, type LookupMap } from '../forms/lookup'
 import { formFields, isFormSchema, withoutButtons, type FormSchema } from '../forms/schema'
@@ -128,7 +129,7 @@ export default function PageForm({ formKey, theme, onOpenRecord }: {
             <AlertDescription>
               <ul className="list-disc space-y-1 ps-5">
                 {problems.map(({ field, message }) => (
-                  <li key={`${field}:${message}`}>{field && field !== '$' ? `${labels.get(field) ?? field}: ` : ''}{message}</li>
+                  <li key={`${field}:${message}`}>{field && field !== '$' ? `${labels.get(field) ?? field}: ` : ''}{fieldMessage(locale, message)}</li>
                 ))}
               </ul>
             </AlertDescription>

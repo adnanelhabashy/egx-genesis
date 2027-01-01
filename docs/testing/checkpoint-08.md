@@ -109,7 +109,6 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 - #518 and #522: known gaps in the storage switch.
 - A Workflow where every step has an incoming arrow (send-back loops) needs a **Start** activity, connected to its first step. Without it Publish is refused and says so (#526).
 - #527: Review does not list a change made only in Elsa Studio.
-- #528: an attachment left empty stops a Workflow start. Choose a file.
 - #530: small display problems found in the walk.
 - A Workflow published before #526 was fixed is not checked again until it changes. It can therefore still start at the wrong step; add a **Start** activity in Elsa Studio and publish it.
 

@@ -62,3 +62,21 @@ test('Start_shows_the_server_field_error_and_sends_the_form_io_value', async () 
   // #542: the Form's own Submit button would save the record without starting the Workflow.
   expect(shownKeys).toEqual(['incidentDate'])
 })
+
+// #528: the server names some refusals with a code; the reader sees a sentence in their language.
+test.each([
+  ['en', 'Start', 'invalid_attachment', 'Incident date: This file cannot be used. Choose the file again.'],
+  ['ar', 'ابدأ', 'attachment_not_bindable', 'Incident date: لا يمكن استخدام هذا الملف. اختر الملف مرة أخرى.'],
+  ['ar', 'ابدأ', 'Required.', 'Incident date: هذا الحقل مطلوب.'],
+] as const)('Start_shows_a_sentence_for_a_code in %s', async (locale, start, code, sentence) => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ content: JSON.stringify(schema) })))
+  render(
+    <LocaleProvider initialLocale={locale}>
+      <StartScreen entryPoints={[entryPoint]}
+        onStart={vi.fn().mockRejectedValue(new StartRefusedError(400, [{ field: 'incidentDate', message: code }]))} />
+    </LocaleProvider>,
+  )
+  screen.getByRole('button', { name: 'disclosure' }).click()
+  ;(await screen.findByRole('button', { name: start })).click()
+  expect((await screen.findByText((text) => text.includes(sentence))).textContent).toBe(sentence)
+})
