@@ -129,6 +129,15 @@ public class SecurityHeadersTests
         Assert.Contains("csrf_required", otherBody);
     }
 
+    [Theory]
+    [InlineData("/admin/email-designer", true)]
+    [InlineData("/admin/audit", true)]
+    [InlineData("/admin/email-designer/", false)]
+    [InlineData("/api/admin/email-designer", false)]
+    [InlineData("/tasks", true)]
+    public void Runtime_shell_routes_include_the_email_designer(string path, bool expected) =>
+        Assert.Equal(expected, RuntimeShellRoutes.IsShellRoute(path));
+
     [Fact]
     public async Task Api_request_logs_never_contain_sign_or_enrollment_credentials()
     {

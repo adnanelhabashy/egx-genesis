@@ -370,14 +370,11 @@ app.UseRequestLocalization("en", "ar");
 // sync with RuntimeApp.tsx) are rewritten; /api, /bff and static assets keep their normal
 // answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
 // its normal headers.
-var runtimeShellRoute = new Regex(
-    @"^/(tasks(/[^/]+)?|disclosures|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/email-designer|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources|incidents))?|delegations|account/(tokens|totp)|records/[^/]+/[^/]+|reports/[^/]+)$",
-    RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
     var isExternalApp = ApplicationHost.ApplicationOf(context)?.External == true;
     if (HttpMethods.IsGet(context.Request.Method)
-        && (runtimeShellRoute.IsMatch(context.Request.Path.Value ?? "")
+        && (RuntimeShellRoutes.IsShellRoute(context.Request.Path.Value ?? "")
             || (context.Request.Path == "/" && isExternalApp)))
     {
         context.Request.Path = "/runtime.html";
