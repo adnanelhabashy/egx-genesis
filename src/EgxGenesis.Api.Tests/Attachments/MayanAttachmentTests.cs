@@ -1061,6 +1061,8 @@ internal sealed class FakeMayanClient : IMayanClient
     public bool DriftRetention { get; set; }
     public bool HideSearch { get; set; }
     public bool MissingFile { get; set; }
+    public int FileReadyDelayPolls { get; set; }
+    private readonly Dictionary<long, int> pendingFilePolls = new();
     public HashSet<long> MissingFileIds { get; } = [];
     public int LabelDelayChecks { get; set; }
     public bool PagePreviewFails { get; set; }
@@ -1164,6 +1166,7 @@ internal sealed class FakeMayanClient : IMayanClient
             id = nextDoc++;
             documents[id] = new Doc(id, label, bytes.ToArray(), documentTypeId, id + 1000, id + 2000);
             files[(id, id + 1000)] = bytes.ToArray();
+            if (FileReadyDelayPolls > 0) pendingFilePolls[id] = FileReadyDelayPolls;
             UploadCalls++;
         }
         if (LoseFirstUploadReply)
@@ -1191,9 +1194,20 @@ internal sealed class FakeMayanClient : IMayanClient
     {
         Check();
         lock (gate)
-            return Task.FromResult(documents.TryGetValue(documentId, out var doc)
-                ? new MayanDocumentInfo(doc.Id, doc.Label, doc.FileId, doc.VersionId)
-                : null);
+        {
+            if (!documents.TryGetValue(documentId, out var doc)) return Task.FromResult<MayanDocumentInfo?>(null);
+            if (pendingFilePolls.TryGetValue(documentId, out var remaining) && remaining > 0)
+            {
+                pendingFilePolls[documentId] = remaining - 1;
+                return Task.FromResult<MayanDocumentInfo?>(new MayanDocumentInfo(doc.Id, doc.Label, null, null));
+            }
+            return Task.FromResult<MayanDocumentInfo?>(new MayanDocumentInfo(doc.Id, doc.Label, doc.FileId, doc.VersionId));
+        }
+    }
+
+    public void ReleaseFiles()
+    {
+        lock (gate) pendingFilePolls.Clear();
     }
 
     public async Task<MayanDocumentInfo?> FindByLabelAsync(string label,

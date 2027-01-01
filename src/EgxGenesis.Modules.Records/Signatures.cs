@@ -1108,6 +1108,12 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                     return UnavailableResult();
                 }
             }
+            if (document.FileId is null)
+            {
+                // Mayan processes uploaded files asynchronously (T26/#144): wait briefly so the
+                // first signing attempt succeeds; the persisted claim keeps any timeout retry-safe.
+                document = await WaitForFileReadyAsync(document, cancellationToken);
+            }
             if (document.FileId is not { } fileId)
             {
                 await PersistRemoteIdAsync(claim, document.Id, cancellationToken);
@@ -1148,6 +1154,29 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
             return ResultOf(current);
         return current is not null && !SameOperation(current, request) ? StaleResult() : BusyResult();
     }
+
+    private async Task<MayanDocumentInfo> WaitForFileReadyAsync(MayanDocumentInfo document,
+        CancellationToken cancellationToken)
+    {
+        var timeoutMs = SettingMilliseconds("Signatures:FileReadyTimeoutMs", 10_000);
+        var pollMs = SettingMilliseconds("Signatures:FileReadyPollMs", 300);
+        var deadline = DateTimeOffset.UtcNow.AddMilliseconds(timeoutMs);
+        while (document.FileId is null)
+        {
+            var remaining = deadline - DateTimeOffset.UtcNow;
+            if (remaining <= TimeSpan.Zero) break;
+            await Task.Delay(remaining < TimeSpan.FromMilliseconds(pollMs)
+                ? remaining
+                : TimeSpan.FromMilliseconds(pollMs), cancellationToken);
+            var refreshed = await mayan.GetDocumentAsync(document.Id, cancellationToken);
+            if (refreshed is null) return document;
+            document = refreshed;
+        }
+        return document;
+    }
+
+    private int SettingMilliseconds(string key, int fallback) =>
+        int.TryParse(setting(key), out var value) && value > 0 ? value : fallback;
 
     private static async Task<byte[]?> ReadStagedAsync(Stream content, CancellationToken cancellationToken)
     {

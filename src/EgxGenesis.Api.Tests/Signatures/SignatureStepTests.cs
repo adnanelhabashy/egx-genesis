@@ -42,7 +42,7 @@ public sealed class SignatureStepTests
         }
     }
 
-    private static async Task<Harness> StartAsync()
+    private static async Task<Harness> StartAsync(int? fileReadyTimeoutMs = null, int? fileReadyPollMs = null)
     {
         var db = await ThrowawayDatabase.CreateAsync();
         await MigrationRunner.ApplyAsync(db.DeployConnectionString);
@@ -57,6 +57,8 @@ public sealed class SignatureStepTests
             ["Secrets:SignatureImageKey"] = Convert.ToBase64String(
                 Enumerable.Range(1, 32).Select(i => (byte)i).ToArray()),
             ["Signatures:ImageKeyReference"] = "SignatureImageKey",
+            ["Signatures:FileReadyTimeoutMs"] = fileReadyTimeoutMs?.ToString(),
+            ["Signatures:FileReadyPollMs"] = fileReadyPollMs?.ToString(),
         }).Build();
         var services = new ServiceCollection()
             .AddSingleton<IConfiguration>(config)
@@ -196,6 +198,53 @@ public sealed class SignatureStepTests
             actorDisplayName: "Sara Adel");
         Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
         Assert.Equal(0, harness.Mayan.EnsureDocumentTypeCalls);
+    }
+
+    [Fact]
+    public async Task First_signing_waits_for_async_mayan_file_readiness_and_retry_after_timeout_has_no_duplicate()
+    {
+        await using var harness = await StartAsync(fileReadyTimeoutMs: 200, fileReadyPollMs: 20);
+        var taskId = await SeedTaskAsync(harness, SignatureTestData.Pdf(1));
+        var intentId = (await PreviewAsync(harness, taskId)).IntentId!.Value;
+        var submission = new SignatureSubmission(SignatureMethods.Draw,
+            Convert.ToBase64String(SignatureTestData.ValidPng()), IntentId: intentId);
+        var storedBefore = harness.Mayan.StoredDocuments;
+
+        // A short delay succeeds on the first attempt (bounded polling).
+        harness.Mayan.FileReadyDelayPolls = 3;
+        var completed = await harness.Workflows.CompleteTask(harness.ApplicationId, taskId,
+            harness.ActorId, [], 1, HumanTaskOutcomes.Accept, signature: submission,
+            actorDisplayName: "Sara Adel");
+        Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
+        Assert.Equal(1, harness.Mayan.UploadCalls);
+        Assert.Equal(storedBefore + 1, harness.Mayan.StoredDocuments);
+        await using var admin = new NpgsqlConnection(harness.Db.AdminConnectionString);
+        await admin.OpenAsync();
+        Assert.Equal("Committed", await ScalarAsync<string>(admin,
+            "SELECT state FROM records.signature_operations WHERE human_task_id = $1", taskId));
+
+        // A still-reading document times out safely; retry uses the same document (no duplicate).
+        var slowTask = await SeedTaskAsync(harness, SignatureTestData.Pdf(2));
+        var slowIntent = (await PreviewAsync(harness, slowTask)).IntentId!.Value;
+        var slowSubmission = new SignatureSubmission(SignatureMethods.Draw,
+            Convert.ToBase64String(SignatureTestData.ValidPng()), IntentId: slowIntent);
+        var uploadsBefore = harness.Mayan.UploadCalls;
+        var storedSlow = harness.Mayan.StoredDocuments;
+        harness.Mayan.FileReadyDelayPolls = 1000;
+        var unavailable = await harness.Workflows.CompleteTask(harness.ApplicationId, slowTask,
+            harness.ActorId, [], 1, HumanTaskOutcomes.Accept, signature: slowSubmission,
+            actorDisplayName: "Sara Adel");
+        Assert.Equal(TaskCompletionStatus.SignatureUnavailable, unavailable.Status);
+        Assert.Equal(uploadsBefore + 1, harness.Mayan.UploadCalls);
+        Assert.Equal("Pending", await ScalarAsync<string>(admin,
+            "SELECT state FROM workflows.human_tasks WHERE id = $1", slowTask));
+        harness.Mayan.ReleaseFiles();
+        var retried = await harness.Workflows.CompleteTask(harness.ApplicationId, slowTask,
+            harness.ActorId, [], 1, HumanTaskOutcomes.Accept, signature: slowSubmission,
+            actorDisplayName: "Sara Adel");
+        Assert.Equal(TaskCompletionStatus.Completed, retried.Status);
+        Assert.Equal(uploadsBefore + 1, harness.Mayan.UploadCalls);
+        Assert.Equal(storedSlow + 1, harness.Mayan.StoredDocuments);
     }
 
     [Fact]

@@ -756,6 +756,8 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         var (token, _, _) = await IssueAndReadAsync(harness, taskId);
         var (cookie, csrf) = await VerifyOkAsync(harness, token, secret);
         var intentId = await PageIntentAsync(harness, cookie);
+        // Mayan creates the file asynchronously (T26/#144): the first email approval waits for it.
+        harness.Mayan.FileReadyDelayPolls = 3;
         var signature = new
         {
             method = "draw",
@@ -1062,6 +1064,8 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         var (token, _, _) = await IssueAndReadAsync(harness, taskId);
         var (cookie, csrf) = await VerifyOkAsync(harness, token, secret);
         var intentId = await PageIntentAsync(harness, cookie);
+        // Mayan creates the file asynchronously (T26/#144): the first email approval waits for it.
+        harness.Mayan.FileReadyDelayPolls = 3;
         var signature = new
         {
             method = "draw",
