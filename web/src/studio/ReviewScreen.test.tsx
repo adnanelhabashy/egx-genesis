@@ -123,6 +123,28 @@ test.each([
   expect(screen.queryByText(/server text/)).toBeNull()
 })
 
+// #527: a Workflow saved in Elsa Studio is listed under its name, and a list that may be incomplete says so.
+test('A Workflow changed in Elsa Studio is listed by its name', async () => {
+  const flow = (formKey: string) => JSON.stringify({ name: 'Approval', root: {
+    activities: [{ id: 'a1', name: 'Approve', type: 'HumanTask', formKey }], connections: [] } })
+  vi.stubGlobal('fetch', vi.fn(async () => review('reviewer', {
+    definitions: [{ kind: 'Workflow', key: '3f2a', name: 'Approval', active: flow('old'), draft: flow('new') }] })))
+  render(<ReviewScreen application="hr" lang={lang} />)
+  const row = await screen.findByRole('region', { name: 'Workflow · Approval' })
+  expect(within(row).getByText('activities.Approve.formKey')).toBeTruthy()
+})
+
+test.each([
+  ['en', 'Publish', 'The Workflow changes could not be read from Elsa Studio'],
+  ['ar', 'نشر', 'تعذّر قراءة تغييرات سير العمل من Elsa Studio'],
+] as const)('Unread Workflow changes are a warning in %s, not "nothing changed"', async (locale, button, sentence) => {
+  vi.stubGlobal('fetch', vi.fn(async () => review('reviewer', { definitions: [], workflowsUnavailable: true })))
+  render(<ReviewScreen application="hr" lang={locale} />)
+  expect(await screen.findByText((text) => text.includes(sentence))).toBeTruthy()
+  expect(screen.queryByText(/No Definitions to review|لا توجد تعريفات للمراجعة/)).toBeNull()
+  expect((screen.getByRole('button', { name: button }) as HTMLButtonElement).disabled).toBe(true)
+})
+
 test('Review_screen_is_keyboard_accessible', async () => {
   const send = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
     const url = String(input)

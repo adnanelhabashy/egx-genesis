@@ -553,6 +553,14 @@ internal sealed class ApplicationsModule(
             clearSubmission.Parameters.AddWithValue(applicationId);
             await clearSubmission.ExecuteNonQueryAsync(cancellationToken);
         }
+        // A saved Draft clears its own note, but a Workflow is saved in Elsa Studio, so its note
+        // ends here or it would show again on the next change (#527).
+        await using (var clearNotes = new NpgsqlCommand(
+            "DELETE FROM applications.review_notes WHERE application_id = $1 AND kind = 'Workflow'", conn, tx))
+        {
+            clearNotes.Parameters.AddWithValue(applicationId);
+            await clearNotes.ExecuteNonQueryAsync(cancellationToken);
+        }
 
         // ADR-0023 / #220: materialise the Release's RolePermissions Definitions in the same
         // transaction (ADR-0053), then audit the commit's writes before COMMIT.

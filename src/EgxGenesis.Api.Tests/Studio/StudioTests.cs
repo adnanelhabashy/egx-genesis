@@ -9,8 +9,10 @@ using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Workflows;
 using EgxGenesis.StudioHost;
 using Elsa.Api.Client.Resources.ActivityDescriptors.Models;
+using Elsa.Studio.Contracts;
 using Elsa.Studio.Workflows.Domain.Contexts;
 using Elsa.Studio.Workflows.Domain.Contracts;
+using Elsa.Studio.Workflows.Domain.Models;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
@@ -463,6 +465,126 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
             pin => pin.DefinitionId == definitionA && pin.Version == 2 && pin.VersionId == versionA2);
     }
 
+    /// <summary>#527: a Workflow is saved in Elsa only, and Review did not list it.</summary>
+    [Fact]
+    public async Task Review_lists_what_changed_in_Elsa_Studio()
+    {
+        // Its own Application: other tests count the Releases of the shared ones.
+        var application = (await fixture.Bff.Factory.Services.GetRequiredService<IApplications>()
+            .CreateAsync("studio-review-" + Guid.NewGuid().ToString("N")[..8], "Studio Review"))!;
+        var userId = await fixture.UserIdAsync();
+        await fixture.Access.GrantMembershipAsync(application.Id, userId, creator: true, reviewer: true);
+        var token = await fixture.UserTokenAsync();
+        var definitionId = await SaveAsync(application, token, "Reviewed v1");
+        var otherId = await SaveAsync(fixture.ApplicationB, await fixture.UserTokenAsync(AdminUsername, AdminPassword),
+            "Other Application");
+
+        await using var host = fixture.CreateBffHost();
+        using var reviewer = fixture.Bff.CreateBrowser(host);
+        await fixture.LoginPlatformAsync(reviewer);
+
+        // New: nothing runs yet.
+        var (added, all) = await ReviewAsync();
+        Assert.Equal("Reviewed v1", added.GetProperty("name").GetString());
+        Assert.Equal(JsonValueKind.Null, added.GetProperty("active").ValueKind);
+        Assert.Contains("\"root\":{", added.GetProperty("draft").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(all, definition => definition.GetProperty("key").GetString() == otherId);
+
+        using var returned = await SendBffAsync(reviewer, host, application, "review/return",
+            new { kind = "Workflow", key = definitionId, note = "Rename it." });
+        Assert.True(returned.IsSuccessStatusCode, await returned.Content.ReadAsStringAsync());
+        Assert.Equal(1L, await NotesAsync());
+
+        // Published: the same content on both sides, and the note is answered.
+        var release1 = await PublishAsync();
+        var (same, _) = await ReviewAsync();
+        Assert.Equal(same.GetProperty("active").GetString(), same.GetProperty("draft").GetString());
+        Assert.Equal(0L, await NotesAsync());
+
+        // Changed in Elsa Studio only.
+        await SaveAsync(application, token, "Reviewed v2", definitionId);
+        var (changed, _) = await ReviewAsync();
+        Assert.Contains("Reviewed v2", changed.GetProperty("draft").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Reviewed v1", changed.GetProperty("active").GetString(), StringComparison.Ordinal);
+
+        // After a Rollback the next Publish would bring v2 back, so Review says so.
+        await PublishAsync();
+        using var rolledBack = await SendBffAsync(reviewer, host, application, "rollback",
+            new { releaseNo = release1, reason = "v2 is wrong" });
+        Assert.Equal(HttpStatusCode.OK, rolledBack.StatusCode);
+        var (pinned, _) = await ReviewAsync();
+        Assert.Contains("Reviewed v2", pinned.GetProperty("draft").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Reviewed v1", pinned.GetProperty("active").GetString(), StringComparison.Ordinal);
+
+        async Task<string> SaveAsync(ApplicationInfo target, string bearer, string name, string? id = null)
+        {
+            using var saved = await fixture.SaveDraftAsync(target, bearer, name, id);
+            Assert.True(saved.StatusCode == HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+            using var document = JsonDocument.Parse(await saved.Content.ReadAsStringAsync());
+            return StudioFixture.Definition(document).GetProperty("definitionId").GetString()!;
+        }
+
+        async Task<(JsonElement Workflow, JsonElement[] All)> ReviewAsync()
+        {
+            using var document = await ReadReviewAsync(reviewer, application);
+            Assert.False(document.RootElement.GetProperty("workflowsUnavailable").GetBoolean());
+            var definitions = document.RootElement.Clone().GetProperty("definitions").EnumerateArray().ToArray();
+            return (Assert.Single(definitions, definition => definition.GetProperty("key").GetString() == definitionId
+                && definition.GetProperty("kind").GetString() == "Workflow"), definitions);
+        }
+
+        async Task<int> PublishAsync()
+        {
+            using var published = await SendBffAsync(reviewer, host, application, "publish");
+            Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+            using var document = JsonDocument.Parse(await published.Content.ReadAsStringAsync());
+            return document.RootElement.GetProperty("release").GetInt32();
+        }
+
+        Task<long> NotesAsync() => ScalarAsync<long>(
+            "SELECT count(*) FROM applications.review_notes WHERE application_id = $1 AND key = $2",
+            application.Id, definitionId);
+    }
+
+    [Fact]
+    public async Task Review_says_when_Elsa_Studio_cannot_be_read()
+    {
+        // Nothing listens on port 1.
+        await using var host = fixture.CreateBffHost(1);
+        using var admin = fixture.Bff.CreateBrowser(host);
+        await fixture.LoginPlatformAsync(admin, AdminUsername, AdminPassword);
+        using var review = await ReadReviewAsync(admin, fixture.ApplicationA);
+        Assert.True(review.RootElement.GetProperty("workflowsUnavailable").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Rollback_in_version_history_answers_with_a_message()
+    {
+        var messages = new RecordedMessages();
+        var services = new ServiceCollection().AddStudioWorkflows();
+        services.AddScoped<IUserMessageService>(_ => messages);
+        var history = Assert.Single(services, service => service.ServiceType == typeof(IWorkflowDefinitionHistoryService));
+        var rollback = new RefusedRollback(null!, messages);
+        Assert.NotNull(history.ImplementationFactory);
+
+        // Cancelled, not failed: Blazor ends the click there and the page stays as it was.
+        var reverting = rollback.RevertAsync(new WorkflowDefinitionVersion("definition", "version", 1));
+        Assert.True(reverting.IsCanceled);
+        Assert.Equal(RefusedRollback.Message, Assert.Single(messages.Shown));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reverting);
+    }
+
+    private sealed class RecordedMessages : IUserMessageService
+    {
+        public List<string> Shown { get; } = [];
+
+        public void ShowSnackbarTextMessage(string message, MudBlazor.Severity severity,
+            Action<MudBlazor.SnackbarOptions>? configure) => Shown.Add(message);
+
+        public void ShowSnackbarTextMessage(IEnumerable<string> messages, MudBlazor.Severity severity,
+            Action<MudBlazor.SnackbarOptions>? configure) => Shown.AddRange(messages);
+    }
+
     [Fact]
     public async Task Studio_offers_and_saves_human_task()
     {
@@ -716,6 +838,14 @@ public sealed class StudioTests(StudioFixture fixture) : IClassFixture<StudioFix
             request.Content = JsonContent.Create(body);
         request.Headers.TryAddWithoutValidation("X-CSRF-Token", token);
         return await browser.SendAsync(request);
+    }
+
+    private async Task<JsonDocument> ReadReviewAsync(HttpClient browser, ApplicationInfo application)
+    {
+        using var response = await browser.GetAsync(
+            new Uri(fixture.PlatformOrigin, $"/api/design/applications/{application.Slug}/review"));
+        Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
     }
 
     private static async Task<IReadOnlyList<WorkflowReleasePin>> WorkflowPinsAsync(

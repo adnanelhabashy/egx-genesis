@@ -64,6 +64,7 @@ public static class WorkflowEngineRegistration
             configure(elsa);
         });
         services.AddScoped<IWorkflowReleasePublisher, WorkflowReleasePublisher>();
+        services.AddScoped<IWorkflowReviewReader, WorkflowReviewReader>();
     }
 
     private static void UsePersistentWorkflows(IModule elsa, string connection, bool distributed,
