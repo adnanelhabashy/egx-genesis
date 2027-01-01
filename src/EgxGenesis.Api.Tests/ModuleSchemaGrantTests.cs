@@ -9,7 +9,8 @@ public sealed class ModuleSchemaFixture : IAsyncLifetime
         ["applications", "access", "records", "workflows", "rules", "integrations", "endpoints", "audit"];
 
     public static string ConnectionStringFor(string module) =>
-        $"Host=127.0.0.1;Port=5432;Username=egx_{module};Password=egx-{module}-dev-only;Database=egx_genesis";
+        $"Host=127.0.0.1;Port=5432;Username=egx_{module};Password=egx-{module}-dev-only;Database=egx_genesis"
+        + PostgresTestSettings.ShortIdle;
     public Task InitializeAsync() => EgxGenesis.Worker.MigrationRunner.ApplyAsync(PostgresTestSettings.DeployConnectionString);
 
     public Task DisposeAsync() => Task.CompletedTask;
