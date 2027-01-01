@@ -931,6 +931,53 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
     }
 
     [Fact]
+    public async Task Reissue_waits_for_an_in_flight_send_between_check_and_relay()
+    {
+        await using var harness = await StartAsync(db);
+        await EnrollAsync(harness, harness.ApproverId);
+        var (taskId, _, _) = await SeedTaskAsync(harness);
+        var (oldToken, oldUrl, oldDelivery) = await IssueAndReadAsync(harness, taskId);
+
+        var relay = new BlockingRelaySender();
+        var services = new ServiceCollection();
+        services.AddSingleton<IDirectory>(new FakeDirectory(
+            new Dictionary<Guid, string> { [harness.ApproverId] = "approver@egx.test" }));
+        services.AddSingleton<IRelaySender>(relay);
+        await using var provider = services.BuildServiceProvider();
+        var worker = new OutboxWorker(provider.GetRequiredService<IServiceScopeFactory>(),
+            harness.Configuration, Microsoft.Extensions.Logging.Abstractions.NullLogger<OutboxWorker>.Instance);
+        var run = worker.RunOnceAsync(default);
+        await relay.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // The worker holds the token + delivery lock and is inside the SMTP call. A reissue now
+        // must wait for the send to finish instead of invalidating under it.
+        var reissue = harness.Workflows.IssueEmailApprovalAsync(harness.ApplicationId, taskId,
+            harness.ApproverId, []);
+        var early = await Task.WhenAny(reissue, Task.Delay(500));
+        Assert.NotEqual(reissue, early);
+
+        relay.Release.TrySetResult();
+        Assert.True(await run >= 1);
+        var reissued = await reissue;
+        Assert.True(reissued.Issued, reissued.ErrorCode);
+
+        var email = Assert.Single(relay.Emails);
+        Assert.Contains(oldUrl, email.Body);
+        Assert.Equal(1L, await CountAsync(harness,
+            "SELECT count(*) FROM email.email_deliveries WHERE id = $1 AND state = 'Sent' AND url_cipher IS NULL",
+            oldDelivery));
+        Assert.Equal(1L, await CountAsync(harness,
+            "SELECT count(*) FROM email.approval_tokens WHERE token_hash = $1 AND invalidation_reason = 'reissued'",
+            EmailApprovals.Hash(oldToken)));
+        Assert.Equal(1L, await CountAsync(harness,
+            """
+            SELECT count(*) FROM email.approval_tokens
+            WHERE application_id = $1 AND human_task_id = $2
+              AND consumed_at IS NULL AND invalidated_at IS NULL
+            """, harness.ApplicationId, taskId));
+    }
+
+    [Fact]
     public async Task Enrollment_seals_totp_secret_and_reset_revokes_tokens_and_tickets()
     {
         await using var harness = await StartAsync(db);
@@ -1724,6 +1771,21 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
 
     private static int CountOccurrences(string haystack, string needle) =>
         needle.Length == 0 ? 0 : (haystack.Length - haystack.Replace(needle, "").Length) / needle.Length;
+
+    private sealed class BlockingRelaySender : IRelaySender
+    {
+        public TaskCompletionSource Entered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public List<RelayEmail> Emails { get; } = [];
+        public async Task SendAsync(RelayEmail email, CancellationToken ct)
+        {
+            Entered.TrySetResult();
+            await Release.Task.WaitAsync(ct);
+            Emails.Add(email);
+        }
+    }
 
     private sealed class FakeRelaySender : IRelaySender
     {

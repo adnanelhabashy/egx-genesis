@@ -173,22 +173,25 @@ internal sealed class OutboxWorker(
         }
         var subject = mail.Language == "ar"
             ? EmailDesigner.ApprovalSubjectAr : EmailDesigner.ApprovalSubjectEn;
-        // T16: revalidate the delivery and its bound token at send time, not only at unseal.
-        if (!await deliveries.IsDeliverableAsync(deliveryId, mail.TokenId, cancellationToken))
+        var email = new RelayEmail(to, subject, mail.Text, mail.Html, mail.Images);
+        // T23 (T21 item 7): lock and revalidate the token + delivery, send, and mark sent in
+        // one transaction. A concurrent reissue/withdrawal waits on the token row, so a
+        // withdrawn link can never be sent as current; if it won first, nothing is sent.
+        var sent = await WorkerScopeAsync(async conn =>
         {
-            await FailApprovalAsync(messageId, deliveryId,
-                "the approval link is no longer active", cancellationToken);
-            return;
-        }
-        await sender.SendAsync(new RelayEmail(to, subject, mail.Text, mail.Html, mail.Images),
-            cancellationToken);
-
-        await WorkerScopeAsync(async conn =>
-        {
+            if (!await deliveries.LockForSendAsync(conn, deliveryId, mail.TokenId, cancellationToken))
+            {
+                await deliveries.FailSendAsync(messageId, deliveryId, conn, cancellationToken);
+                return false;
+            }
+            await sender.SendAsync(email, cancellationToken);
             await deliveries.MarkSentAsync(messageId, applicationId, userId, deliveryId, conn,
                 cancellationToken);
-            return 0;
+            return true;
         }, cancellationToken);
+        if (!sent)
+            logger.LogWarning("Outbox message {MessageId} failed: {Reason}.", messageId,
+                "the approval link is no longer active");
     }
 
     private Task UpdateBacklogMetricsAsync(CancellationToken cancellationToken) =>

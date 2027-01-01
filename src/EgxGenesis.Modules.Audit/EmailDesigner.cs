@@ -470,33 +470,69 @@ public sealed class ApprovalEmailDeliveries(
             tokenId);
     }
 
-    /// <summary>T16: revalidate at send time, immediately before the relay call, that the
-    /// delivery is still Pending and its bound token is still active (never expired, consumed,
-    /// or withdrawn/reissued). A reissue or withdrawal that lands after the unseal cannot send
-    /// the stale link as current.</summary>
-    public async Task<bool> IsDeliverableAsync(Guid deliveryId, Guid? tokenId,
+    /// <summary>T23 (T21 item 7): lock the bound token row FIRST, then the delivery row, in the
+    /// caller's transaction and recheck expiry with wall-clock. Reissue/supersession locks the
+    /// same token row with its UPDATE, so a send and a reissue are serialized: either the
+    /// reissue commits first (this returns false and nothing is sent) or the send completes
+    /// while the link is still current and the reissue waits for it.</summary>
+    public async Task<bool> LockForSendAsync(NpgsqlConnection connection, Guid deliveryId, Guid? tokenId,
         CancellationToken cancellationToken)
     {
-        await using var connection = new NpgsqlConnection(connectionString());
-        await connection.OpenAsync(cancellationToken);
-        await using var command = new NpgsqlCommand(
+        if (tokenId is { } id)
+        {
+            await using (var token = new NpgsqlCommand(
+                """
+                SELECT id FROM email.approval_tokens
+                WHERE id = $1 AND consumed_at IS NULL AND invalidated_at IS NULL
+                  AND expires_at > clock_timestamp()
+                FOR UPDATE
+                """, connection))
+            {
+                token.Parameters.AddWithValue(id);
+                if (await token.ExecuteScalarAsync(cancellationToken) is not Guid) return false;
+            }
+            await using var delivery = new NpgsqlCommand(
+                """
+                SELECT id FROM email.email_deliveries
+                WHERE id = $1 AND token_id = $2 AND state = 'Pending'
+                FOR UPDATE
+                """, connection);
+            delivery.Parameters.AddWithValue(deliveryId);
+            delivery.Parameters.AddWithValue(id);
+            return await delivery.ExecuteScalarAsync(cancellationToken) is Guid;
+        }
+        await using var freeDelivery = new NpgsqlCommand(
             """
-            SELECT EXISTS (
-                SELECT 1 FROM email.email_deliveries d
-                WHERE d.id = $1 AND d.state = 'Pending'
-                  AND (
-                    ($2::uuid IS NULL AND d.token_id IS NULL
-                     AND d.created_at > now() - interval '72 hours')
-                    OR ($2::uuid IS NOT NULL AND d.token_id = $2::uuid
-                        AND EXISTS (SELECT 1 FROM email.approval_tokens t
-                                    WHERE t.id = $2::uuid AND t.consumed_at IS NULL
-                                      AND t.invalidated_at IS NULL AND t.expires_at > now()))
-                  )
-            )
+            SELECT id FROM email.email_deliveries
+            WHERE id = $1 AND token_id IS NULL AND state = 'Pending'
+              AND created_at > clock_timestamp() - interval '72 hours'
+            FOR UPDATE
             """, connection);
-        command.Parameters.AddWithValue(deliveryId);
-        command.Parameters.AddWithValue(tokenId is { } id ? id : DBNull.Value);
-        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
+        freeDelivery.Parameters.AddWithValue(deliveryId);
+        return await freeDelivery.ExecuteScalarAsync(cancellationToken) is Guid;
+    }
+
+    /// <summary>Fails and wipes a delivery that lost the send race, and fails its outbox
+    /// message, inside the caller's transaction.</summary>
+    public async Task FailSendAsync(Guid outboxMessageId, Guid deliveryId, NpgsqlConnection connection,
+        CancellationToken cancellationToken)
+    {
+        await using (var wipe = new NpgsqlCommand(
+            """
+            UPDATE email.email_deliveries
+            SET state = 'Failed', html_cipher = NULL, text_cipher = NULL, url_cipher = NULL,
+                images_cipher = NULL
+            WHERE id = $1 AND state = 'Pending'
+            """, connection))
+        {
+            wipe.Parameters.AddWithValue(deliveryId);
+            await wipe.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await using var failed = new NpgsqlCommand(
+            "UPDATE audit.outbox_messages SET state = 'Failed', attempts = attempts + 1, claimed_at = NULL WHERE id = $1",
+            connection);
+        failed.Parameters.AddWithValue(outboxMessageId);
+        await failed.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>Marks the outbox message and the delivery Sent in the caller's transaction and
