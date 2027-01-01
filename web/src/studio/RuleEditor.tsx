@@ -24,6 +24,7 @@ import {
   type RuleTestCase,
 } from '../rules/definition'
 import {
+  AGGREGATE_OPS,
   CALCULATION_OPS,
   COMPARISON_OPS,
   calculationToExpression,
@@ -31,10 +32,14 @@ import {
   conditionToExpression,
   expressionToCalculation,
   expressionToCondition,
+  expressionToRowsCalculation,
   group,
+  rowsCalculationToExpression,
+  type AggregateOp,
   type CalculationOp,
   type ConditionNode,
   type RuleCondition,
+  type RowsCalculation,
   type RuleCalculation,
 } from '../rules/condition'
 import { useLocale } from '../i18n/LocaleProvider'
@@ -51,6 +56,10 @@ const comparisonKeys: Record<string, StringKey> = {
 
 const calculationKeys: Record<string, StringKey> = {
   add: 'rules.op.add', sub: 'rules.op.sub', mul: 'rules.op.mul', div: 'rules.op.div',
+}
+
+const aggregateKeys: Record<AggregateOp, StringKey> = {
+  sum: 'rules.op.sum', count: 'rules.op.count', min: 'rules.op.min', max: 'rules.op.max',
 }
 
 const kindKeys: Record<RuleKind, StringKey> = {
@@ -125,7 +134,7 @@ function RuleCard({ rule, fields, errors, onChange, onRemove }: RuleCardProps) {
     const first = fields[0]
     if (!first) return
     const expression = kind === 'calculation'
-      ? calculationToExpression(defaultCalculation(fields))
+      ? defaultCalculationExpression(fields)
       : conditionToExpression(group('and', [defaultCondition(fields)]))
     const numeric = fields.find((field) => field.parent === undefined && NUMERIC_COMPONENT_TYPES[field.type])
     const target = kind === 'calculation'
@@ -421,15 +430,106 @@ function ListInput({ field, value, onChange }: {
 
 function CalculationEditor({ rule, fields, onChange }: { rule: RuleDefinition; fields: FormFieldInfo[]; onChange: (rule: RuleDefinition) => void }) {
   const { t } = useLocale()
-  const numericFields = fields.filter((field) => field.parent === undefined && NUMERIC_COMPONENT_TYPES[field.type])
-  const parsed = expressionToCalculation(rule.expression)
-  if (!parsed) return <AdvancedExpression rule={rule} fields={fields} onChange={onChange} />
-  if (numericFields.length === 0) return <p>{t('rules.calculationNeedsNumber')}</p>
+  const overRows = expressionToRowsCalculation(rule.expression)
+  const overFields = expressionToCalculation(rule.expression)
+  if (!overRows && !overFields) return <AdvancedExpression rule={rule} fields={fields} onChange={onChange} />
+  if (numericHeaderFields(fields).length === 0) return <p>{t('rules.calculationNeedsNumber')}</p>
 
-  const update = (next: RuleCalculation) => onChange({ ...rule, expression: calculationToExpression(next) })
+  const updateRows = (next: RowsCalculation) => onChange({ ...rule, expression: rowsCalculationToExpression(next) })
+  const updateFields = (next: RuleCalculation) => onChange({ ...rule, expression: calculationToExpression(next) })
+  const hasList = fields.some((field) => field.type === 'datagrid')
   return (
     <fieldset className={groupClass}>
       <legend>{t('rules.calculation')}</legend>
+      <div className="flex flex-wrap items-end gap-3">
+        {(hasList || overRows) && (
+          <label className={fieldLabelClass}>
+            {t('rules.calcSource')}{' '}
+            <select className={controlClass}
+              aria-label={t('rules.calcSource')}
+              value={overRows ? 'rows' : 'fields'}
+              onChange={(event) => {
+                if (event.target.value === 'rows') updateRows(defaultRowsCalculation(fields))
+                else updateFields(defaultCalculation(fields))
+              }}
+            >
+              <option value="fields">{t('rules.calcSourceFields')}</option>
+              <option value="rows">{t('rules.calcSourceRows')}</option>
+            </select>
+          </label>
+        )}
+        {overRows && <RowsCalculationFields value={overRows} fields={fields} onChange={updateRows} />}
+        {overFields && <FieldsCalculationFields value={overFields} fields={fields} onChange={updateFields} />}
+      </div>
+    </fieldset>
+  )
+}
+
+/** What an aggregate can read: a number column, or for `count` also the list's rows. */
+function rowsCalculationSources(op: AggregateOp, fields: FormFieldInfo[]): FormFieldInfo[] {
+  return fields.filter((field) => field.parent === undefined
+    ? op === 'count' && field.type === 'datagrid'
+    : NUMERIC_COMPONENT_TYPES[field.type])
+}
+
+function RowsCalculationFields({ value, fields, onChange }: {
+  value: RowsCalculation
+  fields: FormFieldInfo[]
+  onChange: (value: RowsCalculation) => void
+}) {
+  const { t } = useLocale()
+  const sources = rowsCalculationSources(value.op, fields)
+  const sourceLabel = (field: FormFieldInfo) => {
+    const list = fields.find((candidate) => candidate.key === field.parent)
+    return list ? `${list.label}: ${field.label} (${field.key})` : `${field.label}: ${t('rules.calcAllRows')} (${field.key})`
+  }
+  const changeOp = (op: AggregateOp) => {
+    const next = rowsCalculationSources(op, fields)
+    const list = value.field.split('.')[0]
+    const source = next.find((field) => field.key === value.field) ?? next.find((field) => field.parent === list) ?? next[0]
+    onChange({ op, field: source?.key ?? value.field })
+  }
+  return (
+    <>
+      <label className={fieldLabelClass}>
+        {t('rules.conditionOperatorLabel')}{' '}
+        <select className={controlClass}
+          aria-label={t('rules.calcRowsOperator')}
+          value={value.op}
+          onChange={(event) => changeOp(event.target.value as AggregateOp)}
+        >
+          {AGGREGATE_OPS.map((op) => (
+            <option key={op} value={op} disabled={op !== value.op && rowsCalculationSources(op, fields).length === 0}>
+              {t(aggregateKeys[op])}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className={fieldLabelClass}>
+        {t('rules.calcRowsField')}{' '}
+        <select className={controlClass}
+          aria-label={t('rules.calcRowsField')}
+          value={value.field}
+          onChange={(event) => onChange({ ...value, field: event.target.value })}
+        >
+          {/* A removed column stays visible, next to the error that names it. */}
+          {!sources.some((field) => field.key === value.field) && <option value={value.field}>{value.field}</option>}
+          {sources.map((field) => <option key={field.key} value={field.key}>{sourceLabel(field)}</option>)}
+        </select>
+      </label>
+    </>
+  )
+}
+
+function FieldsCalculationFields({ value: parsed, fields, onChange: update }: {
+  value: RuleCalculation
+  fields: FormFieldInfo[]
+  onChange: (value: RuleCalculation) => void
+}) {
+  const { t } = useLocale()
+  const numericFields = numericHeaderFields(fields)
+  return (
+    <>
       <label className={fieldLabelClass}>
         {t('rules.field')}{' '}
         <select className={controlClass}
@@ -492,7 +592,7 @@ function CalculationEditor({ rule, fields, onChange }: { rule: RuleDefinition; f
             />
           </label>
         )}
-    </fieldset>
+    </>
   )
 }
 
@@ -505,7 +605,7 @@ function AdvancedExpression({ rule, fields, onChange }: { rule: RuleDefinition; 
       <Button size="sm" variant="outline" type="button" onClick={() => onChange({
         ...rule,
         expression: rule.kind === 'calculation'
-          ? calculationToExpression(defaultCalculation(fields))
+          ? defaultCalculationExpression(fields)
           : conditionToExpression(group('and', [defaultCondition(fields)])),
       })}>
         {t('rules.rebuild')}
@@ -548,20 +648,29 @@ function TestCases({ rule, fields, onChange }: { rule: RuleDefinition; fields: F
               <input value={test.name ?? ''} onChange={(event) => update(index, { ...test, name: event.target.value })} />
             </label>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {fields.map((field) => (
+              {fields.filter((field) => field.parent === undefined && field.type !== 'datagrid').map((field) => (
                 <TestValue
                   key={field.key}
                   field={field}
                   value={test.data[field.key]}
-                  onChange={(value) => {
-                    const data: Record<string, TaggedValue> = { ...test.data }
-                    if (value === undefined) delete data[field.key]
-                    else data[field.key] = value
-                    update(index, { ...test, data })
-                  }}
+                  onChange={(value) => update(index, { ...test, data: withTestValue(test.data, field.key, value) })}
                 />
               ))}
             </div>
+            {fields.filter((field) => field.type === 'datagrid').map((list) => (
+              <TestRows
+                key={list.key}
+                list={list}
+                columns={fields.filter((field) => field.parent === list.key && field.type !== 'localisedText')}
+                value={test.data[list.key]}
+                onChange={(rows) => {
+                  // Older Drafts kept one value per column (`lines.amount`), which would hide the rows.
+                  const data = Object.fromEntries(Object.entries(test.data)
+                    .filter(([key]) => !key.startsWith(`${list.key}.`)))
+                  update(index, { ...test, data: withTestValue(data, list.key, rows) })
+                }}
+              />
+            ))}
             <p>
               <StatusBadge
                 tone={outcome.pass ? 'success' : 'destructive'}
@@ -582,6 +691,61 @@ function TestCases({ rule, fields, onChange }: { rule: RuleDefinition; fields: F
         </Button>
         <span role="status" aria-live="polite" className="text-xs text-muted-foreground">{fresh}</span>
       </div>
+    </fieldset>
+  )
+}
+
+function withTestValue(data: Record<string, TaggedValue>, key: string, value: TaggedValue | undefined): Record<string, TaggedValue> {
+  const next = { ...data }
+  if (value === undefined) delete next[key]
+  else next[key] = value
+  return next
+}
+
+/** The rows of one Detail List in a test case, in the shape tagFormData gives a submission. */
+function TestRows({ list, columns, value, onChange }: {
+  list: FormFieldInfo
+  columns: FormFieldInfo[]
+  value: TaggedValue | undefined
+  onChange: (value: TaggedValue) => void
+}) {
+  const { t } = useLocale()
+  const rows = value?.t === 'list' ? value.v.map((row) => (row.t === 'row' ? row.v : {})) : []
+  const save = (next: Record<string, TaggedValue>[]) => onChange({ t: 'list', v: next.map((row) => ({ t: 'row', v: row })) })
+  return (
+    <fieldset className={groupClass}>
+      <legend className="px-1 text-sm font-medium">{list.label}</legend>
+      {rows.length === 0 && <p className="text-sm text-muted-foreground">{t('rules.testNoRows')}</p>}
+      {rows.map((row, index) => (
+        <div
+          key={index}
+          role="group"
+          aria-label={`${list.label} ${t('rules.testRow')} ${index + 1}`}
+          className="flex flex-wrap items-end gap-3"
+        >
+          {columns.map((column) => {
+            const key = column.localKey ?? column.key
+            return (
+              <TestValue
+                key={key}
+                field={column}
+                value={row[key]}
+                onChange={(cell) => save(rows.map((current, position) => (position === index ? withTestValue(current, key, cell) : current)))}
+              />
+            )
+          })}
+          <Button
+            size="sm"
+            variant="ghost"
+            type="button"
+            aria-label={`${t('rules.removeTestRow')} ${index + 1}`}
+            onClick={() => save(rows.filter((_, position) => position !== index))}
+          >
+            {t('rules.removeTestRow')}
+          </Button>
+        </div>
+      ))}
+      <Button size="sm" variant="outline" type="button" onClick={() => save([...rows, {}])}>{t('rules.addTestRow')}</Button>
     </fieldset>
   )
 }
@@ -721,8 +885,28 @@ function defaultLiteral(field: FormFieldInfo): TaggedValue {
   return { t: 'string', v: '' }
 }
 
+function numericHeaderFields(fields: FormFieldInfo[]): FormFieldInfo[] {
+  return fields.filter((field) => field.parent === undefined && NUMERIC_COMPONENT_TYPES[field.type])
+}
+
+/** Sums the first number column; a list without one can only count its rows. */
+function defaultRowsCalculation(fields: FormFieldInfo[]): RowsCalculation {
+  const column = rowsCalculationSources('sum', fields)[0]
+  return column
+    ? { op: 'sum', field: column.key }
+    : { op: 'count', field: rowsCalculationSources('count', fields)[0]?.key ?? '' }
+}
+
+// With one number field, which is then the target, a calculation over fields could only read
+// its own result; a Form with a list starts from the rows instead.
+function defaultCalculationExpression(fields: FormFieldInfo[]): RuleDefinition['expression'] {
+  return numericHeaderFields(fields).length < 2 && fields.some((field) => field.type === 'datagrid')
+    ? rowsCalculationToExpression(defaultRowsCalculation(fields))
+    : calculationToExpression(defaultCalculation(fields))
+}
+
 function defaultCalculation(fields: FormFieldInfo[]): RuleCalculation {
-  const numeric = fields.filter((field) => field.parent === undefined && NUMERIC_COMPONENT_TYPES[field.type])
+  const numeric = numericHeaderFields(fields)
   const left = numeric[0]?.key ?? fields[0]?.key ?? ''
   return { op: 'add', left: { kind: 'field', field: left }, right: { kind: 'literal', value: '0' } }
 }
