@@ -53,7 +53,21 @@ type Membership = {
 }
 type GroupMembership = { group: string; creator: boolean; reviewer: boolean }
 type MembershipList = { memberships: Membership[]; groups: GroupMembership[] }
-type Role = { name: string; permissions: { action: string; entity: string; field: string }[] }
+type RoleGrant = {
+  granteeType: 'user' | 'group'
+  grantee: string
+  displayName?: string | null
+  username?: string | null
+  department?: string | null
+  /** The key of the Workflow this grant belongs to, when it is not a person's. */
+  workflow?: string | null
+  self: boolean
+}
+type Role = {
+  name: string
+  permissions: { action: string; entity: string; field: string }[]
+  grants: RoleGrant[]
+}
 
 export type AdminAppProps = Record<string, never>
 
@@ -238,6 +252,33 @@ function ApplicationsTable({ onOpen }: { onOpen: (application: AdminApplication)
   )
 }
 
+/** #319: the users, groups and Workflows an Application Role is granted to; the Admin's own grant says so. */
+function RoleHolders({ role }: { role: Role }) {
+  const { t } = useLocale()
+  if (role.grants.length === 0)
+    return <p className="mt-2 text-xs text-muted-foreground">{t('admin.roleNoHolders')}</p>
+  return (
+    <ul aria-label={t('admin.roleHolders').replace('{role}', () => role.name)}
+      className="mt-2 divide-y divide-border border-t border-border">
+      {role.grants.map(grant => (
+        <li key={`${grant.granteeType}:${grant.grantee}`} className="flex flex-wrap items-center gap-2 py-2">
+          {grant.granteeType === 'user' && !grant.displayName && !grant.workflow
+            ? <span className="font-mono text-xs font-medium break-all">{grant.grantee}</span>
+            : <span className="text-sm font-medium">{grant.displayName ?? grant.workflow ?? grant.grantee}</span>}
+          {grant.displayName && (
+            <span className="text-xs text-muted-foreground">
+              {[grant.username, grant.department, grant.workflow !== grant.displayName && grant.workflow].filter(Boolean).join(' · ')}
+            </span>
+          )}
+          {grant.granteeType === 'group' && <Badge variant="secondary">{t('admin.roleGroup')}</Badge>}
+          {grant.workflow && <Badge variant="secondary">{t('admin.roleWorkflow')}</Badge>}
+          {grant.self && <Badge variant="info">{t('admin.roleSelf')}</Badge>}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function ApplicationAdminScreen({ slug, applicationId, onBack }:
   { slug: string; applicationId: string; onBack: () => void }) {
   const { t } = useLocale()
@@ -342,6 +383,7 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
       const response = await adminWrite(grant ? 'PUT' : 'DELETE', url)
       if (!response.ok) { setError('admin.grantFailed'); return }
       setRoleNotice({ key: grant ? 'admin.roleGranted' : 'admin.roleRevoked', role, name: picked.displayName })
+      await loadRoles()
     } catch {
       setError('admin.grantFailed')
     }
@@ -528,16 +570,19 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
           {roles && roles.length > 0 && (
             <ul className="space-y-2">
               {roles.map(role => (
-                <li key={role.name} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
-                  <span className="text-sm font-semibold">{role.name}</span>
-                  <div className="flex gap-2">
-                    <Button size="sm" type="button" disabled={!picked} onClick={() => void changeRole(role.name, true)}>
-                      {t('admin.grantRole')}
-                    </Button>
-                    <Button size="sm" variant="outline" type="button" disabled={!picked} onClick={() => void changeRole(role.name, false)}>
-                      {t('admin.revokeRole')}
-                    </Button>
+                <li key={role.name} className="rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-semibold">{role.name}</span>
+                    <div className="flex gap-2">
+                      <Button size="sm" type="button" disabled={!picked} onClick={() => void changeRole(role.name, true)}>
+                        {t('admin.grantRole')}
+                      </Button>
+                      <Button size="sm" variant="outline" type="button" disabled={!picked} onClick={() => void changeRole(role.name, false)}>
+                        {t('admin.revokeRole')}
+                      </Button>
+                    </div>
                   </div>
+                  <RoleHolders role={role} />
                 </li>
               ))}
             </ul>
