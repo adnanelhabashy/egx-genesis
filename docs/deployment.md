@@ -124,6 +124,17 @@ scan; Mayan is never the authorization point for a Business Record. The services
   the service-token volume is rotated by re-running `mayan-setup`. Mayan's OIDC client in the
   Keycloak realm redirects to `http://localhost:8001/oidc/callback/` in dev (T7 verified the
   live Keycloak OIDC login and screens against the pinned image).
+  **Split public/internal Keycloak (T26/#146).** `MAYAN_OIDC_INTERNAL_AUTHORITY` lets Mayan's
+  container reach Keycloak's token, UserInfo and JWKS endpoints on the private network while the
+  browser authorizes against `AUTH_AUTHORITY`. Keycloak must then advertise one fixed public
+  issuer: set Keycloak's Hostname / Frontend URL (`KC_HOSTNAME` in the dev `compose.yml`, or the
+  equivalent server/realm setting on external Keycloak) to the `AUTH_AUTHORITY` origin. Without a
+  fixed hostname an auth code started at the public host issues tokens whose issuer does not
+  match the internal UserInfo call, and Mayan's `/oidc/callback/` fails with 401 at UserInfo and
+  500 at the callback. With the hostname set, the stock Mayan OIDC client signs in; no overlay
+  patch or extra token parsing is needed, and the standard signature, expiry and nonce checks
+  (plus the audience/issuer accepted by the OIDC provider) remain in force. Verified live in
+  English and Arabic on the pinned Mayan image with split origins.
 - **Genesis look overlay (T7).** `docker/mayan/overlay/` is mounted read-only at
   `/opt/egx-overlay-src`, copied to `/opt/egx-overlay` at container start and selected with
   `MAYAN_COMMON_EXTRA_APPS_PRE=[egx_mayan_overlay]` + `PYTHONPATH=/opt/egx-overlay`. It carries

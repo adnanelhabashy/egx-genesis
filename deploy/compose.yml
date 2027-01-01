@@ -289,6 +289,9 @@ services:
       MAYAN_EMAIL_DEFAULT_FROM_EMAIL: ${MAYAN_EMAIL_FROM_ADDRESS}
       # Keycloak OIDC stays the primary login (T7); the model backend remains in the
       # backend list so the service identity's REST token and the setup job still work.
+      # T26/#146: configure Keycloak's Hostname / Frontend URL to the public AUTH_AUTHORITY
+      # origin. With a fixed issuer, token/userinfo calls through MAYAN_OIDC_INTERNAL_AUTHORITY
+      # pass Keycloak's issuer check even when the internal and public hosts differ.
       MAYAN_AUTHENTICATION_BACKENDS: "['mayan.apps.authentication.authentication_backends.AuthenticationBackendModelDjangoDefault','mayan.apps.authentication_oidc.authentication_backends.AuthenticationBackendOIDC']"
       MAYAN_AUTHENTICATION_BACKEND: mayan.apps.authentication_oidc.authentication_backends.AuthenticationBackendOIDC
       MAYAN_AUTHENTICATION_BACKEND_ARGUMENTS: "{'oidc_rp_client_id':'mayan','oidc_rp_client_secret':'${MAYAN_OIDC_CLIENT_SECRET:?MAYAN_OIDC_CLIENT_SECRET is required}','oidc_rp_sign_algo':'RS256','oidc_op_authorization_endpoint':'${AUTH_AUTHORITY}/protocol/openid-connect/auth','oidc_op_token_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-${AUTH_AUTHORITY}}/protocol/openid-connect/token','oidc_op_user_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-${AUTH_AUTHORITY}}/protocol/openid-connect/userinfo','oidc_op_jwks_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-${AUTH_AUTHORITY}}/protocol/openid-connect/certs'}"

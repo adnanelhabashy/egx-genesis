@@ -41,7 +41,7 @@ docker compose version
 From the repository root (in WSL, or in any terminal whose `docker` points at the WSL 2 engine):
 
 ```bash
-docker compose up -d        # PostgreSQL on 5432, Keycloak admin console on http://localhost:8080
+docker compose up -d        # PostgreSQL on 5432, Keycloak admin console on http://127.0.0.1:8080 (KC_HOSTNAME default)
 scripts/build.sh            # build the .NET solution and the web app
 scripts/test.sh             # fast suite (PostgreSQL and Keycloak for the login tests; skips the Phase 0 spikes)
 scripts/scan-secrets.sh     # scan the current branch's commits for credentials (requires a full clone)
@@ -190,7 +190,7 @@ the Release manifest pins the Workflow Definition ids and Versions.
 
 Keycloak imports the realm only when it does not already exist. If an older local realm is still
 present, delete the throwaway `egx-genesis` realm in the admin console at
-`http://localhost:8080` (`admin` / `admin-dev-only`) and restart Keycloak with
+`http://127.0.0.1:8080` (`admin` / `admin-dev-only`) and restart Keycloak with
 `docker compose restart keycloak`; then reapply the database seed above. This replaces only local
 throwaway accounts and clients.
 

@@ -38,6 +38,10 @@ services:
       KC_DB_USERNAME: ${POSTGRES_USER:-egx}
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD:-egx-dev-only}
       KC_HEALTH_ENABLED: "true"
+      # T26/#146: the issuer must be the canonical browser + API authority. Without a fixed
+      # hostname, an auth code started at the public host yields tokens whose issuer does not
+      # match the internal token/userinfo calls Mayan makes, so Mayan's callback gets 401.
+      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:-http://127.0.0.1:8080}
     volumes:
       - ./docker/keycloak:/opt/keycloak/data/import:ro
       - ./docker/keycloak/themes:/opt/keycloak/themes:ro
@@ -173,7 +177,7 @@ services:
       MAYAN_AUTHENTICATION_BACKENDS: "['mayan.apps.authentication.authentication_backends.AuthenticationBackendModelDjangoDefault','mayan.apps.authentication_oidc.authentication_backends.AuthenticationBackendOIDC']"
       MAYAN_AUTHENTICATION_BACKEND: mayan.apps.authentication_oidc.authentication_backends.AuthenticationBackendOIDC
       # Browser-facing authorization endpoint vs container-facing token/userinfo/jwks endpoints.
-      MAYAN_AUTHENTICATION_BACKEND_ARGUMENTS: "{'oidc_rp_client_id':'mayan','oidc_rp_client_secret':'mayan-dev-only-secret','oidc_rp_sign_algo':'RS256','oidc_op_authorization_endpoint':'${MAYAN_OIDC_AUTHORITY:-http://localhost:8080/realms/egx-genesis}/protocol/openid-connect/auth','oidc_op_token_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-http://keycloak:8080/realms/egx-genesis}/protocol/openid-connect/token','oidc_op_user_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-http://keycloak:8080/realms/egx-genesis}/protocol/openid-connect/userinfo','oidc_op_jwks_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-http://keycloak:8080/realms/egx-genesis}/protocol/openid-connect/certs'}"
+      MAYAN_AUTHENTICATION_BACKEND_ARGUMENTS: "{'oidc_rp_client_id':'mayan','oidc_rp_client_secret':'mayan-dev-only-secret','oidc_rp_sign_algo':'RS256','oidc_op_authorization_endpoint':'${MAYAN_OIDC_AUTHORITY:-http://127.0.0.1:8080/realms/egx-genesis}/protocol/openid-connect/auth','oidc_op_token_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-http://keycloak:8080/realms/egx-genesis}/protocol/openid-connect/token','oidc_op_user_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-http://keycloak:8080/realms/egx-genesis}/protocol/openid-connect/userinfo','oidc_op_jwks_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-http://keycloak:8080/realms/egx-genesis}/protocol/openid-connect/certs'}"
       MAYAN_AUTHENTICATION_DISABLE_PASSWORD_RESET: "True"
       # T7 Genesis-look overlay: local templates, static assets and Arabic catalog (no fork).
       PYTHONPATH: /opt/egx-overlay
