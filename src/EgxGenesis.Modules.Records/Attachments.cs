@@ -260,7 +260,7 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         if (row is not { ScanState: "Clean" })
             return new AttachmentDownloadResult(AttachmentOutcome.NotFound);
 
-        if (documents is { Enabled: true })
+        if (documents is { Archives: true })
         {
             // Once a document store is configured, only a Stored Attachment (or a
             // pre-existing unmigrated row read from the legacy clean object, under the same
@@ -305,7 +305,8 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         return content is null
             ? new AttachmentDownloadResult(AttachmentOutcome.NotFound)
             : new AttachmentDownloadResult(AttachmentOutcome.Ok, row.FileName, row.StoredContentType,
-                content, row.Sha256, row.DocumentId, row.FileId);
+                content, row.Sha256, documents is { Archives: false } ? row.StorageKey : row.DocumentId,
+                documents is { Archives: false } ? row.Sha256 : row.FileId);
     }
 
     public async Task<AttachmentStateResult> GetStateAsync(Guid applicationId, Guid actorId,
@@ -316,7 +317,7 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         if (row is null)
             return new AttachmentStateResult(AttachmentOutcome.NotFound);
         string? documentState = null;
-        if (documents is { Enabled: true })
+        if (documents is { Archives: true })
         {
             documentState = row.DocumentState == "Stored"
                 || (row.LegacyClean && row.ScanState == "Clean")
@@ -352,7 +353,7 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         string? versionId = null)
     {
         if (pageNumber < 1 || pageNumber > 100) return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
-        var row = await LoadStoredAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
+        var row = await LoadDocumentAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
         if (row is null) return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
         if (versionId is null && row.FileId is { } storedFile)
         {
@@ -366,11 +367,11 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
             return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
         try
         {
-            var bytes = await documents!.PageImageAsync(row.DocumentId!, versionId, pageNumber,
+            var page = await documents!.PageAsync(row.DocumentId!, versionId, pageNumber,
                 4 * 1024 * 1024, cancellationToken);
-            return bytes is null
+            return page.Bytes is null
                 ? new AttachmentPreviewResult(AttachmentOutcome.NotFound)
-                : new AttachmentPreviewResult(AttachmentOutcome.Ok, bytes, "image/png");
+                : new AttachmentPreviewResult(AttachmentOutcome.Ok, page.Bytes, page.ContentType);
         }
         catch (DocumentStoreUnavailableException)
         {
@@ -382,7 +383,7 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         IReadOnlyCollection<string> groups, Guid attachmentId,
         CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
     {
-        var row = await LoadStoredAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
+        var row = await LoadDocumentAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
         if (row is { FileId: { } storedFile } && row.StoredContentType == "application/pdf")
         {
             var pinned = await PinnedVersionIdAsync(row, storedFile, cancellationToken);
@@ -466,7 +467,7 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
     {
         groups ??= [];
-        if (documents is not { Enabled: true } || string.IsNullOrWhiteSpace(query) || query.Length > 200)
+        if (documents is not { Archives: true } || string.IsNullOrWhiteSpace(query) || query.Length > 200)
             return new AttachmentSearchResult(AttachmentOutcome.NotFound);
         var limit = Math.Clamp(take, 1, 50);
         var partner = await partnerScope.ResolveAsync(applicationId, actorId, groups, cancellationToken);
@@ -556,11 +557,22 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
                 cancellationToken), groups);
     }
 
+    // The document the store knows: an archive's own ids, or the clean object itself.
+    private async Task<AttachmentRow?> LoadDocumentAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId, TaskAttachmentPin? pin,
+        CancellationToken cancellationToken)
+    {
+        if (documents is null or { Archives: true })
+            return await LoadStoredAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
+        var row = await LoadAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
+        return row is { ScanState: "Clean" } ? row with { DocumentId = row.StorageKey, FileId = row.Sha256 } : null;
+    }
+
     private async Task<AttachmentRow?> LoadStoredAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid attachmentId, TaskAttachmentPin? pin,
         CancellationToken cancellationToken)
     {
-        if (documents is not { Enabled: true }) return null;
+        if (documents is not { Archives: true }) return null;
         var row = await LoadAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
         // Only a Stored link is readable; legacy bytes never stand in for a document store feature.
         return row is { ScanState: "Clean", DocumentState: "Stored", DocumentId: not null } ? row : null;

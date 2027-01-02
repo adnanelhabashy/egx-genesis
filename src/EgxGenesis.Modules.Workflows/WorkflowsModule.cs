@@ -1913,7 +1913,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     {
         var snapshot = row.Signature;
         var signatures = Signatures();
-        if (signatures is null || !signatures.Enabled)
+        if (signatures is null)
             return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureUnavailable, row.Revision,
                 outcome, Error: "document_store_unavailable"), null);
         if (submission is null || string.IsNullOrWhiteSpace(submission.Method))
@@ -2092,7 +2092,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return new SignatureStepState(null, "hidden", Error: "signature_field_hidden");
         if (!TryAttachmentId(data, field, out var attachmentId))
             return new SignatureStepState(null, "missing", Error: "signature_field_missing");
-        if (Signatures() is not { Enabled: true } signatures)
+        if (Signatures() is not { } signatures)
             return new SignatureStepState(attachmentId, "unavailable", Error: "document_store_unavailable");
         var pin = new TaskAttachmentPin(row.RecordId!.Value, field, hidden);
         var download = await Attachments().DownloadAsync(applicationId, actorId, groups, attachmentId,
@@ -2201,7 +2201,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             cancellationToken);
         if (source is not { } resolved) return new SignaturePageResult(AttachmentOutcome.NotFound);
         var signatures = Signatures();
-        if (signatures is null || !signatures.Enabled)
+        if (signatures is null)
             return new SignaturePageResult(AttachmentOutcome.Unavailable);
         var pin = new TaskAttachmentPin(resolved.Row.RecordId!.Value, resolved.Row.Signature.Field!,
             resolved.Hidden);
@@ -2256,7 +2256,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (check != RecordSourceOutcome.Ok)
             return new SignaturePageResult(AttachmentOutcome.NotFound);
         var signatures = Signatures();
-        if (signatures is null || !signatures.Enabled)
+        if (signatures is null)
             return new SignaturePageResult(AttachmentOutcome.Unavailable);
         var preview = await Attachments().PreviewPageAsync(applicationId, actorId, groups,
             expectedBinding.AttachmentId, pageNumber, cancellationToken, pin,
@@ -2284,7 +2284,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 cancellationToken) is null)
             return new SignedCopyBytes(AttachmentOutcome.NotFound);
         var signatures = Signatures();
-        if (signatures is null || !signatures.Enabled)
+        if (signatures is null)
             return new SignedCopyBytes(AttachmentOutcome.Unavailable);
         return await signatures.OpenSignedCopyAsync(applicationId, taskId, (int)SignaturePdf.MaxBytes,
             row.Outcome, cancellationToken);

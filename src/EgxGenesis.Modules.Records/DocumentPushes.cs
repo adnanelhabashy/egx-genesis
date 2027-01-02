@@ -71,7 +71,7 @@ internal sealed class DocumentPushes : IDocumentPushes
 
     private string ConnectionString() => resolved ??= connectionString();
 
-    public bool Enabled => documents.Enabled;
+    public bool Enabled => documents.Archives;
 
     private sealed record Claim(
         Guid AttachmentId, Guid ApplicationId, Guid CorrelationId, int Attempts,
@@ -122,7 +122,7 @@ internal sealed class DocumentPushes : IDocumentPushes
 
     public async Task<bool> PushNextAsync(CancellationToken cancellationToken = default)
     {
-        if (!documents.Enabled) return false;
+        if (!documents.Archives) return false;
         var claim = await ClaimAsync(cancellationToken);
         if (claim is null) return false;
         try
@@ -133,7 +133,7 @@ internal sealed class DocumentPushes : IDocumentPushes
             StoredDocument? existing = claim.RemoteDocumentId is { } knownId
                 ? await documents.GetAsync(knownId, cancellationToken)
                 : null;
-            existing ??= await documents.FindByLabelAsync(label, cancellationToken);
+            existing ??= await documents.FindByLabelAsync(claim.ApplicationId, label, cancellationToken);
             byte[]? verifiedBytes = null;
             if (existing is null)
             {
@@ -436,7 +436,7 @@ internal sealed class DocumentPushes : IDocumentPushes
 
     public async Task<int> BackfillAsync(int limit, CancellationToken cancellationToken = default)
     {
-        if (!documents.Enabled || limit < 1) return 0;
+        if (!documents.Archives || limit < 1) return 0;
         return await ApplicationScope.RunAsDocumentWorkerAsync(ConnectionString(), async (conn, tx) =>
         {
             await using var insert = new NpgsqlCommand(
@@ -465,7 +465,7 @@ internal sealed class DocumentPushes : IDocumentPushes
 
     public async Task<bool> CheckRetentionAsync(CancellationToken cancellationToken = default)
     {
-        if (!documents.Enabled) return false;
+        if (!documents.Archives) return false;
         var drifted = await documents.RetentionDriftAsync(cancellationToken);
         foreach (var (applicationId, documentTypeId, missing) in drifted)
         {
@@ -488,7 +488,7 @@ internal sealed class DocumentPushes : IDocumentPushes
 
     public async Task<int> CheckSearchReadinessAsync(int limit, CancellationToken cancellationToken = default)
     {
-        if (!documents.Enabled || limit < 1) return 0;
+        if (!documents.Archives || limit < 1) return 0;
         var candidates = await ApplicationScope.RunAsDocumentWorkerAsync(ConnectionString(), async (conn, tx) =>
         {
             await using var select = new NpgsqlCommand(
@@ -620,7 +620,7 @@ internal sealed class DocumentPushes : IDocumentPushes
 
     public async Task<int> CheckIntegrityAsync(int limit, CancellationToken cancellationToken = default)
     {
-        if (!documents.Enabled || limit < 1) return 0;
+        if (!documents.Archives || limit < 1) return 0;
         var candidates = await ApplicationScope.RunAsDocumentWorkerAsync(ConnectionString(), async (conn, tx) =>
         {
             await using var select = new NpgsqlCommand(

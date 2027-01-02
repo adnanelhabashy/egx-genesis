@@ -290,7 +290,7 @@ public static class EmailApprovalEndpoints
         var allowed = step.Task.AllowedOutcomes;
         var approval = ResolveApprovalOutcome(allowed);
         var saved = new List<object>();
-        if (step.Task.Signature is { Enabled: true } snapshot && signatures.Enabled)
+        if (step.Task.Signature is { Enabled: true })
             foreach (var image in await signatures.ListImagesAsync(ticket.ApplicationId, ticket.ApproverId,
                          context.RequestAborted))
                 saved.Add(new

@@ -16,8 +16,9 @@ export function canvasPoint(event: PointerEvent<HTMLCanvasElement>): { x: number
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000]
 
 /** One signing preview page and the review intent its response carries, or null when it cannot
- * be shown. Only 503 (the store is busy) is retried; a refusal is final. */
-export async function loadSigningPage(url: string, isActive: () => boolean):
+ * be shown. Only 503 (the store is busy) is retried; a refusal is final. A store that cannot draw
+ * pages sends the PDF, and the page is drawn here. */
+export async function loadSigningPage(url: string, pageNumber: number, isActive: () => boolean):
 Promise<{ url: string; intentId: string } | null> {
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(url, { credentials: 'same-origin' })
@@ -28,8 +29,12 @@ Promise<{ url: string; intentId: string } | null> {
     }
     const intentId = response.headers.get('X-Signature-Intent')
     if (!response.ok || !intentId) return null
-    // A data URL stays inside the page's img-src 'self' data: CSP without a blob allowance.
     const bytes = new Uint8Array(await (await response.blob()).arrayBuffer())
+    if (response.headers.get('Content-Type')?.startsWith('application/pdf')) {
+      const { drawPdfPage } = await import('./pdfPage')
+      return { url: await drawPdfPage(bytes, pageNumber), intentId }
+    }
+    // A data URL stays inside the page's img-src 'self' data: CSP without a blob allowance.
     const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')
     return { url: `data:image/png;base64,${btoa(binary)}`, intentId }
   }

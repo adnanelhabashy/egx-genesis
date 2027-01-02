@@ -115,6 +115,7 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
       try {
         const loaded = await loadSigningPage(
           `/api/tasks/${encodeURIComponent(taskId)}/signature/page/${previewPage}?applicationId=${encodeURIComponent(applicationId)}`,
+          previewPage,
           () => active,
         )
         if (!active) return

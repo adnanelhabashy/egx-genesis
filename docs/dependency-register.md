@@ -101,6 +101,7 @@ AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback
 | Dependency | Version | Licence | Source (mirror) | Used for |
 |---|---|---|---|---|
 | React / react-dom | 19.3.1 | MIT | npmjs | Web UI |
+| pdfjs-dist | 6.5.438 | Apache-2.0; bundled character maps and Foxit fonts BSD-3-Clause, Liberation fonts GPL-2.0 with font exceptions, JBIG2 decoder BSD-3-Clause, OpenJPEG decoder BSD-2-Clause (licence texts ship next to the files) | npmjs | Draws the PDF to sign in the browser when no archive system does (ADR-0060), offline-bundled |
 | @formio/js | 5.7.3 | MIT | npmjs | P4 Form.io OSS builder + renderer (ADR-0003), offline-bundled |
 | bootstrap | 5.3.3 | MIT | npmjs | P4 Form area styling, official RTL build (ADR-0021); matches @formio/js's own CDN pin |
 | @fontsource/noto-sans-arabic | 5.3.1 | OFL-1.1 | npmjs | P4/P9 bundled Arabic Theme font (ADR-0021) |

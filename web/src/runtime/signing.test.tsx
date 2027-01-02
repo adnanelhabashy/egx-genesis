@@ -2,6 +2,9 @@ import { afterEach, expect, test, vi } from 'vitest'
 import type { PointerEvent } from 'react'
 import { canvasPoint, loadSigningPage } from './signing'
 
+const drawPdfPage = vi.hoisted(() => vi.fn(async () => 'data:image/png;base64,DRAWN'))
+vi.mock('./pdfPage', () => ({ drawPdfPage }))
+
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -30,7 +33,7 @@ test('A busy document store is retried until the page is ready', async () => {
     .mockResolvedValueOnce(new Response('{}', { status: 503 }))
     .mockImplementation(async () => page())
   vi.stubGlobal('fetch', fetchMock)
-  const loading = loadSigningPage('/page/1', () => true)
+  const loading = loadSigningPage('/page/1', 1, () => true)
   await vi.advanceTimersByTimeAsync(3_000)
   vi.useRealTimers()
   expect(await loading).toEqual({ url: 'data:image/png;base64,AQID', intentId: 'intent-1' })
@@ -41,13 +44,22 @@ test('A store that stays busy ends in a failure, and a refusal is not retried', 
   vi.useFakeTimers()
   const busy = vi.fn(async () => new Response('{}', { status: 503 }))
   vi.stubGlobal('fetch', busy)
-  const loading = loadSigningPage('/page/1', () => true)
+  const loading = loadSigningPage('/page/1', 1, () => true)
   await vi.advanceTimersByTimeAsync(10_000)
   expect(await loading).toBeNull()
   expect(busy).toHaveBeenCalledTimes(4)
 
   const refused = vi.fn(async () => new Response('{}', { status: 404 }))
   vi.stubGlobal('fetch', refused)
-  expect(await loadSigningPage('/page/1', () => true)).toBeNull()
+  expect(await loadSigningPage('/page/1', 1, () => true)).toBeNull()
   expect(refused).toHaveBeenCalledTimes(1)
+})
+
+test('A store that cannot draw pages sends the PDF, and the asked page is drawn here', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([37, 80, 68, 70]), {
+    headers: { 'Content-Type': 'application/pdf', 'X-Signature-Intent': 'intent-1' },
+  })))
+  expect(await loadSigningPage('/page/3', 3, () => true))
+    .toEqual({ url: 'data:image/png;base64,DRAWN', intentId: 'intent-1' })
+  expect(drawPdfPage).toHaveBeenCalledWith(new Uint8Array([37, 80, 68, 70]), 3)
 })

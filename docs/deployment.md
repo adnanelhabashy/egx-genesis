@@ -94,6 +94,13 @@ scan; Mayan is never the authorization point for a Business Record. The services
   Incident (`search_index_miss`). Rebuilding Mayan's search index is an administrative Mayan
   CLI task (`mayan-edms.py search_reindex`), not a REST call; Genesis does not fork Mayan.
 
+- **Without Mayan.** Files and Signed Copies stay in `egx-attachments`, and signing, Email
+  Approval and downloads work the same; the browser draws the PDF page to sign. Missing: OCR
+  and search, previews of Word and Excel files, version history, and Mayan's metadata, tags
+  and GPG state. A PDF that does not embed its Arabic font may not show that text while
+  signing. Switching Mayan on later pushes the existing files to it. Signed Copies made before
+  a switch, in either direction, stay readable through Genesis but are not copied into Mayan.
+  Email approval links sent before a switch stop working: reissue them.
 - **Images.** `mayanedms/mayanedms:v4.12.2@sha256:03f7f43a686433e7dfc1151c3df37d8c376149e59b026008a5e846e578f03747`
   (GPL-2.0; overlay only, no source fork), its PostgreSQL `14.15-alpine3.21` and Redis
   `7.4.5-alpine3.21`, all pinned by digest. SeaweedFS 4.57 is the existing host service;
@@ -120,8 +127,7 @@ scan; Mayan is never the authorization point for a Business Record. The services
   points at the internal relay. Mailpit is the dev/test sink in `compose.yml` only.
 - **Settings.** Genesis reads `Mayan__BaseUrl`, `Mayan__Username`, `Mayan__TokenFile` (or
   `Mayan__Token`), `Mayan__SourceId`, `Mayan__OcrLanguage`; an empty `Mayan__BaseUrl`
-  disables the integration and keeps the original S3 behaviour. `deploy/.env.example` lists
-  every key. Mayan's S3 credentials and OIDC client secret are separate Secret References;
+  runs Genesis without Mayan (see below). `deploy/.env.example` lists every key. Mayan's S3 credentials and OIDC client secret are separate Secret References;
   the service-token volume is rotated by re-running `mayan-setup`. Signing waits briefly for
   Mayan's asynchronous file creation before failing (optional `Signatures__FileReadyTimeoutMs`,
   default 10000, and `Signatures__FileReadyPollMs`, default 300; a timeout keeps the claim

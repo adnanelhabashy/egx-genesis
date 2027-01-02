@@ -22,8 +22,8 @@ public sealed class AttachmentScanWorker(
 {
     private readonly string connectionString = configuration["Records:ConnectionString"]
         ?? throw new InvalidOperationException("Records:ConnectionString is required (Attachments, ADR-0028).");
-    // ADR-0059: only a configured document store enqueues the clean-only push; without
-    // it the existing clean-object behaviour and tests are unchanged.
+    // ADR-0059: only a configured archive enqueues the clean-only push. Without one the row is
+    // marked legacy_clean, so the file stays readable if an archive is configured later.
     private readonly bool documentsEnabled = !string.IsNullOrWhiteSpace(configuration["Mayan:BaseUrl"]);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -120,7 +120,7 @@ public sealed class AttachmentScanWorker(
             clean
                 ? documentsEnabled
                     ? "UPDATE records.attachments SET scan_state = 'Clean', storage_key = $2, document_state = 'Pending' WHERE id = $1"
-                    : "UPDATE records.attachments SET scan_state = 'Clean', storage_key = $2 WHERE id = $1"
+                    : "UPDATE records.attachments SET scan_state = 'Clean', storage_key = $2, legacy_clean = true WHERE id = $1"
                 : "UPDATE records.attachments SET scan_state = $2 WHERE id = $1",
             conn, tx))
         {

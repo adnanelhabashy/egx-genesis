@@ -29,6 +29,8 @@ public sealed class SignatureStepTests
         public required ThrowawayDatabase Db { get; init; }
         public required ServiceProvider Services { get; init; }
         public required FakeMayanClient Mayan { get; init; }
+        public required FailingAttachmentStore Store { get; init; }
+        public required bool Archives { get; init; }
         public required IWorkflows Workflows { get; init; }
         public required ISignatures Signatures { get; init; }
         public required Guid ApplicationId { get; init; }
@@ -42,14 +44,51 @@ public sealed class SignatureStepTests
         }
     }
 
-    private static async Task<Harness> StartAsync(int? fileReadyTimeoutMs = null, int? fileReadyPollMs = null)
+    /// <summary>The object store, refusing to write document copies while told to.</summary>
+    private sealed class FailingAttachmentStore : IAttachmentStore
+    {
+        private readonly InMemoryAttachmentStore inner = new();
+        public bool RefuseDocuments { get; set; }
+
+        public Task PutAsync(string key, Stream content, CancellationToken cancellationToken = default) =>
+            RefuseDocuments && key.StartsWith("documents/", StringComparison.Ordinal)
+                ? throw new IOException("The object store is down.")
+                : inner.PutAsync(key, content, cancellationToken);
+
+        public Task<Stream?> OpenAsync(string key, CancellationToken cancellationToken = default) =>
+            inner.OpenAsync(key, cancellationToken);
+
+        public Task DeleteAsync(string key, CancellationToken cancellationToken = default) =>
+            inner.DeleteAsync(key, cancellationToken);
+    }
+
+    private static async Task<Harness> StartAsync(int? fileReadyTimeoutMs = null, int? fileReadyPollMs = null,
+        bool archives = true)
     {
         var db = await ThrowawayDatabase.CreateAsync();
         await MigrationRunner.ApplyAsync(db.DeployConnectionString);
         var mayan = new FakeMayanClient();
+        var store = new FailingAttachmentStore();
+        var provider = BuildServices(db, mayan, store, archives, fileReadyTimeoutMs, fileReadyPollMs);
+        var applicationId = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        await SeedApplicationAsync(db, applicationId, actor, other);
+        return new Harness
+        {
+            Db = db, Services = provider, Mayan = mayan, Store = store, Archives = archives,
+            Workflows = provider.GetRequiredService<IWorkflows>(),
+            Signatures = provider.GetRequiredService<ISignatures>(),
+            ApplicationId = applicationId, ActorId = actor, OtherActorId = other,
+        };
+    }
+
+    private static ServiceProvider BuildServices(ThrowawayDatabase db, FakeMayanClient mayan,
+        IAttachmentStore store, bool archives, int? fileReadyTimeoutMs = null, int? fileReadyPollMs = null)
+    {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Mayan:BaseUrl"] = "http://mayan.test",
+            ["Mayan:BaseUrl"] = archives ? "http://mayan.test" : "",
             ["Mayan:Username"] = "genesis-service",
             ["Mayan:Password"] = "test-only-password",
             ["Mayan:SourceId"] = "1",
@@ -67,23 +106,12 @@ public sealed class SignatureStepTests
             .AddApplicationsModule(_ => RoleConnection(db, "applications"), _ => RoleConnection(db, "app"))
             .AddAuditModule(_ => RoleConnection(db, "audit"))
             .AddWorkflowsModule(_ => RoleConnection(db, "workflows"), _ => RoleConnection(db, "app"))
-            .AddSingleton<IAttachmentStore>(new InMemoryAttachmentStore())
+            .AddSingleton(store)
             .AddSingleton<ISecretStore>(new ConfigurationSecretStore(config));
         services.AddDocumentStore(_ => RoleConnection(db, "records"), (_, key) => config[key]);
         services.RemoveAll<IMayanClient>();
         services.AddSingleton<IMayanClient>(mayan);
-        var provider = services.BuildServiceProvider();
-        var applicationId = Guid.NewGuid();
-        var actor = Guid.NewGuid();
-        var other = Guid.NewGuid();
-        await SeedApplicationAsync(db, applicationId, actor, other);
-        return new Harness
-        {
-            Db = db, Services = provider, Mayan = mayan,
-            Workflows = provider.GetRequiredService<IWorkflows>(),
-            Signatures = provider.GetRequiredService<ISignatures>(),
-            ApplicationId = applicationId, ActorId = actor, OtherActorId = other,
-        };
+        return services.BuildServiceProvider();
     }
 
     private static async Task<Guid> SeedTaskAsync(Harness harness, byte[] sourceBytes,
@@ -97,7 +125,9 @@ public sealed class SignatureStepTests
         var attachmentId = Guid.NewGuid();
         var taskId = Guid.NewGuid();
         var sha = Convert.ToHexStringLower(SHA256.HashData(sourceBytes));
-        var docId = harness.Mayan.SeedDocument(1, $"orig-{attachmentId:N}", sourceBytes);
+        var storageKey = $"clean/{applicationId:N}/{attachmentId:N}";
+        var docId = harness.Archives ? harness.Mayan.SeedDocument(1, $"orig-{attachmentId:N}", sourceBytes) : 0;
+        if (!harness.Archives) await harness.Store.PutAsync(storageKey, new MemoryStream(sourceBytes));
         await using var admin = new NpgsqlConnection(harness.Db.AdminConnectionString);
         await admin.OpenAsync();
         await ExecuteAsync(admin,
@@ -111,9 +141,11 @@ public sealed class SignatureStepTests
                 (id, application_id, record_id, field, file_name, declared_content_type, stored_content_type,
                  size_bytes, sha256, scan_state, storage_key, uploaded_by, partner_owner_id,
                  document_id, document_file_id, document_state)
-            VALUES ($1, $2, $3, 'document', $4, $5, $5, $6, $7, 'Clean', $8, $9, NULL, $10::bigint, $11::bigint, 'Stored')
+            VALUES ($1, $2, $3, 'document', $4, $5, $5, $6, $7, 'Clean', $8, $9, NULL,
+                    nullif($10::bigint, 0), CASE WHEN $10::bigint <> 0 THEN $10::bigint + 1000 END,
+                    CASE WHEN $10::bigint <> 0 THEN 'Stored' ELSE 'None' END)
             """, attachmentId, applicationId, recordId, fileName, contentType, sourceBytes.LongLength,
-            sha, $"clean/{applicationId:N}/{attachmentId:N}", harness.ActorId, docId, docId + 1000);
+            sha, storageKey, harness.ActorId, docId);
         await ExecuteAsync(admin,
             """
             INSERT INTO workflows.human_tasks
@@ -175,6 +207,91 @@ public sealed class SignatureStepTests
             INSERT INTO access.role_grants (application_id, role_name, grantee_type, grantee)
             VALUES ($1, 'clerk', 'user', $2::text), ($1, 'clerk', 'user', $3::text)
             """, applicationId, actor.ToString(), other.ToString());
+    }
+
+    private static SignatureSubmission Drawn(Guid intentId) => new(SignatureMethods.Draw,
+        Convert.ToBase64String(SignatureTestData.ValidPng()), IntentId: intentId);
+
+    [Fact]
+    public async Task Signing_without_an_archive_keeps_the_signed_copy_in_the_object_store()
+    {
+        await using var harness = await StartAsync(archives: false);
+        var original = SignatureTestData.RealArabicPdf();
+        var taskId = await SeedTaskAsync(harness, original, fileName: "arabic.pdf");
+
+        // No store draws the page here, so the browser gets the PDF it will draw itself.
+        var page = await PreviewAsync(harness, taskId);
+        Assert.Equal("application/pdf", page.ContentType);
+        Assert.Equal(original, page.Bytes);
+        var missing = await harness.Workflows.GetSignaturePageAsync(harness.ApplicationId, taskId,
+            harness.ActorId, [], SignaturePdf.Inspect(original).PageCount + 1);
+        Assert.Equal(AttachmentOutcome.NotFound, missing.Outcome);
+
+        var completed = await harness.Workflows.CompleteTask(harness.ApplicationId, taskId, harness.ActorId,
+            [], 1, HumanTaskOutcomes.Accept, signature: Drawn(page.IntentId!.Value), actorDisplayName: "Sara Adel");
+        Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
+
+        var copy = await harness.Workflows.GetSignedCopyAsync(harness.ApplicationId, taskId, harness.ActorId, []);
+        Assert.Equal(AttachmentOutcome.Ok, copy.Outcome);
+        Assert.Equal(SignatureTestData.RenderedArabicText(original),
+            SignatureTestData.RenderedArabicText(copy.Bytes!));
+        var record = await harness.Signatures.GetRecordAsync(harness.ApplicationId, taskId, HumanTaskOutcomes.Accept);
+        Assert.Equal(record!.SignedSha256, Convert.ToHexStringLower(SHA256.HashData(copy.Bytes!)));
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(original)), record.OriginalSha256);
+        var stranger = await harness.Workflows.GetSignedCopyAsync(harness.ApplicationId, taskId, Guid.NewGuid(), []);
+        Assert.Equal(AttachmentOutcome.NotFound, stranger.Outcome);
+        Assert.Equal(0, harness.Mayan.UploadCalls + harness.Mayan.DownloadCalls);
+    }
+
+    [Fact]
+    public async Task Without_an_archive_a_replaced_source_is_refused()
+    {
+        await using var harness = await StartAsync(archives: false);
+        var taskId = await SeedTaskAsync(harness, SignatureTestData.Pdf(1));
+        var intentId = (await PreviewAsync(harness, taskId)).IntentId!.Value;
+        await ReplaceRecordAttachmentAsync(harness, taskId,
+            SignatureTestData.Pdf(1, "BT /F1 12 Tf 72 720 Td (Replacement) Tj ET"));
+        var refused = await harness.Workflows.CompleteTask(harness.ApplicationId, taskId, harness.ActorId, [], 1,
+            HumanTaskOutcomes.Accept, signature: Drawn(intentId));
+        Assert.Equal(TaskCompletionStatus.SignatureRefused, refused.Status);
+        Assert.Equal("signature_source_changed", refused.Error);
+    }
+
+    [Fact]
+    public async Task Without_an_archive_a_failed_save_leaves_the_task_open_and_a_retry_signs()
+    {
+        await using var harness = await StartAsync(archives: false);
+        var taskId = await SeedTaskAsync(harness, SignatureTestData.Pdf(1));
+        var intentId = (await PreviewAsync(harness, taskId)).IntentId!.Value;
+        harness.Store.RefuseDocuments = true;
+        var failed = await harness.Workflows.CompleteTask(harness.ApplicationId, taskId, harness.ActorId, [], 1,
+            HumanTaskOutcomes.Accept, signature: Drawn(intentId));
+        Assert.Equal(TaskCompletionStatus.SignatureUnavailable, failed.Status);
+        harness.Store.RefuseDocuments = false;
+        var retried = await harness.Workflows.CompleteTask(harness.ApplicationId, taskId, harness.ActorId, [], 1,
+            HumanTaskOutcomes.Accept, signature: Drawn(intentId));
+        Assert.Equal(TaskCompletionStatus.Completed, retried.Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Signed_copies_stay_readable_after_the_archive_is_switched(bool signedWithArchive)
+    {
+        await using var harness = await StartAsync(archives: signedWithArchive);
+        var taskId = await SeedTaskAsync(harness, SignatureTestData.Pdf(1));
+        var intentId = (await PreviewAsync(harness, taskId)).IntentId!.Value;
+        var completed = await harness.Workflows.CompleteTask(harness.ApplicationId, taskId, harness.ActorId, [], 1,
+            HumanTaskOutcomes.Accept, signature: Drawn(intentId));
+        Assert.Equal(TaskCompletionStatus.Completed, completed.Status);
+        var before = await harness.Workflows.GetSignedCopyAsync(harness.ApplicationId, taskId, harness.ActorId, []);
+
+        // A new archive knows nothing of the copies made before it.
+        await using var switched = BuildServices(harness.Db, new FakeMayanClient(), harness.Store, !signedWithArchive);
+        var after = await switched.GetRequiredService<IWorkflows>().GetSignedCopyAsync(harness.ApplicationId,
+            taskId, harness.ActorId, []);
+        Assert.Equal(AttachmentOutcome.Ok, after.Outcome);
+        Assert.Equal(before.Bytes, after.Bytes);
     }
 
     [Fact]
@@ -975,7 +1092,9 @@ public sealed class SignatureStepTests
         await admin.OpenAsync();
         var recordId = await ScalarAsync<Guid>(admin,
             "SELECT record_id FROM workflows.human_tasks WHERE id = $1", taskId);
-        var documentId = harness.Mayan.SeedDocument(1, $"orig-{attachmentId:N}", bytes);
+        var storageKey = $"clean/{harness.ApplicationId:N}/{attachmentId:N}";
+        var documentId = harness.Archives ? harness.Mayan.SeedDocument(1, $"orig-{attachmentId:N}", bytes) : 0;
+        if (!harness.Archives) await harness.Store.PutAsync(storageKey, new MemoryStream(bytes));
         await ExecuteAsync(admin,
             """
             INSERT INTO records.attachments
@@ -983,10 +1102,11 @@ public sealed class SignatureStepTests
                  size_bytes, sha256, scan_state, storage_key, uploaded_by, partner_owner_id,
                  document_id, document_file_id, document_state)
             VALUES ($1, $2, $3, 'document', 'replacement.pdf', 'application/pdf', 'application/pdf', $4, $5,
-                    'Clean', $6, $7, NULL, $8::bigint, $9::bigint, 'Stored')
+                    'Clean', $6, $7, NULL,
+                    nullif($8::bigint, 0), CASE WHEN $8::bigint <> 0 THEN $8::bigint + 1000 END,
+                    CASE WHEN $8::bigint <> 0 THEN 'Stored' ELSE 'None' END)
             """, attachmentId, harness.ApplicationId, recordId, bytes.LongLength, sha,
-            $"clean/{harness.ApplicationId:N}/{attachmentId:N}", harness.ActorId, documentId,
-            documentId + 1000);
+            storageKey, harness.ActorId, documentId);
         await ExecuteAsync(admin,
             "UPDATE records.business_records SET data = jsonb_set(data, '{document}', to_jsonb($2::text)) WHERE id = $1",
             recordId, attachmentId);

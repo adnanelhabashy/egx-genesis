@@ -23,7 +23,9 @@ internal sealed class MayanDocumentStore(Func<string> connectionString, IMayanCl
     private readonly ConcurrentDictionary<string, long> metadataTypes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<long, bool> attachedTypes = new();
 
-    public bool Enabled => options.Enabled;
+    public bool Archives => true;
+
+    public bool Issued(string documentId) => TryId(documentId, out _);
 
     private static string Text(long id) => id.ToString(CultureInfo.InvariantCulture);
 
@@ -136,7 +138,7 @@ internal sealed class MayanDocumentStore(Func<string> connectionString, IMayanCl
     public async Task<StoredDocument?> GetAsync(string documentId, CancellationToken cancellationToken = default) =>
         TryId(documentId, out var id) ? Map(await client.GetDocumentAsync(id, cancellationToken)) : null;
 
-    public async Task<StoredDocument?> FindByLabelAsync(string label,
+    public async Task<StoredDocument?> FindByLabelAsync(Guid applicationId, string label,
         CancellationToken cancellationToken = default) =>
         Map(await client.FindByLabelAsync(label, cancellationToken));
 
@@ -163,9 +165,10 @@ internal sealed class MayanDocumentStore(Func<string> connectionString, IMayanCl
             : new DocumentImage(preview.Bytes, preview.ContentType);
     }
 
-    public Task<byte[]?> PageImageAsync(string documentId, string versionId, int pageNumber, int maxBytes,
-        CancellationToken cancellationToken = default) =>
-        client.PagePreviewAsync(Id(documentId), Id(versionId), pageNumber, maxBytes, cancellationToken);
+    public async Task<DocumentImage> PageAsync(string documentId, string versionId, int pageNumber,
+        int maxBytes, CancellationToken cancellationToken = default) =>
+        new(await client.PagePreviewAsync(Id(documentId), Id(versionId), pageNumber, maxBytes,
+            cancellationToken), "image/png");
 
     public async Task<IReadOnlyList<DocumentVersion>> VersionsAsync(string documentId,
         CancellationToken cancellationToken = default) =>

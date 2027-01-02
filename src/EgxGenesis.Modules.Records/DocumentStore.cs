@@ -19,7 +19,8 @@ public sealed record DocumentDetails(string Label, string Language, string Docum
     IReadOnlyList<DocumentTag> Tags, DocumentRetention Retention,
     IReadOnlyList<DocumentFileSignature> Signatures);
 
-/// <summary>An image of a document; null bytes mean the document has no pages.</summary>
+/// <summary>A picture of a document, or of one page of it; null bytes mean there is none. A store
+/// that cannot draw pages answers with the PDF itself, and the browser draws the page.</summary>
 public sealed record DocumentImage(byte[]? Bytes, string? ContentType);
 
 /// <summary>A new document. <see cref="Language"/> null means the store's default.</summary>
@@ -57,12 +58,19 @@ public sealed class DocumentRetentionException(Guid applicationId, string docume
 }
 
 /// <summary>The document store seam (ADR-0059): everything Genesis needs from the system that
-/// archives its files. Mayan EDMS is the adapter (<see cref="MayanDocumentStore"/>); another
-/// system is another adapter. The store never authorizes anyone: callers authorize first and
-/// take the ids from their own rows.</summary>
+/// keeps its documents. Mayan EDMS is one adapter (<see cref="MayanDocumentStore"/>); another
+/// archive is another adapter, and <see cref="ObjectDocumentStore"/> serves a Genesis without
+/// one. The store never authorizes anyone: callers authorize first and take the ids from their
+/// own rows.</summary>
 public interface IDocumentStore
 {
-    bool Enabled { get; }
+    /// <summary>True for an archive outside Genesis: Clean Attachments are pushed to it and read
+    /// back from it. False when documents simply stay in Genesis's own object store.</summary>
+    bool Archives { get; }
+
+    /// <summary>Whether this store issued the id. A document recorded while another store was
+    /// configured is not here.</summary>
+    bool Issued(string documentId);
 
     /// <summary>Makes the Application ready to receive documents. Called before every save, so
     /// a failure here proves nothing was sent.</summary>
@@ -77,15 +85,16 @@ public interface IDocumentStore
     /// <summary>The document now: FileId is null while the store still processes the upload.</summary>
     Task<StoredDocument?> GetAsync(string documentId, CancellationToken cancellationToken = default);
 
-    Task<StoredDocument?> FindByLabelAsync(string label, CancellationToken cancellationToken = default);
+    Task<StoredDocument?> FindByLabelAsync(Guid applicationId, string label,
+        CancellationToken cancellationToken = default);
 
     Task<byte[]> OpenFileAsync(string documentId, string fileId, int maxBytes,
         CancellationToken cancellationToken = default);
 
     Task<DocumentImage> PreviewAsync(string documentId, CancellationToken cancellationToken = default);
 
-    /// <summary>One 1-based page of a pinned version as PNG; null when there is no such page.</summary>
-    Task<byte[]?> PageImageAsync(string documentId, string versionId, int pageNumber, int maxBytes,
+    /// <summary>One 1-based page of a pinned version: a PNG, or the whole PDF.</summary>
+    Task<DocumentImage> PageAsync(string documentId, string versionId, int pageNumber, int maxBytes,
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<DocumentVersion>> VersionsAsync(string documentId,
