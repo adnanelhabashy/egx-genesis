@@ -136,11 +136,9 @@ app_pw() { printf 'egx-%s-drill' "$(openssl rand -hex 8)"; }
 access_pw=$(app_pw) applications_pw=$(app_pw) app_login_pw=$(app_pw) audit_pw=$(app_pw)
 audit_reader_pw=$(app_pw) records_pw=$(app_pw) deploy_pw=$(app_pw) workflows_pw=$(app_pw) retention_pw=$(app_pw) ddl_pw=$(app_pw)
 reporting_pw=$(app_pw) integrations_pw=$(app_pw)
-# Attachments, signing and Mayan (ADR-0059..0061). Generated once: both hosts share them, and a
+# Attachments and signing (ADR-0060, ADR-0061); this drill needs no Mayan. Generated once: both hosts share them, and a
 # changed value would make a repeated deploy replace containers.
-attachments_secret=$(openssl rand -hex 16) mayan_s3_secret=$(openssl rand -hex 16)
-mayan_db_pw=$(openssl rand -hex 16) mayan_admin_pw=$(openssl rand -hex 16)
-mayan_secret_key=$(openssl rand -hex 32) mayan_oidc_secret=$(openssl rand -hex 16)
+attachments_secret=$(openssl rand -hex 16)
 signature_key=$(openssl rand -base64 32) delivery_key=$(openssl rand -base64 32) totp_key=$(openssl rand -base64 32)
 client_secret=$(sed -n '/"clientId": "bff"/,/"secret":/s/.*"secret": "\([^"]*\)".*/\1/p' \
     docker/keycloak/egx-genesis-realm.json)
@@ -238,14 +236,7 @@ SIGNATURE_IMAGE_KEY=$signature_key
 EMAIL_DESIGNER_DELIVERY_KEY=$delivery_key
 EMAIL_APPROVAL_BASE_URL=https://{slug}.egx.test
 EMAIL_APPROVAL_TOTP_KEY=$totp_key
-MAYAN_S3_ACCESS_KEY=mayan-drill
-MAYAN_S3_SECRET_KEY=$mayan_s3_secret
-MAYAN_DB_PASSWORD=$mayan_db_pw
-MAYAN_ADMIN_PASSWORD=$mayan_admin_pw
-MAYAN_SECRET_KEY=$mayan_secret_key
-MAYAN_EMAIL_HOST=relay.egx.test
-MAYAN_EMAIL_FROM_ADDRESS=mayan@egx.test
-MAYAN_OIDC_CLIENT_SECRET=$mayan_oidc_secret
+MAYAN_MODE=off
 PLATFORM_INTERNAL_CLIENT_ID=platform-internal
 PLATFORM_INTERNAL_CLIENT_SECRET=platform-internal-dev-only
 PLATFORM_RUNTIME_AUDIENCE=egx-api

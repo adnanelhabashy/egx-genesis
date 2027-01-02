@@ -38,6 +38,7 @@ cleanup() {
             host "$name" logs --no-color --tail 40 >&2 2>&1 || true
         done
         docker logs --tail 40 "$EGX_LB_CONTAINER" >&2 2>&1 || true
+        [[ ! -f $work/mayan.env ]] || mayan logs --no-color --tail 40 >&2 2>&1 || true
     fi
     docker rm -fv "$database" >/dev/null 2>&1 || true
     for name in h1 h2; do
@@ -45,6 +46,7 @@ cleanup() {
         host "$name" down -v --remove-orphans >/dev/null 2>&1 || true
     done
     lb down --remove-orphans >/dev/null 2>&1 || true
+    [[ ! -f $work/mayan.env ]] || mayan down -v --remove-orphans >/dev/null 2>&1 || true
     # nginx publishes the bundles as root, so only a container can delete them.
     docker run --rm --user 0 -v "$work/assets:/assets" --entrypoint sh \
         "$project/egx-genesis-runtime:local" -c 'rm -rf /assets/*' >/dev/null 2>&1 || true
@@ -206,14 +208,9 @@ SIGNATURE_IMAGE_KEY=$signature_key
 EMAIL_DESIGNER_DELIVERY_KEY=$delivery_key
 EMAIL_APPROVAL_BASE_URL=https://{slug}.egx.test
 EMAIL_APPROVAL_TOTP_KEY=$totp_key
-MAYAN_S3_ACCESS_KEY=mayan-proof
-MAYAN_S3_SECRET_KEY=$mayan_s3_secret
-MAYAN_DB_PASSWORD=$mayan_db_pw
-MAYAN_ADMIN_PASSWORD=$mayan_admin_pw
-MAYAN_SECRET_KEY=$mayan_secret_key
-MAYAN_EMAIL_HOST=relay.egx.test
-MAYAN_EMAIL_FROM_ADDRESS=mayan@egx.test
-MAYAN_OIDC_CLIENT_SECRET=$mayan_oidc_secret
+MAYAN_MODE=external
+MAYAN_BASE_URL=http://mayan-proof:8000
+MAYAN_TOKEN=$mayan_token
 PLATFORM_INTERNAL_CLIENT_ID=platform-internal
 PLATFORM_INTERNAL_CLIENT_SECRET=platform-internal-dev-only
 PLATFORM_RUNTIME_AUDIENCE=egx-api
@@ -236,6 +233,11 @@ host() {  # host <name> <compose command...>
     docker compose --project-name "$project-$name" --env-file "$work/$name.env" -f deploy/compose.yml "$@"
 }
 
+mayan() {  # mayan <compose command...>
+    docker compose --project-name "$project-mayan" --env-file "$work/mayan.env" \
+        -f deploy/mayan/compose.yml -f deploy/mayan/standalone.yml "$@"
+}
+
 lb() {
     EGX_GATEWAY_SOURCES= EGX_STUDIO_ENABLED=true EGX_HOSTS="$(lb_hosts)" LB_PORT=$lb_port \
         docker compose --project-name "$project-lb" -f deploy/lb/compose.yml "$@"
@@ -256,16 +258,36 @@ for tool in docker curl openssl; do
 done
 
 log "building the images"
-# Attachments, signing and Mayan (ADR-0059..0061). Generated once: both hosts share them, and a
+# Attachments and signing (ADR-0059..0061). Generated once: both hosts share them, and a
 # changed value would make a repeated deploy replace containers.
-attachments_secret=$(openssl rand -hex 16) mayan_s3_secret=$(openssl rand -hex 16)
-mayan_db_pw=$(openssl rand -hex 16) mayan_admin_pw=$(openssl rand -hex 16)
-mayan_secret_key=$(openssl rand -hex 32) mayan_oidc_secret=$(openssl rand -hex 16)
+attachments_secret=$(openssl rand -hex 16) mayan_token=
 signature_key=$(openssl rand -base64 32) delivery_key=$(openssl rand -base64 32) totp_key=$(openssl rand -base64 32)
+cat > "$work/mayan.env" <<EOF
+AUTH_AUTHORITY=https://keycloak.egx.test/realms/egx-genesis
+MAYAN_PORT=0
+MAYAN_S3_ACCESS_KEY=mayan-proof
+MAYAN_S3_SECRET_KEY=$(openssl rand -hex 16)
+MAYAN_DB_PASSWORD=$(openssl rand -hex 16)
+MAYAN_ADMIN_PASSWORD=$(openssl rand -hex 16)
+MAYAN_SECRET_KEY=$(openssl rand -hex 32)
+MAYAN_EMAIL_HOST=relay.egx.test
+MAYAN_EMAIL_FROM_ADDRESS=mayan@egx.test
+MAYAN_OIDC_CLIENT_SECRET=$(openssl rand -hex 16)
+EOF
 sh docker/mayan/fetch-models.sh
+# One Mayan on its own serves both hosts. Its first boot takes minutes, so the images build meanwhile.
+mayan up -d
+mayan_token=pending
 write_host_env h1
 write_host_env h2
 host h1 build
+log "waiting for the shared Mayan"
+mayan up -d --wait --wait-timeout 600 mayan
+mayan run --rm -T mayan-setup < /dev/null
+mayan_token=$(mayan run --rm --no-deps -T --entrypoint cat mayan-setup /run/egx/mayan/service-token < /dev/null)
+[[ -n $mayan_token ]] || fail "mayan-setup wrote no token"
+write_host_env h1
+write_host_env h2
 
 log "starting the two hosts and the load balancer"
 # The BFF session tickets are protected with a key ring both hosts share, so this is the same
@@ -289,6 +311,7 @@ docker run --rm -v "$work/keyring:/var/lib/egx/keyring:ro" --entrypoint sh \
 # otherwise independent Compose networks without publishing PostgreSQL on the host.
 for name in h1 h2; do
     host "$name" create
+    docker network connect --alias mayan-proof "${project}-${name}_default" "$project-mayan-mayan-1"
 done
 postgres_image=$(docker compose config --images postgres)
 docker run -d --name "$database" --network "${project}-h1_default" --network-alias postgres \
@@ -311,8 +334,12 @@ for name in h1 h2; do
     # `up --wait` reports a finished one-shot job as a failure, so those run on their own.
     # shellcheck disable=SC2046 # service names, one word each
     host "$name" up -d --wait --wait-timeout 600 \
-        $(host "$name" config --services | grep -vxE 'seaweedfs-init|mayan-setup')
-    for job in seaweedfs-init mayan-setup; do host "$name" run --rm -T "$job"; done
+        $(host "$name" config --services | grep -vx seaweedfs-init)
+    host "$name" run --rm -T seaweedfs-init
+    # The settings this host's API really got reach the shared Mayan and are accepted by it.
+    host "$name" exec -T api bash -c 'exec 3<>/dev/tcp/mayan-proof/8000
+        printf "GET /api/v4/document_types/ HTTP/1.1\r\nHost: mayan-proof\r\nAuthorization: Token %s\r\nConnection: close\r\n\r\n" "$Mayan__Token" >&3
+        head -n 1 <&3' | grep -q " 200 " || fail "$name cannot use the shared Mayan"
 done
 lb up -d
 wait_for_status UP 90
@@ -371,6 +398,15 @@ if grep -qv ' h1$' "$work/after.log"; then
 fi
 printf 'h2 is DOWN: %s request(s) in flight were lost, %s served by h1 without a failure\n' \
     "$lost" "$(wc -l < "$work/after.log")"
+
+log "refusing a Mayan per host"
+cp "$work/h1.env" "$work/h1.env.keep"
+{ grep -v '^MAYAN_' "$work/h1.env.keep"; grep '^MAYAN_' "$work/mayan.env"; echo MAYAN_MODE=included; } > "$work/h1.env"
+if refused=$(deploy_local deploy/deploy-host.sh h1 "host.docker.internal:$(api_port h1)" 2>&1); then
+    fail "the rollout accepted a Mayan on every host"
+fi
+grep -q 'MAYAN_MODE=included is for one Genesis server' <<< "$refused" || fail "unexpected refusal: $refused"
+mv "$work/h1.env.keep" "$work/h1.env"
 
 log "refusing to drain the only live host and recovering the other"
 if deploy_local deploy/deploy-host.sh h1 "host.docker.internal:$(api_port h1)"; then

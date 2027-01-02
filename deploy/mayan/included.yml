@@ -1,0 +1,3 @@
+# MAYAN_MODE=included: Mayan runs next to Genesis, for one Genesis server.
+include:
+  - compose.yml

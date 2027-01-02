@@ -12,7 +12,8 @@ global document permissions Genesis needs. Routine Mayan users (administrators i
 none of them and no per-object grant on Genesis-owned documents; Mayan-native document access
 is granted per object through ACLs. The one exception is opt-in: EGX_MAYAN_SHARE_SIGNED_COPIES
 lets every Mayan user read Signed Copies. Idempotent: re-running syncs the role permissions and
-rotates the API token.
+keeps the API token, because a Genesis elsewhere holds a copy of it. EGX_MAYAN_ROTATE_TOKEN=true
+replaces the token.
 """
 import os
 import sys
@@ -117,9 +118,9 @@ def main():
     user.save()
     user.groups.add(group)
 
-    # Rotate the DRF API token; the canonical value lives only in the shared token file.
-    Token.objects.filter(user=user).delete()
-    token = Token.objects.create(user=user)
+    if os.environ.get("EGX_MAYAN_ROTATE_TOKEN", "").lower() == "true":
+        Token.objects.filter(user=user).delete()
+    token, _ = Token.objects.get_or_create(user=user)
     write_secret(TOKEN_FILE, token.key + "\n")
 
     from egx_mayan_overlay import signed_copies
