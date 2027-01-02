@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { Formio } from '@formio/js/form'
-import { registerAttachmentComponent, type AttachmentState } from './attachment'
+import { hasPendingAttachment, registerAttachmentComponent, type AttachmentState } from './attachment'
 
 interface AttachmentSurface {
   setUploadState: (state: AttachmentState, details?: {
@@ -54,6 +54,17 @@ describe('Attachment component', () => {
     expect(english.host.querySelector('[data-attachment-panel]')?.textContent)
       .toContain('The file is being scanned.')
     english.form.destroy()
+  })
+
+  test('Pending_attachment is reported until the file is ready or refused', async () => {
+    const { host, form, component } = await mount('en')
+    expect(hasPendingAttachment(host)).toBe(false)
+    for (const [state, pending] of [['uploading', true], ['Quarantined', true], ['Processing', true],
+      ['Clean', false], ['Infected', false], ['Failed', false]] as [AttachmentState, boolean][]) {
+      component.setUploadState(state)
+      expect(hasPendingAttachment(host), state).toBe(pending)
+    }
+    form.destroy()
   })
 
   test('Failed_state_shown clears the value, explains why and offers Retry', async () => {

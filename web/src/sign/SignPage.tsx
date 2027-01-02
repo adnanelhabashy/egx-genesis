@@ -7,6 +7,7 @@ import { Button } from '../ui/components/button'
 import { Alert, AlertDescription } from '../ui/components/alert'
 import { dir, resolveLocale, t as translate, type Locale, type StringKey } from '../i18n/strings'
 import EnrollHandoff from './EnrollHandoff'
+import { canvasPoint, loadSigningPage } from '../runtime/signing'
 
 interface SessionInfo {
   taskName: string
@@ -69,6 +70,7 @@ function SignFlow() {
   const [pageUrl, setPageUrl] = useState<string | null>(null)
   const [pageLoading, setPageLoading] = useState(false)
   const [pageFailed, setPageFailed] = useState(false)
+  const [pageAttempt, setPageAttempt] = useState(0)
   const [previewLoaded, setPreviewLoaded] = useState(false)
   const [intentId, setIntentId] = useState<string | null>(null)
   const [method, setMethod] = useState<'draw' | 'saved-image'>('draw')
@@ -147,17 +149,11 @@ function SignFlow() {
     setIntentId(null)
     void (async () => {
       try {
-        const response = await fetch(`/api/sign/session/pages/${page}`, { credentials: 'same-origin' })
+        const loaded = await loadSigningPage(`/api/sign/session/pages/${page}`, () => active)
         if (!active) return
-        const header = response.headers.get('X-Signature-Intent')
-        if (!response.ok || !header) { setPageFailed(true); return }
-        const blob = await response.blob()
-        if (!active) return
-        // A data URL stays inside the page's img-src 'self' data: CSP without a blob allowance.
-        const bytes = new Uint8Array(await blob.arrayBuffer())
-        const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')
-        setPageUrl(`data:image/png;base64,${btoa(binary)}`)
-        setIntentId(header)
+        if (!loaded) { setPageFailed(true); return }
+        setPageUrl(loaded.url)
+        setIntentId(loaded.intentId)
       } catch {
         if (active) setPageFailed(true)
       } finally {
@@ -167,7 +163,7 @@ function SignFlow() {
     return () => {
       active = false
     }
-  }, [page, phase, session])
+  }, [page, phase, session, pageAttempt])
 
   const verify = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -198,17 +194,12 @@ function SignFlow() {
     }
   }
 
-  const point = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect()
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
-  }
-
   const pointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const context = event.currentTarget.getContext('2d')
     if (!context) return
     event.currentTarget.setPointerCapture?.(event.pointerId)
     stroke.current = true
-    last.current = point(event)
+    last.current = canvasPoint(event)
     context.beginPath()
     context.moveTo(last.current.x, last.current.y)
     context.lineCap = 'round'
@@ -221,7 +212,7 @@ function SignFlow() {
     if (!stroke.current) return
     const context = event.currentTarget.getContext('2d')
     if (!context || !last.current) return
-    const next = point(event)
+    const next = canvasPoint(event)
     context.lineTo(next.x, next.y)
     context.stroke()
     last.current = next
@@ -365,7 +356,15 @@ function SignFlow() {
               </Button>
             </div>
             {pageLoading && <p role="status">{t('sign.documentLoading')}</p>}
-            {pageFailed && <p role="alert">{t('sign.documentUnavailable')}</p>}
+            {pageFailed && (
+              <div className="space-y-2">
+                <p role="alert">{t('sign.documentUnavailable')}</p>
+                <Button type="button" variant="outline" size="sm"
+                  onClick={() => setPageAttempt((count) => count + 1)}>
+                  {t('signature.previewRetry')}
+                </Button>
+              </div>
+            )}
             {pageUrl && !pageFailed && (
               <img src={pageUrl} alt={t('sign.pageAlt').replace('{page}', String(page))}
                 onLoad={() => setPreviewLoaded(true)}

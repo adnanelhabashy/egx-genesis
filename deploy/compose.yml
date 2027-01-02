@@ -190,6 +190,9 @@ services:
       # ADR-0061: the outbox worker unseals the Email Approval delivery with this key by reference.
       EmailDesigner__DeliveryKeySecret: ${EMAIL_DESIGNER_DELIVERY_KEY_SECRET:-EmailDesigner:DeliveryKey}
       Secrets__EmailDesigner__DeliveryKey: ${EMAIL_DESIGNER_DELIVERY_KEY:?EMAIL_DESIGNER_DELIVERY_KEY is required}
+      # ADR-0061: the worker opens the Human Tasks, so it builds the approval link. It never
+      # needs the TOTP sealing key.
+      EmailApproval__BaseUrl: ${EMAIL_APPROVAL_BASE_URL:?EMAIL_APPROVAL_BASE_URL is required}
     volumes:
       - mayan-token:/run/egx/mayan:ro
     healthcheck:

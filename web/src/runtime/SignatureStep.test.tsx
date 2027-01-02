@@ -8,9 +8,10 @@ Element.prototype.hasPointerCapture ??= () => false
 Element.prototype.releasePointerCapture ??= () => {}
 Element.prototype.scrollIntoView ??= () => {}
 
+const attachment = vi.hoisted(() => ({ pending: false }))
 vi.mock('../forms/FormRenderer', () => ({
-  default: function FormRendererMock({ onReady }: { onReady?: (handle: { data: () => Record<string, unknown> }) => void }) {
-    onReady?.({ data: () => ({}) })
+  default: function FormRendererMock({ onReady }: { onReady?: (handle: { data: () => Record<string, unknown>; pendingAttachment: () => boolean }) => void }) {
+    onReady?.({ data: () => ({}), pendingAttachment: () => attachment.pending })
     return <div data-testid="form-renderer" />
   },
 }))
@@ -36,6 +37,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup()
+  attachment.pending = false
   vi.restoreAllMocks()
   canvasContext.beginPath.mockClear()
   canvasContext.moveTo.mockClear()
@@ -377,7 +379,7 @@ test('Failed_preview_keeps_approval_blocked_and_emits_no_signature', async () =>
       <TaskScreen taskId="5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f" applicationId="11111111-1111-1111-1111-111111111111" />
     </LocaleProvider>,
   )
-  expect(await screen.findByText('Page preview unavailable; use the position fields.')).toBeTruthy()
+  expect(await screen.findByText('The page could not be shown. You can sign once it loads.')).toBeTruthy()
   draw()
   expect((screen.getByRole('button', { name: /Accept/ }) as HTMLButtonElement).disabled).toBe(true)
   expect(posts).toHaveLength(0)
@@ -398,8 +400,47 @@ test('Preview_image_error_gate_clears_a_readied_signature', async () => {
   const accept = screen.getByRole('button', { name: /Accept/ }) as HTMLButtonElement
   await waitFor(() => expect(accept.disabled).toBe(false))
   fireEvent.error(preview)
-  expect(await screen.findByText('Page preview unavailable; use the position fields.')).toBeTruthy()
+  expect(await screen.findByText('The page could not be shown. You can sign once it loads.')).toBeTruthy()
   await waitFor(() => expect(accept.disabled).toBe(true))
   fireEvent.click(accept)
+  expect(posts).toHaveLength(0)
+})
+
+const renderTask = () => render(
+  <LocaleProvider initialLocale="en">
+    <TaskScreen taskId="5f0c9d2e-8b1a-4c3d-9e7f-1a2b3c4d5e6f" applicationId="11111111-1111-1111-1111-111111111111" />
+  </LocaleProvider>,
+)
+
+test('A_drawn_signature_follows_the_pointer_when_the_canvas_is_shown_larger', async () => {
+  stubFetch(baseStep())
+  renderTask()
+  await screen.findByRole('heading', { name: 'Electronic signature' })
+  const canvas = document.querySelector('canvas') as HTMLCanvasElement
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 840, height: 320 }) as DOMRect
+  fireEvent.pointerDown(canvas, { clientX: 0, clientY: 0, pointerId: 1 })
+  fireEvent.pointerMove(canvas, { clientX: 800, clientY: 300, pointerId: 1 })
+  expect(canvasContext.lineTo).toHaveBeenLastCalledWith(400, 150)
+})
+
+test('A_failed_page_preview_can_be_tried_again', async () => {
+  let refused = true
+  stubFetch(baseStep(), (url) => url.includes('/signature/page/') && refused
+    ? new Response('{}', { status: 404 }) : undefined)
+  renderTask()
+  const retry = await screen.findByRole('button', { name: 'Try again' })
+  refused = false
+  fireEvent.click(retry)
+  expect(await screen.findByAltText('Document page 2 preview')).toBeTruthy()
+})
+
+test('A_step_is_not_sent_while_an_attachment_is_not_ready', async () => {
+  const { posts } = stubFetch(baseStep())
+  renderTask()
+  await screen.findByRole('heading', { name: 'Electronic signature' })
+  attachment.pending = true
+  fireEvent.change(screen.getByLabelText(/Outcome comment/), { target: { value: 'No' } })
+  fireEvent.click(screen.getByRole('button', { name: /Reject/ }))
+  expect(await screen.findByText('Wait until the file is ready, then try again.')).toBeTruthy()
   expect(posts).toHaveLength(0)
 })
