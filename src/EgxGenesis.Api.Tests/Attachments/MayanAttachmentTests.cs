@@ -75,12 +75,30 @@ public sealed class MayanAttachmentTests(BffLoginFixture fixture) : IClassFixtur
         return new MayanHost(host, mayan);
     }
 
+    /// <summary>The host's push worker already polls here. Between the two deletes it can queue an
+    /// earlier test's file again, which then refuses the second delete, so the pair is retried.</summary>
+    private static async Task ClearAttachmentsAsync()
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            await AdminExecuteAsync("DELETE FROM records.attachment_mayan_operations");
+            try
+            {
+                await AdminExecuteAsync("DELETE FROM records.attachments");
+                return;
+            }
+            catch (PostgresException exception)
+                when (exception.SqlState == PostgresErrorCodes.ForeignKeyViolation && attempt < 10)
+            {
+            }
+        }
+    }
+
     private async Task<Seed> SeedAsync(WebApplicationFactory<Program>? host = null)
     {
         fixture.Scanner.Reset();
         await fixture.Scanner.WaitIdleAsync();
-        await AdminExecuteAsync("DELETE FROM records.attachment_mayan_operations");
-        await AdminExecuteAsync("DELETE FROM records.attachments");
+        await ClearAttachmentsAsync();
         await AdminExecuteAsync("DELETE FROM records.mayan_document_types");
         fixture.Store.Clear();
 
