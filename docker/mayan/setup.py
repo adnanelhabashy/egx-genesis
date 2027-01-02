@@ -10,7 +10,8 @@ logs or the repository).
 It creates the least-privilege `genesis-service` user/group/role: only that role holds the
 global document permissions Genesis needs. Routine Mayan users (administrators included) get
 none of them and no per-object grant on Genesis-owned documents; Mayan-native document access
-is granted per object through ACLs. Idempotent: re-running syncs the role permissions and
+is granted per object through ACLs. The one exception is opt-in: EGX_MAYAN_SHARE_SIGNED_COPIES
+lets every Mayan user read Signed Copies. Idempotent: re-running syncs the role permissions and
 rotates the API token.
 """
 import os
@@ -120,6 +121,12 @@ def main():
     Token.objects.filter(user=user).delete()
     token = Token.objects.create(user=user)
     write_secret(TOKEN_FILE, token.key + "\n")
+
+    from egx_mayan_overlay import signed_copies
+
+    shared = signed_copies.sync()
+    if signed_copies.enabled():
+        print("mayan-setup: %d Signed Copies are open to every Mayan user" % shared)
     print("mayan-setup: done (%s, %d permissions, token written)" % (SERVICE_USER, len(wanted)))
 
 
