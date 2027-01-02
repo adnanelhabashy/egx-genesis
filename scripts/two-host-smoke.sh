@@ -401,7 +401,7 @@ printf 'h2 is DOWN: %s request(s) in flight were lost, %s served by h1 without a
 
 log "refusing a Mayan per host"
 cp "$work/h1.env" "$work/h1.env.keep"
-{ grep -v '^MAYAN_' "$work/h1.env.keep"; grep '^MAYAN_[A-Z_]*=' "$work/mayan.env"; echo MAYAN_MODE=included; } > "$work/h1.env"
+{ grep -v '^MAYAN_' "$work/h1.env.keep"; grep '^MAYAN_' "$work/mayan.env"; echo MAYAN_MODE=included; } > "$work/h1.env"
 if refused=$(deploy_local deploy/deploy-host.sh h1 "host.docker.internal:$(api_port h1)" 2>&1); then
     fail "the rollout accepted a Mayan on every host"
 fi
