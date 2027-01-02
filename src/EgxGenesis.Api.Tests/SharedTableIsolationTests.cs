@@ -36,13 +36,13 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
             "INSERT INTO records.managed_tables (application_id, entity, schema_name, table_name) VALUES ($1, 'Disclosure', 'app_alpha', 'Disclosure')"],
         ["records.attachments", "records",
             "INSERT INTO records.attachments (id, application_id, field, file_name, stored_content_type, size_bytes, sha256, storage_key, uploaded_by) VALUES (gen_random_uuid(), $1, 'disclosure', 'a.pdf', 'application/pdf', 1, repeat('a', 64), gen_random_uuid()::text, gen_random_uuid())"],
-        ["records.attachment_mayan_operations", "records",
+        ["records.attachment_document_operations", "records",
             """
             WITH attachment AS (
                 INSERT INTO records.attachments (id, application_id, field, file_name, stored_content_type, size_bytes, sha256, storage_key, uploaded_by)
                 VALUES (gen_random_uuid(), $1, 'disclosure', 'a.pdf', 'application/pdf', 1, repeat('a', 64), gen_random_uuid()::text, gen_random_uuid())
                 RETURNING id)
-            INSERT INTO records.attachment_mayan_operations (attachment_id, application_id, correlation_id)
+            INSERT INTO records.attachment_document_operations (attachment_id, application_id, correlation_id)
             SELECT id, $1, gen_random_uuid() FROM attachment
             """],
         ["records.mayan_document_types", "records",
@@ -75,7 +75,7 @@ public sealed class SharedTableIsolationTests(SharedTablesFixture db) : IClassFi
         ["records.saved_signature_images", "records",
             "INSERT INTO records.saved_signature_images (id, application_id, owner_id, content_type, width, height, size_bytes, sha256, nonce, ciphertext) VALUES (gen_random_uuid(), $1, gen_random_uuid(), 'image/png', 1, 1, 1, repeat('a', 64), decode('00', 'hex'), decode('00', 'hex'))"],
         ["records.signature_intents", "records",
-            "INSERT INTO records.signature_intents (application_id, human_task_id, actor_id, assignment_revision, record_id, field, attachment_id, original_sha256, mayan_document_id, mayan_file_id, mayan_version_id) VALUES ($1, gen_random_uuid(), gen_random_uuid(), 0, gen_random_uuid(), 'document', gen_random_uuid(), repeat('a', 64), 1, 2, 3)"],
+            "INSERT INTO records.signature_intents (application_id, human_task_id, actor_id, assignment_revision, record_id, field, attachment_id, original_sha256, document_id, document_file_id, document_version_id) VALUES ($1, gen_random_uuid(), gen_random_uuid(), 0, gen_random_uuid(), 'document', gen_random_uuid(), repeat('a', 64), 1, 2, 3)"],
         ["records.signature_operations", "records",
             "INSERT INTO records.signature_operations (application_id, human_task_id, action, actor_id, method, attachment_id, field, placement, original_sha256) VALUES ($1, gen_random_uuid(), 'Accept', gen_random_uuid(), 'draw', gen_random_uuid(), 'document', '{}'::jsonb, repeat('a', 64))"],
         ["workflows.human_tasks", "workflows",

@@ -130,7 +130,7 @@ builder.Services.AddSingleton<IAttachmentStore>(sp =>
 });
 // ADR-0059: authorized Attachment reads proxy through Mayan as the service identity; the
 // browser never calls Mayan. Unset Mayan:BaseUrl leaves the existing S3 behaviour unchanged.
-builder.Services.AddMayanAttachments(
+builder.Services.AddDocumentStore(
     sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
         ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."),
     (sp, key) => sp.GetRequiredService<IConfiguration>()[key]);

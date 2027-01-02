@@ -69,7 +69,7 @@ public sealed class SignatureStepTests
             .AddWorkflowsModule(_ => RoleConnection(db, "workflows"), _ => RoleConnection(db, "app"))
             .AddSingleton<IAttachmentStore>(new InMemoryAttachmentStore())
             .AddSingleton<ISecretStore>(new ConfigurationSecretStore(config));
-        services.AddMayanAttachments(_ => RoleConnection(db, "records"), (_, key) => config[key]);
+        services.AddDocumentStore(_ => RoleConnection(db, "records"), (_, key) => config[key]);
         services.RemoveAll<IMayanClient>();
         services.AddSingleton<IMayanClient>(mayan);
         var provider = services.BuildServiceProvider();
@@ -110,8 +110,8 @@ public sealed class SignatureStepTests
             INSERT INTO records.attachments
                 (id, application_id, record_id, field, file_name, declared_content_type, stored_content_type,
                  size_bytes, sha256, scan_state, storage_key, uploaded_by, partner_owner_id,
-                 mayan_document_id, mayan_file_id, mayan_state)
-            VALUES ($1, $2, $3, 'document', $4, $5, $5, $6, $7, 'Clean', $8, $9, NULL, $10, $11, 'Stored')
+                 document_id, document_file_id, document_state)
+            VALUES ($1, $2, $3, 'document', $4, $5, $5, $6, $7, 'Clean', $8, $9, NULL, $10::bigint, $11::bigint, 'Stored')
             """, attachmentId, applicationId, recordId, fileName, contentType, sourceBytes.LongLength,
             sha, $"clean/{applicationId:N}/{attachmentId:N}", harness.ActorId, docId, docId + 1000);
         await ExecuteAsync(admin,
@@ -291,8 +291,8 @@ public sealed class SignatureStepTests
 
             // The original Attachment row and its Mayan bytes are unchanged; the Signed Copy is
             // a new document with its own verified SHA-256 and passes the type gate.
-            var signedBytes = await harness.Mayan.DownloadFileAsync(record.SignedDocumentId,
-                record.SignedFileId, SignaturePdf.MaxBytes);
+            var signedBytes = await harness.Mayan.DownloadFileAsync(long.Parse(record.SignedDocumentId),
+                long.Parse(record.SignedFileId), SignaturePdf.MaxBytes);
             Assert.Equal(record.SignedSha256, Convert.ToHexStringLower(SHA256.HashData(signedBytes)));
             Assert.NotEqual(originalSha, record.SignedSha256);
             Assert.NotEqual(record.SignedDocumentId, record.OriginalDocumentId);
@@ -304,8 +304,8 @@ public sealed class SignatureStepTests
             await admin.OpenAsync();
             Assert.Equal(originalSha, await ScalarAsync<string>(admin,
                 "SELECT sha256 FROM records.attachments WHERE id = $1", record.AttachmentId));
-            var originalStored = await harness.Mayan.DownloadFileAsync(record.OriginalDocumentId!.Value,
-                record.OriginalFileId!.Value, SignaturePdf.MaxBytes);
+            var originalStored = await harness.Mayan.DownloadFileAsync(long.Parse(record.OriginalDocumentId!),
+                long.Parse(record.OriginalFileId!), SignaturePdf.MaxBytes);
             Assert.Equal(originalSha, Convert.ToHexStringLower(SHA256.HashData(originalStored)));
             Assert.Equal(originalPdf.Length, originalStored.Length);
             Assert.Equal("Completed", await ScalarAsync<string>(admin,
@@ -535,7 +535,7 @@ public sealed class SignatureStepTests
         await admin.OpenAsync();
         var documentId = await ScalarAsync<long>(admin,
             """
-            SELECT a.mayan_document_id FROM records.attachments a
+            SELECT a.document_id::bigint FROM records.attachments a
             JOIN workflows.human_tasks t ON t.record_id = a.record_id AND t.application_id = a.application_id
             WHERE t.id = $1 AND a.field = 'document'
             """, taskId);
@@ -667,9 +667,9 @@ public sealed class SignatureStepTests
             actorDisplayName: "Sara Adel");
         Assert.Equal(TaskCompletionStatus.Completed, winner.Status);
         Assert.Equal(1, harness.Mayan.UploadCalls);
-        var committedDoc = await ScalarAsync<long>(admin,
+        var committedDoc = await ScalarAsync<string>(admin,
             "SELECT signed_document_id FROM records.signature_operations WHERE human_task_id = $1", taskId);
-        var committedFile = await ScalarAsync<long>(admin,
+        var committedFile = await ScalarAsync<string>(admin,
             "SELECT signed_file_id FROM records.signature_operations WHERE human_task_id = $1", taskId);
         var committedSeq = await ScalarAsync<long>(admin,
             "SELECT claim_seq FROM records.signature_operations WHERE human_task_id = $1", taskId);
@@ -679,9 +679,9 @@ public sealed class SignatureStepTests
         var stale = await firstCall;
         Assert.Equal(TaskCompletionStatus.StaleRevision, stale.Status);
         Assert.Equal(1, harness.Mayan.UploadCalls);
-        Assert.Equal(committedDoc, await ScalarAsync<long>(admin,
+        Assert.Equal(committedDoc, await ScalarAsync<string>(admin,
             "SELECT signed_document_id FROM records.signature_operations WHERE human_task_id = $1", taskId));
-        Assert.Equal(committedFile, await ScalarAsync<long>(admin,
+        Assert.Equal(committedFile, await ScalarAsync<string>(admin,
             "SELECT signed_file_id FROM records.signature_operations WHERE human_task_id = $1", taskId));
         Assert.Equal(2L, await ScalarAsync<long>(admin,
             "SELECT claim_seq FROM records.signature_operations WHERE human_task_id = $1", taskId));
@@ -791,15 +791,15 @@ public sealed class SignatureStepTests
             HumanTaskOutcomes.Accept);
         Assert.NotNull(record);
         Assert.Equal(originalSha, record!.OriginalSha256);
-        var signedBytes = await harness.Mayan.DownloadFileAsync(record.SignedDocumentId, record.SignedFileId,
+        var signedBytes = await harness.Mayan.DownloadFileAsync(long.Parse(record.SignedDocumentId), long.Parse(record.SignedFileId),
             SignaturePdf.MaxBytes);
         Assert.Equal(record.SignedSha256, Convert.ToHexStringLower(SHA256.HashData(signedBytes)));
         var check = SignaturePdf.Inspect(signedBytes);
         Assert.Equal(SignaturePdfStatus.Ok, check.Status);
         Assert.Equal(SignaturePdf.Inspect(original).PageCount, check.PageCount);
         Assert.Equal(arabicBefore, SignatureTestData.RenderedArabicText(signedBytes));
-        var originalStored = await harness.Mayan.DownloadFileAsync(record.OriginalDocumentId!.Value,
-            record.OriginalFileId!.Value, SignaturePdf.MaxBytes);
+        var originalStored = await harness.Mayan.DownloadFileAsync(long.Parse(record.OriginalDocumentId!),
+            long.Parse(record.OriginalFileId!), SignaturePdf.MaxBytes);
         Assert.Equal(original.Length, originalStored.Length);
         Assert.Equal(originalSha, Convert.ToHexStringLower(SHA256.HashData(originalStored)));
     }
@@ -981,9 +981,9 @@ public sealed class SignatureStepTests
             INSERT INTO records.attachments
                 (id, application_id, record_id, field, file_name, declared_content_type, stored_content_type,
                  size_bytes, sha256, scan_state, storage_key, uploaded_by, partner_owner_id,
-                 mayan_document_id, mayan_file_id, mayan_state)
+                 document_id, document_file_id, document_state)
             VALUES ($1, $2, $3, 'document', 'replacement.pdf', 'application/pdf', 'application/pdf', $4, $5,
-                    'Clean', $6, $7, NULL, $8, $9, 'Stored')
+                    'Clean', $6, $7, NULL, $8::bigint, $9::bigint, 'Stored')
             """, attachmentId, harness.ApplicationId, recordId, bytes.LongLength, sha,
             $"clean/{harness.ApplicationId:N}/{attachmentId:N}", harness.ActorId, documentId,
             documentId + 1000);

@@ -26,7 +26,7 @@ export interface SignatureState {
   pageCount?: number | null
   error?: string | null
   signedSha256?: string | null
-  signedDocumentId?: number | null
+  signedDocumentId?: string | null
 }
 
 export interface SignatureSubmission {

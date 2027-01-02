@@ -166,15 +166,15 @@ public static class WorkerHost
                 TimeSpan.FromSeconds(builder.Configuration.GetValue("Attachments:ClamAvTimeoutSeconds", 15)),
                 sp.GetRequiredService<ILogger<ClamAvAttachmentScanner>>()));
             builder.Services.AddHostedService<AttachmentScanWorker>();
-            // ADR-0059: the clean-only Mayan push, backfill, retention and search-readiness
+            // ADR-0059: the clean-only document push, backfill, retention and search-readiness
             // checks run only when both the object store and Mayan are configured.
             if (!string.IsNullOrWhiteSpace(builder.Configuration["Mayan:BaseUrl"]))
             {
-                builder.Services.AddMayanAttachments(
+                builder.Services.AddDocumentStore(
                     sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
                         ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."),
                     (sp, key) => sp.GetRequiredService<IConfiguration>()[key]);
-                builder.Services.AddHostedService<MayanPushWorker>();
+                builder.Services.AddHostedService<DocumentPushWorker>();
             }
         }
         // #242: the 90-day access review runs every hour (ADR-0041). It needs the Partner

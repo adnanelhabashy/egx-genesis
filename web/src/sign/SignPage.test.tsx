@@ -52,7 +52,7 @@ const receiptBody = {
   method: 'draw',
   originalSha256: 'a'.repeat(64),
   signedSha256: 'b'.repeat(64),
-  signedDocumentId: 7,
+  signedDocumentId: '7',
   signedFileId: 8,
 }
 

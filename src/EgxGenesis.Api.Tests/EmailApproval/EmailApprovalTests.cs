@@ -118,7 +118,7 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
                 _ => SharedTablesFixture.ConnectionStringFor("app"))
             .AddSingleton<IAttachmentStore>(new InMemoryAttachmentStore())
             .AddSingleton<ISecretStore>(new ConfigurationSecretStore(builder.Configuration));
-        builder.Services.AddMayanAttachments(_ => SharedTablesFixture.ConnectionStringFor("records"),
+        builder.Services.AddDocumentStore(_ => SharedTablesFixture.ConnectionStringFor("records"),
             (_, key) => builder.Configuration[key]);
         builder.Services.RemoveAll<IMayanClient>();
         builder.Services.AddSingleton<IMayanClient>(mayan);
@@ -247,9 +247,9 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
             INSERT INTO records.attachments
                 (id, application_id, record_id, field, file_name, declared_content_type, stored_content_type,
                  size_bytes, sha256, scan_state, storage_key, uploaded_by, partner_owner_id,
-                 mayan_document_id, mayan_file_id, mayan_state)
+                 document_id, document_file_id, document_state)
             VALUES ($1, $2, $3, 'document', 'disclosure.pdf', 'application/pdf', 'application/pdf', $4,
-                    $5, 'Clean', $6, $7, NULL, $8, $9, 'Stored')
+                    $5, 'Clean', $6, $7, NULL, $8::bigint, $9::bigint, 'Stored')
             """, attachmentId, applicationId, recordId, bytes.LongLength, sha,
             $"clean/{applicationId:N}/{attachmentId:N}", actor, docId, docId + 1000);
         var signatureJson =
@@ -811,7 +811,7 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
             Assert.Equal("draw", receipt.GetProperty("method").GetString());
             Assert.Equal(64, receipt.GetProperty("originalSha256").GetString()!.Length);
             Assert.Equal(64, receipt.GetProperty("signedSha256").GetString()!.Length);
-            Assert.True(receipt.GetProperty("signedDocumentId").GetInt64() > 0);
+            Assert.True(long.Parse(receipt.GetProperty("signedDocumentId").GetString()!) > 0);
         }
         var signedRecords = await CountAsync(harness,
             "SELECT count(*) FROM audit.audit_records WHERE event_type = 'signature.recorded' AND details::text LIKE '%' || $1 || '%'",
@@ -934,9 +934,9 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
             INSERT INTO records.attachments
                 (id, application_id, record_id, field, file_name, declared_content_type, stored_content_type,
                  size_bytes, sha256, scan_state, storage_key, uploaded_by, partner_owner_id,
-                 mayan_document_id, mayan_file_id, mayan_state)
+                 document_id, document_file_id, document_state)
             VALUES ($1, $2, $3, 'document', 'replaced.pdf', 'application/pdf', 'application/pdf', $4,
-                    $5, 'Clean', $6, $7, NULL, $8, $9, 'Stored')
+                    $5, 'Clean', $6, $7, NULL, $8::bigint, $9::bigint, 'Stored')
             """, replacementId, harness.ApplicationId, recordId, bytes.LongLength,
             Convert.ToHexStringLower(SHA256.HashData(bytes)),
             $"clean/{harness.ApplicationId:N}/{replacementId:N}", harness.ApproverId, docId, docId + 1000);
@@ -1957,9 +1957,9 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
             INSERT INTO records.attachments
                 (id, application_id, record_id, field, file_name, declared_content_type, stored_content_type,
                  size_bytes, sha256, scan_state, storage_key, uploaded_by, partner_owner_id,
-                 mayan_document_id, mayan_file_id, mayan_state)
+                 document_id, document_file_id, document_state)
             VALUES ($1, $2, $3, 'document', 'replaced.pdf', 'application/pdf', 'application/pdf', $4,
-                    $5, 'Clean', $6, $7, NULL, $8, $9, 'Stored')
+                    $5, 'Clean', $6, $7, NULL, $8::bigint, $9::bigint, 'Stored')
             """, replacementId, harness.ApplicationId, recordId, bytes.LongLength,
             Convert.ToHexStringLower(SHA256.HashData(bytes)),
             $"clean/{harness.ApplicationId:N}/{replacementId:N}", harness.ApproverId, docId, docId + 1000);

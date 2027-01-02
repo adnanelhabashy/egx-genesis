@@ -11,7 +11,7 @@ public enum AttachmentOutcome
     NotFound,
     Denied,
     Invalid,
-    /// <summary>Mayan is unreachable; the caller answers a retryable document_store_unavailable
+    /// <summary>The document store is unreachable; the caller answers a retryable document_store_unavailable
     /// and never falls back to stale bytes (ADR-0059).</summary>
     Unavailable,
 }
@@ -28,29 +28,29 @@ public sealed record AttachmentUploadResult(AttachmentOutcome Outcome, Guid? Id 
 
 public sealed record AttachmentDownloadResult(AttachmentOutcome Outcome, string? FileName = null,
     string? ContentType = null, Stream? Content = null, string? Sha256 = null,
-    long? MayanDocumentId = null, long? MayanFileId = null);
+    string? DocumentId = null, string? FileId = null);
 
 /// <summary>The scan state the Form component polls while an upload is quarantined, plus the
-/// Mayan document readiness when the document store is enabled (ADR-0059).</summary>
+/// document readiness when the document store is enabled (ADR-0059).</summary>
 public sealed record AttachmentStateResult(AttachmentOutcome Outcome, string? ScanState = null,
     string? DocumentState = null);
 
 public sealed record AttachmentPreviewResult(AttachmentOutcome Outcome, byte[]? Content = null,
     string? ContentType = null);
 
-/// <summary>The pinned signing source (T15): the stored Attachment hash and exact Mayan
+/// <summary>The pinned signing source (T15): the stored Attachment hash and exact stored
 /// document/file/version, resolved only while the remote active file is still the stored file.</summary>
 public sealed record AttachmentSourcePinResult(AttachmentOutcome Outcome, string? FileName = null,
-    string? ContentType = null, string? Sha256 = null, long? MayanDocumentId = null,
-    long? MayanFileId = null, long? MayanVersionId = null);
+    string? ContentType = null, string? Sha256 = null, string? DocumentId = null,
+    string? FileId = null, string? VersionId = null);
 
 public sealed record AttachmentVersionsResult(AttachmentOutcome Outcome,
-    IReadOnlyList<MayanVersionInfo>? Versions = null);
+    IReadOnlyList<DocumentVersion>? Versions = null);
 
 public sealed record AttachmentOcrResult(AttachmentOutcome Outcome, string? Text = null);
 
 public sealed record AttachmentDetailsResult(AttachmentOutcome Outcome,
-    MayanDocumentDetails? Details = null);
+    DocumentDetails? Details = null);
 
 public sealed record AttachmentSearchResult(AttachmentOutcome Outcome,
     IReadOnlyList<AttachmentSearchHit>? Hits = null);
@@ -95,8 +95,8 @@ public interface IAttachments
         IReadOnlyCollection<string> groups, Guid attachmentId,
         CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null);
 
-    /// <summary>Mayan document reads (ADR-0059): every one runs the same Genesis
-    /// authorization as a download before resolving the Attachment's Mayan ids server-side.</summary>
+    /// <summary>Document store reads (ADR-0059): every one runs the same Genesis
+    /// authorization as a download before resolving the Attachment's document ids server-side.</summary>
     Task<AttachmentPreviewResult> PreviewAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid attachmentId,
         CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null);
@@ -106,7 +106,7 @@ public interface IAttachments
     Task<AttachmentPreviewResult> PreviewPageAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid attachmentId, int pageNumber,
         CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null,
-        long? mayanVersionId = null);
+        string? versionId = null);
 
     /// <summary>The pinned stored file/version and hash before showing or signing (T15):
     /// Invalid when the remote active file no longer matches the stored file.</summary>
@@ -146,7 +146,8 @@ public interface IAttachments
 // Runs as egx_records under the Application's (and the caller's Partner's) scope; the
 // policies in 029_attachments.sql isolate every row and every object key by Application.
 internal sealed class AttachmentsModule(Func<string> connectionString, IAccess access,
-    IPartnerScope partnerScope, IAttachmentStore store, IMayanAttachments? mayan = null) : IAttachments
+    IPartnerScope partnerScope, IAttachmentStore store, IDocumentStore? documents = null,
+    IDocumentPushes? pushes = null) : IAttachments
 {
     /// <summary>500 MiB of live (quarantined or clean) bytes per Application.</summary>
     public const long ApplicationStoredLimit = 500L * 1024 * 1024;
@@ -259,22 +260,22 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         if (row is not { ScanState: "Clean" })
             return new AttachmentDownloadResult(AttachmentOutcome.NotFound);
 
-        if (mayan is { Enabled: true })
+        if (documents is { Enabled: true })
         {
-            // Mayan is the document store once configured: only a Stored Attachment (or a
+            // Once a document store is configured, only a Stored Attachment (or a
             // pre-existing unmigrated row read from the legacy clean object, under the same
             // authorization) is readable. A Clean row awaiting its push is 404/processing.
-            if (row.MayanState == "Stored" && row.MayanDocumentId is { } documentId
-                && row.MayanFileId is { } fileId)
+            if (row.DocumentState == "Stored" && row.DocumentId is { } documentId
+                && row.FileId is { } fileId)
             {
                 try
                 {
-                    var bytes = await mayan.OpenFileAsync(documentId, fileId, 16 * 1024 * 1024,
+                    var bytes = await documents.OpenFileAsync(documentId, fileId, 16 * 1024 * 1024,
                         cancellationToken);
                     var actual = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
                     if (!string.Equals(actual, row.Sha256, StringComparison.Ordinal))
                     {
-                        await mayan.ReportIntegrityDriftAsync(applicationId, attachmentId, row.Sha256,
+                        await pushes!.ReportIntegrityDriftAsync(applicationId, attachmentId, row.Sha256,
                             documentId, fileId, cancellationToken);
                         return new AttachmentDownloadResult(AttachmentOutcome.Unavailable);
                     }
@@ -282,14 +283,14 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
                         row.StoredContentType, new MemoryStream(bytes, writable: false), row.Sha256,
                         documentId, fileId);
                 }
-                catch (MayanFileMissingException)
+                catch (DocumentFileMissingException)
                 {
                     // A 404 for the pinned file is persistence drift: audit + Incident, 503.
-                    await mayan.ReportIntegrityDriftAsync(applicationId, attachmentId, row.Sha256,
+                    await pushes!.ReportIntegrityDriftAsync(applicationId, attachmentId, row.Sha256,
                         documentId, fileId, cancellationToken);
                     return new AttachmentDownloadResult(AttachmentOutcome.Unavailable);
                 }
-                catch (MayanUnavailableException)
+                catch (DocumentStoreUnavailableException)
                 {
                     return new AttachmentDownloadResult(AttachmentOutcome.Unavailable);
                 }
@@ -304,7 +305,7 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         return content is null
             ? new AttachmentDownloadResult(AttachmentOutcome.NotFound)
             : new AttachmentDownloadResult(AttachmentOutcome.Ok, row.FileName, row.StoredContentType,
-                content, row.Sha256, row.MayanDocumentId, row.MayanFileId);
+                content, row.Sha256, row.DocumentId, row.FileId);
     }
 
     public async Task<AttachmentStateResult> GetStateAsync(Guid applicationId, Guid actorId,
@@ -315,12 +316,12 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         if (row is null)
             return new AttachmentStateResult(AttachmentOutcome.NotFound);
         string? documentState = null;
-        if (mayan is { Enabled: true })
+        if (documents is { Enabled: true })
         {
-            documentState = row.MayanState == "Stored"
+            documentState = row.DocumentState == "Stored"
                 || (row.LegacyClean && row.ScanState == "Clean")
                 ? "Stored"
-                : row.MayanState == "Failed" ? "Failed"
+                : row.DocumentState == "Failed" ? "Failed"
                 : row.ScanState == "Clean" ? "Processing" : null;
         }
         return new AttachmentStateResult(AttachmentOutcome.Ok, row.ScanState, documentState);
@@ -334,12 +335,12 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         if (row is null) return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
         try
         {
-            var preview = await mayan!.PreviewAsync(row.MayanDocumentId!.Value, cancellationToken);
-            return preview.Kind == MayanPreviewKind.NoPages || preview.Bytes is null
+            var preview = await documents!.PreviewAsync(row.DocumentId!, cancellationToken);
+            return preview.Bytes is null
                 ? new AttachmentPreviewResult(AttachmentOutcome.NotFound)
                 : new AttachmentPreviewResult(AttachmentOutcome.Ok, preview.Bytes, preview.ContentType);
         }
-        catch (MayanUnavailableException)
+        catch (DocumentStoreUnavailableException)
         {
             return new AttachmentPreviewResult(AttachmentOutcome.Unavailable);
         }
@@ -348,30 +349,30 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
     public async Task<AttachmentPreviewResult> PreviewPageAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid attachmentId, int pageNumber,
         CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null,
-        long? mayanVersionId = null)
+        string? versionId = null)
     {
         if (pageNumber < 1 || pageNumber > 100) return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
         var row = await LoadStoredAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
         if (row is null) return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
-        if (mayanVersionId is null && row.MayanFileId is { } storedFile)
+        if (versionId is null && row.FileId is { } storedFile)
         {
             // T15: preview the stored file's version, never an unrelated active version.
             var pinned = await PinnedVersionIdAsync(row, storedFile, cancellationToken);
             if (pinned.Outcome != AttachmentOutcome.Ok)
                 return new AttachmentPreviewResult(pinned.Outcome);
-            mayanVersionId = pinned.MayanVersionId;
+            versionId = pinned.VersionId;
         }
-        if (mayanVersionId is not { } versionId)
+        if (versionId is null)
             return new AttachmentPreviewResult(AttachmentOutcome.NotFound);
         try
         {
-            var bytes = await mayan!.PagePreviewAsync(row.MayanDocumentId!.Value, versionId, pageNumber,
+            var bytes = await documents!.PageImageAsync(row.DocumentId!, versionId, pageNumber,
                 4 * 1024 * 1024, cancellationToken);
             return bytes is null
                 ? new AttachmentPreviewResult(AttachmentOutcome.NotFound)
                 : new AttachmentPreviewResult(AttachmentOutcome.Ok, bytes, "image/png");
         }
-        catch (MayanUnavailableException)
+        catch (DocumentStoreUnavailableException)
         {
             return new AttachmentPreviewResult(AttachmentOutcome.Unavailable);
         }
@@ -382,29 +383,28 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
     {
         var row = await LoadStoredAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
-        if (row is { MayanFileId: { } storedFile } && row.StoredContentType == "application/pdf")
+        if (row is { FileId: { } storedFile } && row.StoredContentType == "application/pdf")
         {
             var pinned = await PinnedVersionIdAsync(row, storedFile, cancellationToken);
             if (pinned.Outcome != AttachmentOutcome.Ok)
                 return new AttachmentSourcePinResult(pinned.Outcome);
             return new AttachmentSourcePinResult(AttachmentOutcome.Ok, row.FileName, row.StoredContentType,
-                row.Sha256, row.MayanDocumentId, storedFile, pinned.MayanVersionId);
+                row.Sha256, row.DocumentId, storedFile, pinned.VersionId);
         }
         return new AttachmentSourcePinResult(row is null ? AttachmentOutcome.NotFound : AttachmentOutcome.Invalid);
     }
 
-    private async Task<AttachmentSourcePinResult> PinnedVersionIdAsync(AttachmentRow row, long storedFile,
+    private async Task<AttachmentSourcePinResult> PinnedVersionIdAsync(AttachmentRow row, string storedFile,
         CancellationToken cancellationToken)
     {
         try
         {
-            var document = await mayan!.PinnedDocumentAsync(row.MayanDocumentId!.Value, storedFile,
-                cancellationToken);
-            if (document?.VersionId is not { } versionId)
+            var document = await documents!.GetAsync(row.DocumentId!, cancellationToken);
+            if (document?.VersionId is not { } versionId || document.FileId != storedFile)
                 return new AttachmentSourcePinResult(AttachmentOutcome.Invalid);
-            return new AttachmentSourcePinResult(AttachmentOutcome.Ok, MayanVersionId: versionId);
+            return new AttachmentSourcePinResult(AttachmentOutcome.Ok, VersionId: versionId);
         }
-        catch (MayanUnavailableException)
+        catch (DocumentStoreUnavailableException)
         {
             return new AttachmentSourcePinResult(AttachmentOutcome.Unavailable);
         }
@@ -419,9 +419,9 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         try
         {
             return new AttachmentVersionsResult(AttachmentOutcome.Ok,
-                await mayan!.VersionsAsync(row.MayanDocumentId!.Value, cancellationToken));
+                await documents!.VersionsAsync(row.DocumentId!, cancellationToken));
         }
-        catch (MayanUnavailableException)
+        catch (DocumentStoreUnavailableException)
         {
             return new AttachmentVersionsResult(AttachmentOutcome.Unavailable);
         }
@@ -436,9 +436,9 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         try
         {
             return new AttachmentOcrResult(AttachmentOutcome.Ok,
-                await mayan!.OcrTextAsync(row.MayanDocumentId!.Value, cancellationToken));
+                await documents!.TextAsync(row.DocumentId!, cancellationToken));
         }
-        catch (MayanUnavailableException)
+        catch (DocumentStoreUnavailableException)
         {
             return new AttachmentOcrResult(AttachmentOutcome.Unavailable);
         }
@@ -453,9 +453,9 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         try
         {
             return new AttachmentDetailsResult(AttachmentOutcome.Ok,
-                await mayan!.DetailsAsync(row.MayanDocumentId!.Value, cancellationToken));
+                await documents!.DetailsAsync(row.DocumentId!, cancellationToken));
         }
-        catch (MayanUnavailableException)
+        catch (DocumentStoreUnavailableException)
         {
             return new AttachmentDetailsResult(AttachmentOutcome.Unavailable);
         }
@@ -466,20 +466,20 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         CancellationToken cancellationToken = default, TaskAttachmentPin? pin = null)
     {
         groups ??= [];
-        if (mayan is not { Enabled: true } || string.IsNullOrWhiteSpace(query) || query.Length > 200)
+        if (documents is not { Enabled: true } || string.IsNullOrWhiteSpace(query) || query.Length > 200)
             return new AttachmentSearchResult(AttachmentOutcome.NotFound);
         var limit = Math.Clamp(take, 1, 50);
         var partner = await partnerScope.ResolveAsync(applicationId, actorId, groups, cancellationToken);
         var authorized = new List<AttachmentSearchHit>();
-        var window = Math.Min(500, MayanAttachments.MaxSearchCandidates);
+        var window = Math.Min(500, DocumentPushes.MaxSearchCandidates);
         try
         {
-            // Keep paging and authorizing until enough authorized hits are found or Mayan has
+            // Keep paging and authorizing until enough authorized hits are found or the store has
             // no more; the safety cap is far above the first page so hidden matches cannot crowd
             // out visible ones. The returned limit applies to authorized hits only.
             while (true)
             {
-                var mayanHits = await mayan.SearchAsync(applicationId, query.Trim(), window,
+                var found = await documents.SearchAsync(applicationId, query.Trim(), window,
                     cancellationToken);
                 var chunk = await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId,
                     partner, async conn =>
@@ -487,25 +487,25 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
                         // Re-authorize every hit through the same Record/field/Partner (and task pin)
                         // rule before any count, snippet or result is built; unauthorized hits vanish.
                         var map = new List<AttachmentSearchHit>();
-                        foreach (var hit in mayanHits)
+                        foreach (var documentId in found)
                         {
                             if (map.Count >= limit) break;
                             Guid? attachmentId = null;
                             await using (var lookup = new NpgsqlCommand(
                                 """
                                 SELECT id FROM records.attachments
-                                WHERE application_id = $1 AND mayan_document_id = $2 AND mayan_state = 'Stored'
+                                WHERE application_id = $1 AND document_id = $2 AND document_state = 'Stored'
                                 """, conn))
                             {
                                 lookup.Parameters.AddWithValue(applicationId);
-                                lookup.Parameters.AddWithValue(hit.DocumentId);
-                                if (await lookup.ExecuteScalarAsync(cancellationToken) is Guid found)
-                                    attachmentId = found;
+                                lookup.Parameters.AddWithValue(documentId);
+                                if (await lookup.ExecuteScalarAsync(cancellationToken) is Guid match)
+                                    attachmentId = match;
                             }
                             if (attachmentId is not { } id) continue;
                             var row = await LoadVisibleAsync(conn, applicationId, actorId, groups, id, pin,
                                 cancellationToken);
-                            if (row is not { ScanState: "Clean", MayanState: "Stored" }) continue;
+                            if (row is not { ScanState: "Clean", DocumentState: "Stored" }) continue;
                             map.Add(new AttachmentSearchHit(id, row.FileName, row.StoredContentType));
                         }
                         return map;
@@ -515,13 +515,13 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
                     if (authorized.Count >= limit || authorized.Any(a => a.AttachmentId == hit.AttachmentId)) continue;
                     authorized.Add(hit);
                 }
-                if (authorized.Count >= limit || mayanHits.Count < window ||
-                    window >= MayanAttachments.MaxSearchCandidates)
+                if (authorized.Count >= limit || found.Count < window ||
+                    window >= DocumentPushes.MaxSearchCandidates)
                     break;
-                window = Math.Min(window * 2, MayanAttachments.MaxSearchCandidates);
+                window = Math.Min(window * 2, DocumentPushes.MaxSearchCandidates);
             }
         }
-        catch (MayanUnavailableException)
+        catch (DocumentStoreUnavailableException)
         {
             return new AttachmentSearchResult(AttachmentOutcome.Unavailable);
         }
@@ -560,10 +560,10 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         IReadOnlyCollection<string> groups, Guid attachmentId, TaskAttachmentPin? pin,
         CancellationToken cancellationToken)
     {
-        if (mayan is not { Enabled: true }) return null;
+        if (documents is not { Enabled: true }) return null;
         var row = await LoadAsync(applicationId, actorId, groups, attachmentId, pin, cancellationToken);
-        // Only a Stored Mayan link is readable; legacy bytes never stand in for a Mayan feature.
-        return row is { ScanState: "Clean", MayanState: "Stored", MayanDocumentId: not null } ? row : null;
+        // Only a Stored link is readable; legacy bytes never stand in for a document store feature.
+        return row is { ScanState: "Clean", DocumentState: "Stored", DocumentId: not null } ? row : null;
     }
 
     public async Task<bool> CanBindAsync(Guid applicationId, Guid actorId,
@@ -637,7 +637,7 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
         await using var select = new NpgsqlCommand(
             """
             SELECT record_id, human_task_id, field, file_name, stored_content_type, scan_state,
-                   storage_key, uploaded_by, mayan_document_id, mayan_file_id, mayan_state,
+                   storage_key, uploaded_by, document_id, document_file_id, document_state,
                    legacy_clean, sha256
             FROM records.attachments
             WHERE application_id = $1 AND id = $2
@@ -654,8 +654,8 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
                 reader.IsDBNull(1) ? null : reader.GetGuid(1),
                 reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5),
                 reader.GetString(6), reader.GetGuid(7),
-                reader.IsDBNull(8) ? null : reader.GetInt64(8),
-                reader.IsDBNull(9) ? null : reader.GetInt64(9),
+                reader.IsDBNull(8) ? null : reader.GetString(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9),
                 reader.GetString(10), reader.GetBoolean(11), reader.GetString(12));
         }
 
@@ -723,7 +723,7 @@ internal sealed class AttachmentsModule(Func<string> connectionString, IAccess a
 
     private sealed record AttachmentRow(Guid? RecordId, Guid? HumanTaskId, string Field, string FileName,
         string StoredContentType, string ScanState, string StorageKey, Guid UploadedBy,
-        long? MayanDocumentId, long? MayanFileId, string MayanState, bool LegacyClean,
+        string? DocumentId, string? FileId, string DocumentState, bool LegacyClean,
         string Sha256);
 }
 

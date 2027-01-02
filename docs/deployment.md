@@ -88,9 +88,9 @@ scan; Mayan is never the authorization point for a Business Record. The services
   is a documented, named, audited exception owned by EGX IT (ADR-0059).
 - **Retention.** Genesis-owned document types are created with all four trash/delete fields
   null and re-read before use; the worker checks every mapped type every 5 minutes and opens
-  an `attachment_mayan` Incident plus an audit row on drift.
+  an `attachment_document` Incident plus an audit row on drift.
 - **Search readiness.** After a document is stored the worker checks that a token from its OCR
-  text is found by Mayan full-text search; a bounded miss records an `attachment_mayan`
+  text is found by Mayan full-text search; a bounded miss records an `attachment_document`
   Incident (`search_index_miss`). Rebuilding Mayan's search index is an administrative Mayan
   CLI task (`mayan-edms.py search_reindex`), not a REST call; Genesis does not fork Mayan.
 

@@ -59,7 +59,7 @@ public sealed class MayanClientTests
         using var http = new HttpClient(new FreshUploadHandler());
         var client = new MayanClient(http, new MayanOptions("http://mayan.test", "u", "p", 1, "ara+eng",
             TokenFile: Path.Combine(Path.GetTempPath(), "egx-no-such-token-" + Guid.NewGuid().ToString("N"))));
-        await Assert.ThrowsAnyAsync<MayanUnavailableException>(() => client.GetDocumentAsync(1));
+        await Assert.ThrowsAnyAsync<DocumentStoreUnavailableException>(() => client.GetDocumentAsync(1));
     }
 
     private sealed class FailingStream : Stream
@@ -91,7 +91,7 @@ public sealed class MayanClientTests
         using var http = new HttpClient(new BodyFailureHandler());
         var client = new MayanClient(http, new MayanOptions("http://mayan.test", "u", "p", 1, "ara+eng",
             Token: "t"));
-        await Assert.ThrowsAnyAsync<MayanUnavailableException>(() => client.DownloadFileAsync(1, 2, 1024));
+        await Assert.ThrowsAnyAsync<DocumentStoreUnavailableException>(() => client.DownloadFileAsync(1, 2, 1024));
     }
 
     private sealed class StallingStream : Stream
@@ -127,8 +127,8 @@ public sealed class MayanClientTests
         var client = new MayanClient(http, new MayanOptions("http://mayan.test", "u", "p", 1, "ara+eng",
             Token: "t", BodyTimeoutSeconds: 1));
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        await Assert.ThrowsAsync<MayanUnavailableException>(() => client.DownloadFileAsync(1, 2, 1024));
-        await Assert.ThrowsAsync<MayanUnavailableException>(() => client.GetDocumentAsync(1));
+        await Assert.ThrowsAsync<DocumentStoreUnavailableException>(() => client.DownloadFileAsync(1, 2, 1024));
+        await Assert.ThrowsAsync<DocumentStoreUnavailableException>(() => client.GetDocumentAsync(1));
         watch.Stop();
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"Body timeout took {watch.Elapsed}.");
     }
@@ -157,7 +157,7 @@ public sealed class MayanClientTests
         using var http = new HttpClient(new NotFoundHandler());
         var client = new MayanClient(http, new MayanOptions("http://mayan.test", "u", "p", 1, "ara+eng",
             Token: "t"));
-        await Assert.ThrowsAsync<MayanFileMissingException>(() => client.DownloadFileAsync(1, 2, 1024));
+        await Assert.ThrowsAsync<DocumentFileMissingException>(() => client.DownloadFileAsync(1, 2, 1024));
     }
 
     private sealed class PagedSearchHandler : HttpMessageHandler

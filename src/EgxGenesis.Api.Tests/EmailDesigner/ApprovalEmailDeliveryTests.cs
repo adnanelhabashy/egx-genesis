@@ -193,8 +193,8 @@ public sealed class ApprovalEmailDeliveryTests(SharedTablesFixture db) : IClassF
             """
             INSERT INTO email.approval_tokens
                 (id, application_id, human_task_id, approver_id, assignment_revision, token_hash,
-                 record_id, field, attachment_id, source_sha256, mayan_document_id,
-                 mayan_file_id, mayan_version_id, expires_at)
+                 record_id, field, attachment_id, source_sha256, document_id,
+                 document_file_id, document_version_id, expires_at)
             VALUES ($1, $2, $3, $4, 1, $5, $6, 'document', $7, $8, 10, 11, 12,
                     now() + interval '1 hour')
             """,
