@@ -8,6 +8,8 @@ import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import { t, type Locale } from '../i18n/strings'
 import { readRuleSet } from '../rules/definition'
+import { fieldMessage } from './fieldMessage'
+import { formioTexts } from './formioTexts'
 import { displayValues, submissionValues } from './formValues'
 import { normalizeGridSchema, registerAccessibleGridComponent } from './accessibleGrid'
 import { hasPendingAttachment, registerAttachmentComponent } from './attachment'
@@ -16,7 +18,7 @@ import { registerLookupComponent, type LookupMap } from './lookup'
 import { registerPluginComponents } from './pluginComponents'
 import { enableNoEval, formioOptions } from './options'
 import { attachRuleAdapter, type RuleFormInstance } from './ruleAdapter'
-import { inputKeys, type FormSchema } from './schema'
+import { inputKeys, withWorkingSubmit, type FormSchema } from './schema'
 import { defaultTheme, themeVariables, type ThemeTokens } from './themeTokens'
 import '@fontsource/noto-sans-arabic/arabic-400.css'
 import '@fontsource/noto-sans-arabic/latin-400.css'
@@ -33,8 +35,8 @@ interface WebformInstance {
   getValue?: () => Record<string, unknown>
 }
 
-type SubmissionError = { path?: string; message: string; fromServer: true }
-type SaveResult = { id: string } | { errors: SubmissionError[] }
+export type SubmissionError = { path?: string; message: string; fromServer: true }
+export type SaveResult = { id: string } | { errors: SubmissionError[] }
 
 function readId(body: unknown): string | undefined {
   return typeof body === 'object' && body !== null && 'id' in body && typeof body.id === 'string'
@@ -43,7 +45,7 @@ function readId(body: unknown): string | undefined {
 }
 
 // RFC 9457 ValidationProblem: { errors: { field: [messages] } }.
-function readProblem(body: unknown): SubmissionError[] {
+function readProblem(body: unknown, locale: Locale): SubmissionError[] {
   if (typeof body !== 'object' || body === null || !('errors' in body)
     || typeof body.errors !== 'object' || body.errors === null)
     return []
@@ -51,12 +53,12 @@ function readProblem(body: unknown): SubmissionError[] {
   for (const [field, messages] of Object.entries(body.errors)) {
     if (!Array.isArray(messages)) continue
     for (const message of messages)
-      if (typeof message === 'string') errors.push({ path: field, message, fromServer: true })
+      if (typeof message === 'string') errors.push({ path: field, message: fieldMessage(locale, message), fromServer: true })
   }
   return errors
 }
 
-async function postRecord(entity: string, data: unknown, locale: Locale): Promise<SaveResult> {
+export async function postRecord(entity: string, data: unknown, locale: Locale): Promise<SaveResult> {
   try {
     const response = await fetch(`/api/records/${encodeURIComponent(entity)}`, {
       method: 'POST',
@@ -75,7 +77,7 @@ async function postRecord(entity: string, data: unknown, locale: Locale): Promis
         : { id }
     }
 
-    const problem = readProblem(body)
+    const problem = readProblem(body, locale)
     if (problem.length > 0) return { errors: problem }
     return {
       errors: [{
@@ -147,6 +149,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
     // errors to Form.io's error display. No Form.io server is involved (ADR-0003).
     const options = formioOptions({
       language: localeRef.current,
+      i18n: formioTexts,
       // #79: the Attachment component reads these; Form.io ignores unknown options.
       recordId,
       startId,
@@ -186,7 +189,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
       },
     })
 
-    void Formio.createForm(host.current!, normalizeGridSchema(schema), options).then((created: unknown) => {
+    void Formio.createForm(host.current!, withWorkingSubmit(normalizeGridSchema(schema)), options).then((created: unknown) => {
       if (cancelled) {
         const late = created as WebformInstance // library-typed `any`
         late.destroy?.()

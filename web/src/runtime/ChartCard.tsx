@@ -8,6 +8,8 @@ import { Button } from '../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
 
 export type ChartCardProps = {
+  /** A change loads the data again, and the old value stays until the new one is there (#530). */
+  refreshKey?: number
   pageKey: string
   component: {
     id: string
@@ -60,18 +62,18 @@ function parseChart(body: unknown, fallbackType: ChartData['chartType']): ChartD
   }
 }
 
-export function ChartCard({ pageKey, component }: ChartCardProps): JSX.Element {
+export function ChartCard({ pageKey, component, refreshKey = 0 }: ChartCardProps): JSX.Element {
   const { t, locale, dir } = useLocale()
   const [state, setState] = useState<ChartState>({ status: 'loading' })
   const container = useRef<HTMLDivElement | null>(null)
   const controllerRef = useRef<AbortController | null>(null)
   const label = component.label ?? ''
 
-  const load = useCallback(async (refresh: boolean) => {
+  const load = useCallback(async (refresh: boolean, quiet = false) => {
     controllerRef.current?.abort()
     const controller = new AbortController()
     controllerRef.current = controller
-    setState({ status: 'loading' })
+    if (!quiet) setState({ status: 'loading' })
     try {
       const url = `/api/runtime/pages/${encodeURIComponent(pageKey)}/components/${encodeURIComponent(component.id)}/data${refresh ? '?refresh=1' : ''}`
       const response = await fetch(url, { credentials: 'same-origin', signal: controller.signal })
@@ -92,9 +94,9 @@ export function ChartCard({ pageKey, component }: ChartCardProps): JSX.Element {
   }, [component.chartType, component.id, pageKey])
 
   useEffect(() => {
-    void load(false)
+    void load(refreshKey > 0, refreshKey > 0)
     return () => controllerRef.current?.abort()
-  }, [load])
+  }, [load, refreshKey])
 
   const description = state.status === 'ready'
     ? (() => {

@@ -41,7 +41,7 @@ export const defaultTheme: ResolvedThemeTokens = {
   nameEnglish: 'Disclosure',
   logo: {
     contentType: 'image/png',
-    base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mPgL8sDAAGLAPQCOPOGAAAAAElFTkSuQmCC',
   },
   primary: '#0f766e',
   secondary: '#b45309',

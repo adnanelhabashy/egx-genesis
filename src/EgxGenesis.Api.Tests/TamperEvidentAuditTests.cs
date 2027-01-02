@@ -13,7 +13,8 @@ public sealed class AuditFixture : IAsyncLifetime
     public static string WriterConnectionString => ModuleSchemaFixture.ConnectionStringFor("audit");
 
     public static string ReaderConnectionString =>
-        "Host=127.0.0.1;Port=5432;Username=egx_audit_reader;Password=egx-audit-reader-dev-only;Database=egx_genesis";
+        "Host=127.0.0.1;Port=5432;Username=egx_audit_reader;Password=egx-audit-reader-dev-only;Database=egx_genesis"
+        + PostgresTestSettings.ShortIdle;
 
     public Task InitializeAsync() =>
         EgxGenesis.Worker.MigrationRunner.ApplyAsync(PostgresTestSettings.DeployConnectionString);

@@ -44,10 +44,36 @@ public static class FormRules
         string content,
         IReadOnlyCollection<string>? allowedFunctions = null)
     {
-        var (rules, errors) = Parse(content, out _, out _, allowedFunctions);
+        var (rules, errors) = Parse(content, out var componentTypes, out _, allowedFunctions);
         if (errors.Count > 0) return errors;
-        return RuleDefinitions.RunTests(rules);
+        return [.. UnknownColumns(rules, componentTypes), .. RuleDefinitions.RunTests(rules)];
     }
+
+    // A column that is gone reads as null in every row, so sum(lines.amount) would quietly
+    // become 0 and its own test cases would still agree. Checked at Publish only: a live
+    // Release keeps accepting submissions.
+    private static IEnumerable<string> UnknownColumns(
+        IReadOnlyList<RuleDefinition> rules, IReadOnlyDictionary<string, string> componentTypes)
+    {
+        foreach (var rule in rules)
+            foreach (var path in FieldPaths(rule.Expression).Distinct(StringComparer.Ordinal))
+            {
+                var segments = path.Split('.');
+                if (segments.Length > 1
+                    && componentTypes.TryGetValue(segments[0], out var type) && type == "datagrid"
+                    && !componentTypes.ContainsKey($"{segments[0]}.{segments[1]}"))
+                    yield return $"rule \"{rule.Key}\": \"{segments[1]}\" is not a column of \"{segments[0]}\" on this Form";
+            }
+    }
+
+    private static IEnumerable<string> FieldPaths(JsonNode? node) => node switch
+    {
+        JsonObject o when o["field"] is JsonValue value && value.TryGetValue<string>(out var field) => [field],
+        // A literal is data: a row in it may have a key called "field".
+        JsonObject o => o.Where(pair => pair.Key != "lit").SelectMany(pair => FieldPaths(pair.Value)),
+        JsonArray a => a.SelectMany(FieldPaths),
+        _ => [],
+    };
 
     /// <summary>Publish warnings when a visibility Rule can hide a field the Data Model
     /// requires. The Release validation result (#179) appends them; Publish never blocks.</summary>

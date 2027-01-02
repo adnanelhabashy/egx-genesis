@@ -1,7 +1,7 @@
 // #101: a Grid Definition rendered with TanStack Table on the headless table and own RTL
 // markup. Every page, sort, filter and row action goes through the Records query route;
 // this component never builds SQL and keeps unreadable fields out because the server strips them.
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-table'
 import { FileTextIcon, SearchIcon } from 'lucide-react'
 import { formatDate, formatNumber } from '../i18n/format'
@@ -64,6 +64,8 @@ export type GridProps = {
   sort?: GridSortSpec[]
   filters?: GridFilterSpec[]
   pageSize?: number
+  /** A change loads the rows again and keeps the page, sort and search (#530). */
+  refreshKey?: number
   onOpenRecord: (id: string) => void
   onStartWorkflow: (id: string) => void
 }
@@ -170,6 +172,7 @@ export function Grid({
   sort = [],
   filters = [],
   pageSize = 50,
+  refreshKey = 0,
   onOpenRecord,
   onStartWorkflow,
 }: GridProps) {
@@ -195,12 +198,15 @@ export function Grid({
       ? valueField
       : numericColumns[0]?.field ?? ''
 
+  const shownRefresh = useRef(refreshKey)
   const filterKey = JSON.stringify(filters)
   useEffect(() => {
     let active = true
     const controller = new AbortController()
     const parsedFilters = JSON.parse(filterKey) as GridFilterSpec[]
-    setStatus('loading')
+    // A refresh keeps the rows on screen until the new ones are there.
+    if (shownRefresh.current === refreshKey) setStatus('loading')
+    shownRefresh.current = refreshKey
     void (async () => {
       try {
         const response = await fetch(buildUrl(entity, pageSize, skip, sortState, parsedFilters, search), {
@@ -232,7 +238,7 @@ export function Grid({
       active = false
       controller.abort()
     }
-  }, [entity, pageSize, skip, sortState, filterKey, search])
+  }, [entity, pageSize, skip, sortState, filterKey, search, refreshKey])
 
   useEffect(() => {
     setSkip(0)
@@ -276,7 +282,7 @@ export function Grid({
       active = false
       controller.abort()
     }
-  }, [entity, groupBy, aggregateFunction, effectiveValueField, filterKey, search])
+  }, [entity, groupBy, aggregateFunction, effectiveValueField, filterKey, search, refreshKey])
 
   const activeSort = (field: string) => sortState.find((spec) => spec.field === field)
   const toggleSort = (field: string) => {

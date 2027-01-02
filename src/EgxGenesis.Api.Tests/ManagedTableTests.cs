@@ -245,6 +245,53 @@ public sealed class ManagedTableTests : IClassFixture<SharedTablesFixture>
         Assert.Contains(types, t => t.Name == "at" && t.Type == "timestamp with time zone");
     }
 
+    // #528: Form.io sends "" for an Attachment nobody chose, in either Storage Mode.
+    [Theory]
+    [InlineData("record_store")]
+    [InlineData("managed")]
+    public async Task An_empty_attachment_is_no_value(string storage)
+    {
+        await db.ResetDataAsync();
+        var model = $$"""
+            {"storage":"{{storage}}","fields":[
+              {"name":"title","type":"string"},
+              {"name":"doc","type":"attachment"},
+              {"name":"deed","type":"attachment","required":true}]}
+            """;
+        await SaveModelAsync(AppA, "Disclosure", 1, model);
+        if (storage == "managed")
+            await CreateManagedTableAsync(AppA, "alpha", "Disclosure", 1, model);
+        await SeedClerkAsync(AppA, ActorA, "Disclosure", role: "files", new[] { "title", "doc", "deed" });
+        var deed = await SeedCleanAttachmentAsync(AppA, ActorA, "deed");
+        var doc = await SeedCleanAttachmentAsync(AppA, ActorA, "doc");
+        Task<RecordWriteResult> CreateAsync(string data) =>
+            records.CreateAsync(AppA, ActorA, NoGroups, "Disclosure", 1, data);
+
+        // A required one is still required, and a broken id is still refused.
+        var required = await CreateAsync($$"""{"doc":"{{doc}}","deed":""}""");
+        Assert.Equal(new RecordError("deed", "Required."), Assert.Single(required.Errors!));
+        var broken = await CreateAsync($$"""{"doc":"not-an-id","deed":"{{deed}}"}""");
+        Assert.Equal(new RecordError("doc", "invalid_attachment"), Assert.Single(broken.Errors!));
+
+        var created = await CreateAsync($$"""{"title":"a","doc":"","deed":"{{deed}}"}""");
+        Assert.Equal(RecordOutcome.Ok, created.Outcome);
+        Task<RecordWriteResult> UpdateAsync(int revision, string data) =>
+            records.UpdateAsync(AppA, ActorA, NoGroups, "Disclosure", created.Id!.Value, revision, data, 1);
+        async Task<JsonObject> DataAsync() =>
+            (await records.GetAsync(AppA, ActorA, NoGroups, "Disclosure", created.Id!.Value)).Record!.Data;
+        Assert.False((await DataAsync()).ContainsKey("doc"));
+
+        // Saving again without a file, then with one, then clearing it.
+        Assert.Equal(RecordOutcome.Ok, (await UpdateAsync(1, """{"title":"b","doc":""}""")).Outcome);
+        Assert.False((await DataAsync()).ContainsKey("doc"));
+        Assert.Equal(RecordOutcome.Ok, (await UpdateAsync(2, $$"""{"doc":"{{doc}}"}""")).Outcome);
+        Assert.Equal(doc.ToString(), (await DataAsync())["doc"]!.GetValue<string>());
+        Assert.Equal(RecordOutcome.Ok, (await UpdateAsync(3, """{"doc":""}""")).Outcome);
+        Assert.Null((await DataAsync())["doc"]);
+        Assert.Equal(RecordOutcome.Invalid, (await UpdateAsync(4, """{"deed":""}""")).Outcome);
+        Assert.Equal(deed.ToString(), (await DataAsync())["deed"]!.GetValue<string>());
+    }
+
     [Fact]
     public async Task AC01_managed_isolation()
     {

@@ -31,14 +31,6 @@ import { Alert, AlertDescription } from '../ui/components/alert'
 import { Badge } from '../ui/components/badge'
 import { Button } from '../ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/components/card'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '../ui/components/dialog'
 import { Input } from '../ui/components/input'
 import { EmptyState, PageHeader } from '../ui/components/page-header'
 import { Skeleton } from '../ui/components/skeleton'
@@ -63,6 +55,7 @@ import { PageDefinitionEditor } from './PageEditor'
 import ReportDesignerFrame from './ReportDesignerFrame'
 import ReportsPage from './ReportsPage'
 import ReviewScreen from './ReviewScreen'
+import { UnsavedChangesDialog } from './UnsavedChangesDialog'
 import { RolePermissionsEditor } from './RolePermissionsEditor'
 import StudioApp from './StudioApp'
 import { ThemeDefinitionEditor } from './ThemeEditor'
@@ -198,7 +191,7 @@ const navItemClass = cn(
 )
 
 export default function StudioShell({ initialSlug }: StudioShellProps) {
-  const { t, locale, dir } = useLocale()
+  const { t, locale } = useLocale()
   const [route, setRoute] = useState<Route>(() => readRoute(location.pathname, initialSlug))
   const [applications, setApplications] = useState<ApplicationEntry[]>([])
   const [appFilter, setAppFilter] = useState('')
@@ -211,6 +204,7 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
   const [deletingRow, setDeletingRow] = useState(false)
   const [editorDirty, setEditorDirty] = useState(false)
   const [pendingHref, setPendingHref] = useState<string | null>(null)
+  const currentPath = useRef(location.pathname)
   const deleteTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   // #358: the Workflow link's Elsa host comes from the BFF, never a hard-coded domain or port.
@@ -241,10 +235,20 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
   }, [])
 
   useEffect(() => {
-    const onPopState = () => setRoute(readRoute(location.pathname, initialSlug))
+    const onPopState = () => {
+      // #530: Back has already changed the address. Put it back while the reader decides.
+      if (editorDirty && location.pathname !== currentPath.current) {
+        const target = location.pathname
+        history.pushState(null, '', currentPath.current)
+        setPendingHref(target)
+        return
+      }
+      currentPath.current = location.pathname
+      setRoute(readRoute(location.pathname, initialSlug))
+    }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
-  }, [initialSlug])
+  }, [initialSlug, editorDirty])
 
   useEffect(() => {
     let active = true
@@ -288,6 +292,7 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
     setEditorDirty(false)
     setNotice(null)
     history.pushState(null, '', href)
+    currentPath.current = location.pathname
     setRoute(readRoute(location.pathname, initialSlug))
   }
 
@@ -564,20 +569,25 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
               ]}
             />
             {route.kind === 'Form' ? (
-              <StudioApp key={`${slug}/${route.key}`} application={slug} definitionKey={route.key} />
+              <StudioApp key={`${slug}/${route.key}`} application={slug} definitionKey={route.key}
+                onDirtyChange={setEditorDirty} />
             ) : route.kind === 'DataModel' ? (
-              <DataModelDesigner application={slug} entity={route.key} onDeleted={handleDefinitionDeleted}
+              <DataModelDesigner key={`${slug}/${route.key}`}
+                application={slug} entity={route.key} onDeleted={handleDefinitionDeleted}
+                onDirtyChange={setEditorDirty}
                 switchApplicationId={selectedApp?.roles.some((role) => role === 'reviewer' || role === 'admin')
                   ? selectedApp.id : undefined} />
             ) : route.kind === 'Page' ? (
               <PageDefinitionEditor key={`${slug}/${route.key}`}
                 application={slug} definitionKey={route.key}
                 onSaved={() => setListVersion((version) => version + 1)}
-                onDeleted={handleDefinitionDeleted} />
+                onDeleted={handleDefinitionDeleted}
+                onDirtyChange={setEditorDirty} />
             ) : route.kind === 'Theme' ? (
               <ThemeDefinitionEditor key={`${slug}/${route.key}`}
                 application={slug} definitionKey={route.key}
-                onSaved={() => setListVersion((version) => version + 1)} />
+                onSaved={() => setListVersion((version) => version + 1)}
+                onDirtyChange={setEditorDirty} />
             ) : route.kind === 'EntryPoint' ? (
               <EntryPointEditor key={`${slug}/${route.key}`}
                 application={slug} definitionKey={route.key}
@@ -600,7 +610,8 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
               <JsonDefinitionEditor key={`${slug}/${route.kind}/${route.key}`}
                 application={slug} kind={route.kind} definitionKey={route.key}
                 onSaved={() => setListVersion((version) => version + 1)}
-                onDeleted={handleDefinitionDeleted} />
+                onDeleted={handleDefinitionDeleted}
+                onDirtyChange={setEditorDirty} />
             )}
           </section>
         ) : (
@@ -751,30 +762,12 @@ export default function StudioShell({ initialSlug }: StudioShellProps) {
           </div>
         )}
       </div>
-      <Dialog open={pendingHref !== null} onOpenChange={(open) => { if (!open) setPendingHref(null) }}>
-        <DialogContent dir={dir} lang={locale}>
-          <DialogHeader>
-            <DialogTitle>{t('studio.unsavedChangesTitle')}</DialogTitle>
-            <DialogDescription>{t('studio.unsavedChangesBody')}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setPendingHref(null)}>
-              {t('studio.stay')}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => {
-                const target = pendingHref
-                setPendingHref(null)
-                if (target) applyNavigation(target)
-              }}
-            >
-              {t('studio.leave')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <UnsavedChangesDialog open={pendingHref !== null} onStay={() => setPendingHref(null)}
+        onLeave={() => {
+          const target = pendingHref
+          setPendingHref(null)
+          if (target) applyNavigation(target)
+        }} />
     </AppShell>
   )
 }

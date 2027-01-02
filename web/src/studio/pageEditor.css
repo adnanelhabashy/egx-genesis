@@ -557,6 +557,31 @@
   opacity: 0.4;
 }
 
+.egx-page-move {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.75rem;
+  min-block-size: 1.75rem;
+  border-radius: 9999px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.egx-page-move:hover:not([aria-disabled='true']) {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.egx-page-move:focus-visible {
+  outline: 2px solid var(--ring);
+}
+
+.egx-page-move[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
 .egx-page-placeholder {
   display: flex;
   align-items: center;
@@ -679,6 +704,7 @@
   .egx-page-breakpoints button,
   .egx-page-actions button,
   .egx-page-component-actions button,
+  .egx-page-move,
   .egx-page-editor [class*='_ActionBarAction_'] {
     min-block-size: 2.75rem;
     min-inline-size: 2.75rem;

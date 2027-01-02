@@ -1,5 +1,6 @@
 import { FileTextIcon } from 'lucide-react'
 import { useLocale } from '../i18n/LocaleProvider'
+import { cn } from '../ui/lib/utils'
 
 export interface PageLink {
   key: string
@@ -10,17 +11,19 @@ export interface PageLink {
 
 export interface PageNavProps {
   items: PageLink[]
+  /** Side by side from the tablet width up, for the top bar layouts; the phone menu stays a list. */
+  horizontal?: boolean
 }
 
-export default function PageNav({ items }: PageNavProps) {
+export default function PageNav({ items, horizontal = false }: PageNavProps) {
   const { t, locale } = useLocale()
   if (items.length === 0) return null
   return (
-    <div className="mb-4 border-b border-border pb-3">
-      <h2 className="mb-1.5 px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-muted-foreground">
+    <div className={cn('mb-4 border-b border-border pb-3', horizontal && 'md:mb-1 md:flex md:items-center md:gap-2 md:border-b-0 md:pb-0')}>
+      <h2 className={cn('mb-1.5 px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-muted-foreground', horizontal && 'md:mb-0 md:shrink-0')}>
         {t('runtime.pages')}
       </h2>
-      <ul className="space-y-1">
+      <ul className={cn('space-y-1', horizontal && 'md:flex md:flex-wrap md:items-center md:gap-1 md:space-y-0')}>
         {items.map((item) => (
           <li key={item.key}>
             <a

@@ -13,8 +13,55 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# PRs run the fast suite; main runs --all, and a PR carrying the run-all label runs it too.
+env:
+  SUITE: ${{ (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'run-all')) && '--all' || '' }}
+
 jobs:
-  build-and-test:
+  # Decides which .NET tests this run needs (#558). A pull request that changes only web/ runs
+  # the .NET tests that use web/; anything else runs them all, split over four machines.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          BASE: ${{ github.base_ref }}
+          ALL: ${{ env.SUITE }}
+        run: |
+          shards='["1/4","2/4","3/4","4/4"]'
+          if [[ -n "$BASE" && -z "$ALL" ]]; then
+            changed=$(git diff --name-only "origin/$BASE...HEAD")
+            if ! grep -qvE '^(web|docs)/|\.md$' <<< "$changed"; then shards='["web"]'; fi
+          fi
+          echo "shards=$shards" | tee -a "$GITHUB_OUTPUT"
+
+  # Each part has its own machine, so its own PostgreSQL and Keycloak.
+  dotnet-tests:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: scripts/build.sh
+      - run: scripts/test.sh ${SUITE:+"$SUITE"} --only dotnet --shard ${{ matrix.shard }}
+
+  web-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,8 +78,19 @@ jobs:
         run: |
           shopt -s nullglob
           scripts/check-plugin-licences.sh samples/*/plugin.json plugins/*/plugin.json
-      # PRs run the fast suite; main runs --all, and a PR carrying the run-all label runs it too.
-      - run: scripts/test.sh ${{ (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'run-all')) && '--all' || '' }}
+      - run: scripts/test.sh ${SUITE:+"$SUITE"} --only web
+
+  # The one result to look at: green only when every part above ran and passed.
+  build-and-test:
+    if: always()
+    needs: [plan, dotnet-tests, web-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "plan, dotnet-tests, web-tests: $RESULTS"
+          [[ "$RESULTS" == "success success success" ]]
 
   # Issue #69: the real Studio and Runtime bundles, with the network blocked (AC1, AC2, AC4).
   formio-bundles:

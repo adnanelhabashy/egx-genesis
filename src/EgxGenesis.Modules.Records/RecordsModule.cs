@@ -298,6 +298,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             payload = filtered.RootElement.Clone();
         }
 
+        payload = WithoutEmptyAttachments(fields, payload);
+
         // Entity-level create never opens a field: every written field needs its own
         // write grant, and one unwritable field rejects the whole record.
         var unwritable = new List<string>();
@@ -896,6 +898,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             payload = completed.RootElement.Clone();
         }
 
+        payload = WithoutEmptyAttachments(model.Fields, payload, stored);
+
         var unwritable = new List<string>();
         foreach (var property in payload.EnumerateObject())
         {
@@ -1373,6 +1377,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             payload = completed.RootElement.Clone();
         }
 
+        payload = WithoutEmptyAttachments(versionFields, payload, stored);
+
         var unwritable = new List<string>();
         foreach (var property in payload.EnumerateObject())
             if (versionFields.Any(field => field.Name == property.Name)
@@ -1665,6 +1671,27 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
         return errors;
     }
 
+    // #528: Form.io sends "" for an Attachment nobody chose. That is no value: the field is not
+    // written, unless the record holds a file, which "" then clears like an explicit null.
+    private static JsonElement WithoutEmptyAttachments(IReadOnlyList<DataModelField> fields,
+        JsonElement payload, JsonObject? stored = null)
+    {
+        var empty = fields.Where(field => field.Type == "attachment"
+                && payload.TryGetProperty(field.Name, out var value)
+                && value.ValueKind == JsonValueKind.String && value.GetString()!.Length == 0)
+            .Select(field => field.Name).ToList();
+        if (empty.Count == 0)
+            return payload;
+        var data = JsonNode.Parse(payload.GetRawText())!.AsObject();
+        foreach (var name in empty)
+            if (stored?[name] is null)
+                data.Remove(name);
+            else
+                data[name] = null;
+        using var document = JsonDocument.Parse(data.ToJsonString());
+        return document.RootElement.Clone();
+    }
+
     private static List<RecordError> Validate(
         IReadOnlyList<DataModelField> model, JsonElement payload, JsonObject? merged = null,
         JsonObject? stored = null)
@@ -1680,18 +1707,19 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
             {
                 var missing = merged is null
                     || !merged.TryGetPropertyValue(field.Name, out var existing) || existing is null;
-                if (!missing) continue;
+                if (!missing || field.Retired) continue;
                 if (field.Type == "localisedText")
                     ValidateLocalised(errors, field, null, field.Name);
-                else if (field.Required && !field.Retired)
+                else if (field.Required)
                     errors.Add(new RecordError(field.Name, "Required."));
                 continue;
             }
             if (value.ValueKind == JsonValueKind.Null)
             {
+                if (field.Retired) continue;
                 if (field.Type == "localisedText")
                     ValidateLocalised(errors, field, null, field.Name);
-                else if (field.Required && !field.Retired)
+                else if (field.Required)
                     errors.Add(new RecordError(field.Name, "Required."));
                 continue;
             }

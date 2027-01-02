@@ -156,17 +156,17 @@ test('Save_revision_and_discard', async () => {
   await waitFor(() => expect(save.disabled).toBe(false))
 
   fireEvent.click(screen.getByTestId('canvas-t1'))
-  fireEvent.change(screen.getByLabelText('Text', { exact: true }), { target: { value: 'صافي الأرباح المعدل' } })
+  fireEvent.change(screen.getByLabelText('Text in English'), { target: { value: 'صافي الأرباح المعدل' } })
   fireEvent.click(save)
   await waitFor(() => expect(puts).toHaveLength(1))
   expect(puts[0].expectedRevision).toBe(3)
   expect(JSON.parse(puts[0].content).roles).toEqual(['examiner'])
-  expect(JSON.parse(puts[0].content).components.t1.props.text).toBe('صافي الأرباح المعدل')
+  expect(JSON.parse(puts[0].content).components.t1.props.text).toEqual({ ar: 'صافي الأرباح', en: 'صافي الأرباح المعدل' })
 
   failNext = true
   fireEvent.click(save)
   await screen.findByText('This page changed (current revision 4).')
-  expect((screen.getByLabelText('Text', { exact: true }) as HTMLInputElement).value).toBe('صافي الأرباح المعدل')
+  expect((screen.getByLabelText('Text in English') as HTMLInputElement).value).toBe('صافي الأرباح المعدل')
 
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
   fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
@@ -218,6 +218,51 @@ test('Array_props_are_edited_as_json', async () => {
   fireEvent.click(save)
   await waitFor(() => expect(onSave).toHaveBeenCalled())
   expect(onSave.mock.calls[0][0].components.g1.props).toEqual({ entity: 'Claim', columns, filters })
+})
+
+test('Labels_and_grid_headers_are_edited_in_both_languages', async () => {
+  const onSave = vi.fn(async (_page: PageDefinition, _expectedRevision: number) => ({ revision: 4 }))
+  renderEditor({
+    onSave,
+    page: {
+      ...samplePage,
+      components: {
+        ...samplePage.components,
+        g1: {
+          component: 'grid',
+          version: 1,
+          props: { entity: 'Claim', label: 'Claims', columns: [{ field: 'amount', header: 'Amount' }, { field: 'reason' }] },
+          children: [],
+        },
+      },
+    },
+  }, 'en')
+  fireEvent.click(screen.getByTestId('canvas-g1'))
+
+  // An older single text fills both languages until one of them is changed.
+  const arabic = screen.getByLabelText('Label in Arabic') as HTMLInputElement
+  expect([arabic.value, arabic.dir, arabic.lang]).toEqual(['Claims', 'rtl', 'ar'])
+  fireEvent.change(arabic, { target: { value: 'المطالبات' } })
+
+  fireEvent.change(screen.getByLabelText('Header of amount in Arabic'), { target: { value: 'المبلغ' } })
+  fireEvent.change(screen.getByLabelText('Header of reason in English'), { target: { value: 'Reason' } })
+  const columns = [
+    { field: 'amount', header: { ar: 'المبلغ', en: 'Amount' } },
+    { field: 'reason', header: { ar: '', en: 'Reason' } },
+  ]
+  const json = screen.getByLabelText('Columns') as HTMLTextAreaElement
+  expect(JSON.parse(json.value)).toEqual(columns)
+
+  // Broken JSON cannot be overwritten by a header edit.
+  const valid = json.value
+  fireEvent.change(json, { target: { value: '[' } })
+  expect((screen.getByLabelText('Header of amount in Arabic') as HTMLInputElement).disabled).toBe(true)
+  fireEvent.change(json, { target: { value: valid } })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(onSave).toHaveBeenCalled())
+  expect(onSave.mock.calls[0][0].components.g1.props)
+    .toEqual({ entity: 'Claim', label: { ar: 'المطالبات', en: 'Claims' }, columns })
 })
 
 test('Array_prop_error_is_arabic_in_arabic', () => {
@@ -450,11 +495,11 @@ test('Title_is_typed_saved_reloaded_and_discarded', async () => {
   typeTitle('English title', 'Requests')
   // A change on the canvas goes through Puck and must not lose the title or `order`.
   fireEvent.click(screen.getByTestId('canvas-t1'))
-  fireEvent.change(screen.getByLabelText('Text', { exact: true }), { target: { value: 'جديد' } })
+  fireEvent.change(screen.getByLabelText('Text in English'), { target: { value: 'جديد' } })
   saveDraft()
   await waitFor(() => expect(saved).toHaveLength(1))
   expect(saved[0].root).toEqual({ ...samplePage.root, props: { order: 7, title: { ar: 'الطلبات', en: 'Requests' } } })
-  expect(saved[0].components.t1.props.text).toBe('جديد')
+  expect(saved[0].components.t1.props.text).toEqual({ ar: 'صافي الأرباح', en: 'جديد' })
   first.unmount()
 
   const reloaded = stubDesignApi({ page: saved[0], published: withRootProps({ title: { ar: 'منشور', en: 'Published' } }) })
@@ -520,4 +565,42 @@ test('Title_labels_are_arabic_in_arabic', async () => {
   openHome('ar')
   expect(await screen.findByLabelText('العنوان بالعربية')).toBeTruthy()
   expect(screen.getByLabelText('العنوان بالإنجليزية')).toBeTruthy()
+})
+
+test('The_last_step_of_a_move_keeps_the_keyboard_focus', () => {
+  const onSave = vi.fn(async (_page: PageDefinition, _expectedRevision: number) => ({ revision: 4 }))
+  renderEditor({ onSave }, 'en')
+  fireEvent.click(screen.getByTestId('canvas-t1'))
+  const down = within(screen.getByTestId('page-properties')).getByRole('button', { name: 'Move down: Text' }) as HTMLButtonElement
+  down.focus()
+  fireEvent.click(down)
+  // A disabled button would lose the focus in a browser; this one says it is off and does nothing.
+  expect([down.disabled, down.getAttribute('aria-disabled'), document.activeElement === down]).toEqual([false, 'true', true])
+  fireEvent.click(down)
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  return waitFor(() => expect(onSave.mock.calls[0]?.[0].root.children).toEqual(['t2', 't1']))
+})
+
+test('Unsaved_edits_are_reported_until_they_are_saved', async () => {
+  const onDirtyChange = vi.fn()
+  renderEditor({ onDirtyChange }, 'en')
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(onDirtyChange.mock.calls).toEqual([[false]])
+
+  fireEvent.change(screen.getByLabelText('English title'), { target: { value: 'Results' } })
+  await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+  const leaving = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(leaving)
+  expect(leaving.defaultPrevented).toBe(true)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+  await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+
+  // A moved Component counts as well, and moving it back is no edit.
+  fireEvent.click(screen.getByTestId('canvas-t1'))
+  const move = (name: string) => fireEvent.click(within(screen.getByTestId('page-properties')).getByRole('button', { name }))
+  move('Move down: Text')
+  await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+  move('Move up: Text')
+  await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
 })

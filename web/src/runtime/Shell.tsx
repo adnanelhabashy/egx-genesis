@@ -129,7 +129,7 @@ export default function Shell({
         logo={logoElement}
         navLabel={t('common.menu')}
         navItems={[...menuNavItems, ...navItems]}
-        navHeader={navHeader ?? (pageLinks.length > 0 ? <PageNav items={pageLinks} /> : undefined)}
+        navHeader={navHeader ?? (pageLinks.length > 0 ? <PageNav items={pageLinks} horizontal={template !== 'sidebar'} /> : undefined)}
         actions={actions}
         footer={footer}
         userName={userName}

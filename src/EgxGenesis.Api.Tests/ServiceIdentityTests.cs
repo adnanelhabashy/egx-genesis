@@ -99,6 +99,24 @@ public sealed class ServiceIdentityTests(BffLoginFixture fixture) : IClassFixtur
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    // #492: another class's reset empties applications.releases but keeps applications.applications,
+    // so a host that starts then caches the active Release without its Endpoints.
+    [Fact]
+    public async Task The_seed_works_on_a_host_that_cached_a_half_cleaned_Application()
+    {
+        await fixture.SeedClaimsRecordsEndpointAsync();
+        await new SharedTablesFixture().ResetDataAsync();
+        await fixture.Factory.Services.GetRequiredService<ActiveReleaseSync>().SyncOnceAsync(default);
+
+        var (_, orderId, _, _) = await fixture.SeedClaimsRecordsEndpointAsync();
+
+        // 403, not 404: the route is known, the service just holds no grant yet.
+        var (client, token) = await fixture.ServiceClientAsync("svc-claims");
+        using (client)
+        using (var response = await GetAsync(client, token, $"/api/runtime/claims/v1/orders/{orderId}"))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
     [Fact]
     public async Task Granted_only()
     {
@@ -224,6 +242,7 @@ public sealed class ServiceIdentityTests(BffLoginFixture fixture) : IClassFixtur
     [Theory]
     [InlineData("api", "/internal/releases/refresh")]
     [InlineData("studio", "/internal/workflows/publish")]
+    [InlineData("studio", "/internal/workflows/review")]
     [InlineData("worker", "/internal/releases/refresh")]
     public async Task Old_token_rejected(string host, string path)
     {
@@ -235,6 +254,7 @@ public sealed class ServiceIdentityTests(BffLoginFixture fixture) : IClassFixtur
     [Theory]
     [InlineData("api", "/internal/releases/refresh")]
     [InlineData("studio", "/internal/workflows/publish")]
+    [InlineData("studio", "/internal/workflows/review")]
     [InlineData("worker", "/internal/releases/refresh")]
     public async Task Ordinary_service_identity_cannot_call_internal_routes(string host, string path)
     {

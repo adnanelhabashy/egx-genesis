@@ -5,8 +5,13 @@ import StartScreen from './StartScreen'
 import { StartRefusedError } from './startError'
 
 const attachment = vi.hoisted(() => ({ pending: false }))
+let shownKeys: string[] = []
 vi.mock('../forms/FormRenderer', () => ({
-  default: ({ onReady }: { onReady?: (handle: { data: () => Record<string, unknown>; pendingAttachment: () => boolean }) => void }) => {
+  default: ({ onReady, schema: shown }: {
+    onReady?: (handle: { data: () => Record<string, unknown>; pendingAttachment: () => boolean }) => void
+    schema: { components: { key: string }[] }
+  }) => {
+    shownKeys = shown.components.map((component) => component.key)
     onReady?.({ data: () => ({ incidentDate: '12/14/2026' }), pendingAttachment: () => attachment.pending })
     return <div data-testid="form-renderer" />
   },
@@ -21,7 +26,10 @@ afterEach(() => {
 const schema = {
   display: 'form',
   entity: 'Disclosure',
-  components: [{ type: 'day', key: 'incidentDate', label: 'Incident date' }],
+  components: [
+    { type: 'day', key: 'incidentDate', label: 'Incident date' },
+    { type: 'button', key: 'submit', action: 'submit', label: 'Submit' },
+  ],
 }
 
 const entryPoint = {
@@ -53,6 +61,26 @@ test('Start_shows_the_server_field_error_and_sends_the_form_io_value', async () 
 
   expect(await screen.findByText(/Incident date: Must be a date in YYYY-MM-DD format\./)).toBeTruthy()
   expect(onStart).toHaveBeenCalledWith('disclosure', { incidentDate: '12/14/2026' }, expect.any(String))
+  // #542: the Form's own Submit button would save the record without starting the Workflow.
+  expect(shownKeys).toEqual(['incidentDate'])
+})
+
+// #528: the server names some refusals with a code; the reader sees a sentence in their language.
+test.each([
+  ['en', 'Start', 'invalid_attachment', 'Incident date: This file cannot be used. Choose the file again.'],
+  ['ar', 'ابدأ', 'attachment_not_bindable', 'Incident date: لا يمكن استخدام هذا الملف. اختر الملف مرة أخرى.'],
+  ['ar', 'ابدأ', 'Required.', 'Incident date: هذا الحقل مطلوب.'],
+] as const)('Start_shows_a_sentence_for_a_code in %s', async (locale, start, code, sentence) => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ content: JSON.stringify(schema) })))
+  render(
+    <LocaleProvider initialLocale={locale}>
+      <StartScreen entryPoints={[entryPoint]}
+        onStart={vi.fn().mockRejectedValue(new StartRefusedError(400, [{ field: 'incidentDate', message: code }]))} />
+    </LocaleProvider>,
+  )
+  screen.getByRole('button', { name: 'disclosure' }).click()
+  ;(await screen.findByRole('button', { name: start })).click()
+  expect((await screen.findByText((text) => text.includes(sentence))).textContent).toBe(sentence)
 })
 
 // The field of a file that is still being scanned or saved is empty, so a start would lose it.

@@ -8,7 +8,7 @@ import {
   UploadCloudIcon,
 } from 'lucide-react'
 import { csrfToken } from '../csrf'
-import { t } from '../i18n/strings'
+import { languageInfo, t } from '../i18n/strings'
 import { Alert, AlertDescription } from '../ui/components/alert'
 import { Badge } from '../ui/components/badge'
 import { Button } from '../ui/components/button'
@@ -17,6 +17,7 @@ import { EmptyState, PageHeader } from '../ui/components/page-header'
 import { Skeleton } from '../ui/components/skeleton'
 import { StatusBadge } from '../ui/components/status-badge'
 import { Textarea } from '../ui/components/textarea'
+import { visible, workflowChanges, type Change } from './workflowChanges'
 
 export type ReviewScreenProps = {
   application: string
@@ -26,6 +27,7 @@ export type ReviewScreenProps = {
 interface ReviewDefinition {
   kind: string
   key: string
+  name: string
   draft: string | null
   active: string | null
 }
@@ -44,6 +46,7 @@ interface ReviewState {
   returns: ReviewReturn[]
   submittedBy: string | null
   submittedAt: string | null
+  workflowsUnavailable: boolean
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -70,6 +73,7 @@ function readReview(body: unknown): ReviewState | null {
         ? [{
             kind: definition.kind,
             key: definition.key,
+            name: typeof definition.name === 'string' && definition.name ? definition.name : definition.key,
             draft: typeof definition.draft === 'string' ? definition.draft : null,
             active: typeof definition.active === 'string' ? definition.active : null,
           }]
@@ -86,6 +90,7 @@ function readReview(body: unknown): ReviewState | null {
         : []),
     submittedBy: typeof body.submittedBy === 'string' ? body.submittedBy : null,
     submittedAt: typeof body.submittedAt === 'string' ? body.submittedAt : null,
+    workflowsUnavailable: body.workflowsUnavailable === true,
   }
 }
 
@@ -112,18 +117,6 @@ function keyedChanges(active: unknown, draft: unknown, listKey: string, itemKey:
   return changes.sort()
 }
 
-// ADR-0026: a Workflow is reviewed like any Definition, so the walk names every changed
-// JSON path — expressions.* included — instead of hiding it behind one row.
-function walkChanges(active: unknown, draft: unknown, path: string, changes: string[]): void {
-  if (JSON.stringify(active) === JSON.stringify(draft)) return
-  if (isObject(active) && isObject(draft)) {
-    for (const key of [...new Set([...Object.keys(active), ...Object.keys(draft)])].sort())
-      walkChanges(active[key], draft[key], path ? `${path}.${key}` : key, changes)
-    return
-  }
-  changes.push(path || 'content')
-}
-
 function permissionChanges(active: unknown, draft: unknown): string[] {
   const permissions = (value: unknown): Set<string> => {
     const set = new Set<string>()
@@ -147,6 +140,11 @@ function permissionChanges(active: unknown, draft: unknown): string[] {
   return changes
 }
 
+function changesOf(definition: ReviewDefinition): Change[] {
+  if (definition.kind === 'Workflow') return workflowChanges(parse(definition.active), parse(definition.draft))
+  return changedPaths(definition).map((path) => ({ path }))
+}
+
 function changedPaths(definition: ReviewDefinition): string[] {
   const active = parse(definition.active)
   const draft = parse(definition.draft)
@@ -156,11 +154,6 @@ function changedPaths(definition: ReviewDefinition): string[] {
       return keyedChanges(active, draft, 'fields', 'name')
     case 'Form':
       return keyedChanges(active, draft, 'components', 'key')
-    case 'Workflow': {
-      const changes: string[] = []
-      walkChanges(active, draft, '', changes)
-      return changes
-    }
     case 'RolePermissions':
       return permissionChanges(active, draft)
     default:
@@ -188,6 +181,38 @@ function refusalReasons(body: unknown): string[] {
 
 function rowId(definition: { kind: string; key: string }): string {
   return `${definition.kind}/${definition.key}`
+}
+
+function ChangeItem({ change, lang }: { change: Change; lang: 'ar' | 'en' }) {
+  const values = ([['review.before', change.before], ['review.after', change.after]] as const)
+    .filter(([, value]) => value !== undefined)
+  return (
+    <li className={values.length > 0 ? 'space-y-1.5 pb-2' : undefined}>
+      <div className="flex flex-wrap items-center gap-2">
+        <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground [overflow-wrap:anywhere]">{visible(change.path)}</code>
+        {change.kind && <span className="text-xs">{t(lang, `review.${change.kind}`)}</span>}
+        {change.language && <Badge variant="secondary">{visible(change.language)}</Badge>}
+      </div>
+      {values.length > 0 && (
+        <dl className="space-y-1">
+          {values.map(([label, value]) => (
+            <div key={label} className="grid gap-1 sm:grid-cols-[4rem_1fr]">
+              <dt className="text-xs">{t(lang, label)}</dt>
+              <dd className="min-w-0">
+                {value === null || value === undefined
+                  ? <span className="text-xs italic">{t(lang, 'review.emptyValue')}</span>
+                  : (
+                    // Code reads left to right in both languages.
+                    <pre dir={languageInfo.en.direction}
+                      className="rounded bg-muted px-2 py-1 font-mono text-xs whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">{visible(value)}</pre>
+                  )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </li>
+  )
 }
 
 export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
@@ -272,11 +297,17 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
       && typeof body.key === 'string' && errors.length > 0) {
       const shown = body.error === 'storage_switch_started'
         ? [t(lang, 'review.switchStarted').replace('{entity}', body.key)] : errors
-      setRowErrors((previous) => ({ ...previous, [`${body.kind}/${body.key}`]: shown }))
+      const id = `${body.kind}/${body.key}`
+      // A change elsewhere can break a Definition that did not change, such as a live Form that
+      // uses a renamed field. It has no row here, so say it in the status.
+      if (review?.definitions.some((definition) => rowId(definition) === id && changesOf(definition).length > 0))
+        setRowErrors((previous) => ({ ...previous, [id]: shown }))
+      else
+        setStatus(`${t(lang, 'review.publishFailed')}: ${body.kind} · ${body.key}: ${shown.join('; ')}`)
       return
     }
     if (isObject(body) && body.error === 'workflow_start_step_unclear' && typeof body.workflow === 'string') {
-      // The Workflow has no row here when it changed only in Elsa Studio (#527), so say it in the status.
+      // The refusal carries the Workflow's name, not its key, so say it in the status.
       setStatus(t(lang, 'review.startStepUnclear').replace('{workflow}', body.workflow))
       return
     }
@@ -311,7 +342,7 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
 
   const rows = review.definitions.map((definition) => ({
     definition,
-    changes: changedPaths(definition),
+    changes: changesOf(definition),
     returned: review.returns.find((entry) => rowId(entry) === rowId(definition)),
   }))
   const changed = rows.filter((row) => row.changes.length > 0)
@@ -337,7 +368,10 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
       ) : (
         <p role="status" aria-live="polite" className="sr-only" />
       )}
-      {changed.length === 0 && (
+      {review.workflowsUnavailable && (
+        <Alert variant="warning"><AlertDescription>{t(lang, 'review.workflowsUnavailable')}</AlertDescription></Alert>
+      )}
+      {changed.length === 0 && !review.workflowsUnavailable && (
         <EmptyState
           icon={<CheckCircle2Icon className="size-6" aria-hidden="true" />}
           title={t(lang, 'review.empty')}
@@ -347,26 +381,23 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
       <ul className="egx-review-changes space-y-4">
         {changed.map(({ definition, changes, returned }) => {
           const id = rowId(definition)
+          const title = `${definition.kind} · ${definition.name}`
           return (
             <li key={id}>
               <Card>
                 <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold">
                     <GitCompareArrowsIcon className="size-4 text-primary" aria-hidden="true" />
-                    <span>{definition.kind} · {definition.key}</span>
+                    <span>{title}</span>
                   </CardTitle>
                   <Badge variant="gold" className="egx-tabular">
                     {t(lang, 'review.changesCount').replace('{count}', String(changes.length))}
                   </Badge>
                 </CardHeader>
                 <CardContent className="space-y-4 pt-5">
-                  <section aria-label={`${definition.kind} · ${definition.key}`} className="space-y-4">
+                  <section aria-label={title} className="space-y-4">
                     <ul className="space-y-1.5 border-s-2 border-[var(--gold-border)] ps-4 text-sm text-muted-foreground">
-                      {changes.map((path) => (
-                        <li key={path}>
-                          <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground">{path}</code>
-                        </li>
-                      ))}
+                      {changes.map((change, index) => <ChangeItem key={index} change={change} lang={lang} />)}
                     </ul>
                     {opensToNobody(definition) && (
                       <Alert variant="warning"><AlertDescription>{t(lang, 'page.noRoles')}</AlertDescription></Alert>
@@ -379,7 +410,7 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
                     {reviewer && (
                       <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-4">
                         <label className="block space-y-1.5 text-sm font-medium">
-                          <span>{t(lang, 'review.noteFor').replace('{definition}', `${definition.kind} · ${definition.key}`)}</span>
+                          <span>{t(lang, 'review.noteFor').replace('{definition}', title)}</span>
                           <Textarea value={notes[id] ?? ''}
                             onChange={(event) => setNotes((previous) => ({ ...previous, [id]: event.target.value }))} />
                         </label>
@@ -413,7 +444,7 @@ export default function ReviewScreen({ application, lang }: ReviewScreenProps) {
             </Button>
           )}
           {reviewer && (
-            <Button type="button" onClick={() => void publish()}>
+            <Button type="button" disabled={review.workflowsUnavailable} onClick={() => void publish()}>
               <UploadCloudIcon className="size-4" aria-hidden="true" />
               <span>{t(lang, 'review.publish')}</span>
             </Button>

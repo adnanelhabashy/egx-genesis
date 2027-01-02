@@ -88,6 +88,77 @@ public sealed class AccessRolesAdminTests(BffLoginFixture fixture) : IClassFixtu
         Assert.Equal("examiner", role.GetProperty("name").GetString());
         Assert.Equal(2, role.GetProperty("permissions").GetArrayLength());
 
+        // #319: and who holds each role, marking the Admin's own grant. This host has no directory,
+        // so a user shows without a name but is never left out.
+        var holders = role.GetProperty("grants").EnumerateArray().ToList();
+        Assert.Equal(3, holders.Count);
+        var groupHolder = Assert.Single(holders, h => h.GetProperty("granteeType").GetString() == "group");
+        Assert.Equal("egx-examiners", groupHolder.GetProperty("grantee").GetString());
+        Assert.False(groupHolder.GetProperty("self").GetBoolean());
+        var userHolder = Assert.Single(holders, h => h.GetProperty("grantee").GetString() == userId.ToString());
+        Assert.Equal("user", userHolder.GetProperty("granteeType").GetString());
+        Assert.Equal(JsonValueKind.Null, userHolder.GetProperty("username").ValueKind);
+        Assert.False(userHolder.GetProperty("self").GetBoolean());
+        var selfHolder = Assert.Single(holders, h => h.GetProperty("grantee").GetString() == adminSub.ToString());
+        Assert.True(selfHolder.GetProperty("self").GetBoolean());
+
+        // With a directory, the same user is named; a Workflow's own grant shows its name (#249).
+        var access = fixture.Factory.Services.GetRequiredService<IAccess>();
+        // A Version without a Draft, as an imported Release leaves it.
+        Assert.Equal(1, await AdminScalarAsync<int>(
+            """
+            INSERT INTO applications.definition_versions
+                (application_id, kind, key, version, draft_revision, content, published_by)
+            VALUES ($1, 'Workflow', 'intake', 1, 0, '{"name":"Intake review"}'::jsonb, $2) RETURNING version
+            """, applicationId, adminSub));
+        await access.GrantRoleToUserAsync(applicationId, "examiner", WorkflowActor.For("intake"));
+        await fixture.Realm.EnsureDirectoryClientAsync();
+        using var directoryHost = fixture.CreateHost(new Dictionary<string, string?>
+        {
+            ["Directory:KeycloakAdminUrl"] = KeycloakRealm.BaseUrl,
+            ["Directory:Realm"] = fixture.Realm.RealmName,
+            ["Secrets:directory-client-secret"] = fixture.Realm.DirectoryClientSecret,
+        });
+        using var directoryAdmin = fixture.CreateBrowser(directoryHost);
+        await LoginAsync(directoryAdmin, PlatformOrigin, AdminUsername, AdminPassword);
+        using var namedRoles = await directoryAdmin.GetAsync(
+            new Uri(PlatformOrigin, $"/api/admin/applications/{slug}/roles"));
+        var namedRole = Assert.Single(JsonDocument.Parse(await namedRoles.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("roles").EnumerateArray());
+        var named = Assert.Single(namedRole.GetProperty("grants").EnumerateArray(),
+            h => h.GetProperty("grantee").GetString() == userId.ToString());
+        Assert.Equal(KeycloakRealm.Username, named.GetProperty("username").GetString());
+        Assert.False(string.IsNullOrEmpty(named.GetProperty("displayName").GetString()));
+        Assert.Equal(JsonValueKind.Null, named.GetProperty("workflow").ValueKind);
+        var workflowHolder = Assert.Single(namedRole.GetProperty("grants").EnumerateArray(),
+            h => h.GetProperty("grantee").GetString() == WorkflowActor.For("intake").ToString());
+        Assert.Equal("intake", workflowHolder.GetProperty("workflow").GetString());
+        Assert.Equal("Intake review", workflowHolder.GetProperty("displayName").GetString());
+
+        // #568: the Workflow's Membership is named the same way.
+        await access.GrantMembershipAsync(applicationId, WorkflowActor.For("intake"), false, false);
+        using var members = await admin.GetAsync(
+            new Uri(PlatformOrigin, $"/api/admin/applications/{slug}/memberships"));
+        var workflowMember = Assert.Single(JsonDocument.Parse(await members.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("memberships").EnumerateArray());
+        Assert.Equal("intake", workflowMember.GetProperty("workflow").GetString());
+        Assert.Equal("Intake review", workflowMember.GetProperty("displayName").GetString());
+        await AdminScalarAsync<Guid>(
+            "DELETE FROM access.application_memberships WHERE application_id = $1 RETURNING user_id", applicationId);
+
+        // Another Application's role of the same name shows none of them (ADR-0012).
+        var (otherSlug, _) = await CreateWithRoleAsync(admin);
+        using var otherRoles = await admin.GetAsync(
+            new Uri(PlatformOrigin, $"/api/admin/applications/{otherSlug}/roles"));
+        var otherRole = Assert.Single(JsonDocument.Parse(await otherRoles.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("roles").EnumerateArray());
+        Assert.Equal(0, otherRole.GetProperty("grants").GetArrayLength());
+        using var unknownApplication = await admin.GetAsync(
+            new Uri(PlatformOrigin, "/api/admin/applications/no-such-app/roles"));
+        Assert.Equal(HttpStatusCode.NotFound, unknownApplication.StatusCode);
+        Assert.Equal("unknown_application", JsonDocument.Parse(
+            await unknownApplication.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
+
         // Membership writes are audited too, and listed.
         using var groupMembership = await SendAsync(admin, HttpMethod.Put,
             new Uri(PlatformOrigin, $"/api/admin/applications/{slug}/memberships/groups/egx-examiners"),

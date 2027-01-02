@@ -23,11 +23,13 @@ import { Input } from '../ui/components/input'
 import { Skeleton } from '../ui/components/skeleton'
 import { StatusBadge } from '../ui/components/status-badge'
 import { cn } from '../ui/lib/utils'
+import { useUnsavedWarning } from './definitionDraft'
 
 export interface ThemeEditorProps {
   initial: ThemeTokens
   bundledFonts: readonly string[]
   onSave: (theme: ThemeTokens) => Promise<void>
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 const MAX_LOGO_BYTES = 512 * 1024
@@ -118,13 +120,15 @@ function InlineContrastBadge({ ratio, minimum }: { ratio: number | null; minimum
   )
 }
 
-export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEditorProps) {
+export function ThemeEditor({ initial, bundledFonts: fonts, onSave, onDirtyChange }: ThemeEditorProps) {
   const { t, dir } = useLocale()
   const [theme, setTheme] = useState<ResolvedThemeTokens>(() => resolveThemeTokens(initial))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // The tokens of the last successful save: any later change makes `theme` a different object.
   const [savedTheme, setSavedTheme] = useState<ResolvedThemeTokens | null>(null)
+  const [savedTokens, setSavedTokens] = useState(() => JSON.stringify(theme))
+  useUnsavedWarning(JSON.stringify(theme) !== savedTokens, onDirtyChange)
 
   const textRatio = contrastRatio(theme.text, theme.background)
   const surfaceTextRatio = contrastRatio(theme.text, theme.surface)
@@ -166,6 +170,7 @@ export function ThemeEditor({ initial, bundledFonts: fonts, onSave }: ThemeEdito
     try {
       await onSave(theme)
       setSavedTheme(theme)
+      setSavedTokens(JSON.stringify(theme))
     } catch (cause) {
       setError(cause instanceof Error && !cause.message.startsWith('save_failed_')
         ? cause.message
@@ -583,13 +588,25 @@ function ContrastRow({ label, ratio, minimum }: { label: string; ratio: number |
   )
 }
 
+/** #530: a new Theme starts with the Application's own name, which the Creator can change. */
+async function applicationName(slug: string): Promise<string> {
+  const response = await fetch('/api/design/applications', { credentials: 'same-origin' }).catch(() => undefined)
+  const body: unknown = response?.ok ? await response.json().catch(() => undefined) : undefined
+  const list: unknown[] = typeof body === 'object' && body !== null && 'applications' in body && Array.isArray(body.applications)
+    ? body.applications : []
+  const found = list.find((item): item is { name: string } => typeof item === 'object' && item !== null
+    && 'slug' in item && item.slug === slug && 'name' in item && typeof item.name === 'string')
+  return found?.name ?? slug
+}
+
 export interface ThemeDefinitionEditorProps {
   application: string
   definitionKey: string
   onSaved?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
-export function ThemeDefinitionEditor({ application, definitionKey, onSaved }: ThemeDefinitionEditorProps) {
+export function ThemeDefinitionEditor({ application, definitionKey, onSaved, onDirtyChange }: ThemeDefinitionEditorProps) {
   const { t } = useLocale()
   const url = `/api/design/applications/${encodeURIComponent(application)}/definitions/Theme/${encodeURIComponent(definitionKey)}`
   const [loaded, setLoaded] = useState<{ theme: ThemeTokens; revision: number; generation: number } | null>(null)
@@ -601,7 +618,9 @@ export function ThemeDefinitionEditor({ application, definitionKey, onSaved }: T
       const response = await fetch(url, { credentials: 'same-origin' })
       if (!active) return
       if (response.status === 404) {
-        setLoaded({ theme: defaultTheme, revision: 0, generation: 0 })
+        const name = await applicationName(application)
+        if (!active) return
+        setLoaded({ theme: { ...defaultTheme, nameArabic: name, nameEnglish: name }, revision: 0, generation: 0 })
         return
       }
       if (!response.ok) {
@@ -624,7 +643,7 @@ export function ThemeDefinitionEditor({ application, definitionKey, onSaved }: T
       })
     })().catch(() => { if (active) setLoadError({ key: 'studio.loadFailed' }) })
     return () => { active = false }
-  }, [url])
+  }, [url, application])
 
   async function save(next: ThemeTokens) {
     const response = await fetch(url, {
@@ -652,7 +671,8 @@ export function ThemeDefinitionEditor({ application, definitionKey, onSaved }: T
 
   if (loadError) return <Alert variant="destructive"><AlertDescription>{t(loadError.key)}{loadError.detail ? ` (${loadError.detail})` : ''}</AlertDescription></Alert>
   if (!loaded) return <div role="status" aria-label={t('common.loading')} className="space-y-3"><Skeleton aria-hidden="true" className="h-64 w-full" /></div>
-  return <ThemeEditor key={loaded.generation} initial={loaded.theme} bundledFonts={bundledFonts} onSave={save} />
+  return <ThemeEditor key={loaded.generation} initial={loaded.theme} bundledFonts={bundledFonts} onSave={save}
+    onDirtyChange={onDirtyChange} />
 }
 
 function isThemeTokens(value: unknown): value is ThemeTokens {

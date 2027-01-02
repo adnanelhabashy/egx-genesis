@@ -25,7 +25,7 @@ const record = {
 const history = {
   entries: [
     { at: '2026-12-11T08:00:00Z', step: 'Preparer', actor: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', outcome: 'Submit', comment: null },
-    { at, step: 'Examiner', actor: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', outcome: 'Return', comment: 'Fix the amount' },
+    { at, step: 'Examiner', actor: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', actorName: 'Mona Examiner', outcome: 'Return', comment: 'Fix the amount' },
   ],
 }
 
@@ -142,4 +142,12 @@ test('Unclean_file_not_rendered', async () => {
   expect(screen.queryByText('infected.pdf')).toBeNull()
   expect(screen.getAllByRole('link')).toHaveLength(1)
   expect(document.querySelectorAll('[aria-disabled], [disabled]')).toHaveLength(0)
+})
+
+test('Steps_name_the_person_and_keep_the_id_only_without_a_name', async () => {
+  stub()
+  render(<LocaleProvider initialLocale={english}><RecordPage entity={entity} id={recordId} lang={english} /></LocaleProvider>)
+  expect(await screen.findByText('Mona Examiner')).toBeTruthy()
+  expect(screen.queryByText('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')).toBeNull()
+  expect(screen.getByText('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')).toBeTruthy()
 })

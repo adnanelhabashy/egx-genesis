@@ -39,6 +39,8 @@ function lockdownOverrides(extraDisplay: string[] = [], extraValidation: string[
         { key: 'enableRowGroups', ignore: true },
         { key: 'rowGroups', ignore: true },
         { key: 'groupToggle', ignore: true },
+        // The renderer keeps Submit on, so this switch would do nothing (#530).
+        { key: 'disableOnInvalid', ignore: true },
         ...ignore(...extraDisplay),
       ],
     },

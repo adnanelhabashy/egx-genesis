@@ -89,3 +89,29 @@ export function formFields(components: unknown[] | undefined): FormFieldInfo[] {
 export function inputKeys(components: unknown[] | undefined): Set<string> {
   return new Set(formFields(components).filter((field) => field.parent === undefined).map((field) => field.key))
 }
+
+/** The Form without its own buttons, for a screen that submits with its own (#542). A Form.io
+ * Submit button saves the record by itself, so beside a Start button it would skip the Workflow. */
+export function withoutButtons(schema: FormSchema): FormSchema {
+  return mapButtons(schema, () => [])
+}
+
+/** #530: Form.io's Submit turns itself off while the Form is invalid and says nothing. Here it
+ * stays on: pressing it shows every error, also in cells nobody has touched. */
+export function withWorkingSubmit(schema: FormSchema): FormSchema {
+  return mapButtons(schema, (button) => [{ ...button, disableOnInvalid: false }])
+}
+
+function mapButtons(schema: FormSchema, map: (button: Record<string, unknown>) => unknown[]): FormSchema {
+  const walk = (nodes: unknown[]): unknown[] => nodes.flatMap((node) => {
+    const component = asNode(node)
+    if (!component) return [node]
+    if (component.type === 'button') return map(component)
+    return [{
+      ...component,
+      ...(Array.isArray(component.components) ? { components: walk(component.components) } : {}),
+      ...(Array.isArray(component.columns) ? { columns: walk(component.columns) } : {}),
+    }]
+  })
+  return { ...schema, components: walk(schema.components ?? []) }
+}

@@ -1,7 +1,7 @@
 // #177: the Task Inbox as a component, so a Page can place it later (#103, ADR-0036).
 // It lists the caller's tasks from GET /api/tasks, with the state filter and the server's
 // pagination cap (take 50, skip 0), and lets a role holder claim a queued task.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import { AlertTriangleIcon, ExternalLinkIcon, InboxIcon } from 'lucide-react'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
@@ -53,10 +53,13 @@ export interface TaskInboxProps {
   onOpenRecord?: (entity: string, id: string) => void
   /** #83: the clock the overdue badge reads; tests pass a fixed instant. */
   now?: Date
+  /** A change loads the tasks again (#530). */
+  refreshKey?: number
 }
 
-export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord, now = new Date() }: TaskInboxProps) {
+export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord, now = new Date(), refreshKey }: TaskInboxProps) {
   const { locale, t } = useLocale()
+  const titleId = useId()
   const [tasks, setTasks] = useState<HumanTaskInfo[] | null>(null)
   const [state, setState] = useState('')
   const [message, setMessage] = useState<StringKey | null>(null)
@@ -82,7 +85,7 @@ export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord, now
     }
   }, [state])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load() }, [load, refreshKey])
 
   const claim = async (task: HumanTaskInfo) => {
     setClaiming(task.id)
@@ -117,9 +120,9 @@ export default function TaskInbox({ applicationId, onOpenTask, onOpenRecord, now
     return <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>
 
   return (
-    <section aria-labelledby="task-inbox-title" className="space-y-6">
+    <section aria-labelledby={titleId} className="space-y-6">
       <PageHeader
-        headingId="task-inbox-title"
+        headingId={titleId}
         eyebrow={t('runtime.nav.workspace')}
         title={t('runtime.tasksTitle')}
         description={t('runtime.tasksSummaryHint')}

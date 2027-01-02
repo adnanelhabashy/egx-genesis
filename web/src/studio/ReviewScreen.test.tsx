@@ -60,6 +60,20 @@ test('Error_next_to_definition puts publish errors in the failing row', async ()
   expect(within(workflowRow).getByText('expressions.amount')).toBeTruthy()
 })
 
+test('A refused Publish names a Definition that did not change, and so has no row', async () => {
+  const live = '{"components":[{"key":"title","type":"textfield"}]}'
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/bff/csrf') return json({ token: 't' })
+    return url.endsWith('/review')
+      ? review('reviewer', { definitions: [...definitions, { kind: 'Form', key: 'invoice', active: live, draft: live }] })
+      : json({ error: 'invalid_form', kind: 'Form', key: 'invoice', errors: ['"title" is a Retired Field'] }, 400)
+  }))
+  render(<ReviewScreen application="hr" lang={lang} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Publish' }))
+  expect(await screen.findByText('Publish failed: Form · invoice: "title" is a Retired Field')).toBeTruthy()
+})
+
 test.each([
   ['en', 'Publish', 'The Storage Mode switch of Entity “Disclosure” has started'],
   ['ar', 'نشر', 'بدأ تحويل وضع التخزين للكيان «Disclosure»'],
@@ -107,6 +121,28 @@ test.each([
   fireEvent.click(await screen.findByRole('button', { name: button }))
   expect(await screen.findByText((text) => text.includes(sentence))).toBeTruthy()
   expect(screen.queryByText(/server text/)).toBeNull()
+})
+
+// #527: a Workflow saved in Elsa Studio is listed under its name, and a list that may be incomplete says so.
+test('A Workflow changed in Elsa Studio is listed by its name', async () => {
+  const flow = (formKey: string) => JSON.stringify({ name: 'Approval', root: {
+    activities: [{ id: 'a1', name: 'Approve', type: 'HumanTask', formKey }], connections: [] } })
+  vi.stubGlobal('fetch', vi.fn(async () => review('reviewer', {
+    definitions: [{ kind: 'Workflow', key: '3f2a', name: 'Approval', active: flow('old'), draft: flow('new') }] })))
+  render(<ReviewScreen application="hr" lang={lang} />)
+  const row = await screen.findByRole('region', { name: 'Workflow · Approval' })
+  expect(within(row).getByText('activities.Approve.formKey')).toBeTruthy()
+})
+
+test.each([
+  ['en', 'Publish', 'The Workflow changes could not be read from Elsa Studio'],
+  ['ar', 'نشر', 'تعذّر قراءة تغييرات سير العمل من Elsa Studio'],
+] as const)('Unread Workflow changes are a warning in %s, not "nothing changed"', async (locale, button, sentence) => {
+  vi.stubGlobal('fetch', vi.fn(async () => review('reviewer', { definitions: [], workflowsUnavailable: true })))
+  render(<ReviewScreen application="hr" lang={locale} />)
+  expect(await screen.findByText((text) => text.includes(sentence))).toBeTruthy()
+  expect(screen.queryByText(/No Definitions to review|لا توجد تعريفات للمراجعة/)).toBeNull()
+  expect((screen.getByRole('button', { name: button }) as HTMLButtonElement).disabled).toBe(true)
 })
 
 test('Review_screen_is_keyboard_accessible', async () => {
@@ -160,4 +196,22 @@ test('Page_without_roles_warns_before_publish', async () => {
   const warning = 'No role is chosen. After Publish, nobody can open this Page.'
   expect(within(await screen.findByRole('region', { name: 'Page · closed' })).getByText(warning)).toBeTruthy()
   expect(within(screen.getByRole('region', { name: 'Page · open' })).queryByText(warning)).toBeNull()
+})
+
+// #338: the Reviewer approves code (ADR-0026), so the code itself is on the screen, as text.
+test.each([
+  ['en', 'Publish', 'Before', 'Now', 'Changed'],
+  ['ar', 'نشر', 'قبل', 'الآن', 'معدّل'],
+] as const)('A changed Workflow expression shows its code before and now in %s', async (locale, button, before, now, changed) => {
+  const flow = (value: string) => JSON.stringify({ root: { id: 'r', activities: [
+    { id: 'a1', type: 'HumanTask', name: 'Approve', amount: { expression: { type: 'JavaScript', value } } }], connections: [] } })
+  vi.stubGlobal('fetch', vi.fn(async () => json({ role: 'reviewer', returns: [], submittedBy: null, submittedAt: null,
+    definitions: [{ kind: 'Workflow', key: '3f2a', name: 'Approval', active: flow('x > 1'), draft: flow('<img src=x>\u202E') }] })))
+  render(<ReviewScreen application="hr" lang={locale} />)
+  const row = await screen.findByRole('region', { name: 'Workflow · Approval' })
+  expect(await screen.findByRole('button', { name: button })).toBeTruthy()
+  for (const word of [before, now, changed, 'JavaScript']) expect(within(row).getByText(word)).toBeTruthy()
+  expect([...row.querySelectorAll('pre')].map((code) => [code.textContent, code.dir]))
+    .toEqual([['x > 1', 'ltr'], ['<img src=x>⟨U+202E⟩', 'ltr']])
+  expect(row.querySelector('img')).toBeNull()
 })

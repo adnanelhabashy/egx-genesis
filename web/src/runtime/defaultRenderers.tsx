@@ -8,9 +8,14 @@ import Grid, {
   type GridSortSpec,
 } from './Grid'
 import { KpiCard } from './KpiCard'
+import TaskInbox from './TaskInbox'
 import type { PageComponentRenderer } from './PageRenderer'
+import { isRecord, readerText } from './pageSchema'
+import type { Locale } from '../i18n/strings'
 
 const ReportViewer = lazy(() => import('./ReportViewer'))
+// Form.io is large; a Page without a Form does not load it.
+const PageForm = lazy(() => import('./PageForm'))
 
 const reportViewer: PageComponentRenderer = ({ report }) => (
   <Suspense fallback={null}>
@@ -30,25 +35,27 @@ function safeHref(value: unknown): string | undefined {
   return undefined
 }
 
-const text: PageComponentRenderer = ({ text, headingLevel }) => {
-  const content = typeof text === 'string' ? text : ''
+const text: PageComponentRenderer = ({ text, headingLevel }, { locale }) => {
+  const content = readerText(text, locale)
   const level = typeof headingLevel === 'number' && Number.isInteger(headingLevel)
     && headingLevel >= 1 && headingLevel <= 6 ? headingLevel : 0
   return level > 0 ? createElement(`h${level}`, null, content) : <p>{content}</p>
 }
 
-const action: PageComponentRenderer = ({ label, url }) => {
-  const content = typeof label === 'string' ? label : ''
+const action: PageComponentRenderer = ({ label, url }, { locale }) => {
+  const content = readerText(label, locale)
   const href = safeHref(url)
   return href
     ? <a href={href} className="text-primary underline-offset-4 hover:underline">{content}</a>
     : <span>{content}</span>
 }
 
-function isGridColumn(value: unknown): value is GridColumn {
-  return typeof value === 'object' && value !== null
-    && 'field' in value && typeof value.field === 'string'
-    && 'header' in value && typeof value.header === 'string'
+// A column without a header is not shown, as before (#101).
+function toGridColumns(value: unknown, locale: Locale): GridColumn[] {
+  return (Array.isArray(value) ? value : []).flatMap((column: unknown): GridColumn[] =>
+    isRecord(column) && typeof column.field === 'string' && (typeof column.header === 'string' || isRecord(column.header))
+      ? [{ ...column, field: column.field, header: readerText(column.header, locale) || column.field }]
+      : [])
 }
 
 function isGridSort(value: unknown): value is GridSortSpec {
@@ -70,9 +77,13 @@ function toGridFilter(value: unknown): GridFilterSpec {
     : refusedFilter
 }
 
-function openRecord(entity: string, id: string) {
-  history.pushState(null, '', `/records/${encodeURIComponent(entity)}/${encodeURIComponent(id)}`)
+function navigate(path: string) {
+  history.pushState(null, '', path)
   window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
+function openRecord(entity: string, id: string) {
+  navigate(`/records/${encodeURIComponent(entity)}/${encodeURIComponent(id)}`)
 }
 
 // #101: Grid row actions. Start uses #178's EntryPoint start route because there is no
@@ -112,9 +123,9 @@ async function startWorkflow(entity: string, id: string) {
     openRecord(entity, started.recordId)
 }
 
-const grid: PageComponentRenderer = (props) => {
+const grid: PageComponentRenderer = (props, { locale, refreshKey }) => {
   const entity = typeof props.entity === 'string' ? props.entity : ''
-  const columns = Array.isArray(props.columns) ? props.columns.filter(isGridColumn) : []
+  const columns = toGridColumns(props.columns, locale)
   const sort = Array.isArray(props.sort) ? props.sort.filter(isGridSort) : []
   const filters = props.filters === undefined ? []
     : Array.isArray(props.filters) ? props.filters.map(toGridFilter) : [refusedFilter]
@@ -128,25 +139,40 @@ const grid: PageComponentRenderer = (props) => {
       sort={sort}
       filters={filters}
       pageSize={pageSize}
+      refreshKey={refreshKey}
       onOpenRecord={(id) => openRecord(entity, id)}
       onStartWorkflow={(id) => startWorkflow(entity, id)}
     />
   )
 }
 
-const placeholder = (name: string): PageComponentRenderer => () => <div role="note">{name}</div>
+// #542: submitting starts the Form's Workflow, or saves the record when it has none.
+const form: PageComponentRenderer = ({ form }, { theme, onSubmitted }) => typeof form === 'string' && form.length > 0
+  ? <Suspense fallback={null}><PageForm formKey={form} theme={theme} onOpenRecord={openRecord} onSubmitted={onSubmitted} /></Suspense>
+  : <div role="note">form</div>
 
-const kpi: PageComponentRenderer = (props, { id, pageKey }) => (
-  <KpiCard
-    pageKey={pageKey}
-    component={{ id, ...props } as unknown as Parameters<typeof KpiCard>[0]['component']}
+const taskInbox: PageComponentRenderer = (_, { applicationId, refreshKey }) => (
+  <TaskInbox
+    applicationId={applicationId}
+    refreshKey={refreshKey}
+    onOpenTask={(id) => navigate(`/tasks/${encodeURIComponent(id)}${applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : ''}`)}
+    onOpenRecord={openRecord}
   />
 )
 
-const chart: PageComponentRenderer = (props, { id, pageKey }) => (
-  <ChartCard
+const kpi: PageComponentRenderer = (props, { id, pageKey, locale, refreshKey }) => (
+  <KpiCard
+    refreshKey={refreshKey}
     pageKey={pageKey}
-    component={{ id, ...props } as unknown as Parameters<typeof ChartCard>[0]['component']}
+    component={{ id, ...props, label: readerText(props.label, locale) } as unknown as Parameters<typeof KpiCard>[0]['component']}
+  />
+)
+
+const chart: PageComponentRenderer = (props, { id, pageKey, locale, refreshKey }) => (
+  <ChartCard
+    refreshKey={refreshKey}
+    pageKey={pageKey}
+    component={{ id, ...props, label: readerText(props.label, locale) } as unknown as Parameters<typeof ChartCard>[0]['component']}
   />
 )
 
@@ -154,10 +180,10 @@ const defaultRenderers: Record<string, PageComponentRenderer> = {
   text,
   action,
   grid,
-  form: placeholder('form'),
+  form,
   kpi,
   chart,
-  taskInbox: placeholder('taskInbox'),
+  taskInbox,
   reportViewer,
 }
 

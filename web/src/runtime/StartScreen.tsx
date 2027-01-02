@@ -6,10 +6,11 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowRightIcon, CompassIcon, PlayCircleIcon } from 'lucide-react'
 import FormRenderer, { type FormRendererHandle } from '../forms/FormRenderer'
 import { readLookupMap, type LookupMap } from '../forms/lookup'
-import { formFields, isFormSchema, type FormSchema } from '../forms/schema'
+import { formFields, isFormSchema, withoutButtons, type FormSchema } from '../forms/schema'
 import type { ThemeTokens } from '../forms/themeTokens'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
+import { fieldMessage } from '../forms/fieldMessage'
 import { submissionValues } from '../forms/formValues'
 import { Alert, AlertDescription, AlertTitle } from '../ui/components/alert'
 import { Button } from '../ui/components/button'
@@ -35,7 +36,7 @@ function readContent(body: unknown): string | undefined {
 }
 
 export function StartScreen({ entryPoints, theme, onStart }: StartScreenProps) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const [chosen, setChosen] = useState<EntryPoint | null>(null)
   const [form, setForm] = useState<FormSchema | null>(null)
   const [lookups, setLookups] = useState<LookupMap>({})
@@ -63,7 +64,8 @@ export function StartScreen({ entryPoints, theme, onStart }: StartScreenProps) {
       if (!isFormSchema(parsed)) { setMessage({ key: 'runtime.invalidSchema' }); return }
       setMessage(null)
       setLookups(readLookupMap(body))
-      setForm(parsed)
+      // The Form's own Submit button would save the record without starting the Workflow (#542).
+      setForm(withoutButtons(parsed))
     })().catch(() => { if (active) setMessage({ key: 'runtime.loadFailed' }) })
     return () => { active = false }
   }, [chosen])
@@ -168,7 +170,7 @@ export function StartScreen({ entryPoints, theme, onStart }: StartScreenProps) {
             <ul className="list-disc space-y-1 ps-5">
               {fieldErrors.map((error) => (
                 <li key={`${error.field}:${error.message}`}>
-                  {labels.get(error.field) ?? error.field}: {error.message}
+                  {labels.get(error.field) ?? error.field}: {fieldMessage(locale, error.message)}
                 </li>
               ))}
             </ul>

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Persistence;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -84,10 +85,81 @@ public sealed class RecordHistoryTests(BffLoginFixture fixture) : IClassFixture<
         }
     }
 
+    [Fact]
+    public async Task Steps_name_the_person_who_did_them()
+    {
+        using var host = await CreateDirectoryHostAsync();
+        using var browser = await LoginAsync(KeycloakRealm.Username, KeycloakRealm.UserPassword, host);
+        var actor = await SubOfAsync(KeycloakRealm.Username);
+        var examiner = await fixture.Realm.GetUserIdAsync(SecondUsername);
+        var unknown = Guid.NewGuid();
+        var seed = await SeedHistoryAsync(actor, examiner: examiner, registrar: unknown);
+
+        var names = await ActorNamesAsync(browser, seed);
+
+        Assert.Equal(new[] { await NameOfAsync(host, actor), await NameOfAsync(host, examiner) }, names[..2]);
+        // Somebody the directory no longer knows leaves the name out; the id stays.
+        Assert.Null(names[3]);
+    }
+
+    [Fact]
+    public async Task A_Partner_reads_only_its_own_name()
+    {
+        using var host = await CreateDirectoryHostAsync();
+        using var browser = await LoginAsync(SecondUsername, SecondPassword, host);
+        var partnerUser = await SubOfAsync(SecondUsername);
+        var staff = await fixture.Realm.GetUserIdAsync(KeycloakRealm.Username);
+        var hr = await ScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
+        var partnerId = Guid.NewGuid();
+        await JoinPartnerAsync(hr, partnerId, partnerUser);
+        try
+        {
+            var seed = await SeedHistoryAsync(partnerUser, partnerOwner: partnerId, examiner: staff);
+
+            var names = await ActorNamesAsync(browser, seed);
+
+            Assert.Equal(await NameOfAsync(host, partnerUser), names[0]);
+            Assert.Null(names[1]);
+        }
+        finally
+        {
+            await ExecuteAsync("DELETE FROM access.partner_users WHERE user_id = $1", partnerUser);
+            await ExecuteAsync("DELETE FROM access.partners WHERE id = $1", partnerId);
+        }
+    }
+
+    private async Task<WebApplicationFactory<Program>> CreateDirectoryHostAsync()
+    {
+        await fixture.Realm.EnsureDirectoryClientAsync();
+        return fixture.CreateHost(new Dictionary<string, string?>
+        {
+            ["Directory:KeycloakAdminUrl"] = KeycloakRealm.BaseUrl,
+            ["Directory:Realm"] = fixture.Realm.RealmName,
+            ["Secrets:directory-client-secret"] = fixture.Realm.DirectoryClientSecret,
+        });
+    }
+
+    private static async Task<string> NameOfAsync(WebApplicationFactory<Program> host, Guid userId)
+    {
+        var user = await host.Services.GetRequiredService<IDirectory>().FindUserByIdAsync(userId);
+        Assert.False(string.IsNullOrEmpty(user?.Name));
+        return user.Name;
+    }
+
+    private static async Task<string?[]> ActorNamesAsync(HttpClient browser, HistorySeed seed)
+    {
+        using var response = await browser.GetAsync(new Uri(HrOrigin,
+            $"/api/records/{seed.Entity}/{seed.RecordId}/history"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("entries")
+            .EnumerateArray().Select(entry => entry.GetProperty("actorName").GetString()).ToArray();
+    }
+
     private sealed record HistorySeed(string Entity, Guid RecordId);
 
     // A record and four completed steps, with a claim event (no outcome) that must not count.
-    private async Task<HistorySeed> SeedHistoryAsync(Guid actor, bool grantRead = true, Guid? partnerOwner = null)
+    private async Task<HistorySeed> SeedHistoryAsync(Guid actor, bool grantRead = true, Guid? partnerOwner = null,
+        Guid? examiner = null, Guid? registrar = null)
     {
         var access = fixture.Factory.Services.GetRequiredService<IAccess>();
         var hr = await ScalarAsync<Guid>("SELECT id FROM applications.applications WHERE slug = 'hr'");
@@ -118,6 +190,12 @@ public sealed class RecordHistoryTests(BffLoginFixture fixture) : IClassFixture<
         };
         for (var index = 0; index < steps.Length; index++)
         {
+            var stepActor = steps[index].Step switch
+            {
+                "Examiner" => examiner ?? actor,
+                "Registrar" => registrar ?? actor,
+                _ => actor,
+            };
             var taskId = Guid.NewGuid();
             await ExecuteAsync(
                 """
@@ -132,7 +210,7 @@ public sealed class RecordHistoryTests(BffLoginFixture fixture) : IClassFixture<
                 INSERT INTO workflows.human_task_events
                     (application_id, human_task_id, event, actor_id, outcome, comment, occurred_at)
                 VALUES ($1, $2, 'completed', $3, $4, $5, now() - make_interval(mins => $6))
-                """, hr, taskId, actor, steps[index].Outcome, steps[index].Comment,
+                """, hr, taskId, stepActor, steps[index].Outcome, steps[index].Comment,
                 steps.Length - index);
             if (index == 0)
                 await ExecuteAsync(
@@ -162,9 +240,10 @@ public sealed class RecordHistoryTests(BffLoginFixture fixture) : IClassFixture<
                 return 0;
             });
 
-    private async Task<HttpClient> LoginAsync(string username, string password)
+    private async Task<HttpClient> LoginAsync(string username, string password,
+        WebApplicationFactory<Program>? host = null)
     {
-        var browser = fixture.CreateBrowser();
+        var browser = host is null ? fixture.CreateBrowser() : fixture.CreateBrowser(host);
         var login = await KeycloakBrowser.TryLoginAsync(browser, new Uri(HrOrigin, "/bff/login"), username, password);
         Assert.True(login.LoggedIn);
         return browser;

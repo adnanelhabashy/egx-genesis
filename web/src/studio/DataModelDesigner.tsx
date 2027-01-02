@@ -2,7 +2,7 @@
 // Entity's fields and saves them as a per-Definition Draft (#209), or a Reviewer reads it.
 // The field that caused a server rejection is marked from the Problem Details path.
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { DatabaseIcon, PlusIcon, RotateCcwIcon, SaveIcon, Trash2Icon } from 'lucide-react'
+import { ArchiveIcon, DatabaseIcon, PencilLineIcon, PlusIcon, RotateCcwIcon, SaveIcon, Trash2Icon, Undo2Icon } from 'lucide-react'
 import { csrfToken } from '../csrf'
 import { useLocale } from '../i18n/LocaleProvider'
 import type { StringKey } from '../i18n/strings'
@@ -22,8 +22,10 @@ import {
   TableRow,
 } from '../ui/components/table'
 import { cn } from '../ui/lib/utils'
+import { listAppDefinitions, useUnsavedWarning } from './definitionDraft'
 import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
 import { StorageSwitchSection } from './StorageSwitchSection'
+import { UnsavedChangesDialog } from './UnsavedChangesDialog'
 
 export interface DataModelDesignerProps {
   application: string
@@ -31,6 +33,7 @@ export interface DataModelDesignerProps {
   /** The Application's id, given only when the user may request and approve a switch (#503). */
   switchApplicationId?: string
   onDeleted?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 // The server's field types (DataModelDefinition); a type this list lacks is kept, never replaced.
@@ -64,6 +67,9 @@ type Status =
 const fieldTypes: FieldType[] = ['string', 'number', 'integer', 'decimal', 'boolean', 'date', 'datetime', 'localisedText', 'attachment', 'list']
 // ADR-0057: sub-fields cannot be a nested list or an attachment in v1.
 const subFieldTypes: FieldType[] = ['string', 'number', 'integer', 'decimal', 'boolean', 'date', 'datetime', 'localisedText']
+// The types the server copies to a renamed field (MigrationPlanner.TryConvert, #539); it cannot
+// copy a Localised Text or a Detail List, so those can only be retired.
+const copyableTypes: FieldType[] = ['string', 'number', 'integer', 'decimal', 'boolean', 'date', 'datetime', 'attachment']
 const shownProperties = ['name', 'type', 'required', 'min', 'max', 'minLength', 'maxLength', 'precision', 'scale', 'minRows', 'maxRows', 'fields']
 const emptyRow: FieldRow = {
   name: '', type: 'string', required: false, min: '', max: '', minLength: '', maxLength: '', precision: '', scale: '',
@@ -87,6 +93,10 @@ const subBoundLabelKeys: Record<LengthProperty | 'min' | 'max', StringKey> = {
   precision: 'designer.subFieldPrecision',
   scale: 'designer.subFieldScale',
 }
+
+const isRetired = (field: FieldRow) => field.extra.retired === true
+const without = (extra: Record<string, unknown>, ...keys: string[]) =>
+  Object.fromEntries(Object.entries(extra).filter(([key]) => !keys.includes(key)))
 
 function text(value: unknown): string {
   return value === undefined || value === null ? '' : String(value)
@@ -175,15 +185,24 @@ function firstErrors(body: unknown): Record<string, string> | null {
   return errors
 }
 
-export default function DataModelDesigner({ application, entity, switchApplicationId, onDeleted }: DataModelDesignerProps) {
+// What a save would store, in one comparable text.
+function snapshot(key: string, fields: FieldRow[], storage: StorageMode): string {
+  return JSON.stringify([key.trim(), toDefinition(fields, storage)])
+}
+
+export default function DataModelDesigner({ application, entity, switchApplicationId, onDeleted, onDirtyChange }: DataModelDesignerProps) {
   const { t } = useLocale()
   const [key, setKey] = useState(entity)
   const [status, setStatus] = useState<Status>({ kind: 'loading' })
   const [fields, setFields] = useState<FieldRow[]>([])
   const [storage, setStorage] = useState<StorageMode>('record_store')
+  // The fields of the published Version: these keep their name, and are renamed or retired instead (#539).
+  const [published, setPublished] = useState<FieldRow[]>([])
+  const [focusNew, setFocusNew] = useState<number | null>(null)
   const [revision, setRevision] = useState(0)
   const [canEdit, setCanEdit] = useState(false)
-  const [saved, setSaved] = useState<string[]>([])
+  // null until the Application's Data Models are known (#530).
+  const [saved, setSaved] = useState<string[] | null>(null)
   const [notice, setNotice] = useState('')
   const [validation, setValidation] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
@@ -192,6 +211,11 @@ export default function DataModelDesigner({ application, entity, switchApplicati
   const [switchEntity, setSwitchEntity] = useState<string | null>(null)
   const [pendingAction, setPendingAction] = useState<DraftActionMode | null>(null)
   const actionButtonRef = useRef<HTMLButtonElement | null>(null)
+  const [savedSnapshot, setSavedSnapshot] = useState(() => snapshot(entity, [], 'record_store'))
+  const dirty = status.kind === 'ready' && canEdit && snapshot(key, fields, storage) !== savedSnapshot
+  useUnsavedWarning(dirty, onDirtyChange)
+  // What replaces the open Data Model once the Creator agrees to lose the edits (#555).
+  const [pendingReplace, setPendingReplace] = useState<{ open: string } | 'new' | null>(null)
 
   const url = (target: string) =>
     `/api/design/applications/${encodeURIComponent(application)}/definitions/DataModel/${encodeURIComponent(target)}`
@@ -225,14 +249,17 @@ export default function DataModelDesigner({ application, entity, switchApplicati
     }
     setFields(rows)
     setStorage(storageFrom(content))
+    setSavedSnapshot(snapshot(target, rows, storageFrom(content)))
     setRevision(typeof body === 'object' && body !== null
       && 'revision' in body && typeof body.revision === 'number' ? body.revision : 0)
     const editable = typeof body === 'object' && body !== null && 'canEdit' in body && body.canEdit === true
-    const published = await fetch(`${url(target)}/active`, { credentials: 'same-origin' }).catch(() => undefined)
-    const active: unknown = published?.ok ? await published.json().catch(() => undefined) : undefined
-    setHasActive(published?.ok === true)
-    setSwitchEntity(typeof active === 'object' && active !== null && 'content' in active
-      && typeof active.content === 'string' && storageFrom(active.content) === 'record_store' ? target : null)
+    const activeResponse = await fetch(`${url(target)}/active`, { credentials: 'same-origin' }).catch(() => undefined)
+    const active: unknown = activeResponse?.ok ? await activeResponse.json().catch(() => undefined) : undefined
+    const activeContent = typeof active === 'object' && active !== null && 'content' in active
+      && typeof active.content === 'string' ? active.content : null
+    setHasActive(activeResponse?.ok === true)
+    setPublished(rowsFrom(activeContent) ?? [])
+    setSwitchEntity(activeContent !== null && storageFrom(activeContent) === 'record_store' ? target : null)
     setCanEdit(editable)
     setStatus({ kind: 'ready' })
   }
@@ -252,7 +279,6 @@ export default function DataModelDesigner({ application, entity, switchApplicati
         setHasActive(false)
         return
       }
-      setStorage(storageFrom(content))
       const response = await fetch(url(key), {
         method: 'PUT',
         credentials: 'same-origin',
@@ -270,7 +296,9 @@ export default function DataModelDesigner({ application, entity, switchApplicati
       const saved: unknown = await response.json()
       if (typeof saved === 'object' && saved !== null && 'revision' in saved && typeof saved.revision === 'number')
         setRevision(saved.revision)
+      setStorage(storageFrom(content))
       setFields(rows)
+      setSavedSnapshot(snapshot(key, rows, storageFrom(content)))
       setNotice(t('studio.saved'))
     } finally {
       setSaving(false)
@@ -300,7 +328,7 @@ export default function DataModelDesigner({ application, entity, switchApplicati
         setNotice(`${t('studio.deleteFailed')} (${response.status})`)
         return
       }
-      setSaved((keys) => keys.filter((name) => name !== target))
+      setSaved((keys) => keys?.filter((name) => name !== target) ?? null)
       setNotice(t('studio.deleteSuccess'))
       onDeleted?.()
     } catch {
@@ -319,10 +347,58 @@ export default function DataModelDesigner({ application, entity, switchApplicati
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  useEffect(() => {
+    const controller = new AbortController()
+    void listAppDefinitions(application, controller.signal)
+      .then((definitions) => definitions.filter((item) => item.kind === 'DataModel').map((item) => item.key))
+      // One saved while the list was loading stays in it.
+      .then((keys) => setSaved((current) => [...new Set([...keys, ...current ?? []])].sort()))
+      .catch(() => { /* the list stays hidden; the editor itself reports what it cannot load */ })
+    return () => controller.abort()
+  }, [application])
+
+  // A rename reuses the table row below it, so autoFocus would not fire: move the focus here.
+  useEffect(() => {
+    if (focusNew !== null) document.getElementById(`field-${focusNew}-name`)?.focus()
+  }, [focusNew])
+
   function update(index: number, patch: Partial<FieldRow>) {
-    // A new type drops the hidden properties that belonged to the old one.
-    setFields((rows) => rows.map((row, at) => at !== index ? row
-      : { ...row, ...patch, extra: patch.type !== undefined && patch.type !== row.type ? {} : row.extra }))
+    // A new type drops the hidden properties that belonged to the old one, but not where a
+    // renamed field takes its data from.
+    setFields((rows) => rows.map((row, at) => at !== index ? row : {
+      ...row,
+      ...patch,
+      extra: patch.type === undefined || patch.type === row.type ? row.extra
+        : 'copyFrom' in row.extra && copyableTypes.includes(patch.type) ? { copyFrom: row.extra.copyFrom } : {},
+    }))
+  }
+
+  const isPublished = (name: string) => published.some((field) => field.name === name)
+
+  function retire(rows: FieldRow[], index: number): FieldRow[] {
+    return rows.map((row, at) => at !== index ? row : { ...row, extra: { ...row.extra, retired: true } })
+  }
+
+  // ADR-0018: a rename retires the field and adds a new one that copies its data at Publish.
+  // A new field cannot be required without a default, so it starts optional.
+  function rename(index: number) {
+    const old = fields[index]
+    const renamed: FieldRow = {
+      ...old, name: '', required: false, extra: { ...without(old.extra, 'default'), copyFrom: old.name },
+    }
+    setFields([...retire(fields, index).slice(0, index + 1), renamed, ...fields.slice(index + 1)])
+    setFocusNew(index + 1)
+    setValidation({})
+  }
+
+  // Undoes a retire that is not published yet, with the unpublished field that copies from it.
+  function restore(index: number) {
+    const { name } = fields[index]
+    setFields(fields
+      .map((row, at) => at !== index ? row : { ...row, extra: without(row.extra, 'retired') })
+      .filter((row) => row.extra.copyFrom !== name || isPublished(row.name)))
+    setFocusNew(null)
+    setValidation({})
   }
 
   function updateSub(index: number, subIndex: number, patch: Partial<FieldRow>) {
@@ -333,12 +409,24 @@ export default function DataModelDesigner({ application, entity, switchApplicati
     }))
   }
 
+  function replaceWith(next: { open: string } | 'new') {
+    if (next === 'new') startNew()
+    else void load(next.open)
+  }
+
+  function askToReplace(next: { open: string } | 'new') {
+    if (dirty) setPendingReplace(next)
+    else replaceWith(next)
+  }
+
   function startNew() {
     setKey('')
     setFields([])
     setStorage('record_store')
+    setSavedSnapshot(snapshot('', [], 'record_store'))
     setRevision(0)
     setHasActive(false)
+    setPublished([])
     setSwitchEntity(null)
     setValidation({})
     setNotice('')
@@ -380,9 +468,10 @@ export default function DataModelDesigner({ application, entity, switchApplicati
       const body: unknown = await response.json()
       if (typeof body === 'object' && body !== null && 'revision' in body && typeof body.revision === 'number')
         setRevision(body.revision)
+      setSavedSnapshot(snapshot(key, fields, storage))
       setNotice(t('studio.saved'))
       const name = key.trim()
-      if (name !== '') setSaved((keys) => keys.includes(name) ? keys : [...keys, name])
+      if (name !== '') setSaved((keys) => keys?.includes(name) ? keys : [...keys ?? [], name])
     } finally {
       setSaving(false)
     }
@@ -405,6 +494,9 @@ export default function DataModelDesigner({ application, entity, switchApplicati
   function describedBy(index: number, property: string): string | undefined {
     return errorFor(index, property) ? `field-${index}-${property}-error` : undefined
   }
+
+  const retiredRows = fields.map((field, index) => ({ field, index })).filter(({ field }) => isRetired(field))
+  const activeCount = fields.length - retiredRows.length
 
   const controlClass = 'h-9 w-full rounded-lg border border-[var(--control-border)] bg-background px-2.5 text-sm shadow-[var(--shadow-xs)] outline-none transition-[border-color,box-shadow] duration-150 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-[var(--ring-soft)] disabled:opacity-50'
   const labelClass = 'mb-1.5 block text-xs font-medium text-muted-foreground'
@@ -471,14 +563,14 @@ export default function DataModelDesigner({ application, entity, switchApplicati
             <DatabaseIcon className="size-4 text-primary" aria-hidden="true" />
             <span>{t('designer.nav')}</span>
           </CardTitle>
-          {canEdit && <Button type="button" size="sm" variant="outline" onClick={startNew}>{t('designer.new')}</Button>}
+          {canEdit && <Button type="button" size="sm" variant="outline" onClick={() => askToReplace('new')}>{t('designer.new')}</Button>}
         </CardHeader>
         <CardContent>
           <nav aria-label={t('designer.nav')}>
-            {saved.length === 0
+            {saved === null ? null : saved.length === 0
               ? <p className="text-sm text-muted-foreground">{t('designer.empty')}</p>
               : <ul className="flex flex-wrap gap-2">{saved.map((name) => (
-                  <li key={name}><Button size="sm" variant={name === key ? 'default' : 'outline'} type="button" onClick={() => void load(name)}>{name}</Button></li>
+                  <li key={name}><Button size="sm" variant={name === key ? 'default' : 'outline'} type="button" onClick={() => askToReplace({ open: name })}>{name}</Button></li>
                 ))}</ul>}
           </nav>
         </CardContent>
@@ -528,7 +620,7 @@ export default function DataModelDesigner({ application, entity, switchApplicati
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <CardTitle className="flex items-center gap-2 text-base font-semibold">
             <span>{t('designer.nameColumn')}</span>
-            <Badge variant="gold" className="egx-tabular">{fields.length}</Badge>
+            <Badge variant="gold" className="egx-tabular">{activeCount}</Badge>
           </CardTitle>
           <Button
             variant="outline"
@@ -543,7 +635,7 @@ export default function DataModelDesigner({ application, entity, switchApplicati
         </CardHeader>
         {status.kind === 'ready' && (
           <CardContent className="pt-0">
-            {fields.length === 0 ? (
+            {activeCount === 0 ? (
               <EmptyState
                 icon={<DatabaseIcon className="size-6" aria-hidden="true" />}
                 title={t('designer.emptyFields')}
@@ -555,6 +647,11 @@ export default function DataModelDesigner({ application, entity, switchApplicati
                 </TableHeader>
                 <TableBody>
                   {fields.map((field, index) => {
+                    if (isRetired(field)) return null
+                    // Retired fields sit in their own list, so the shown numbers have no gaps.
+                    const number = fields.slice(0, index).filter((row) => !isRetired(row)).length + 1
+                    const inUse = isPublished(field.name)
+                    const copyFrom = typeof field.extra.copyFrom === 'string' ? field.extra.copyFrom : null
                     const rowInvalid = Object.keys(validation).some((path) => path.startsWith(`fields[${index}].`))
                     return (
                       <Fragment key={index}>
@@ -563,16 +660,40 @@ export default function DataModelDesigner({ application, entity, switchApplicati
                           className={cn(rowInvalid && 'bg-[var(--danger-soft)]/50')}
                         >
                           <TableCell>
-                            <label className={labelClass} htmlFor={`field-${index}-name`}>{t('designer.fieldName').replace('{i}', String(index + 1))}</label>
+                            <label className={labelClass} htmlFor={`field-${index}-name`}>{t('designer.fieldName').replace('{i}', String(number))}</label>
                             <Input id={`field-${index}-name`} value={field.name} disabled={!canEdit}
+                              readOnly={inUse}
                               className="font-mono text-sm"
                               aria-invalid={errorFor(index, 'name') ? true : undefined}
                               aria-describedby={describedBy(index, 'name')}
                               onChange={(event) => update(index, { name: event.target.value })} />
                             {errorSpan(index, 'name')}
+                            {copyFrom !== null && !inUse && (
+                              <p className="mt-1 text-xs text-muted-foreground">
+                                {t('designer.copiesFrom').replace('{name}', copyFrom)}
+                              </p>
+                            )}
+                            {inUse && canEdit && (
+                              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                {copyableTypes.includes(field.type) && (
+                                  <Button type="button" size="xs" variant="outline"
+                                    aria-label={t('designer.renameField').replace('{name}', field.name)}
+                                    onClick={() => rename(index)}>
+                                    <PencilLineIcon className="size-3.5" aria-hidden="true" />
+                                    <span>{t('designer.rename')}</span>
+                                  </Button>
+                                )}
+                                <Button type="button" size="xs" variant="ghost"
+                                  aria-label={t('designer.retireField').replace('{name}', field.name)}
+                                  onClick={() => setFields(retire(fields, index))}>
+                                  <ArchiveIcon className="size-3.5" aria-hidden="true" />
+                                  <span>{t('designer.retire')}</span>
+                                </Button>
+                              </div>
+                            )}
                           </TableCell>
                           <TableCell>
-                            <label className={labelClass} htmlFor={`field-${index}-type`}>{t('designer.fieldType').replace('{i}', String(index + 1))}</label>
+                            <label className={labelClass} htmlFor={`field-${index}-type`}>{t('designer.fieldType').replace('{i}', String(number))}</label>
                             <select className={controlClass} id={`field-${index}-type`} value={field.type} disabled={!canEdit}
                               aria-invalid={errorFor(index, 'type') ? true : undefined}
                               aria-describedby={describedBy(index, 'type')}
@@ -586,16 +707,16 @@ export default function DataModelDesigner({ application, entity, switchApplicati
                             <label className="inline-flex min-h-9 items-center gap-2 text-sm font-medium" htmlFor={`field-${index}-required`}>
                               <input id={`field-${index}-required`} className="size-4 accent-primary" type="checkbox" checked={field.required} disabled={!canEdit}
                                 onChange={(event) => update(index, { required: event.target.checked })} />
-                              {t('designer.fieldRequired').replace('{i}', String(index + 1))}
+                              {t('designer.fieldRequired').replace('{i}', String(number))}
                             </label>
                           </TableCell>
                           <TableCell>
                             <div className="flex flex-wrap items-end gap-3">
-                              {typeConstraints(`field-${index}`, index + 1, field, `fields[${index}]`, (patch) => update(index, patch))}
+                              {typeConstraints(`field-${index}`, number, field, `fields[${index}]`, (patch) => update(index, patch))}
                               {field.type === 'list' && (
                                 <>
-                                  {boundInput(`field-${index}-minRows`, index + 1, field, 'minRows', `fields[${index}].minRows`, true, (patch) => update(index, patch))}
-                                  {boundInput(`field-${index}-maxRows`, index + 1, field, 'maxRows', `fields[${index}].maxRows`, true, (patch) => update(index, patch))}
+                                  {boundInput(`field-${index}-minRows`, number, field, 'minRows', `fields[${index}].minRows`, true, (patch) => update(index, patch))}
+                                  {boundInput(`field-${index}-maxRows`, number, field, 'maxRows', `fields[${index}].maxRows`, true, (patch) => update(index, patch))}
                                 </>
                               )}
                             </div>
@@ -661,6 +782,33 @@ export default function DataModelDesigner({ application, entity, switchApplicati
                 </TableBody>
               </Table>
             )}
+            {published.length > 0 && canEdit && (
+              <p className="mt-3 text-xs text-muted-foreground">{t('designer.renameHint')}</p>
+            )}
+            {retiredRows.length > 0 && (
+              <section aria-labelledby="retired-fields-title" className="mt-5 space-y-2 border-t border-border pt-4">
+                <h3 id="retired-fields-title" className="text-sm font-semibold">{t('designer.retiredFields')}</h3>
+                <p className="text-xs text-muted-foreground">{t('designer.retiredHint')}</p>
+                <ul className="space-y-1.5">
+                  {retiredRows.map(({ field, index }) => (
+                    <li key={index} className="flex flex-wrap items-center gap-3 text-sm">
+                      <code dir="auto">{field.name}</code>
+                      <span className="text-xs text-muted-foreground">{field.type}</span>
+                      {canEdit && published.some((row) => row.name === field.name && !isRetired(row)) && (
+                        <Button type="button" size="xs" variant="outline"
+                          aria-label={t('designer.restoreField').replace('{name}', field.name)}
+                          onClick={() => restore(index)}>
+                          <Undo2Icon className="size-3.5" aria-hidden="true" />
+                          <span>{t('designer.restore')}</span>
+                        </Button>
+                      )}
+                      {Object.entries(validation).filter(([path]) => path.startsWith(`fields[${index}].`))
+                        .map(([path, message]) => <span key={path} className="text-xs text-destructive">{message}</span>)}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </CardContent>
         )}
       </Card>
@@ -687,6 +835,11 @@ export default function DataModelDesigner({ application, entity, switchApplicati
               </Button>
             </div>
           </div>
+          <UnsavedChangesDialog open={pendingReplace !== null} onStay={() => setPendingReplace(null)}
+            onLeave={() => {
+              setPendingReplace(null)
+              if (pendingReplace) replaceWith(pendingReplace)
+            }} />
           <DeleteDraftDialog
             open={pendingAction !== null}
             mode={pendingAction ?? 'delete'}

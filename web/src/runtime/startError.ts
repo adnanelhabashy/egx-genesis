@@ -1,3 +1,5 @@
+import { csrfToken } from '../csrf'
+
 /** A start the server refused with RFC 9457-style `errors`, so the Start screen can show
  * them against the Form's own field labels (checkpoint C3: start fails on `invalid_data`). */
 export interface StartFieldError { field: string; message: string }
@@ -26,4 +28,20 @@ export function startRefused(status: number, body: unknown): StartRefusedError {
     }
   }
   return new StartRefusedError(status, errors)
+}
+
+/** Starts an Entry Point from its Form's data (#178); a repeated startId is one start. */
+export async function startEntryPoint(key: string, data: Record<string, unknown>, startId: string):
+Promise<{ startId: string; recordId: string }> {
+  const token = await csrfToken()
+  const response = await fetch(`/api/runtime/entry-points/${encodeURIComponent(key)}/start`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+    body: JSON.stringify({ startId, data }),
+  })
+  const body: unknown = await response.json().catch(() => undefined)
+  if (!response.ok) throw startRefused(response.status, body)
+  const started = body as { startId: string; recordId: string }
+  return { startId: started.startId, recordId: started.recordId }
 }

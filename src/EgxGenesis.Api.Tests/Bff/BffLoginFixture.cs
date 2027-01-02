@@ -170,6 +170,9 @@ public sealed class BffLoginFixture : IAsyncLifetime
             var drafts = await applications.GetChangedDraftsAsync(application.Id);
             if (await applications.PublishAsync(application.Id, adminId, "seed", drafts, []) is null)
                 throw new InvalidOperationException("Could not publish the claims Release.");
+            // The clean-up above frees the Release number 1, so this Release can carry the number of
+            // one the host already cached. Publish over HTTP refreshes the host; do the same (#492).
+            await Factory.Services.GetRequiredService<ActiveReleaseSync>().SyncOnceAsync(default);
         }
 
         // A Service Identity is bound to one Partner (ADR-0032 amendment): bind the seed to a

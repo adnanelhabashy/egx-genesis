@@ -1,17 +1,10 @@
 # Checkpoint 8: after #107 (end of Phase 5)
 
-> **Walked in a browser on 2026-12-31, not passed yet.** Claude walked every step that can be reached, on this machine with the real stack (Chromium driven by a script). 29 steps pass, 4 pass only in part or cannot be done, and 13 wait for other work. No person has walked it yet.
+> **Walked in a browser on 2026-12-31 and 2027-01-01, not passed yet.** Claude walked every step that can be reached, on this machine with the real stack (Chromium driven by a script). 33 of 46 steps pass and 13 wait for other work. No person has walked it yet.
 >
-> **Pass:** A1, B3 to B6, C1 to C8, D1 to D3, E1 to E5, F5 to F7, G2, G3, G7 to G9. A1, C2, C5, D2, G2, G3 and G8 failed at first; #524 fixed them, and each was walked again after its fix.
+> **Pass:** A1, A5, B1 to B6, C1 to C8, D1 to D3, E1 to E5, F5 to F7, G1 to G3, G7 to G9. A1, C2, C5, D2, G2, G3 and G8 failed at first; #524 fixed them, and each was walked again after its fix.
 >
-> **Pass in part, or cannot be done (#529):**
->
-> | Step | What is missing |
-> |---|---|
-> | A5 | The Studio cannot retire a field or copy one |
-> | B1 | Right-to-left and paging work, but headers hold one language only |
-> | B2 | Sorting works; the search box was missing and is added by #538. Not walked again yet |
-> | G1 | The Detail List works; the Rule editor cannot build `sum(lines.amount)` |
+> **Walked again on 2027-01-01, after #529:** A5, B1, B2 and G1. A5 failed once more: the server refused the Publish and named the Form, but the Review screen showed nothing, because a Form that did not change has no row there. That is fixed, and the message was seen in the browser.
 >
 > **Waiting for other work:**
 >
@@ -36,7 +29,7 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 | A2 | Make an Entity Examiner (name) and add to Disclosure a reference field "examiner" to Examiner.name; publish | Published | ☐ |
 | A3 | In the Runtime Form, type in the examiner picker, choose one and submit | Saved; reopening shows the name, not an id | ☐ |
 | A4 | As a Partner user, pick another Partner's Examiner | "not available"; no id shown | ☐ |
-| A5 | Rename a field (retire the old one, add a new one copied from it); publish | Old records still show their value; the old field is not offered in the Form builder | ☐ |
+| A5 | In the Data Model designer press **Rename** on a published field and type the new name; publish. Then use the new name in the Form, give your role access to it, and publish again | The first Publish is refused while the live Form uses the old name, and says which Form. After the fix, old records show their value under the new name | ☐ |
 
 ## B. Grids (#101, #102)
 
@@ -101,7 +94,7 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 |---|---|---|---|
 | G1 | As Amira, add to an Entity `Invoice` a Detail List `lines` (sub-fields `item` text, `amount` decimal required; max rows 50) and a computed `total` = `sum(lines.amount)`; publish | Published; the designer shows the list and its sub-fields | ☐ |
 | G2 | Remove the `amount` sub-field and publish | "Publish failed: lines.amount is not additive: removed (ADR-0018)." | ☐ |
-| G3 | Build a Form with the key `main` and a Data Grid bound to `lines` (it shows on the Runtime home). In the roles editor give your role **Read** and **Write** on `lines`, `lines.item` and `lines.amount`; publish. Add three rows; in one, type an `amount` and clear it | "amount is required" on that row's cell only; **Submit** is off, so nothing is saved | ☐ |
+| G3 | Build a Form with the key `main` and a Data Grid bound to `lines` (it shows on the Runtime home). In the roles editor give your role **Read** and **Write** on `lines`, `lines.item` and `lines.amount`; publish. Add three rows; fill two, leave the `amount` of the third empty and press **Submit** | "amount is required" on that row's cell only, and in the list at the top; nothing is saved | ☐ |
 | G4 | Fill the row, submit; open the record page | One record, three lines in a table, total correct; Arabic shows the table right to left | ☐ |
 | G5 | Edit one line and remove one; open History | One new revision: one row changed, one row removed | ☐ |
 | G6 | As Mona (no read on `lines.amount`) open the record and the records Endpoint | The amount column is absent in both | ☐ |
@@ -115,9 +108,7 @@ About 60 minutes. First do "Start the system" in the [README](README.md). Sectio
 - #513: the Report designer says "Draft saved." as soon as you press Save, even if the save then fails. Reload to check.
 - #518 and #522: known gaps in the storage switch.
 - A Workflow where every step has an incoming arrow (send-back loops) needs a **Start** activity, connected to its first step. Without it Publish is refused and says so (#526).
-- #527: Review does not list a change made only in Elsa Studio.
-- #528: an attachment left empty stops a Workflow start. Choose a file.
-- #529 and #530: missing Studio features, and small display problems found in the walk.
+- A Workflow published before #526 was fixed is not checked again until it changes. It can therefore still start at the wrong step; add a **Start** activity in Elsa Studio and publish it.
 
 ## If a step fails
 

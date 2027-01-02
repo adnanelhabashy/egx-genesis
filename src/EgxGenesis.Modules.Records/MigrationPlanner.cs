@@ -114,13 +114,16 @@ public static class MigrationPlanner
             if (updated.Required && !field.Required && DefaultJson(nextDocument, field.Name) is null)
                 throw Violation($"Field \"{field.Name}\" became required without a default; {ExpandAndContract}.",
                     field.Name, "required_without_default");
-            if (updated.Retired || storage != ManagedTables.ManagedStorage)
+            if (storage != ManagedTables.ManagedStorage)
                 continue;
-            if (field.Required && !updated.Required)
+            // New records leave a Retired Field empty, so retiring also drops its NOT NULL (#539).
+            if (field.Required && !field.Retired && (updated.Retired || !updated.Required))
             {
                 foreach (var column in FieldColumns(updated))
                     steps.Add(MakeFieldOptional(table, column.Name));
             }
+            if (updated.Retired)
+                continue;
             if (field.Type == "string" && field.MaxLength is { } currentLength
                 && updated.MaxLength is { } newLength && newLength > currentLength)
                 steps.Add(WidenTextType(table, updated.Name, currentLength, newLength));

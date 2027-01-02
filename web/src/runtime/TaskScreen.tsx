@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2Icon, FileTextIcon, InfoIcon, RotateCcwIcon, SaveIcon } from 'lucide-react'
 import { csrfToken } from '../csrf'
 import FormRenderer, { type FormRendererHandle } from '../forms/FormRenderer'
+import { fieldMessage } from '../forms/fieldMessage'
 import { submissionValues } from '../forms/formValues'
 import type { FormSchema } from '../forms/schema'
 import type { ThemeTokens } from '../forms/themeTokens'
@@ -110,7 +111,7 @@ function signatureErrorKey(error: string | undefined): StringKey {
 }
 
 export default function TaskScreen({ taskId, applicationId, theme, onReleased }: TaskScreenProps) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const [step, setStep] = useState<TaskStep | null>(null)
   const [comment, setComment] = useState('')
   const [message, setMessage] = useState<StringKey | null>('common.loading')
@@ -249,7 +250,7 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
       if (response.status === 409) { await changed(); return }
       if (!response.ok) {
-        setNotice(problemMessages(payload).join(' ') || t('runtime.saveFailed'))
+        setNotice(problemMessages(payload).map((text) => fieldMessage(locale, text)).join(' ') || t('runtime.saveFailed'))
         return
       }
       const revision = (payload as { revision?: number } | undefined)?.revision
@@ -298,7 +299,7 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
           setNotice(t(signatureErrorKey(error)))
           return
         }
-        setNotice(problemMessages(payload).join(' ') || t('runtime.completeFailed'))
+        setNotice(problemMessages(payload).map((text) => fieldMessage(locale, text)).join(' ') || t('runtime.completeFailed'))
         return
       }
       const body = payload as { revision?: number; processing?: boolean } | undefined

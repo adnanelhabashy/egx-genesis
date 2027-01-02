@@ -119,6 +119,14 @@ public sealed class ThemeNavigationTests(BffLoginFixture fixture) : IClassFixtur
         await fixture.Factory.Services.GetRequiredService<IAccess>()
             .GrantMembershipAsync(application.Id, await SubOfAsync(KeycloakRealm.Username), creator: false, reviewer: false);
 
+        // #530: without a Theme the Application shows its own name, and no placeholder logo.
+        using var navigation = await browser.GetAsync(new Uri(origin, "/api/runtime/navigation"));
+        var theme = JsonDocument.Parse(await navigation.Content.ReadAsStringAsync()).RootElement.GetProperty("theme");
+        Assert.Equal("Landing Target", theme.GetProperty("nameEnglish").GetString());
+        Assert.Equal("Landing Target", theme.GetProperty("nameArabic").GetString());
+        Assert.Equal(JsonValueKind.Null, theme.GetProperty("logo").ValueKind);
+        Assert.Equal("sidebar", theme.GetProperty("layoutTemplate").GetString());
+
         // A Release without a defaultLandingPage answers 404 landing_page_not_set.
         await applications.SaveDraftAsync(application.Id, Guid.NewGuid(), DefinitionKind.Menu, "menu",
             """{"items":[]}""", 0);

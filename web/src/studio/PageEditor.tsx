@@ -29,7 +29,16 @@ import { defaultTheme, themeVariables, type ThemeTokens } from '../forms/themeTo
 import { useLocale } from '../i18n/LocaleProvider'
 import { dir as direction, languageInfo } from '../i18n/strings'
 import type { StringKey } from '../i18n/strings'
-import { builtInComponents, isPageDefinition, type ComponentDefinition, type PageDefinition } from '../runtime/pageSchema'
+import {
+  builtInComponents,
+  isPageDefinition,
+  isRecord,
+  readerText,
+  readLocalisedText,
+  type ComponentDefinition,
+  type LocalisedText,
+  type PageDefinition,
+} from '../runtime/pageSchema'
 import { Alert, AlertDescription } from '../ui/components/alert'
 import { Badge } from '../ui/components/badge'
 import { Button } from '../ui/components/button'
@@ -38,9 +47,9 @@ import { Input } from '../ui/components/input'
 import { Skeleton } from '../ui/components/skeleton'
 import { Textarea } from '../ui/components/textarea'
 import { cn } from '../ui/lib/utils'
-import { listAppDefinitions } from './definitionDraft'
+import { listAppDefinitions, useUnsavedWarning } from './definitionDraft'
 import { DeleteDraftDialog, type DraftActionMode } from './DeleteDraftDialog'
-import { defaultPropsFor, forbiddenProps, fromPuck, readPageTitle, toPuck, type PageTitle } from './pageAdapter'
+import { defaultPropsFor, forbiddenProps, fromPuck, toPuck } from './pageAdapter'
 import { checkPage } from './pageA11y'
 import './pageEditor.css'
 
@@ -109,6 +118,7 @@ export interface PageEditorProps {
     Promise<{ revision: number } | { conflict: number }>
   onDiscard: () => void | Promise<void>
   onDelete?: () => Promise<string | null>
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 function toPuckFields(definition: ComponentDefinition): Fields {
@@ -122,6 +132,9 @@ function toPuckFields(definition: ComponentDefinition): Fields {
   return fields
 }
 
+// #530: a move button that reaches the end stays focusable, so a keyboard user keeps their place.
+const moveButtonClass = 'flex-1 aria-disabled:cursor-not-allowed aria-disabled:opacity-50'
+
 function useSelectedItemPosition() {
   const selectedItem = usePagePuck((s) => s.selectedItem)
   const appState = usePagePuck((s) => s.appState)
@@ -134,14 +147,16 @@ function useSelectedItemPosition() {
     : 0
   const index = selector?.index ?? -1
 
+  const canMove = (delta: number) => index >= 0 && index + delta >= 0 && index + delta < zoneLength
+
   const move = (delta: number) => {
-    if (!selector?.zone || index < 0) return
+    if (!selector?.zone || !canMove(delta)) return
     dispatch({ type: 'reorder', sourceIndex: index, destinationIndex: index + delta, destinationZone: selector.zone })
     // Puck selects by position, so the selection has to follow the moved Component (#524).
     dispatch({ type: 'setUi', ui: { itemSelector: { index: index + delta, zone: selector.zone } } })
   }
 
-  return { selectedItem, selector, index, zoneLength, dispatch, move }
+  return { selectedItem, selector, index, dispatch, canMove, move }
 }
 
 function ComponentPreview({ definition, props, emptyLabel }: {
@@ -149,14 +164,15 @@ function ComponentPreview({ definition, props, emptyLabel }: {
   props: Record<string, unknown>
   emptyLabel: string
 }) {
+  const { locale } = useLocale()
   if (definition.component === 'text') {
-    const text = typeof props.text === 'string' && props.text.length > 0 ? props.text : emptyLabel
+    const text = readerText(props.text, locale) || emptyLabel
     const level = typeof props.headingLevel === 'number' && props.headingLevel >= 1 && props.headingLevel <= 6
       ? props.headingLevel : 0
     return level > 0 ? createElement(`h${level}`, null, text) : <p>{text}</p>
   }
   const Icon = componentIcon(definition.component)
-  const detail = [props.label, props.entity, props.form, props.report]
+  const detail = [readerText(props.label, locale), props.entity, props.form, props.report]
     .find((value): value is string => typeof value === 'string' && value.length > 0)
   return (
     <div className="egx-page-placeholder">
@@ -216,7 +232,7 @@ function CanvasActionBar({ label, children, parentAction, dragHandle }: {
   dragHandle?: ReactNode
 }) {
   const { t } = useLocale()
-  const { index, zoneLength, move } = useSelectedItemPosition()
+  const { canMove, move } = useSelectedItemPosition()
   return (
     <ActionBar>
       <ActionBar.Group>
@@ -224,12 +240,15 @@ function CanvasActionBar({ label, children, parentAction, dragHandle }: {
         {label && <ActionBar.Label label={label} />}
       </ActionBar.Group>
       <ActionBar.Group>
-        <ActionBar.Action label={t('page.moveUp')} disabled={index <= 0} onClick={() => move(-1)}>
+        {/* #530: not Puck's own action, whose disabled button drops the keyboard focus. */}
+        <button type="button" className="egx-page-move" title={t('page.moveUp')} aria-label={t('page.moveUp')}
+          aria-disabled={!canMove(-1)} onClick={(event) => { event.stopPropagation(); move(-1) }}>
           <ArrowUpIcon className="size-3.5" aria-hidden="true" />
-        </ActionBar.Action>
-        <ActionBar.Action label={t('page.moveDown')} disabled={index < 0 || index >= zoneLength - 1} onClick={() => move(1)}>
+        </button>
+        <button type="button" className="egx-page-move" title={t('page.moveDown')} aria-label={t('page.moveDown')}
+          aria-disabled={!canMove(1)} onClick={(event) => { event.stopPropagation(); move(1) }}>
           <ArrowDownIcon className="size-3.5" aria-hidden="true" />
-        </ActionBar.Action>
+        </button>
         {children}
       </ActionBar.Group>
       {dragHandle && <ActionBar.Group>{dragHandle}</ActionBar.Group>}
@@ -266,6 +285,51 @@ function Palette({ components }: { components: ComponentDefinition[] }) {
         })}
       </Drawer>
     </aside>
+  )
+}
+
+/** One text in both languages. An older single text fills both until one is changed. */
+function LocalisedTextField({ name, label, value, disabled, onChange }: {
+  name: string
+  label: string
+  value: unknown
+  disabled?: boolean
+  onChange: (value: LocalisedText) => void
+}) {
+  const { t } = useLocale()
+  const text = readLocalisedText(value)
+  return (
+    <>
+      {([['ar', 'page.inArabic'], ['en', 'page.inEnglish']] as const).map(([language, key]) => (
+        <label key={language} className="flex flex-col gap-1.5">
+          <span className={sectionHeadingClass}>{t(key).replace('{label}', label)}</span>
+          <Input type="text" name={`${name}.${language}`} disabled={disabled} value={text[language]}
+            dir={languageInfo[language].direction} lang={languageInfo[language].tag}
+            onChange={(event) => onChange({ ...text, [language]: event.target.value })} />
+        </label>
+      ))}
+    </>
+  )
+}
+
+/** The header of each Grid column in both languages, next to the JSON that holds the columns. */
+function ColumnHeaderFields({ columns, disabled, onChange }: {
+  columns: unknown[]
+  disabled: boolean
+  onChange: (columns: unknown[]) => void
+}) {
+  const { t } = useLocale()
+  if (!columns.some((column) => isRecord(column) && typeof column.field === 'string')) return null
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className={cn(sectionHeadingClass, 'mb-1.5')}>{t('page.columnHeaders')}</legend>
+      {columns.map((column, index) => isRecord(column) && typeof column.field === 'string' && (
+        <LocalisedTextField key={index} name={`columns.${index}.header`} disabled={disabled}
+          label={t('page.columnHeader').replace('{field}', column.field)} value={column.header}
+          onChange={(header) => onChange(columns.map((current, position) => (position === index ? { ...column, header } : current)))} />
+      ))}
+      <p className="text-xs text-muted-foreground">{t('page.otherLanguageHint')}</p>
+    </fieldset>
   )
 }
 
@@ -311,6 +375,10 @@ function ArrayPropField({ name, label, value, onChange, onInvalid }: {
         value={text} aria-invalid={invalid} aria-describedby={invalid ? `${id}-error` : undefined}
         onChange={(event) => edit(event.target.value)} />
       {invalid && <p id={`${id}-error`} role="alert" className="text-xs text-destructive">{t('page.arrayInvalid')}</p>}
+      {name === 'columns' && (
+        <ColumnHeaderFields columns={Array.isArray(value) ? value : []} disabled={invalid}
+          onChange={(columns) => edit(JSON.stringify(columns, null, 2))} />
+      )}
     </div>
   )
 }
@@ -320,7 +388,7 @@ function PropertyPanel({ components, onInvalid }: {
   onInvalid: (name: string, invalid: boolean) => void
 }) {
   const { t } = useLocale()
-  const { selectedItem, selector, index, zoneLength, dispatch, move } = useSelectedItemPosition()
+  const { selectedItem, selector, index, dispatch, canMove, move } = useSelectedItemPosition()
   const definition = components.find((entry) => entry.component === selectedItem?.type)
 
   const update = (name: string, value: unknown) => {
@@ -368,15 +436,15 @@ function PropertyPanel({ components, onInvalid }: {
           </div>
 
           <div className="egx-page-component-actions">
-            <Button size="sm" variant="outline" type="button" className="flex-1"
+            <Button size="sm" variant="outline" type="button" className={moveButtonClass}
               aria-label={`${t('page.moveUp')}: ${definition.label}`}
-              disabled={index <= 0} onClick={() => move(-1)}>
+              aria-disabled={!canMove(-1)} onClick={() => move(-1)}>
               <ArrowUpIcon className="size-3.5" aria-hidden="true" />
               <span>{t('page.moveUp')}</span>
             </Button>
-            <Button size="sm" variant="outline" type="button" className="flex-1"
+            <Button size="sm" variant="outline" type="button" className={moveButtonClass}
               aria-label={`${t('page.moveDown')}: ${definition.label}`}
-              disabled={index < 0 || index >= zoneLength - 1} onClick={() => move(1)}>
+              aria-disabled={!canMove(1)} onClick={() => move(1)}>
               <ArrowDownIcon className="size-3.5" aria-hidden="true" />
               <span>{t('page.moveDown')}</span>
             </Button>
@@ -411,6 +479,12 @@ function PropertyPanel({ components, onInvalid }: {
                           <Input type="number" name={name} aria-label={fieldLabel} value={typeof value === 'number' ? value : ''}
                             onChange={(event) => update(name, event.target.value === '' ? undefined : Number(event.target.value))} />
                         </label>
+                      )
+                    }
+                    if (schema.type === 'localisedText') {
+                      return (
+                        <LocalisedTextField key={name} name={name} label={fieldLabel} value={value}
+                          onChange={(text) => update(name, text)} />
                       )
                     }
                     if (schema.type === 'string' || schema.type === 'url') {
@@ -448,9 +522,9 @@ function PropertyPanel({ components, onInvalid }: {
 
 // The text of the Runtime's links to this Page (#508); optional.
 function PageTitleInputs({ title, disabled, onChange }: {
-  title: PageTitle
+  title: LocalisedText
   disabled?: boolean
-  onChange?: (title: PageTitle) => void
+  onChange?: (title: LocalisedText) => void
 }) {
   const { t } = useLocale()
   const id = useId()
@@ -510,6 +584,11 @@ function PageRoles({ stored, roles, appRoles, disabled, onChange }: {
   )
 }
 
+// What a save would store, in one comparable text. The order of the roles does not matter.
+function snapshot(data: Data, components: ComponentDefinition[], title: LocalisedText, roles: readonly string[]): string {
+  return JSON.stringify([fromPuck(data, components), title, [...roles].sort()])
+}
+
 export function PageEditor({
   page,
   revision,
@@ -521,10 +600,11 @@ export function PageEditor({
   onSave,
   onDiscard,
   onDelete,
+  onDirtyChange,
 }: PageEditorProps) {
   const { t, locale, dir } = useLocale()
   const [data, setData] = useState<Data>(() => toPuck(page))
-  const [title, setTitle] = useState(() => readPageTitle(page.root.props.title))
+  const [title, setTitle] = useState(() => readLocalisedText(page.root.props.title))
   const [roles, setRoles] = useState(page.roles)
   const [currentRevision, setCurrentRevision] = useState(revision)
   const [width, setWidth] = useState<number>(1200)
@@ -538,6 +618,9 @@ export function PageEditor({
     current.includes(name) === invalid ? current
       : invalid ? [...current, name] : current.filter((entry) => entry !== name)), [])
   const blocked = invalidProps.length > 0
+  const [savedSnapshot, setSavedSnapshot] = useState(() => snapshot(data, components, title, roles))
+  // #530: text that is not a valid list yet is an edit too.
+  useUnsavedWarning(blocked || snapshot(data, components, title, roles) !== savedSnapshot, onDirtyChange)
   const emptyLabel = t('page.emptyText')
   const activeBreakpoint = breakpoints.find((bp) => bp.width === width) ?? breakpoints[0]
   const puckOverrides = useMemo(() => ({ actionBar: CanvasActionBar }), [])
@@ -566,6 +649,7 @@ export function PageEditor({
     setNotice('')
     try {
       const next = { ...fromPuck(latest.current, components), roles }
+      const sent = snapshot(latest.current, components, title, roles)
       if (title.ar.trim() || title.en.trim()) next.root.props.title = title
       else delete next.root.props.title
       const result = await onSave(next, currentRevision)
@@ -574,6 +658,7 @@ export function PageEditor({
         return
       }
       setCurrentRevision(result.revision)
+      setSavedSnapshot(sent)
       setNotice(t('studio.saved'))
     } catch {
       setNotice(t('studio.saveFailed'))
@@ -588,7 +673,7 @@ export function PageEditor({
       const restored = toPuck(page)
       latest.current = restored
       setData(restored)
-      setTitle(readPageTitle(page.root.props.title))
+      setTitle(readLocalisedText(page.root.props.title))
       setRoles(page.roles)
       setNotice('')
       await Promise.resolve(onDiscard())
@@ -732,9 +817,10 @@ export interface PageDefinitionEditorProps {
   theme?: ThemeTokens
   onSaved?: () => void
   onDeleted?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
-export function PageDefinitionEditor({ application, definitionKey, theme = defaultTheme, onSaved, onDeleted }: PageDefinitionEditorProps) {
+export function PageDefinitionEditor({ application, definitionKey, theme = defaultTheme, onSaved, onDeleted, onDirtyChange }: PageDefinitionEditorProps) {
   const { t } = useLocale()
   const url = `/api/design/applications/${encodeURIComponent(application)}/definitions/Page/${encodeURIComponent(definitionKey)}`
   const [loaded, setLoaded] = useState<{ page: PageDefinition; revision: number; generation: number } | null>(null)
@@ -858,13 +944,13 @@ export function PageDefinitionEditor({ application, definitionKey, theme = defau
   if (!canEdit) return (
     <div className="space-y-3">
       <Alert variant="info"><AlertDescription>{t('studio.readOnly')}</AlertDescription></Alert>
-      <PageTitleInputs title={readPageTitle(loaded.page.root.props.title)} disabled />
+      <PageTitleInputs title={readLocalisedText(loaded.page.root.props.title)} disabled />
       <PageRoles stored={loaded.page.roles} roles={loaded.page.roles} appRoles={appRoles} disabled />
     </div>
   )
   return (
     <PageEditor key={loaded.generation} page={loaded.page} revision={loaded.revision}
       components={builtInComponents} theme={theme} hasActive={hasActive} definitionLabel={`Page · ${definitionKey}`} appRoles={appRoles}
-      onSave={save} onDiscard={discard} onDelete={deleteDraft} />
+      onSave={save} onDiscard={discard} onDelete={deleteDraft} onDirtyChange={onDirtyChange} />
   )
 }

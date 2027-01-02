@@ -5,6 +5,8 @@ using Microsoft.Extensions.DependencyInjection;
 using EgxGenesis.Modules.Applications;
 using EgxGenesis.Modules.Access;
 using EgxGenesis.Modules.Workflows;
+using EgxGenesis.Worker;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EgxGenesis.Api.Tests.Bff;
 
@@ -36,13 +38,11 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
         var outcome = await ReadAsync<StartBody>(response);
         Assert.Equal(startId, outcome.StartId);
         Assert.NotEqual(Guid.Empty, outcome.RecordId);
-        // The API only reserved the start. The worker's 0.2s poll may already hold the
-        // claim, so Reserved and Starting are both fine; Started is not (we have not run it).
-        Assert.Contains(await StartStateAsync(startId), new[] { "Reserved", "Starting" });
+        // The API only reserved the start.
+        Assert.Equal("Reserved", await StartStateAsync(startId));
 
-        // Either this call or the worker's poll starts it; wait for the commit.
-        await fixture.Processor.ProcessAsync(fixture.Application.Id, fixture.ActorId, startId);
-        await Eventually.WaitAsync(async () => await StartStateAsync(startId) == "Started", "the start to finish");
+        Assert.True(await fixture.Processor.ProcessAsync(fixture.Application.Id, fixture.ActorId, startId));
+        Assert.Equal("Started", await StartStateAsync(startId));
         var instance = await fixture.StartInstanceIdAsync(startId);
         Assert.NotNull(instance);
         // The record and the instance are linked by CorrelationId, and the row names them.
@@ -162,18 +162,35 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
         Assert.Equal(1L, await fixture.ScalarAsync<long>("SELECT count(*) FROM records.business_records"));
 
         await fixture.Processor.ProcessPendingAsync();
-        // The worker's 0.2s start poll may hold the claim while the instance is being
-        // created; wait for its commit instead of reading between the claim and the write.
-        await Eventually.WaitAsync(async () =>
-                (await fixture.InstancesAsync($"{first.RecordId}:{startId}")).Count == 1,
-            "the start's Workflow Instance");
         Assert.Single(await fixture.InstancesAsync($"{first.RecordId}:{startId}"));
-        // The start row records its instance id after the instance commits.
-        await Eventually.WaitAsync(async () => await fixture.StartInstanceIdAsync(startId) is not null,
-            "the start's instance id");
         Assert.Equal(1L, await fixture.ScalarAsync<long>(
             "SELECT count(*) FROM workflows.workflow_instances WHERE instance_id = $1",
             await fixture.StartInstanceIdAsync(startId) ?? ""));
+    }
+
+    [Fact]
+    public async Task The_worker_poll_starts_a_reserved_start()
+    {
+        using var browser = await LoginAsync();
+        var startId = Guid.NewGuid();
+        using var reserved = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId, data = new { amount = 100, reason = "disclosure" } });
+        Assert.Equal(HttpStatusCode.Accepted, reserved.StatusCode);
+
+        // The fixture leaves the poll off; this is the worker's own, started for this test only.
+        using var poll = new EntryPointStartWorker(
+            fixture.Worker.Services.GetRequiredService<IServiceScopeFactory>(),
+            fixture.Worker.Configuration, NullLogger<EntryPointStartWorker>.Instance);
+        await poll.StartAsync(CancellationToken.None);
+        try
+        {
+            await Eventually.WaitAsync(async () => await StartStateAsync(startId) == "Started",
+                "the worker's poll to start it");
+        }
+        finally
+        {
+            await poll.StopAsync(CancellationToken.None);
+        }
     }
 
     [Fact]
@@ -224,10 +241,6 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
             """, startId);
 
         await fixture.Starts.ReconcileStartsAsync();
-        // The worker's background sweep may claim the same stale row; wait for either pass's
-        // Started write instead of reading between its claim and its update.
-        await Eventually.WaitAsync(async () => await fixture.StartInstanceIdAsync(startId) is not null,
-            "the reconciled start to record its instance");
 
         // Adopted by CorrelationId: the same instance, not a second start.
         var reconciled = Assert.Single(await fixture.InstancesAsync($"{outcome.RecordId}:{startId}"));
@@ -330,6 +343,29 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
     }
 
     [Fact]
+    public async Task Start_without_an_optional_file_succeeds()
+    {
+        using var browser = await LoginAsync();
+        Assert.Equal(2, await fixture.PublishNextAsync(
+            (DefinitionKind.DataModel, EntryPointStartFixture.Entity,
+                """{"fields":[{"name":"amount","type":"number","required":true},{"name":"reason","type":"string"},{"name":"incidentDate","type":"date"},{"name":"occurredAt","type":"datetime"},{"name":"quotation","type":"attachment"}]}""", 1),
+            (DefinitionKind.Form, EntryPointStartFixture.FormKey,
+                """
+                {"title":"Disclosure","name":"Disclosure","entity":"Disclosure","components":[
+                  {"type":"number","key":"amount","label":"Amount","validate":{"required":true}},
+                  {"type":"attachment","key":"quotation","label":"Quotation"}
+                ]}
+                """, 1)));
+
+        // #528: what the browser sends when nobody chose a file.
+        using var response = await StartAsync(browser, EntryPointStartFixture.EntryPointKey,
+            new { startId = Guid.NewGuid(), data = new { amount = 100, quotation = "" } });
+
+        Assert.True(response.StatusCode == HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        Assert.False(await fixture.ScalarAsync<bool>("SELECT data ? 'quotation' FROM records.business_records"));
+    }
+
+    [Fact]
     public async Task Builder_saved_validate_settings_answer_400_not_500()
     {
         using var browser = await LoginAsync();
@@ -378,6 +414,48 @@ public sealed class EntryPointStartTests(EntryPointStartFixture fixture)
             startId, second.RecordId));
         Assert.Equal(100, await fixture.ScalarAsync<int>(
             "SELECT (data->>'amount')::int FROM records.business_records WHERE id = $1", clerk.RecordId));
+    }
+
+    // #542: a Page asks this before it offers a submit. Saving the record of a Form whose
+    // Workflow the caller may not start would skip that Workflow.
+    [Fact]
+    public async Task A_Form_says_which_Entry_Points_the_caller_may_submit_it_to()
+    {
+        await fixture.PublishNextAsync((DefinitionKind.Form, "loose", """
+            {"title":"Loose","name":"Loose","entity":"Disclosure","components":[{"type":"number","key":"amount","label":"Amount"}]}
+            """, 0));
+        var access = fixture.Bff.Factory.Services.GetRequiredService<IAccess>();
+        await access.GrantPermissionAsync(fixture.Application.Id, "clerk", "view", "Form");
+        using var browser = await LoginAsync();
+
+        async Task<(string[] EntryPoints, bool StartDenied)> SubmissionAsync(string formKey)
+        {
+            using var response = await browser.GetAsync(new Uri(HrOrigin, $"/api/runtime/forms/{formKey}"));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var submission = JsonDocument.Parse(await response.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("submission");
+            var points = submission.GetProperty("entryPoints").EnumerateArray().ToArray();
+            Assert.All(points, point => Assert.Equal(EntryPointStartFixture.Entity, point.GetProperty("recordEntity").GetString()));
+            return ([.. points.Select(point => point.GetProperty("key").GetString()!)],
+                submission.GetProperty("startDenied").GetBoolean());
+        }
+
+        // The sealed Entry Point uses the same Form and is not offered.
+        var some = await SubmissionAsync(EntryPointStartFixture.FormKey);
+        Assert.Equal([EntryPointStartFixture.EntryPointKey, EntryPointStartFixture.ReviewEntryPointKey], some.EntryPoints);
+        Assert.False(some.StartDenied);
+
+        // A Form of no Entry Point saves its record.
+        var loose = await SubmissionAsync("loose");
+        Assert.Empty(loose.EntryPoints);
+        Assert.False(loose.StartDenied);
+
+        await fixture.ExecuteAsync(
+            "DELETE FROM access.role_permissions WHERE application_id = $1 AND action = 'start'", fixture.Application.Id);
+        var none = await SubmissionAsync(EntryPointStartFixture.FormKey);
+        Assert.Empty(none.EntryPoints);
+        Assert.True(none.StartDenied);
+        Assert.False((await SubmissionAsync("loose")).StartDenied);
     }
 
     [Fact]
