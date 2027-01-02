@@ -34,7 +34,7 @@ public sealed class SharedTablesFixture : IAsyncLifetime
             TRUNCATE records.form_submissions, records.submission_counters, records.managed_tables,
                 records.migration_journal, records.migration_quarantine,
                 records.storage_switch_journal, records.storage_switches,
-                records.reporting_views, records.attachment_mayan_operations, records.mayan_document_types,
+                records.reporting_views, records.attachment_document_operations, records.mayan_document_types,
                 records.attachments, records.business_records, records.data_model_versions,
                 records.saved_signature_images, records.signature_intents, records.signature_operations,
                 applications.outage_notices, workflows.deadline_extensions,

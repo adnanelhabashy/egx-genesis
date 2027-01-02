@@ -43,20 +43,6 @@ public enum MayanPreviewKind { Ok, NoPages }
 
 public sealed record MayanPreviewResult(MayanPreviewKind Kind, byte[]? Bytes, string? ContentType);
 
-/// <summary>Mayan could not be reached or answered with a server error; callers fail closed
-/// with a retryable <c>document_store_unavailable</c> and never fall back to stale bytes.</summary>
-public class MayanUnavailableException(string message, Exception? inner = null)
-    : Exception(message, inner);
-
-/// <summary>The request certainly did not create anything remotely (refused/DNS before send,
-/// auth/throttle/4xx response): safe to try the upload again after backoff.</summary>
-public sealed class MayanNotSentException(string message, Exception? inner = null)
-    : MayanUnavailableException(message, inner);
-
-/// <summary>Mayan answered 404 for the pinned document file: persistence drift, not an outage.</summary>
-public sealed class MayanFileMissingException(string message, Exception? inner = null)
-    : MayanUnavailableException(message, inner);
-
 public interface IMayanClient
 {
     Task<MayanDocumentType> EnsureDocumentTypeAsync(Guid applicationId, CancellationToken cancellationToken = default);
@@ -126,10 +112,10 @@ public sealed class MayanClient : IMayanClient
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
                     && !cancellationToken.IsCancellationRequested)
                 {
-                    throw new MayanNotSentException("Mayan service token file is unreadable.", exception);
+                    throw new DocumentNotSentException("Mayan service token file is unreadable.", exception);
                 }
                 if (fromFile.Length == 0)
-                    throw new MayanNotSentException("Mayan service token file is empty.");
+                    throw new DocumentNotSentException("Mayan service token file is empty.");
                 return token = fromFile;
             }
             using var request = new HttpRequestMessage(HttpMethod.Post, Api("auth/token/obtain/"))
@@ -143,11 +129,11 @@ public sealed class MayanClient : IMayanClient
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             using var response = await SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode)
-                throw new MayanNotSentException($"Mayan token request failed ({(int)response.StatusCode}).");
+                throw new DocumentNotSentException($"Mayan token request failed ({(int)response.StatusCode}).");
             using var body = await ReadJsonAsync(response, cancellationToken);
             token = body.RootElement.TryGetProperty("token", out var value) ? value.GetString() : null;
             if (string.IsNullOrEmpty(token))
-                throw new MayanNotSentException("Mayan token response had no token.");
+                throw new DocumentNotSentException("Mayan token response had no token.");
             return token;
         }
         finally
@@ -166,12 +152,12 @@ public sealed class MayanClient : IMayanClient
         catch (HttpRequestException exception) when (exception.HttpRequestError
             is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError)
         {
-            throw new MayanNotSentException("Mayan is unreachable.", exception);
+            throw new DocumentNotSentException("Mayan is unreachable.", exception);
         }
         catch (Exception exception) when (exception is HttpRequestException
             or TaskCanceledException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            throw new MayanUnavailableException("Mayan is unreachable.", exception);
+            throw new DocumentStoreUnavailableException("Mayan is unreachable.", exception);
         }
     }
 
@@ -206,7 +192,7 @@ public sealed class MayanClient : IMayanClient
             {
                 var status = (int)response.StatusCode;
                 response.Dispose();
-                throw new MayanUnavailableException($"Mayan answered {status}.");
+                throw new DocumentStoreUnavailableException($"Mayan answered {status}.");
             }
             return response;
         }
@@ -239,12 +225,12 @@ public sealed class MayanClient : IMayanClient
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new MayanUnavailableException("Mayan response body timed out.", exception);
+            throw new DocumentStoreUnavailableException("Mayan response body timed out.", exception);
         }
         catch (Exception exception) when ((exception is IOException or HttpRequestException or JsonException)
             && !cancellationToken.IsCancellationRequested)
         {
-            throw new MayanUnavailableException("Mayan response body could not be read.", exception);
+            throw new DocumentStoreUnavailableException("Mayan response body could not be read.", exception);
         }
     }
 
@@ -255,7 +241,7 @@ public sealed class MayanClient : IMayanClient
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
         if (!response.IsSuccessStatusCode)
-            throw new MayanUnavailableException($"Mayan GET {path} failed ({(int)response.StatusCode}).");
+            throw new DocumentStoreUnavailableException($"Mayan GET {path} failed ({(int)response.StatusCode}).");
         return await ReadJsonAsync(response, cancellationToken);
     }
 
@@ -271,7 +257,7 @@ public sealed class MayanClient : IMayanClient
             return request;
         }, cancellationToken);
         if (!response.IsSuccessStatusCode && !accepted.Contains(response.StatusCode))
-            throw new MayanUnavailableException($"Mayan POST {path} failed ({(int)response.StatusCode}).");
+            throw new DocumentStoreUnavailableException($"Mayan POST {path} failed ({(int)response.StatusCode}).");
         if (response.Content.Headers.ContentLength == 0 && response.StatusCode == HttpStatusCode.NoContent)
             return JsonDocument.Parse("{}");
         return await ReadJsonAsync(response, cancellationToken);
@@ -288,7 +274,7 @@ public sealed class MayanClient : IMayanClient
         if (existing is { } found)
         {
             if (!found.RetentionIsNull)
-                throw new MayanUnavailableException("Mayan document type was found with non-null retention.");
+                throw new DocumentStoreUnavailableException("Mayan document type was found with non-null retention.");
             return found;
         }
         // Exactly the four retention fields, all null (Mayan defaults delete period/unit to 30 days).
@@ -303,7 +289,7 @@ public sealed class MayanClient : IMayanClient
         using var created = await PostJsonAsync("document_types/", body, cancellationToken);
         var type = ParseDocumentType(created.RootElement);
         if (!type.RetentionIsNull)
-            throw new MayanUnavailableException("Mayan document type was created with non-null retention.");
+            throw new DocumentStoreUnavailableException("Mayan document type was created with non-null retention.");
         return type;
     }
 
@@ -365,7 +351,7 @@ public sealed class MayanClient : IMayanClient
         existing = await FindPagedAsync("metadata_types/?page_size=100", "name", name, cancellationToken);
         return existing is { } e
             ? e.GetProperty("id").GetInt64()
-            : throw new MayanUnavailableException($"Mayan metadata type '{name}' could not be resolved.");
+            : throw new DocumentStoreUnavailableException($"Mayan metadata type '{name}' could not be resolved.");
     }
 
     public async Task EnsureMetadataTypeAttachedAsync(long documentTypeId, long metadataTypeId,
@@ -413,12 +399,12 @@ public sealed class MayanClient : IMayanClient
         if (!response.IsSuccessStatusCode)
         {
             // Any non-success HTTP answer (auth, throttle, 4xx) means no document was created.
-            throw new MayanNotSentException($"Mayan upload failed ({(int)response.StatusCode}).");
+            throw new DocumentNotSentException($"Mayan upload failed ({(int)response.StatusCode}).");
         }
         using var body = await ReadJsonAsync(response, cancellationToken);
         if (body.RootElement.TryGetProperty("id", out var id) && id.TryGetInt64(out var documentId))
             return documentId;
-        throw new MayanUnavailableException("Mayan upload response had no document id.");
+        throw new DocumentStoreUnavailableException("Mayan upload response had no document id.");
     }
 
     public async Task<MayanDocumentInfo?> GetDocumentAsync(long documentId,
@@ -465,9 +451,9 @@ public sealed class MayanClient : IMayanClient
             new HttpRequestMessage(HttpMethod.Get, Api($"documents/{documentId}/files/{fileId}/download/")),
             cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
-            throw new MayanFileMissingException($"Mayan file {fileId} was not found.");
+            throw new DocumentFileMissingException($"Mayan file {fileId} was not found.");
         if (!response.IsSuccessStatusCode)
-            throw new MayanUnavailableException($"Mayan download failed ({(int)response.StatusCode}).");
+            throw new DocumentStoreUnavailableException($"Mayan download failed ({(int)response.StatusCode}).");
         return await ReadBodyAsync(async token =>
         {
             using var buffer = new MemoryStream();
@@ -506,11 +492,11 @@ public sealed class MayanClient : IMayanClient
         var imageUrl = imageUrlElement.GetString();
         if (!Uri.TryCreate(imageUrl, UriKind.Absolute, out var uri) || uri.Scheme != baseUri!.Scheme
             || !string.Equals(uri.Authority, baseUri.Authority, StringComparison.OrdinalIgnoreCase))
-            throw new MayanUnavailableException("Mayan returned a preview URL outside its origin.");
+            throw new DocumentStoreUnavailableException("Mayan returned a preview URL outside its origin.");
         using var response = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, uri),
             cancellationToken);
         if (!response.IsSuccessStatusCode)
-            throw new MayanUnavailableException($"Mayan page preview failed ({(int)response.StatusCode}).");
+            throw new DocumentStoreUnavailableException($"Mayan page preview failed ({(int)response.StatusCode}).");
         return await ReadBodyAsync(async token =>
         {
             using var buffer = new MemoryStream();
@@ -540,11 +526,11 @@ public sealed class MayanClient : IMayanClient
         // Never follow an off-origin URL Mayan returned; the origin must be the configured Mayan.
         if (!Uri.TryCreate(imageUrl, UriKind.Absolute, out var uri) || uri.Scheme != baseUri!.Scheme
             || !string.Equals(uri.Authority, baseUri.Authority, StringComparison.OrdinalIgnoreCase))
-            throw new MayanUnavailableException("Mayan returned a preview URL outside its origin.");
+            throw new DocumentStoreUnavailableException("Mayan returned a preview URL outside its origin.");
         using var response = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, uri),
             cancellationToken);
         if (!response.IsSuccessStatusCode)
-            throw new MayanUnavailableException($"Mayan preview failed ({(int)response.StatusCode}).");
+            throw new DocumentStoreUnavailableException($"Mayan preview failed ({(int)response.StatusCode}).");
         var bytes = await ReadBodyAsync(async token =>
         {
             using var buffer = new MemoryStream();
@@ -554,7 +540,7 @@ public sealed class MayanClient : IMayanClient
         }, cancellationToken);
         var contentType = response.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
         if (!contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-            throw new MayanUnavailableException("Mayan preview was not an image.");
+            throw new DocumentStoreUnavailableException("Mayan preview was not an image.");
         return new MayanPreviewResult(MayanPreviewKind.Ok, bytes, contentType);
     }
 
@@ -651,7 +637,7 @@ public sealed class MayanClient : IMayanClient
         CancellationToken cancellationToken = default)
     {
         using var docBody = await GetJsonAsync($"documents/{documentId}/", cancellationToken)
-            ?? throw new MayanUnavailableException("Mayan document not found.");
+            ?? throw new DocumentStoreUnavailableException("Mayan document not found.");
         var doc = docBody.RootElement;
         var documentTypeId = doc.GetProperty("document_type").GetProperty("id").GetInt64();
         var label = doc.TryGetProperty("label", out var labelElement) ? labelElement.GetString() ?? "" : "";
@@ -689,7 +675,7 @@ public sealed class MayanClient : IMayanClient
         }, cancellationToken);
 
         using var typeBody = await GetJsonAsync($"document_types/{documentTypeId}/", cancellationToken)
-            ?? throw new MayanUnavailableException("Mayan document type not found.");
+            ?? throw new DocumentStoreUnavailableException("Mayan document type not found.");
         var typeElement = typeBody.RootElement;
         var retention = new MayanRetention(
             NullableInt(typeElement, "trash_time_period"),
@@ -786,14 +772,14 @@ public sealed class MayanClient : IMayanClient
             while ((read = await source.ReadAsync(chunk, cancellationToken)) > 0)
             {
                 if (target.Length + read > maxBytes)
-                    throw new MayanUnavailableException("Mayan response exceeded the size limit.");
+                    throw new DocumentStoreUnavailableException("Mayan response exceeded the size limit.");
                 target.Write(chunk, 0, read);
             }
         }
         catch (Exception exception) when (exception is IOException or HttpRequestException
             or OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            throw new MayanUnavailableException("Mayan response stream failed.", exception);
+            throw new DocumentStoreUnavailableException("Mayan response stream failed.", exception);
         }
     }
 }

@@ -45,7 +45,7 @@ public sealed record HumanTaskStepInfo(Guid Id, Guid ApplicationId, string Name,
 /// Outcome Comment free text (the comment stays in the authorized task history).</summary>
 public sealed record EmailApprovalReceipt(Guid ApplicationId, Guid HumanTaskId, string Outcome,
     string Decision, DateTimeOffset CompletedAt, Guid ApproverId, string? Method,
-    string? OriginalSha256, string? SignedSha256, long? SignedDocumentId, long? SignedFileId,
+    string? OriginalSha256, string? SignedSha256, string? SignedDocumentId, string? SignedFileId,
     string? CommentRef);
 
 /// <summary>T23 (ADR-0061): the Admin started a pending enrollment; the setup link went only
@@ -60,7 +60,7 @@ public sealed record EmailApprovalDecision(Guid TokenId, string TokenHash, Guid 
 /// <summary>T8: the Signature Step's readiness on the step read. A non-PDF Attachment is
 /// reported here so the approver sees no signature UI; the server refuses the completion too.</summary>
 public sealed record SignatureStepState(Guid? AttachmentId, string State, int? PageCount = null,
-    string? Error = null, string? SignedSha256 = null, long? SignedDocumentId = null);
+    string? Error = null, string? SignedSha256 = null, string? SignedDocumentId = null);
 
 public sealed record SignaturePageResult(AttachmentOutcome Outcome, byte[]? Bytes = null,
     string? ContentType = null, Guid? IntentId = null);
@@ -103,7 +103,7 @@ public enum TaskCompletionStatus
     /// <summary>The signature was refused (non-PDF, encrypted, active content, hidden field,
     /// wrong method/image, changed source); the task stays open.</summary>
     SignatureRefused,
-    /// <summary>The document store (Mayan) is unreachable; retry later, nothing was signed.</summary>
+    /// <summary>The document store is unreachable; retry later, nothing was signed.</summary>
     SignatureUnavailable,
     /// <summary>T9: the Email Approval token/ticket was refused or expired; the task stays open.</summary>
     EmailApprovalRefused,
@@ -219,7 +219,7 @@ public interface IWorkflows
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
 
     /// <summary>T8: one server-authorized page image of the Signature Step's PDF, through the
-    /// same task pin and Mayan proxy as a preview; never a Mayan URL.</summary>
+    /// same task pin and proxy as a preview; never a document store URL.</summary>
     Task<SignaturePageResult> GetSignaturePageAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int pageNumber, CancellationToken cancellationToken = default,
         EmailApprovalBinding? expectedBinding = null);
@@ -873,7 +873,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return failure!;
         }
 
-        // ADR-0060: a Signature Step produces the Signed Copy (a new private Mayan document;
+        // ADR-0060: a Signature Step produces the Signed Copy (a new private document;
         // the original is never edited) before the completion transaction, and the completion
         // rechecks the source binding under the locked task row before committing.
         PreparedSignature? prepared = null;
@@ -1987,7 +1987,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         // this assignment revision; a replaced Attachment or a moved remote active version
         // voids the intent before any claim, staging or publish.
         var expectedIntent = new SignatureIntent(applicationId, row.Id, actorId, row.Revision, recordId,
-            field, attachmentId, sha, download.MayanDocumentId, download.MayanFileId, null,
+            field, attachmentId, sha, download.DocumentId, download.FileId, null,
             submission.IntentId ?? Guid.Empty);
         var intentStatus = await signatures.ValidateIntentAsync(expectedIntent, cancellationToken);
         if (intentStatus == SignatureIntentStatus.Unavailable)
@@ -2030,7 +2030,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             string.IsNullOrWhiteSpace(actorDisplayName) ? actorId.ToString() : actorDisplayName,
             submission.Method, attachmentId, field, recordId, snapshot, submission.Page, submission.X,
             submission.Y, drawn, savedImageId, bytes, sha, download.FileName ?? "document.pdf", contentType,
-            download.MayanDocumentId, download.MayanFileId, row.Revision);
+            download.DocumentId, download.FileId, row.Revision);
         var prepared = await signatures.PrepareAsync(request, cancellationToken);
         if (prepared.Status != SignaturePrepareStatus.Ok)
         {
@@ -2210,8 +2210,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (sourcePin.Outcome == AttachmentOutcome.Unavailable)
             return new SignaturePageResult(AttachmentOutcome.Unavailable);
         if (sourcePin.Outcome != AttachmentOutcome.Ok || sourcePin.Sha256 is null
-            || sourcePin.MayanDocumentId is not { } documentId || sourcePin.MayanFileId is not { } fileId
-            || sourcePin.MayanVersionId is not { } versionId)
+            || sourcePin.DocumentId is not { } documentId || sourcePin.FileId is not { } fileId
+            || sourcePin.VersionId is not { } versionId)
             return new SignaturePageResult(AttachmentOutcome.NotFound);
         var preview = await Attachments().PreviewPageAsync(applicationId, actorId, groups,
             resolved.AttachmentId, pageNumber, cancellationToken, pin, versionId);
@@ -2249,8 +2249,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         var check = await Records().CheckEmailApprovalSourceAsync(applicationId, actorId, groups,
             formBinding.Entity, expectedBinding.RecordId, expectedBinding.Field,
             expectedBinding.AttachmentId, expectedBinding.SourceSha256,
-            expectedBinding.MayanDocumentId, expectedBinding.MayanFileId,
-            expectedBinding.MayanVersionId, pin, cancellationToken: cancellationToken);
+            expectedBinding.DocumentId, expectedBinding.FileId,
+            expectedBinding.VersionId, pin, cancellationToken: cancellationToken);
         if (check == RecordSourceOutcome.Unavailable)
             return new SignaturePageResult(AttachmentOutcome.Unavailable);
         if (check != RecordSourceOutcome.Ok)
@@ -2260,14 +2260,14 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return new SignaturePageResult(AttachmentOutcome.Unavailable);
         var preview = await Attachments().PreviewPageAsync(applicationId, actorId, groups,
             expectedBinding.AttachmentId, pageNumber, cancellationToken, pin,
-            expectedBinding.MayanVersionId);
+            expectedBinding.VersionId);
         if (preview.Outcome != AttachmentOutcome.Ok || preview.Content is null)
             return new SignaturePageResult(preview.Outcome);
         var intentId = await signatures.RecordIntentAsync(new SignatureIntent(applicationId, taskId,
             actorId, row.Revision, expectedBinding.RecordId, expectedBinding.Field,
             expectedBinding.AttachmentId, expectedBinding.SourceSha256,
-            expectedBinding.MayanDocumentId, expectedBinding.MayanFileId,
-            expectedBinding.MayanVersionId), cancellationToken);
+            expectedBinding.DocumentId, expectedBinding.FileId,
+            expectedBinding.VersionId), cancellationToken);
         return new SignaturePageResult(AttachmentOutcome.Ok, preview.Content, preview.ContentType,
             intentId);
     }
@@ -2488,8 +2488,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         var source = await Attachments().SourcePinAsync(applicationId, actorId, groups, attachmentId,
             cancellationToken, pin);
         if (source.Outcome != AttachmentOutcome.Ok || source.Sha256 is null
-            || source.MayanDocumentId is not { } documentId || source.MayanFileId is not { } fileId
-            || source.MayanVersionId is not { } versionId)
+            || source.DocumentId is not { } documentId || source.FileId is not { } fileId
+            || source.VersionId is not { } versionId)
             return null;
         return new EmailApprovalBinding(recordId, field, attachmentId, source.Sha256, documentId, fileId,
             versionId);
@@ -2526,8 +2526,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 var pin = new TaskAttachmentPin(binding.RecordId, field, hidden);
                 var check = await Records().CheckEmailApprovalSourceAsync(applicationId, approverId, [],
                     formBinding.Entity, binding.RecordId, field, binding.AttachmentId,
-                    binding.SourceSha256, binding.MayanDocumentId, binding.MayanFileId,
-                    binding.MayanVersionId, pin, cancellationToken: cancellationToken);
+                    binding.SourceSha256, binding.DocumentId, binding.FileId,
+                    binding.VersionId, pin, cancellationToken: cancellationToken);
                 return check switch
                 {
                     RecordSourceOutcome.Ok => EmailApprovalSourceStatus.Ok,
@@ -2637,8 +2637,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         // ordinary Record Attachment update cannot land between the check and token consumption.
         var check = await Records().CheckEmailApprovalSourceAsync(applicationId, actorId, groups,
             formBinding.Entity, binding.RecordId, binding.Field, binding.AttachmentId,
-            binding.SourceSha256, binding.MayanDocumentId, binding.MayanFileId,
-            binding.MayanVersionId, pin, tx, cancellationToken);
+            binding.SourceSha256, binding.DocumentId, binding.FileId,
+            binding.VersionId, pin, tx, cancellationToken);
         tx.SetRole("egx_workflows");
         return check == RecordSourceOutcome.Ok;
     }
@@ -2674,7 +2674,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             WHERE id = $1 AND application_id = $2 AND human_task_id = $3 AND approver_id = $4
               AND assignment_revision = $7 AND token_hash = $8
               AND record_id = $9 AND field = $10 AND attachment_id = $11 AND source_sha256 = $12
-              AND mayan_document_id = $13 AND mayan_file_id = $14 AND mayan_version_id = $15
+              AND document_id = $13 AND document_file_id = $14 AND document_version_id = $15
               AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > clock_timestamp()
             """, conn, tx))
         {
@@ -2690,9 +2690,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             consume.Parameters.AddWithValue(decision.Binding.Field);
             consume.Parameters.AddWithValue(decision.Binding.AttachmentId);
             consume.Parameters.AddWithValue(decision.Binding.SourceSha256);
-            consume.Parameters.AddWithValue(decision.Binding.MayanDocumentId);
-            consume.Parameters.AddWithValue(decision.Binding.MayanFileId);
-            consume.Parameters.AddWithValue(decision.Binding.MayanVersionId);
+            consume.Parameters.AddWithValue(decision.Binding.DocumentId);
+            consume.Parameters.AddWithValue(decision.Binding.FileId);
+            consume.Parameters.AddWithValue(decision.Binding.VersionId);
             if (await consume.ExecuteNonQueryAsync(cancellationToken) != 1) return false;
         }
         await using (var tickets = new NpgsqlCommand(

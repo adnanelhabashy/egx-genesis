@@ -22,9 +22,9 @@ public sealed class AttachmentScanWorker(
 {
     private readonly string connectionString = configuration["Records:ConnectionString"]
         ?? throw new InvalidOperationException("Records:ConnectionString is required (Attachments, ADR-0028).");
-    // ADR-0059: only a configured Mayan document store enqueues the clean-only push; without
+    // ADR-0059: only a configured document store enqueues the clean-only push; without
     // it the existing clean-object behaviour and tests are unchanged.
-    private readonly bool mayanEnabled = !string.IsNullOrWhiteSpace(configuration["Mayan:BaseUrl"]);
+    private readonly bool documentsEnabled = !string.IsNullOrWhiteSpace(configuration["Mayan:BaseUrl"]);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -118,8 +118,8 @@ public sealed class AttachmentScanWorker(
         var clean = verdict == AttachmentScanVerdict.Clean;
         await using (var update = new NpgsqlCommand(
             clean
-                ? mayanEnabled
-                    ? "UPDATE records.attachments SET scan_state = 'Clean', storage_key = $2, mayan_state = 'Pending' WHERE id = $1"
+                ? documentsEnabled
+                    ? "UPDATE records.attachments SET scan_state = 'Clean', storage_key = $2, document_state = 'Pending' WHERE id = $1"
                     : "UPDATE records.attachments SET scan_state = 'Clean', storage_key = $2 WHERE id = $1"
                 : "UPDATE records.attachments SET scan_state = $2 WHERE id = $1",
             conn, tx))
@@ -128,13 +128,13 @@ public sealed class AttachmentScanWorker(
             update.Parameters.AddWithValue(clean ? cleanKey : verdict.ToString());
             await update.ExecuteNonQueryAsync(cancellationToken);
         }
-        if (clean && mayanEnabled)
+        if (clean && documentsEnabled)
         {
             // One durable push operation per Clean Attachment, committed with the verdict:
-            // wrong-type, Infected, Failed and Quarantined rows never reach Mayan.
+            // wrong-type, Infected, Failed and Quarantined rows never reach the document store.
             await using var enqueue = new NpgsqlCommand(
                 """
-                INSERT INTO records.attachment_mayan_operations (attachment_id, application_id, correlation_id)
+                INSERT INTO records.attachment_document_operations (attachment_id, application_id, correlation_id)
                 VALUES ($1, $2, gen_random_uuid())
                 ON CONFLICT (attachment_id) DO NOTHING
                 """, conn, tx);

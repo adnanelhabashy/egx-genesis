@@ -33,7 +33,7 @@ interface Receipt {
   method?: string | null
   originalSha256?: string | null
   signedSha256?: string | null
-  signedDocumentId?: number | null
+  signedDocumentId?: string | null
   signedFileId?: number | null
   commentRef?: string | null
 }

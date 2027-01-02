@@ -61,7 +61,7 @@ const baseStep = (overrides: Partial<{
     pageCount?: number | null
     error?: string | null
     signedSha256?: string | null
-    signedDocumentId?: number | null
+    signedDocumentId?: string | null
   }
   state: string
   allowedOutcomes: string[]
@@ -329,7 +329,7 @@ test('Completed_signature_step_shows_the_signed_copy_link', async () => {
       attachmentId: '22222222-2222-2222-2222-222222222222',
       state: 'signed',
       signedSha256: 'abc',
-      signedDocumentId: 101,
+      signedDocumentId: '101',
     },
   }))
   render(

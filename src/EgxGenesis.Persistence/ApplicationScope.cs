@@ -99,10 +99,10 @@ public static class ApplicationScope
         return result;
     }
 
-    /// <summary>The Mayan push worker's named cross-Application scope (ADR-0059): no
-    /// Application is declared; only 052_attachments_mayan.sql's mayan_worker policy admits
+    /// <summary>The document push worker's named cross-Application scope (ADR-0059): no
+    /// Application is declared; only the document_worker policy admits
     /// Attachment and operation rows for the clean-only push and backfill.</summary>
-    public static async Task<T> RunAsMayanWorkerAsync<T>(string connectionString,
+    public static async Task<T> RunAsDocumentWorkerAsync<T>(string connectionString,
         Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> work,
         CancellationToken cancellationToken = default)
     {
@@ -110,7 +110,7 @@ public static class ApplicationScope
         await conn.OpenAsync(cancellationToken);
         await using var tx = await conn.BeginTransactionAsync(cancellationToken);
         await DeclareAsync(conn, "app.partner_mode", PartnerScope.Internal.Mode);
-        await DeclareAsync(conn, "app.mayan_worker", "on");
+        await DeclareAsync(conn, "app.document_worker", "on");
         var result = await work(conn, tx);
         await tx.CommitAsync(cancellationToken);
         return result;

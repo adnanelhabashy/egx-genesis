@@ -74,8 +74,8 @@ public interface IRecords
     /// ordinary Record Attachment updates. With a caller transaction the lock lives to commit.</summary>
     Task<RecordSourceOutcome> CheckEmailApprovalSourceAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, Guid recordId, string field,
-        Guid attachmentId, string sourceSha256, long mayanDocumentId, long mayanFileId,
-        long mayanVersionId, TaskAttachmentPin pin, ApplicationTransaction? tx = null,
+        Guid attachmentId, string sourceSha256, string documentId, string fileId,
+        string versionId, TaskAttachmentPin pin, ApplicationTransaction? tx = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>The field definitions of the Entity's latest published Data Model Version,
@@ -757,8 +757,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
 
     public async Task<RecordSourceOutcome> CheckEmailApprovalSourceAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, string entity, Guid recordId, string field,
-        Guid attachmentId, string sourceSha256, long mayanDocumentId, long mayanFileId,
-        long mayanVersionId, TaskAttachmentPin pin, ApplicationTransaction? tx = null,
+        Guid attachmentId, string sourceSha256, string documentId, string fileId,
+        string versionId, TaskAttachmentPin pin, ApplicationTransaction? tx = null,
         CancellationToken cancellationToken = default)
     {
         groups ??= [];
@@ -776,8 +776,8 @@ internal sealed class RecordsModule(Func<string> connectionString, IAccess acces
                 cancellationToken, pin);
             if (source.Outcome == AttachmentOutcome.Unavailable) return RecordSourceOutcome.Unavailable;
             if (source.Outcome != AttachmentOutcome.Ok || source.Sha256 != sourceSha256
-                || source.MayanDocumentId != mayanDocumentId || source.MayanFileId != mayanFileId
-                || source.MayanVersionId != mayanVersionId)
+                || source.DocumentId != documentId || source.FileId != fileId
+                || source.VersionId != versionId)
                 return RecordSourceOutcome.SourceChanged;
             return RecordSourceOutcome.Ok;
         }
@@ -2116,16 +2116,16 @@ public static partial class RecordsModuleRegistration
         services.AddSingleton<IAttachments>(sp =>
             new AttachmentsModule(() => connectionString(sp), sp.GetRequiredService<IAccess>(),
                 sp.GetRequiredService<IPartnerScope>(), sp.GetRequiredService<IAttachmentStore>(),
-                sp.GetService<IMayanAttachments>()));
+                sp.GetService<IDocumentStore>(), sp.GetService<IDocumentPushes>()));
         return services;
     }
 
-    /// <summary>ADR-0059: registers the Mayan REST client and the Mayan-backed Attachment
-    /// operations. Settings resolve at service resolution, so a test host can add Mayan
+    /// <summary>ADR-0059: registers the document store (Mayan EDMS is the adapter) and the
+    /// Attachment push operations. Settings resolve at service resolution, so a test host can add Mayan
     /// configuration after startup; an empty <c>Mayan:BaseUrl</c> leaves
-    /// <see cref="IMayanAttachments.Enabled"/> false and the existing Attachment behaviour
+    /// <see cref="IDocumentStore.Enabled"/> false and the existing Attachment behaviour
     /// unchanged.</summary>
-    public static IServiceCollection AddMayanAttachments(this IServiceCollection services,
+    public static IServiceCollection AddDocumentStore(this IServiceCollection services,
         Func<IServiceProvider, string> connectionString, Func<IServiceProvider, string, string?> setting)
     {
         services.AddSingleton(sp => new MayanOptions(
@@ -2143,14 +2143,17 @@ public static partial class RecordsModuleRegistration
         {
             Timeout = TimeSpan.FromSeconds(30),
         }, sp.GetRequiredService<MayanOptions>()));
-        services.AddSingleton<IMayanAttachments>(sp => new MayanAttachments(
+        services.AddSingleton<IDocumentStore>(sp => new MayanDocumentStore(
             () => connectionString(sp),
             sp.GetRequiredService<IMayanClient>(),
+            sp.GetRequiredService<MayanOptions>()));
+        services.AddSingleton<IDocumentPushes>(sp => new DocumentPushes(
+            () => connectionString(sp),
+            sp.GetRequiredService<IDocumentStore>(),
             sp.GetRequiredService<IAttachmentStore>(),
             sp.GetRequiredService<EgxGenesis.Modules.Audit.IAudit>(),
-            sp.GetService<IMayanIncidentSink>(),
-            sp.GetRequiredService<MayanOptions>()));
-        // ADR-0060 (T8): the Signature Step service shares the store, Mayan client and settings.
+            sp.GetService<IDocumentIncidentSink>()));
+        // ADR-0060 (T8): the Signature Step service shares the stores and settings.
         services.AddSignatures(connectionString, setting);
         return services;
     }

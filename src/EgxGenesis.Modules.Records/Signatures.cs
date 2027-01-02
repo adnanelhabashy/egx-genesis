@@ -72,7 +72,7 @@ public enum SignaturePrepareStatus
 /// Record Attachment or a moved remote active version before any claim or publish.</summary>
 public sealed record SignatureIntent(Guid ApplicationId, Guid HumanTaskId, Guid ActorId,
     int AssignmentRevision, Guid RecordId, string Field, Guid AttachmentId, string OriginalSha256,
-    long? MayanDocumentId, long? MayanFileId, long? MayanVersionId, Guid Id = default);
+    string? DocumentId, string? FileId, string? VersionId, Guid Id = default);
 
 public enum SignatureIntentStatus { Ok, Stale, Unavailable }
 
@@ -80,14 +80,14 @@ public sealed record SignaturePrepareRequest(Guid ApplicationId, Guid HumanTaskI
     Guid ActorId, string ActorDisplayName, string Method, Guid AttachmentId, string Field, Guid RecordId,
     SignatureStepSnapshot Snapshot, int? Page, double? X, double? Y,
     byte[]? DrawnImage, Guid? SavedImageId, byte[] OriginalBytes, string OriginalSha256,
-    string FileName, string? OriginalContentType, long? OriginalDocumentId, long? OriginalFileId,
+    string FileName, string? OriginalContentType, string? OriginalDocumentId, string? OriginalFileId,
     int AssignmentRevision = 0);
 
 public sealed record SignaturePrepareResult(SignaturePrepareStatus Status, string? ErrorCode = null,
-    SignaturePlacement? Placement = null, string? SignedSha256 = null, long? SignedDocumentId = null,
-    long? SignedFileId = null, string? StagedKey = null, string? Method = null, string? ActorName = null,
-    Guid? ActorId = null, string? OriginalSha256 = null, long? OriginalDocumentId = null,
-    long? OriginalFileId = null);
+    SignaturePlacement? Placement = null, string? SignedSha256 = null, string? SignedDocumentId = null,
+    string? SignedFileId = null, string? StagedKey = null, string? Method = null, string? ActorName = null,
+    Guid? ActorId = null, string? OriginalSha256 = null, string? OriginalDocumentId = null,
+    string? OriginalFileId = null);
 
 /// <summary>The capture data the browser posts on Approve: never the signed PDF. Placement
 /// coordinates are honoured only in tap mode; modes 2 and 3 ignore them server-side.</summary>
@@ -97,8 +97,8 @@ public sealed record SignatureSubmission(string? Method = null, string? ImageBas
 
 public sealed record SignatureRecordInfo(Guid ApplicationId, Guid HumanTaskId, string Action, Guid ActorId,
     string ActorName, string Method, Guid AttachmentId, string Field, SignaturePlacement Placement,
-    string OriginalSha256, long? OriginalDocumentId, long? OriginalFileId, string SignedSha256,
-    long SignedDocumentId, long SignedFileId, string StagedKey, DateTimeOffset CreatedAt,
+    string OriginalSha256, string? OriginalDocumentId, string? OriginalFileId, string SignedSha256,
+    string SignedDocumentId, string SignedFileId, string StagedKey, DateTimeOffset CreatedAt,
     int AssignmentRevision = 0);
 
 public sealed record SignedCopyBytes(AttachmentOutcome Outcome, byte[]? Bytes = null, string? FileName = null,
@@ -114,7 +114,7 @@ public sealed record SavedSignatureImageSaveResult(bool Ok, SavedSignatureImageI
 
 public interface ISignatures
 {
-    /// <summary>True when the document store (Mayan) is configured; signing fails closed without it.</summary>
+    /// <summary>True when the document store is configured; signing fails closed without it.</summary>
     bool Enabled { get; }
 
     SignaturePdfCheck InspectPdf(byte[] bytes);
@@ -128,7 +128,7 @@ public interface ISignatures
     Task<bool> DeleteImageAsync(Guid applicationId, Guid actorId, Guid imageId,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Produces the Signed Copy and stores it as a new private Mayan document, or
+    /// <summary>Produces the Signed Copy and stores it as a new private document, or
     /// returns the already-recorded operation for the same signer, assignment revision and
     /// source (T15); a different actor/revision/source is refused as stale.</summary>
     Task<SignaturePrepareResult> PrepareAsync(SignaturePrepareRequest request,
@@ -600,13 +600,13 @@ public static class SignaturePdf
 }
 
 internal sealed class SignaturesModule(Func<string> connectionString, IAttachmentStore store,
-    IMayanClient mayan, MayanOptions mayanOptions, ISecretStore secrets, Func<string, string?> setting)
+    IDocumentStore documents, ISecretStore secrets, Func<string, string?> setting)
     : ISignatures
 {
     private const string DefaultKeyReference = "SignatureImageKey";
     public const long MaxSignedBytes = 16 * 1024 * 1024;
 
-    public bool Enabled => mayanOptions.Enabled;
+    public bool Enabled => documents.Enabled;
 
     public SignaturePdfCheck InspectPdf(byte[] bytes) => SignaturePdf.Inspect(bytes);
 
@@ -785,9 +785,9 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
 
     public async Task<Guid> RecordIntentAsync(SignatureIntent intent, CancellationToken cancellationToken = default)
     {
-        if (intent.MayanDocumentId is not { } documentId || intent.MayanFileId is not { } fileId
-            || intent.MayanVersionId is not { } versionId)
-            throw new ArgumentException("A signing intent needs the pinned Mayan document, file and version.",
+        if (intent.DocumentId is not { } documentId || intent.FileId is not { } fileId
+            || intent.VersionId is not { } versionId)
+            throw new ArgumentException("A signing intent needs the pinned document, file and version.",
                 nameof(intent));
         var id = Guid.NewGuid();
         await ApplicationScope.RunAsync(ConnectionString(), intent.ApplicationId, intent.ActorId,
@@ -797,7 +797,7 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                     """
                     INSERT INTO records.signature_intents
                         (id, application_id, human_task_id, actor_id, assignment_revision, record_id, field,
-                         attachment_id, original_sha256, mayan_document_id, mayan_file_id, mayan_version_id)
+                         attachment_id, original_sha256, document_id, document_file_id, document_version_id)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
                     """, conn);
                 insert.Parameters.AddWithValue(id);
@@ -832,21 +832,21 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
             || !string.Equals(stored.Field, expected.Field, StringComparison.Ordinal)
             || stored.AttachmentId != expected.AttachmentId
             || !string.Equals(stored.OriginalSha256, expected.OriginalSha256, StringComparison.Ordinal)
-            || expected.MayanDocumentId is { } expectedDocument && expectedDocument != stored.MayanDocumentId
-            || expected.MayanFileId is { } expectedFile && expectedFile != stored.MayanFileId
-            || expected.MayanVersionId is { } expectedVersion && expectedVersion != stored.MayanVersionId)
+            || expected.DocumentId is { } expectedDocument && expectedDocument != stored.DocumentId
+            || expected.FileId is { } expectedFile && expectedFile != stored.FileId
+            || expected.VersionId is { } expectedVersion && expectedVersion != stored.VersionId)
             return SignatureIntentStatus.Stale;
-        if (stored.MayanDocumentId is not { } documentId || stored.MayanFileId is not { } fileId
-            || stored.MayanVersionId is not { } versionId)
+        if (stored.DocumentId is not { } documentId || stored.FileId is not { } fileId
+            || stored.VersionId is not { } versionId)
             return SignatureIntentStatus.Stale;
         try
         {
-            var current = await mayan.GetDocumentAsync(documentId, cancellationToken);
+            var current = await documents.GetAsync(documentId, cancellationToken);
             return current is not null && current.FileId == fileId && current.VersionId == versionId
                 ? SignatureIntentStatus.Ok
                 : SignatureIntentStatus.Stale;
         }
-        catch (MayanUnavailableException)
+        catch (DocumentStoreUnavailableException)
         {
             return SignatureIntentStatus.Unavailable;
         }
@@ -860,7 +860,7 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                 await using var select = new NpgsqlCommand(
                     """
                     SELECT human_task_id, actor_id, assignment_revision, record_id, field, attachment_id,
-                           original_sha256, mayan_document_id, mayan_file_id, mayan_version_id
+                           original_sha256, document_id, document_file_id, document_version_id
                     FROM records.signature_intents
                     WHERE application_id = $1 AND id = $2
                     """, conn);
@@ -870,7 +870,7 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                 if (!await reader.ReadAsync(cancellationToken)) return null;
                 return new SignatureIntent(applicationId, reader.GetGuid(0), reader.GetGuid(1),
                     reader.GetInt32(2), reader.GetGuid(3), reader.GetString(4), reader.GetGuid(5),
-                    reader.GetString(6), reader.GetInt64(7), reader.GetInt64(8), reader.GetInt64(9),
+                    reader.GetString(6), reader.GetString(7), reader.GetString(8), reader.GetString(9),
                     intentId);
             });
 
@@ -880,8 +880,8 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
 
     private sealed record OperationRow(Guid ApplicationId, Guid HumanTaskId, string Action, Guid ActorId,
         string ActorName, string Method, Guid AttachmentId, string Field, SignaturePlacement Placement,
-        string OriginalSha256, long? OriginalDocumentId, long? OriginalFileId, int AssignmentRevision,
-        string? SignedSha256, long? SignedDocumentId, long? SignedFileId, string? StagedKey,
+        string OriginalSha256, string? OriginalDocumentId, string? OriginalFileId, int AssignmentRevision,
+        string? SignedSha256, string? SignedDocumentId, string? SignedFileId, string? StagedKey,
         string State, long ClaimSeq, bool UploadForwarded, DateTimeOffset? ClaimedAt);
 
     private sealed record LocalSigned(byte[] Bytes, SignaturePlacement Placement);
@@ -1072,12 +1072,11 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
         var uploadMayHaveHappened = claim.UploadForwarded;
         try
         {
-            var documentTypeId = await MayanDocumentTypeResolver.EnsureAsync(ConnectionString(), mayan,
-                request.ApplicationId, cancellationToken);
-            MayanDocumentInfo? document = null;
+            await documents.PrepareAsync(request.ApplicationId, cancellationToken);
+            StoredDocument? document = null;
             if (claim.SignedDocumentId is { } knownDocumentId)
-                document = await mayan.GetDocumentAsync(knownDocumentId, cancellationToken);
-            document ??= await mayan.FindByLabelAsync(label, cancellationToken);
+                document = await documents.GetAsync(knownDocumentId, cancellationToken);
+            document ??= await documents.FindByLabelAsync(label, cancellationToken);
             if (document is null)
             {
                 if (claim.UploadForwarded)
@@ -1088,20 +1087,20 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                 if (!await MarkUploadForwardedAsync(claim, cancellationToken))
                     return await LostClaimAsync(request, cancellationToken);
                 uploadMayHaveHappened = true;
-                long documentId;
+                string documentId;
                 try
                 {
-                    documentId = await mayan.UploadAsync(documentTypeId, label, "eng",
-                        $"signed-{request.FileName}", "application/pdf", staged, cancellationToken);
+                    documentId = await documents.SaveAsync(new DocumentUpload(request.ApplicationId, label,
+                        $"signed-{request.FileName}", "application/pdf", staged, "eng"), cancellationToken);
                 }
-                catch (MayanNotSentException)
+                catch (DocumentNotSentException)
                 {
                     await ResetUploadForwardedAsync(claim, cancellationToken);
                     await ReleaseClaimAsync(claim, cancellationToken);
                     return UnavailableResult();
                 }
                 await PersistRemoteIdAsync(claim, documentId, cancellationToken);
-                document = await mayan.GetDocumentAsync(documentId, cancellationToken);
+                document = await documents.GetAsync(documentId, cancellationToken);
                 if (document is null)
                 {
                     await MarkReconcilingAsync(claim, "upload_unconfirmed", cancellationToken);
@@ -1110,7 +1109,7 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
             }
             if (document.FileId is null)
             {
-                // Mayan processes uploaded files asynchronously (T26/#144): wait briefly so the
+                // The store processes uploaded files asynchronously (T26/#144): wait briefly so the
                 // first signing attempt succeeds; the persisted claim keeps any timeout retry-safe.
                 document = await WaitForFileReadyAsync(document, cancellationToken);
             }
@@ -1120,7 +1119,7 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                 await MarkReconcilingAsync(claim, "file_not_ready", cancellationToken);
                 return UnavailableResult();
             }
-            var verified = await mayan.DownloadFileAsync(document.Id, fileId, SignaturePdf.MaxBytes,
+            var verified = await documents.OpenFileAsync(document.Id, fileId, SignaturePdf.MaxBytes,
                 cancellationToken);
             if (!string.Equals(Sha256(verified), signedSha, StringComparison.Ordinal))
             {
@@ -1135,10 +1134,10 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                 fileId, stagedKey, DateTimeOffset.UtcNow, claim.AssignmentRevision);
             return ResultOf(record);
         }
-        catch (MayanUnavailableException)
+        catch (DocumentStoreUnavailableException)
         {
             if (uploadMayHaveHappened || claim.SignedDocumentId is not null)
-                await MarkReconcilingAsync(claim, "mayan_unavailable", cancellationToken);
+                await MarkReconcilingAsync(claim, "document_store_unavailable", cancellationToken);
             else
                 await ReleaseClaimAsync(claim, cancellationToken);
             return UnavailableResult();
@@ -1155,7 +1154,7 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
         return current is not null && !SameOperation(current, request) ? StaleResult() : BusyResult();
     }
 
-    private async Task<MayanDocumentInfo> WaitForFileReadyAsync(MayanDocumentInfo document,
+    private async Task<StoredDocument> WaitForFileReadyAsync(StoredDocument document,
         CancellationToken cancellationToken)
     {
         var timeoutMs = SettingMilliseconds("Signatures:FileReadyTimeoutMs", 10_000);
@@ -1164,9 +1163,9 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
         while (document.FileId is null)
         {
             if (DateTimeOffset.UtcNow >= deadline) break;
-            // Always a full interval: a sub-millisecond remainder rounds to no delay and spins on Mayan.
+            // Always a full interval: a sub-millisecond remainder rounds to no delay and spins on the store.
             await Task.Delay(pollMs, cancellationToken);
-            var refreshed = await mayan.GetDocumentAsync(document.Id, cancellationToken);
+            var refreshed = await documents.GetAsync(document.Id, cancellationToken);
             if (refreshed is null) return document;
             document = refreshed;
         }
@@ -1214,12 +1213,12 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                     reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetGuid(3),
                     reader.GetString(4), reader.GetString(5), reader.GetGuid(6), reader.GetString(7),
                     placement, reader.GetString(9),
-                    reader.IsDBNull(10) ? null : reader.GetInt64(10),
-                    reader.IsDBNull(11) ? null : reader.GetInt64(11),
+                    reader.IsDBNull(10) ? null : reader.GetString(10),
+                    reader.IsDBNull(11) ? null : reader.GetString(11),
                     reader.GetInt32(12),
                     reader.IsDBNull(13) ? null : reader.GetString(13),
-                    reader.IsDBNull(14) ? null : reader.GetInt64(14),
-                    reader.IsDBNull(15) ? null : reader.GetInt64(15),
+                    reader.IsDBNull(14) ? null : reader.GetString(14),
+                    reader.IsDBNull(15) ? null : reader.GetString(15),
                     reader.IsDBNull(16) ? null : reader.GetString(16),
                     reader.GetString(17), reader.GetInt64(18), reader.GetBoolean(19),
                     reader.IsDBNull(20) ? null : reader.GetFieldValue<DateTimeOffset>(20));
@@ -1304,12 +1303,12 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                     reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetGuid(3),
                     reader.GetString(4), reader.GetString(5), reader.GetGuid(6), reader.GetString(7),
                     placement, reader.GetString(9),
-                    reader.IsDBNull(10) ? null : reader.GetInt64(10),
-                    reader.IsDBNull(11) ? null : reader.GetInt64(11),
+                    reader.IsDBNull(10) ? null : reader.GetString(10),
+                    reader.IsDBNull(11) ? null : reader.GetString(11),
                     reader.GetInt32(12),
                     reader.IsDBNull(13) ? null : reader.GetString(13),
-                    reader.IsDBNull(14) ? null : reader.GetInt64(14),
-                    reader.IsDBNull(15) ? null : reader.GetInt64(15),
+                    reader.IsDBNull(14) ? null : reader.GetString(14),
+                    reader.IsDBNull(15) ? null : reader.GetString(15),
                     reader.IsDBNull(16) ? null : reader.GetString(16),
                     reader.GetString(17), reader.GetInt64(18), reader.GetBoolean(19),
                     reader.IsDBNull(20) ? null : reader.GetFieldValue<DateTimeOffset>(20));
@@ -1333,7 +1332,7 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
               AND state = 'InFlight' AND claim_seq = $4
             """, operation, cancellationToken);
 
-    private Task PersistRemoteIdAsync(OperationRow operation, long documentId,
+    private Task PersistRemoteIdAsync(OperationRow operation, string documentId,
         CancellationToken cancellationToken) =>
         ExecuteOperationAsync(
             """
@@ -1363,7 +1362,7 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
               AND state = 'InFlight' AND claim_seq = $4
             """, operation, cancellationToken, errorCode);
 
-    private Task<bool> FinalizeOperationAsync(OperationRow operation, long documentId, long fileId,
+    private Task<bool> FinalizeOperationAsync(OperationRow operation, string documentId, string fileId,
         CancellationToken cancellationToken) =>
         ExecuteOperationAsync(
             """
@@ -1468,9 +1467,9 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
                     reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetGuid(3),
                     reader.GetString(4), reader.GetString(5), reader.GetGuid(6), reader.GetString(7),
                     placement, reader.GetString(9),
-                    reader.IsDBNull(10) ? null : reader.GetInt64(10),
-                    reader.IsDBNull(11) ? null : reader.GetInt64(11),
-                    reader.GetString(12), reader.GetInt64(13), reader.GetInt64(14), reader.GetString(15),
+                    reader.IsDBNull(10) ? null : reader.GetString(10),
+                    reader.IsDBNull(11) ? null : reader.GetString(11),
+                    reader.GetString(12), reader.GetString(13), reader.GetString(14), reader.GetString(15),
                     reader.GetFieldValue<DateTimeOffset>(16), reader.GetInt32(17));
             });
 
@@ -1483,7 +1482,7 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
         if (record is null) return new SignedCopyBytes(AttachmentOutcome.NotFound);
         try
         {
-            var bytes = await mayan.DownloadFileAsync(record.SignedDocumentId, record.SignedFileId,
+            var bytes = await documents.OpenFileAsync(record.SignedDocumentId, record.SignedFileId,
                 Math.Min(maxBytes, (int)MaxSignedBytes), cancellationToken);
             var actual = Convert.ToHexStringLower(SHA256.HashData(bytes));
             if (!string.Equals(actual, record.SignedSha256, StringComparison.Ordinal))
@@ -1491,7 +1490,7 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
             return new SignedCopyBytes(AttachmentOutcome.Ok, bytes,
                 $"signed-{humanTaskId:N}.pdf", "application/pdf", record.SignedSha256);
         }
-        catch (MayanUnavailableException)
+        catch (DocumentStoreUnavailableException)
         {
             return new SignedCopyBytes(AttachmentOutcome.Unavailable);
         }
@@ -1503,17 +1502,16 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
 public static partial class RecordsModuleRegistration
 {
     /// <summary>ADR-0060: registers the Signature Step service (Saved Signature Images,
-    /// PDFsharp stamping, private Signed Copy staging and Mayan service-identity upload).
-    /// It shares the Attachment store, Mayan client and Settings already registered by
-    /// <c>AddMayanAttachments</c>.</summary>
+    /// PDFsharp stamping, private Signed Copy staging and document store upload).
+    /// It shares the Attachment store, document store and Settings already registered by
+    /// <c>AddDocumentStore</c>.</summary>
     public static IServiceCollection AddSignatures(this IServiceCollection services,
         Func<IServiceProvider, string> connectionString, Func<IServiceProvider, string, string?> setting)
     {
         services.AddSingleton<ISignatures>(sp => new SignaturesModule(
             () => connectionString(sp),
             sp.GetRequiredService<IAttachmentStore>(),
-            sp.GetRequiredService<IMayanClient>(),
-            sp.GetRequiredService<MayanOptions>(),
+            sp.GetRequiredService<IDocumentStore>(),
             sp.GetRequiredService<EgxGenesis.Persistence.ISecretStore>(),
             key => setting(sp, key)));
         return services;

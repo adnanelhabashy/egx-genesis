@@ -54,7 +54,7 @@ internal static class EmailApprovalJson
 
 /// <summary>The exact source an Email Approval token is bound to (ADR-0061, ADR-0060).</summary>
 public sealed record EmailApprovalBinding(Guid RecordId, string Field, Guid AttachmentId,
-    string SourceSha256, long MayanDocumentId, long MayanFileId, long MayanVersionId);
+    string SourceSha256, string DocumentId, string FileId, string VersionId);
 
 public enum EmailApprovalSourceStatus
 {
@@ -68,12 +68,12 @@ public sealed record EmailApprovalIssueResult(bool Issued, string? ErrorCode = n
 public sealed record EmailApprovalToken(
     Guid Id, Guid ApplicationId, Guid HumanTaskId, Guid ApproverId, int AssignmentRevision,
     string TokenHash, Guid RecordId, string Field, Guid AttachmentId, string SourceSha256,
-    long MayanDocumentId, long MayanFileId, long MayanVersionId,
+    string DocumentId, string FileId, string VersionId,
     DateTimeOffset ExpiresAt, DateTimeOffset? ConsumedAt, string? ConsumedOutcome,
     Guid? ConsumedTicketId, DateTimeOffset? InvalidatedAt, string? InvalidationReason)
 {
     public EmailApprovalBinding Binding => new(RecordId, Field, AttachmentId, SourceSha256,
-        MayanDocumentId, MayanFileId, MayanVersionId);
+        DocumentId, FileId, VersionId);
 }
 
 public sealed record EmailApprovalTicketContext(
@@ -309,8 +309,8 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
             """
             INSERT INTO email.approval_tokens
                 (id, application_id, human_task_id, approver_id, assignment_revision, token_hash,
-                 record_id, field, attachment_id, source_sha256, mayan_document_id,
-                 mayan_file_id, mayan_version_id, expires_at)
+                 record_id, field, attachment_id, source_sha256, document_id,
+                 document_file_id, document_version_id, expires_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
             """, connection);
         insert.Parameters.AddWithValue(tokenId);
@@ -323,9 +323,9 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
         insert.Parameters.AddWithValue(binding.Field);
         insert.Parameters.AddWithValue(binding.AttachmentId);
         insert.Parameters.AddWithValue(binding.SourceSha256);
-        insert.Parameters.AddWithValue(binding.MayanDocumentId);
-        insert.Parameters.AddWithValue(binding.MayanFileId);
-        insert.Parameters.AddWithValue(binding.MayanVersionId);
+        insert.Parameters.AddWithValue(binding.DocumentId);
+        insert.Parameters.AddWithValue(binding.FileId);
+        insert.Parameters.AddWithValue(binding.VersionId);
         insert.Parameters.AddWithValue(expiresAt);
         await insert.ExecuteNonQueryAsync(cancellationToken);
         return tokenId;
@@ -340,8 +340,8 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
         await using var command = new NpgsqlCommand(
             """
             SELECT id, application_id, human_task_id, approver_id, assignment_revision, token_hash,
-                   record_id, field, attachment_id, source_sha256, mayan_document_id, mayan_file_id,
-                   mayan_version_id, expires_at, consumed_at, consumed_outcome, consumed_ticket_id,
+                   record_id, field, attachment_id, source_sha256, document_id, document_file_id,
+                   document_version_id, expires_at, consumed_at, consumed_outcome, consumed_ticket_id,
                    invalidated_at, invalidation_reason
             FROM email.approval_tokens WHERE token_hash = $1
             """, connection);
@@ -358,8 +358,8 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
         if (!FixedHashEquals(rawToken, storedHash)) return null;
         return new EmailApprovalToken(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2),
             reader.GetGuid(3), reader.GetInt32(4), storedHash, reader.GetGuid(6), reader.GetString(7),
-            reader.GetGuid(8), reader.GetString(9), reader.GetInt64(10), reader.GetInt64(11),
-            reader.GetInt64(12), reader.GetFieldValue<DateTimeOffset>(13),
+            reader.GetGuid(8), reader.GetString(9), reader.GetString(10), reader.GetString(11),
+            reader.GetString(12), reader.GetFieldValue<DateTimeOffset>(13),
             reader.IsDBNull(14) ? null : reader.GetFieldValue<DateTimeOffset>(14),
             reader.IsDBNull(15) ? null : reader.GetString(15),
             reader.IsDBNull(16) ? null : reader.GetGuid(16),
@@ -991,8 +991,8 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
                    t.approver_id, t.enrollment_revision, t.csrf_token, t.expires_at,
                    t.invalidated_at, t.invalidation_reason, t.decided_at, t.ticket_hash,
                    tok.approver_id, tok.assignment_revision, tok.record_id, tok.field,
-                   tok.attachment_id, tok.source_sha256, tok.mayan_document_id, tok.mayan_file_id,
-                   tok.mayan_version_id, tok.expires_at, tok.consumed_at, tok.consumed_outcome,
+                   tok.attachment_id, tok.source_sha256, tok.document_id, tok.document_file_id,
+                   tok.document_version_id, tok.expires_at, tok.consumed_at, tok.consumed_outcome,
                    tok.consumed_ticket_id, tok.invalidated_at, tok.invalidation_reason
             FROM email.approval_tickets t
             JOIN email.approval_tokens tok ON tok.id = t.token_id
@@ -1005,8 +1005,8 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
         if (!FixedHashEquals(rawTicket, storedTicketHash)) return null;
         var token = new EmailApprovalToken(reader.GetGuid(3), reader.GetGuid(1), reader.GetGuid(2),
             reader.GetGuid(13), reader.GetInt32(14), reader.GetString(4), reader.GetGuid(15),
-            reader.GetString(16), reader.GetGuid(17), reader.GetString(18), reader.GetInt64(19),
-            reader.GetInt64(20), reader.GetInt64(21), reader.GetFieldValue<DateTimeOffset>(22),
+            reader.GetString(16), reader.GetGuid(17), reader.GetString(18), reader.GetString(19),
+            reader.GetString(20), reader.GetString(21), reader.GetFieldValue<DateTimeOffset>(22),
             reader.IsDBNull(23) ? null : reader.GetFieldValue<DateTimeOffset>(23),
             reader.IsDBNull(24) ? null : reader.GetString(24),
             reader.IsDBNull(25) ? null : reader.GetGuid(25),

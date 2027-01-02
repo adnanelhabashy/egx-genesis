@@ -173,6 +173,54 @@ public sealed class MigrationsTests
     }
 
     [Fact]
+    public async Task Document_store_rename_keeps_what_was_stored_before_it()
+    {
+        await using var db = await ThrowawayDatabase.CreateAsync();
+        var directory = Path.Combine(Path.GetTempPath(), $"egx-migrations-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            foreach (var source in Directory.GetFiles("migrations", "*.sql"))
+                if (string.CompareOrdinal(Path.GetFileName(source), "062") < 0)
+                    File.Copy(source, Path.Combine(directory, Path.GetFileName(source)));
+            await MigrationRunner.ApplyAsync(db.DeployConnectionString, directory);
+            await using (var admin = new Npgsql.NpgsqlConnection(db.AdminConnectionString))
+            {
+                await admin.OpenAsync();
+                await using var seed = new Npgsql.NpgsqlCommand(
+                    """
+                    INSERT INTO records.attachments (id, application_id, field, file_name, stored_content_type,
+                        size_bytes, sha256, scan_state, storage_key, uploaded_by,
+                        mayan_document_id, mayan_file_id, mayan_state)
+                    VALUES
+                        ('00000000-0000-0000-0000-0000000000a1', gen_random_uuid(), 'f', 'stored.pdf',
+                         'application/pdf', 1, repeat('a', 64), 'Clean', 'k1', gen_random_uuid(), 41, 42, 'Stored'),
+                        ('00000000-0000-0000-0000-0000000000a2', gen_random_uuid(), 'f', 'before-mayan.pdf',
+                         'application/pdf', 1, repeat('a', 64), 'Clean', 'k2', gen_random_uuid(), NULL, NULL, 'None');
+                    INSERT INTO integrations.incidents (application_id, kind, source_key)
+                    VALUES (gen_random_uuid(), 'attachment_mayan', 'attachment:1');
+                    """, admin);
+                await seed.ExecuteNonQueryAsync();
+            }
+
+            await MigrationRunner.ApplyAsync(db.DeployConnectionString);
+
+            Assert.Equal("41:42:Stored:false", await db.ScalarAsync<string>(
+                "SELECT document_id || ':' || document_file_id || ':' || document_state || ':' || legacy_clean FROM records.attachments WHERE file_name = 'stored.pdf'"));
+            // A clean file nothing was ever pushed for stays readable until the backfill stores it.
+            Assert.Equal("None:true", await db.ScalarAsync<string>(
+                "SELECT document_state || ':' || legacy_clean FROM records.attachments WHERE file_name = 'before-mayan.pdf'"));
+            Assert.Equal("attachment_document", await db.ScalarAsync<string>("SELECT kind FROM integrations.incidents"));
+            Assert.Equal(2L, await db.ScalarAsync<long>(
+                "SELECT count(*) FROM pg_class WHERE oid IN ('records.attachments'::regclass, 'integrations.incidents'::regclass) AND relrowsecurity AND relforcerowsecurity"));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Checksum_mismatch_fails()
     {
         await using var db = await ThrowawayDatabase.CreateAsync();
