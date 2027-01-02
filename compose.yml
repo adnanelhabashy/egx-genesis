@@ -38,6 +38,10 @@ services:
       KC_DB_USERNAME: ${POSTGRES_USER:-egx}
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD:-egx-dev-only}
       KC_HEALTH_ENABLED: "true"
+      # T26/#146: the issuer must be the canonical browser + API authority. Without a fixed
+      # hostname, an auth code started at the public host yields tokens whose issuer does not
+      # match the internal token/userinfo calls Mayan makes, so Mayan's callback gets 401.
+      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:-http://127.0.0.1:8080}
     volumes:
       - ./docker/keycloak:/opt/keycloak/data/import:ro
       - ./docker/keycloak/themes:/opt/keycloak/themes:ro
@@ -61,21 +65,43 @@ services:
 
   seaweedfs:
     # Digest-pinned (issue #52 convention). Private Attachment object storage (ADR-0028,
-    # #79): S3-compatible, one node, Application-scoped prefixes. Tests use an in-memory
-    # store, so only a manual run needs this container.
+    # #79) and Mayan's document bucket (ADR-0059): S3-compatible, one node, two bucket
+    # identities (egx-attachments, mayan) rendered from the environment at start.
     image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
-    command: server -dir=/data -s3 -s3.port=8333
+    entrypoint: ["/bin/sh", "/etc/seaweedfs/entrypoint.sh"]
+    command: server -dir=/data -volume.max=${SEAWEEDFS_VOLUME_MAX:-100} -s3 -s3.port=8333 -s3.config=/tmp/s3.json
+    environment:
+      S3_ATTACHMENTS_ACCESS_KEY: ${ATTACHMENTS_ACCESS_KEY:-egx-attachments-dev-only}
+      S3_ATTACHMENTS_SECRET_KEY: ${ATTACHMENTS_SECRET_KEY:-egx-attachments-dev-secret}
+      S3_MAYAN_ACCESS_KEY: ${MAYAN_S3_ACCESS_KEY:-mayan-s3-dev-only}
+      S3_MAYAN_SECRET_KEY: ${MAYAN_S3_SECRET_KEY:-mayan-s3-dev-secret}
     ports:
       - "127.0.0.1:8333:8333"
       - "127.0.0.1:8888:8888" # Filer UI (browse stored files)
       - "127.0.0.1:9333:9333" # Master UI
     volumes:
       - seaweedfs-data:/data
+      - ./docker/seaweedfs/entrypoint.sh:/etc/seaweedfs/entrypoint.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 8333 || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 12
+
+  seaweedfs-init:
+    # Creates the two buckets on a fresh volume; idempotent when they already exist.
+    image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
+    restart: "no"
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        for b in egx-attachments mayan; do
+        echo s3.bucket.list | weed shell -master=seaweedfs:9333 | grep -qw "$$b" ||
+        echo "s3.bucket.create -name $$b" | weed shell -master=seaweedfs:9333 || exit 1;
+        done
 
   clamav:
     # Digest-pinned (issue #52 convention). Dev-only: freshclam fetches signatures
@@ -90,6 +116,128 @@ services:
       interval: 5s
       timeout: 10s
       retries: 60
+
+  # Dev/test mail sink (ADR-0037, ADR-0061): internal SMTP only; production uses the EGX relay.
+  mailpit:
+    image: axllent/mailpit@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    ports:
+      - "127.0.0.1:1025:1025" # SMTP
+      - "127.0.0.1:8025:8025" # Web UI
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # Mayan EDMS document store (ADR-0059): its own PostgreSQL and Redis, files in SeaweedFS
+  # bucket `mayan`. Dev-only throwaway credentials; production uses deploy/.env secrets.
+  mayan-postgres:
+    image: postgres:14.15-alpine3.21@sha256:9a437826bdf12bda56c491f27d06c024d05acef98715baa1bf93df263afe850b
+    environment:
+      POSTGRES_DB: mayan
+      POSTGRES_USER: mayan
+      POSTGRES_PASSWORD: ${MAYAN_DB_PASSWORD:-mayan-db-dev-only}
+    volumes:
+      - mayan-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mayan -d mayan"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  mayan-redis:
+    image: redis:7.4.5-alpine3.21@sha256:bb186d083732f669da90be8b0f975a37812b15e913465bb14d845db72a4e3e08
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  mayan:
+    image: mayanedms/mayanedms:v4.12.2@sha256:03f7f43a686433e7dfc1151c3df37d8c376149e59b026008a5e846e578f03747
+    entrypoint: ["/usr/local/bin/egx-entrypoint.sh"]
+    command: ["run_all"]
+    # Dev/test only: loopback for a host-run API/worker or browser; deploy/compose.yml publishes none.
+    ports:
+      - "127.0.0.1:8001:8000"
+    environment:
+      # No default and no auto-generated admin password: the wrapper refuses to start without it.
+      MAYAN_ADMIN_PASSWORD: ${MAYAN_ADMIN_PASSWORD:-}
+      MAYAN_AUTOADMIN_PASSWORD: ${MAYAN_ADMIN_PASSWORD:-}
+      MAYAN_SECRET_KEY: ${MAYAN_SECRET_KEY:-egx-mayan-dev-only-secret-key-not-for-production}
+      MAYAN_DATABASES: "{'default':{'ENGINE':'django.db.backends.postgresql','NAME':'mayan','USER':'mayan','PASSWORD':'${MAYAN_DB_PASSWORD:-mayan-db-dev-only}','HOST':'mayan-postgres','PORT':5432}}"
+      MAYAN_CELERY_BROKER_URL: redis://mayan-redis:6379/0
+      MAYAN_CELERY_RESULT_BACKEND: redis://mayan-redis:6379/1
+      MAYAN_LOCK_MANAGER_BACKEND: mayan.apps.lock_manager.backends.redis_lock.RedisLock
+      MAYAN_LOCK_MANAGER_BACKEND_ARGUMENTS: "{'redis_url':'redis://mayan-redis:6379/2'}"
+      MAYAN_DOCUMENTS_FILE_STORAGE_BACKEND: storages.backends.s3.S3Storage
+      MAYAN_DOCUMENTS_FILE_STORAGE_BACKEND_ARGUMENTS: "{'bucket_name':'mayan','endpoint_url':'http://seaweedfs:8333','addressing_style':'path','access_key':'${MAYAN_S3_ACCESS_KEY:-mayan-s3-dev-only}','secret_key':'${MAYAN_S3_SECRET_KEY:-mayan-s3-dev-secret}','region_name':'us-east-1'}"
+      MAYAN_CONVERTER_GRAPHICS_BACKEND_ARGUMENTS: "{'pdftoppm_dpi':300,'pdftoppm_format':'png','pillow_format':'PNG'}"
+      MAYAN_SIGNATURES_KEYSERVER: 127.0.0.1
+      MAYAN_EMAIL_HOST: mailpit
+      MAYAN_EMAIL_PORT: "1025"
+      MAYAN_EMAIL_USE_TLS: "false"
+      MAYAN_EMAIL_USE_SSL: "false"
+      MAYAN_EMAIL_FROM_ADDRESS: mayan@egx.local
+      MAYAN_EMAIL_DEFAULT_FROM_EMAIL: mayan@egx.local
+      # Keycloak OIDC stays the primary login (T7); the model backend remains in the
+      # backend list so the service identity's REST token and the setup job still work.
+      MAYAN_AUTHENTICATION_BACKENDS: "['mayan.apps.authentication.authentication_backends.AuthenticationBackendModelDjangoDefault','mayan.apps.authentication_oidc.authentication_backends.AuthenticationBackendOIDC']"
+      MAYAN_AUTHENTICATION_BACKEND: mayan.apps.authentication_oidc.authentication_backends.AuthenticationBackendOIDC
+      # Browser-facing authorization endpoint vs container-facing token/userinfo/jwks endpoints.
+      MAYAN_AUTHENTICATION_BACKEND_ARGUMENTS: "{'oidc_rp_client_id':'mayan','oidc_rp_client_secret':'mayan-dev-only-secret','oidc_rp_sign_algo':'RS256','oidc_op_authorization_endpoint':'${MAYAN_OIDC_AUTHORITY:-http://127.0.0.1:8080/realms/egx-genesis}/protocol/openid-connect/auth','oidc_op_token_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-http://keycloak:8080/realms/egx-genesis}/protocol/openid-connect/token','oidc_op_user_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-http://keycloak:8080/realms/egx-genesis}/protocol/openid-connect/userinfo','oidc_op_jwks_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-http://keycloak:8080/realms/egx-genesis}/protocol/openid-connect/certs'}"
+      MAYAN_AUTHENTICATION_DISABLE_PASSWORD_RESET: "True"
+      # T7 Genesis-look overlay: local templates, static assets and Arabic catalog (no fork).
+      PYTHONPATH: /opt/egx-overlay
+      # Every Mayan user may open Signed Copies, never the originals (ADR-0059, opt-in).
+      EGX_MAYAN_SHARE_SIGNED_COPIES: ${MAYAN_SHARE_SIGNED_COPIES:-true}
+      MAYAN_COMMON_EXTRA_APPS_PRE: "[egx_mayan_overlay]"
+      MAYAN_COMMON_PROJECT_TITLE: Genesis Documents
+    depends_on:
+      mayan-postgres:
+        condition: service_healthy
+      mayan-redis:
+        condition: service_started
+      seaweedfs:
+        condition: service_started
+    volumes:
+      - mayan-media:/var/lib/mayan
+      - ./docker/mayan/entrypoint.sh:/usr/local/bin/egx-entrypoint.sh:ro
+      # T7 Genesis-look overlay (templates, static, Arabic catalog); compiled at container start.
+      - ./docker/mayan/overlay:/opt/egx-overlay-src:ro
+      # Staged by docker/mayan/fetch-models.sh (pinned tessdata_best, SHA-256 verified).
+      - ./docker/mayan/models:/opt/egx-models:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v4/project/')\" >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # One-shot provisioning: creates the least-privilege Genesis service identity and its role
+  # in Mayan through the REST API (no default admin password remains generated by the image).
+  mayan-setup:
+    image: mayanedms/mayanedms:v4.12.2@sha256:03f7f43a686433e7dfc1151c3df37d8c376149e59b026008a5e846e578f03747
+    restart: "no"
+    entrypoint: ["/opt/mayan-edms/bin/python", "/opt/egx/setup.py"]
+    environment:
+      DJANGO_SETTINGS_MODULE: mayan.settings.production
+      MAYAN_DATABASES: "{'default':{'ENGINE':'django.db.backends.postgresql','NAME':'mayan','USER':'mayan','PASSWORD':'${MAYAN_DB_PASSWORD:-mayan-db-dev-only}','HOST':'mayan-postgres','PORT':5432}}"
+      MAYAN_SECRET_KEY: ${MAYAN_SECRET_KEY:-egx-mayan-dev-only-secret-key-not-for-production}
+      MAYAN_SERVICE_USERNAME: ${MAYAN_SERVICE_USERNAME:-genesis-service}
+      MAYAN_TOKEN_FILE: /run/egx/mayan/service-token
+      # The saved config.yml names the T7 overlay app, so the setup process must import it.
+      PYTHONPATH: /opt/egx-overlay-src
+      # Every Mayan user may open Signed Copies, never the originals (ADR-0059, opt-in).
+      EGX_MAYAN_SHARE_SIGNED_COPIES: ${MAYAN_SHARE_SIGNED_COPIES:-true}
+    depends_on:
+      mayan:
+        condition: service_healthy
+    volumes:
+      - ./docker/mayan/setup.py:/opt/egx/setup.py:ro
+      - ./docker/mayan/overlay:/opt/egx-overlay-src:ro
+      - mayan-media:/var/lib/mayan
+      - mayan-token:/run/egx/mayan
 
   openbao:
     # Dev-mode only (#246): in-memory, unsealed, with a throwaway root token, so the Data Source
@@ -112,3 +260,6 @@ services:
 volumes:
   postgres-data:
   seaweedfs-data:
+  mayan-postgres-data:
+  mayan-media:
+  mayan-token:

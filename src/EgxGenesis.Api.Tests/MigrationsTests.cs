@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using EgxGenesis.Worker;
+using Microsoft.Extensions.Configuration;
 
 namespace EgxGenesis.Api.Tests;
 
@@ -42,6 +43,41 @@ public sealed class MigrationsTests
             "SELECT to_regclass('audit.outbox_messages')::text"));
         Assert.Equal("audit.notifications", await db.ScalarAsync<string>(
             "SELECT to_regclass('audit.notifications')::text"));
+    }
+
+    [Fact]
+    public async Task Email_designer_upgrade_works_on_a_main_state_database()
+    {
+        // A database "at main": bootstrap as it was before T11 (no email schema), then the
+        // normal deploy path: `worker migrate` ensures the module schema with the Platform DDL
+        // login (the only deploy-path identity that can create schemas on an existing
+        // database) and the migration runner converges — no manual step anywhere.
+        var current = await File.ReadAllTextAsync("bootstrap.sql");
+        // T24/#136: the fixed bootstrap owns email by egx_migrator and grants runtime USAGE;
+        // simulate a pre-T24 database by dropping those new lines.
+        var mainBootstrap = current
+            .Replace("CREATE SCHEMA IF NOT EXISTS email AUTHORIZATION egx_migrator;", "")
+            .Replace("ALTER SCHEMA email OWNER TO egx_migrator;", "")
+            .Replace("GRANT USAGE ON SCHEMA email TO egx_audit, egx_workflows;", "");
+        Assert.NotEqual(current, mainBootstrap);
+
+        await using var db = await ThrowawayDatabase.CreateAsync(mainBootstrap);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Platform:DdlConnectionString"] = db.DdlConnectionString })
+            .Build();
+        await WorkerHost.EnsureModuleSchemasAsync(configuration);
+        await MigrationRunner.ApplyAsync(db.DeployConnectionString);
+
+        Assert.Equal("egx_ddl", await db.ScalarAsync<string>(
+            "SELECT schema_owner FROM information_schema.schemata WHERE schema_name = 'email'"));
+        Assert.Equal("email.email_designs", await db.ScalarAsync<string>(
+            "SELECT to_regclass('email.email_designs')::text"));
+        Assert.Equal("email.email_deliveries", await db.ScalarAsync<string>(
+            "SELECT to_regclass('email.email_deliveries')::text"));
+        Assert.True(await db.ScalarAsync<bool>(
+            "SELECT has_schema_privilege('egx_audit', 'email', 'usage')"));
+        Assert.True(await db.ScalarAsync<bool>(
+            "SELECT has_schema_privilege('egx_workflows', 'email', 'usage')"));
     }
 
     [Theory]
@@ -133,6 +169,54 @@ public sealed class MigrationsTests
         finally
         {
             Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public async Task Document_store_rename_keeps_what_was_stored_before_it()
+    {
+        await using var db = await ThrowawayDatabase.CreateAsync();
+        var directory = Path.Combine(Path.GetTempPath(), $"egx-migrations-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            foreach (var source in Directory.GetFiles("migrations", "*.sql"))
+                if (string.CompareOrdinal(Path.GetFileName(source), "062") < 0)
+                    File.Copy(source, Path.Combine(directory, Path.GetFileName(source)));
+            await MigrationRunner.ApplyAsync(db.DeployConnectionString, directory);
+            await using (var admin = new Npgsql.NpgsqlConnection(db.AdminConnectionString))
+            {
+                await admin.OpenAsync();
+                await using var seed = new Npgsql.NpgsqlCommand(
+                    """
+                    INSERT INTO records.attachments (id, application_id, field, file_name, stored_content_type,
+                        size_bytes, sha256, scan_state, storage_key, uploaded_by,
+                        mayan_document_id, mayan_file_id, mayan_state)
+                    VALUES
+                        ('00000000-0000-0000-0000-0000000000a1', gen_random_uuid(), 'f', 'stored.pdf',
+                         'application/pdf', 1, repeat('a', 64), 'Clean', 'k1', gen_random_uuid(), 41, 42, 'Stored'),
+                        ('00000000-0000-0000-0000-0000000000a2', gen_random_uuid(), 'f', 'before-mayan.pdf',
+                         'application/pdf', 1, repeat('a', 64), 'Clean', 'k2', gen_random_uuid(), NULL, NULL, 'None');
+                    INSERT INTO integrations.incidents (application_id, kind, source_key)
+                    VALUES (gen_random_uuid(), 'attachment_mayan', 'attachment:1');
+                    """, admin);
+                await seed.ExecuteNonQueryAsync();
+            }
+
+            await MigrationRunner.ApplyAsync(db.DeployConnectionString);
+
+            Assert.Equal("41:42:Stored:false", await db.ScalarAsync<string>(
+                "SELECT document_id || ':' || document_file_id || ':' || document_state || ':' || legacy_clean FROM records.attachments WHERE file_name = 'stored.pdf'"));
+            // A clean file nothing was ever pushed for stays readable until the backfill stores it.
+            Assert.Equal("None:true", await db.ScalarAsync<string>(
+                "SELECT document_state || ':' || legacy_clean FROM records.attachments WHERE file_name = 'before-mayan.pdf'"));
+            Assert.Equal("attachment_document", await db.ScalarAsync<string>("SELECT kind FROM integrations.incidents"));
+            Assert.Equal(2L, await db.ScalarAsync<long>(
+                "SELECT count(*) FROM pg_class WHERE oid IN ('records.attachments'::regclass, 'integrations.incidents'::regclass) AND relrowsecurity AND relforcerowsecurity"));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
         }
     }
 

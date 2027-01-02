@@ -10,12 +10,14 @@ import {
   ExternalLinkIcon,
   FileTextIcon,
   KeyIcon,
+  MailIcon,
   MinusIcon,
   PlusIcon,
   RocketIcon,
   ShieldAlertIcon,
   UsersIcon,
 } from 'lucide-react'
+import { formatDate } from '../../i18n/format'
 import { useLocale } from '../../i18n/LocaleProvider'
 import type { StringKey } from '../../i18n/strings'
 import { Alert, AlertDescription } from '../../ui/components/alert'
@@ -175,6 +177,12 @@ function ApplicationsTable({ onOpen }: { onOpen: (application: AdminApplication)
               </a>
             </Button>
             <Button asChild variant="outline" size="sm">
+              <a href="/admin/email-designer">
+                <MailIcon className="size-4" aria-hidden="true" />
+                <span>{t('admin.emailDesigner')}</span>
+              </a>
+            </Button>
+            <Button asChild variant="outline" size="sm">
               <a href="/admin/partners">
                 <UsersIcon className="size-4" aria-hidden="true" />
                 <span>{t('partners.title')}</span>
@@ -291,7 +299,7 @@ function RoleHolders({ role, onRevoke }: { role: Role; onRevoke: (grant: RoleGra
 
 function ApplicationAdminScreen({ slug, applicationId, onBack }:
   { slug: string; applicationId: string; onBack: () => void }) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const directory = useDirectorySearch()
   const [picked, setPicked] = useState<DirectoryItem | null>(null)
   const [roleNotice, setRoleNotice] = useState<{ key: StringKey; role: string; name: string } | null>(null)
@@ -301,6 +309,13 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
   const [roles, setRoles] = useState<Role[] | null>(null)
   const [plugins, setPlugins] = useState<PluginRow[] | null>(null)
   const [error, setError] = useState<StringKey | null>(null)
+  const [setupStarted, setSetupStarted] = useState<{ userId: string; expiresAt: string } | null>(null)
+  const [totpBusy, setTotpBusy] = useState<string | null>(null)
+  const [activation, setActivation] = useState<{ userId: string; name: string } | null>(null)
+  const [activationCode, setActivationCode] = useState('')
+  const [activationBusy, setActivationBusy] = useState(false)
+  const [activationError, setActivationError] = useState<StringKey | null>(null)
+  const [activationDone, setActivationDone] = useState(false)
 
   const loadMemberships = useCallback(async () => {
     try {
@@ -380,6 +395,65 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
       await loadMemberships()
     } catch {
       setError('admin.grantFailed')
+    }
+  }
+
+  const openActivation = (userId: string, name: string) => {
+    setActivation({ userId, name })
+    setActivationCode('')
+    setActivationError(null)
+    setActivationDone(false)
+  }
+
+  const startTotp = async (userId: string) => {
+    setError(null)
+    setTotpBusy(userId)
+    try {
+      const response = await adminWrite('POST',
+        `/api/admin/applications/${encodeURIComponent(applicationId)}/users/${encodeURIComponent(userId)}/totp/enroll`)
+      if (!response.ok) {
+        setError('admin.totpStartFailed')
+        setSetupStarted(null)
+        return
+      }
+      const body = await response.json().catch(() => null) as
+        { revision?: number; expiresAt?: string } | null
+      if (!body?.expiresAt) {
+        setError('admin.totpStartFailed')
+        setSetupStarted(null)
+        return
+      }
+      setSetupStarted({ userId, expiresAt: body.expiresAt })
+      const name = memberships?.memberships.find((member) => member.userId === userId)?.displayName
+        ?? userId
+      openActivation(userId, name)
+    } catch {
+      setError('admin.totpStartFailed')
+      setSetupStarted(null)
+    } finally {
+      setTotpBusy(null)
+    }
+  }
+
+  const activateTotp = async () => {
+    if (!activation || activationBusy || !activationCode.trim()) return
+    setActivationBusy(true)
+    setActivationError(null)
+    setActivationDone(false)
+    try {
+      const response = await adminWrite('POST',
+        `/api/admin/applications/${encodeURIComponent(applicationId)}/users/${encodeURIComponent(activation.userId)}/totp/activate`,
+        { code: activationCode.trim() })
+      if (!response.ok) {
+        setActivationError('admin.totpActivateFailed')
+        return
+      }
+      setActivationCode('')
+      setActivationDone(true)
+    } catch {
+      setActivationError('admin.totpActivateFailed')
+    } finally {
+      setActivationBusy(false)
     }
   }
 
@@ -503,6 +577,17 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
                       })}>
                       {t('admin.manageRoles')}
                     </Button>
+                    <Button size="sm" variant="outline" type="button"
+                      loading={totpBusy === membership.userId}
+                      disabled={totpBusy !== null}
+                      onClick={() => void startTotp(membership.userId)}>
+                      {t('admin.totpEnroll')}
+                    </Button>
+                    <Button size="sm" variant="outline" type="button"
+                      onClick={() => openActivation(membership.userId,
+                        membership.displayName ?? membership.userId)}>
+                      {t('admin.totpActivateOpen')}
+                    </Button>
                     <Button size="sm" variant="outline" type="button" onClick={() => void revokeMembership(
                       `/api/admin/applications/${encodeURIComponent(slug)}/memberships/${encodeURIComponent(membership.userId)}`)}>
                       {t('admin.revoke')}
@@ -542,6 +627,57 @@ function ApplicationAdminScreen({ slug, applicationId, onBack }:
           </Table>
         )}
       </div>
+
+      {setupStarted && (
+        <Card>
+          <CardHeader className="border-b border-border pb-3">
+            <CardTitle>
+              <h3 className="text-base font-semibold">{t('admin.totpSetupSentHeading')}</h3>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 pt-5">
+            <p className="text-sm text-muted-foreground">{t('admin.totpSetupSentHelp')}</p>
+            <p role="status" className="text-sm">
+              <span className="font-medium">{t('admin.totpSetupExpires')}: </span>
+              <span>{formatDate(locale, setupStarted.expiresAt)}</span>
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {activation && (
+        <Card>
+          <CardHeader className="border-b border-border pb-3">
+            <CardTitle>
+              <h3 className="text-base font-semibold">
+                {t('admin.totpActivateHeading')} · {activation.name}
+              </h3>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 pt-5">
+            {activationError && (
+              <Alert variant="destructive"><AlertDescription>{t(activationError)}</AlertDescription></Alert>
+            )}
+            {activationDone && (
+              <Alert variant="success">
+                <AlertDescription role="status">{t('admin.totpActivated')}</AlertDescription>
+              </Alert>
+            )}
+            <p className="text-sm text-muted-foreground">{t('admin.totpActivateHelp')}</p>
+            <label htmlFor="admin-totp-activation-code" className="block text-sm font-medium">
+              {t('admin.totpActivateCode')}
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input id="admin-totp-activation-code" value={activationCode} autoComplete="off"
+                onChange={(event) => setActivationCode(event.target.value)} className="min-w-0 flex-1 font-mono" />
+              <Button type="button" loading={activationBusy} disabled={!activationCode.trim()}
+                onClick={() => void activateTotp()}>
+                {t('admin.totpActivate')}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <InstancesScreen applicationId={applicationId} />
 

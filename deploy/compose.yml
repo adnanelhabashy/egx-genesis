@@ -6,6 +6,11 @@
 # never from the repository, ADR-0039) or --env-file. deploy/.env.example lists every key.
 name: egx-genesis
 
+# Mayan, the document store (ADR-0059): included (default) runs it on this host, external uses
+# one that runs elsewhere, off runs without it. Each mode is a file in deploy/mayan.
+include:
+  - mayan/${MAYAN_MODE:-included}.yml
+
 x-module-databases: &module-databases
   Access__ConnectionString: ${ACCESS_CONNECTION_STRING:?ACCESS_CONNECTION_STRING is required}
   Applications__ConnectionString: ${APPLICATIONS_CONNECTION_STRING:?APPLICATIONS_CONNECTION_STRING is required}
@@ -41,6 +46,8 @@ services:
         - telerik_nuget_user
     restart: always
     stop_grace_period: 30s
+    env_file:
+      - mayan/${MAYAN_MODE:-included}.env
     environment:
       <<: *module-databases
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
@@ -86,8 +93,20 @@ services:
       Attachments__Endpoint: ${ATTACHMENTS_ENDPOINT:-http://seaweedfs:8333}
       Attachments__Bucket: ${ATTACHMENTS_BUCKET:-egx-attachments}
       Attachments__Region: ${ATTACHMENTS_REGION:-us-east-1}
-      Attachments__AccessKey: ${ATTACHMENTS_ACCESS_KEY:-}
-      Attachments__SecretKey: ${ATTACHMENTS_SECRET_KEY:-}
+      Attachments__AccessKey: ${ATTACHMENTS_ACCESS_KEY:?ATTACHMENTS_ACCESS_KEY is required}
+      Attachments__SecretKey: ${ATTACHMENTS_SECRET_KEY:?ATTACHMENTS_SECRET_KEY is required}
+      # ADR-0060: Saved Signature Images are AES-256-GCM encrypted with a key held by
+      # reference (Secrets:<SignatureImageKey>); never a value in the host file.
+      Signatures__ImageKeyReference: ${SIGNATURE_IMAGE_KEY_REFERENCE:-SignatureImageKey}
+      Secrets__SignatureImageKey: ${SIGNATURE_IMAGE_KEY:?SIGNATURE_IMAGE_KEY is required}
+      # ADR-0061: the rendered Email Approval delivery is sealed with a key by reference.
+      EmailDesigner__DeliveryKeySecret: ${EMAIL_DESIGNER_DELIVERY_KEY_SECRET:-EmailDesigner:DeliveryKey}
+      Secrets__EmailDesigner__DeliveryKey: ${EMAIL_DESIGNER_DELIVERY_KEY:?EMAIL_DESIGNER_DELIVERY_KEY is required}
+      # ADR-0061/T9: the approval link base URL (External Application host) and the TOTP
+      # secret sealing key by reference (Secrets:<reference>, 32 bytes base64).
+      EmailApproval__BaseUrl: ${EMAIL_APPROVAL_BASE_URL:?EMAIL_APPROVAL_BASE_URL is required}
+      EmailApproval__TotpKeySecret: ${EMAIL_APPROVAL_TOTP_KEY_SECRET:-EmailApproval:TotpKey}
+      Secrets__EmailApproval__TotpKey: ${EMAIL_APPROVAL_TOTP_KEY:?EMAIL_APPROVAL_TOTP_KEY is required}
       # Data Source secrets (#246). Dev-mode custody only until #230 supplies a real endpoint
       # and a least-privilege token; an empty token fails resolution closed.
       Integrations__OpenBao__Url: ${OPENBAO_URL:-http://openbao:8200}
@@ -98,6 +117,7 @@ services:
         target: /var/lib/egx/keyring
         bind:
           create_host_path: false
+      - mayan-token:/run/egx/mayan:ro
     ports:
       - "${EGX_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8080}:8080"
     healthcheck:
@@ -121,6 +141,8 @@ services:
       dockerfile: deploy/images/worker.Dockerfile
     restart: always
     stop_grace_period: 30s
+    env_file:
+      - mayan/${MAYAN_MODE:-included}.env
     environment:
       <<: *module-databases
       Migrations__ConnectionString: ${MIGRATIONS_CONNECTION_STRING:?MIGRATIONS_CONNECTION_STRING is required}
@@ -160,6 +182,14 @@ services:
       Attachments__SecretKey: ${ATTACHMENTS_SECRET_KEY:-}
       Attachments__ClamAvHost: ${ATTACHMENTS_CLAMAV_HOST:-127.0.0.1}
       Attachments__ClamAvPort: ${ATTACHMENTS_CLAMAV_PORT:-3310}
+      # ADR-0061: the outbox worker unseals the Email Approval delivery with this key by reference.
+      EmailDesigner__DeliveryKeySecret: ${EMAIL_DESIGNER_DELIVERY_KEY_SECRET:-EmailDesigner:DeliveryKey}
+      Secrets__EmailDesigner__DeliveryKey: ${EMAIL_DESIGNER_DELIVERY_KEY:?EMAIL_DESIGNER_DELIVERY_KEY is required}
+      # ADR-0061: the worker opens the Human Tasks, so it builds the approval link. It never
+      # needs the TOTP sealing key.
+      EmailApproval__BaseUrl: ${EMAIL_APPROVAL_BASE_URL:?EMAIL_APPROVAL_BASE_URL is required}
+    volumes:
+      - mayan-token:/run/egx/mayan:ro
     healthcheck:
       test:
         - CMD
@@ -174,19 +204,37 @@ services:
       retries: 12
       start_period: 20s
 
-  # Private Attachment object storage (ADR-0028, #79): one S3-compatible node per host.
-  # The S3 port is never published; only this host's API and worker reach it.
+  # Private object storage (ADR-0028, #79): one S3-compatible node per host, its identity
+  # rendered from the environment at start. The S3 port is never published.
   seaweedfs:
     image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f}
     restart: always
-    command: server -dir=/data -s3 -s3.port=8333
+    entrypoint: ["/bin/sh", "/etc/seaweedfs/entrypoint.sh"]
+    command: server -dir=/data -volume.max=${SEAWEEDFS_VOLUME_MAX:-100} -s3 -s3.port=8333 -s3.config=/tmp/s3.json
+    environment:
+      S3_ATTACHMENTS_ACCESS_KEY: ${ATTACHMENTS_ACCESS_KEY:?ATTACHMENTS_ACCESS_KEY is required}
+      S3_ATTACHMENTS_SECRET_KEY: ${ATTACHMENTS_SECRET_KEY:?ATTACHMENTS_SECRET_KEY is required}
     volumes:
       - seaweedfs-data:/data
+      - ../docker/seaweedfs/entrypoint.sh:/etc/seaweedfs/entrypoint.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 8333 || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 12
+
+  # Creates the bucket on a fresh volume; idempotent when it already exists.
+  seaweedfs-init:
+    image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f}
+    restart: "no"
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        echo s3.bucket.list | weed shell -master=seaweedfs:9333 | grep -qw egx-attachments ||
+        echo "s3.bucket.create -name egx-attachments" | weed shell -master=seaweedfs:9333
 
   # Dev-mode OpenBao for a test host (#246); production custody is #230. Never start this
   # profile in production: it keeps every secret in memory and unseals itself.

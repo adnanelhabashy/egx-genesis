@@ -53,6 +53,9 @@ internal sealed class OutboxWorker(
         var batch = await ClaimAsync(cancellationToken);
         if (batch.Count == 0)
         {
+            // T16: sealed approval deliveries whose token expired/was withdrawn (for example
+            // after a terminal no-relay failure) are failed and wiped even with nothing claimed.
+            await PurgeExpiredApprovalDeliveriesAsync(cancellationToken);
             await UpdateBacklogMetricsAsync(cancellationToken);
             return 0;
         }
@@ -71,6 +74,20 @@ internal sealed class OutboxWorker(
                 if (!Guid.TryParse(values.GetValueOrDefault("userId"), out var userId))
                 {
                     await FailAsync(message.Id, "the payload names no user", cancellationToken);
+                    continue;
+                }
+
+                // The Admin-designed approval email (T11): a sealed delivery row holds the
+                // rendered mail and the single-use URL; sending wipes it in the acknowledge
+                // transaction, so the token never persists in clear text.
+                if (message.Kind == EmailDesigner.ApprovalKind)
+                {
+                    // Tests construct the worker without a DI secret store; the configuration
+                    // fallback covers that the same way production's ConfigurationSecretStore does.
+                    var secrets = scope.ServiceProvider.GetService<ISecretStore>()
+                        ?? new ConfigurationSecretStore(configuration);
+                    await SendApprovalAsync(message.Id, message.ApplicationId, userId, values, sender,
+                        directory, relayConfigured, secrets, cancellationToken);
                     continue;
                 }
 
@@ -109,8 +126,75 @@ internal sealed class OutboxWorker(
                 await RetryAsync(message.Id, cancellationToken);
             }
         }
+        await PurgeExpiredApprovalDeliveriesAsync(cancellationToken);
         await UpdateBacklogMetricsAsync(cancellationToken);
         return batch.Count;
+    }
+
+    private async Task SendApprovalAsync(Guid messageId, Guid applicationId, Guid userId,
+        IReadOnlyDictionary<string, string> values, IRelaySender sender, IDirectory directory,
+        bool relayConfigured, ISecretStore secrets, CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(values.GetValueOrDefault("deliveryId"), out var deliveryId))
+        {
+            await FailAsync(messageId, "the payload names no delivery", cancellationToken);
+            return;
+        }
+        var deliveries = new ApprovalEmailDeliveries(
+            () => configuration["Audit:ConnectionString"]
+                ?? throw new InvalidOperationException("Audit:ConnectionString is required for the outbox (ADR-0037)."),
+            secrets, configuration["EmailDesigner:DeliveryKeySecret"] ?? "EmailDesigner:DeliveryKey");
+        var mail = await deliveries.ReadPendingAsync(deliveryId, cancellationToken);
+        if (mail is null)
+        {
+            await FailApprovalAsync(messageId, deliveryId,
+                "the delivery is missing or not pending", cancellationToken);
+            return;
+        }
+
+        if (!relayConfigured)
+        {
+            // The approval email is the ONLY channel for an email-only approver: unlike the
+            // in-app kinds it must never acknowledge as Sent without delivery, or the sealed
+            // link would be wiped and nothing usable would remain (T17). Fail terminally with
+            // a clear reason; the delivery row stays Pending and sealed so T9's reissue can
+            // recover it once a relay exists.
+            await FailAsync(messageId,
+                "no email relay is configured; the approval email was not sent", cancellationToken);
+            return;
+        }
+
+        var to = await directory.FindEmailByIdAsync(userId, cancellationToken);
+        if (string.IsNullOrWhiteSpace(to))
+        {
+            await FailApprovalAsync(messageId, deliveryId,
+                "the recipient has no directory email", cancellationToken);
+            return;
+        }
+        var enrollment = mail.Purpose == "enrollment";
+        var subject = enrollment
+            ? (mail.Language == "ar" ? EmailDesigner.EnrollmentSubjectAr : EmailDesigner.EnrollmentSubjectEn)
+            : (mail.Language == "ar" ? EmailDesigner.ApprovalSubjectAr : EmailDesigner.ApprovalSubjectEn);
+        var email = new RelayEmail(to, subject, mail.Text, mail.Html, mail.Images);
+        // T23 (T21 item 7): lock and revalidate the token + delivery, send, and mark sent in
+        // one transaction. A concurrent reissue/withdrawal waits on the token row, so a
+        // withdrawn link can never be sent as current; if it won first, nothing is sent.
+        var sent = await WorkerScopeAsync(async conn =>
+        {
+            if (!await deliveries.LockForSendAsync(conn, deliveryId, userId, mail.TokenId,
+                    mail.Purpose, mail.SetupRevision, cancellationToken))
+            {
+                await deliveries.FailSendAsync(messageId, deliveryId, conn, cancellationToken);
+                return false;
+            }
+            await sender.SendAsync(email, cancellationToken);
+            await deliveries.MarkSentAsync(messageId, applicationId, userId, deliveryId, conn,
+                cancellationToken, mail.Purpose);
+            return true;
+        }, cancellationToken);
+        if (!sent)
+            logger.LogWarning("Outbox message {MessageId} failed: {Reason}.", messageId,
+                "the approval link is no longer active");
     }
 
     private Task UpdateBacklogMetricsAsync(CancellationToken cancellationToken) =>
@@ -194,6 +278,64 @@ internal sealed class OutboxWorker(
                 conn);
             sent.Parameters.AddWithValue(message.Id);
             await sent.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        }, cancellationToken);
+
+    private Task FailApprovalAsync(Guid messageId, Guid deliveryId, string reason,
+        CancellationToken cancellationToken) =>
+        WorkerScopeAsync(async conn =>
+        {
+            // A permanently undeliverable approval email must not leave its sealed link Pending:
+            // fail and wipe the delivery in the same transaction as the outbox message.
+            logger.LogWarning("Outbox message {MessageId} failed: {Reason}.", messageId, reason);
+            await using (var wipe = new NpgsqlCommand(
+                """
+                UPDATE email.email_deliveries
+                SET state = 'Failed', html_cipher = NULL, text_cipher = NULL, url_cipher = NULL,
+                    images_cipher = NULL
+                WHERE id = $1 AND state = 'Pending'
+                """, conn))
+            {
+                wipe.Parameters.AddWithValue(deliveryId);
+                await wipe.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await using var cmd = new NpgsqlCommand(
+                "UPDATE audit.outbox_messages SET state = 'Failed', attempts = attempts + 1, claimed_at = NULL WHERE id = $1",
+                conn);
+            cmd.Parameters.AddWithValue(messageId);
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        }, cancellationToken);
+
+    private Task PurgeExpiredApprovalDeliveriesAsync(CancellationToken cancellationToken) =>
+        WorkerScopeAsync(async conn =>
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                UPDATE email.email_deliveries d
+                SET state = 'Failed', html_cipher = NULL, text_cipher = NULL, url_cipher = NULL,
+                    images_cipher = NULL
+                WHERE d.state = 'Pending'
+                  AND (
+                    (d.purpose = 'approval' AND d.token_id IS NOT NULL
+                     AND NOT EXISTS (
+                       SELECT 1 FROM email.approval_tokens t
+                       WHERE t.id = d.token_id AND t.consumed_at IS NULL
+                         AND t.invalidated_at IS NULL AND t.expires_at > clock_timestamp()))
+                    OR (d.purpose = 'approval' AND d.token_id IS NULL
+                        AND d.created_at <= clock_timestamp() - interval '72 hours')
+                    OR (d.purpose = 'enrollment'
+                        AND NOT EXISTS (
+                          SELECT 1 FROM email.approver_totp_credentials c
+                          WHERE c.user_id = d.user_id
+                            AND c.enrollment_revision = d.setup_revision
+                            AND c.setup_hash IS NOT NULL
+                            AND c.setup_expires_at > clock_timestamp()
+                            AND c.pending_secret_cipher IS NULL
+                            AND c.confirmed_at IS NULL AND c.secret_cipher IS NULL))
+                  )
+                """, conn);
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
             return 0;
         }, cancellationToken);
 

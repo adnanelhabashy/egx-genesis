@@ -4,7 +4,9 @@ namespace EgxGenesis.Api.Tests;
 
 internal static class PostgresBootstrap
 {
-    public static async Task ApplyAsync(string databaseName)
+    /// <param name="bootstrapSql">Optional bootstrap override; the default reads bootstrap.sql.
+    /// Tests simulating an older database pass a stripped copy.</param>
+    public static async Task ApplyAsync(string databaseName, string? bootstrapSql = null)
     {
         var start = new ProcessStartInfo("docker")
         {
@@ -38,7 +40,7 @@ internal static class PostgresBootstrap
 
         using var process = Process.Start(start)!;
         var errors = process.StandardError.ReadToEndAsync();
-        await process.StandardInput.WriteAsync(await File.ReadAllTextAsync("bootstrap.sql"));
+        await process.StandardInput.WriteAsync(bootstrapSql ?? await File.ReadAllTextAsync("bootstrap.sql"));
         process.StandardInput.Close();
         await process.WaitForExitAsync();
         Assert.True(process.ExitCode == 0, await errors);

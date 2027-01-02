@@ -96,6 +96,9 @@ for role in applications access records workflows rules integrations endpoints a
 done
 docker compose exec -T postgres psql -U "${POSTGRES_USER:-egx}" -d "${POSTGRES_DB:-egx_genesis}" \
   -v ON_ERROR_STOP=1 "${verifiers[@]}" -f - < docker/postgres/bootstrap.sql
+# Email schema privileges (T24/#136): a fresh bootstrap must leave the runtime roles able to use it.
+docker compose exec -T postgres psql -U "${POSTGRES_USER:-egx}" -d "${POSTGRES_DB:-egx_genesis}" \
+  -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF NOT (has_schema_privilege('egx_audit','email','usage') AND has_schema_privilege('egx_workflows','email','usage')) THEN RAISE EXCEPTION 'email schema USAGE missing for runtime roles'; END IF; END \$\$;"
 
 if [[ "$only" != web ]]; then
   if [[ "$mode" == "--all" ]]; then

@@ -1,7 +1,7 @@
 // #177: one Human Task step in the Runtime (#176): the pinned Form Version on its Business
 // Record, the fields the caller may write, the step's outcomes, save progress, release and
 // reassign, and the "Completed, processing" poll until the Worker delivered the resume.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2Icon, FileTextIcon, InfoIcon, RotateCcwIcon, SaveIcon } from 'lucide-react'
 import { csrfToken } from '../csrf'
 import FormRenderer, { type FormRendererHandle } from '../forms/FormRenderer'
@@ -26,6 +26,11 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '../ui/comp
 import { Skeleton } from '../ui/components/skeleton'
 import { StatusBadge, taskStateTone } from '../ui/components/status-badge'
 import { Textarea } from '../ui/components/textarea'
+import SignatureStep, {
+  type SignatureInfo,
+  type SignatureState,
+  type SignatureSubmission,
+} from './SignatureStep'
 import { taskFormSchema, taskSubmission } from './taskForm'
 import { TaskReassignCard } from './TaskReassignCard'
 import { taskStateKey } from './taskState'
@@ -41,6 +46,7 @@ interface TaskStepInfo {
   recordId: string
   allowedOutcomes: string[]
   commentRequiredOutcomes?: string[]
+  signature?: SignatureInfo | null
 }
 
 export interface TaskPreviousCompletion {
@@ -57,6 +63,8 @@ export interface TaskStep {
   writableFields: string[]
   previousCompletion?: TaskPreviousCompletion | null
   processing: boolean
+  signature?: SignatureInfo | null
+  signatureState?: SignatureState | null
 }
 
 export interface TaskScreenProps {
@@ -86,6 +94,22 @@ function problemMessages(body: unknown): string[] {
   return messages
 }
 
+// T8: server signature refusals map to localized messages; the task stays open.
+function signatureErrorKey(error: string | undefined): StringKey {
+  switch (error) {
+    case 'signature_non_pdf': return 'signature.nonPdfServer'
+    case 'signature_method_not_allowed': return 'signature.methodNotAllowed'
+    case 'signature_image_not_found': return 'signature.imageNotFound'
+    case 'signature_placement_invalid': return 'signature.placementInvalid'
+    case 'signature_required': return 'signature.required'
+    case 'signature_image_invalid': return 'signature.imageInvalid'
+    case 'signature_field_hidden': return 'signature.hidden'
+    case 'signature_field_missing': return 'signature.missing'
+    case 'document_store_unavailable': return 'signature.unavailable'
+    default: return 'signature.refused'
+  }
+}
+
 export default function TaskScreen({ taskId, applicationId, theme, onReleased }: TaskScreenProps) {
   const { t, locale } = useLocale()
   const [step, setStep] = useState<TaskStep | null>(null)
@@ -94,6 +118,10 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [reloads, setReloads] = useState(0)
+  const [signatureSubmission, setSignatureSubmission] = useState<SignatureSubmission | null>(null)
+  const onSignatureChange = useCallback((submission: SignatureSubmission | null) => {
+    setSignatureSubmission(submission)
+  }, [])
   const form = useRef<FormRendererHandle | null>(null)
   const hostApplicationId = applicationId
     ?? new URLSearchParams(location.search).get('applicationId')
@@ -184,6 +212,7 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
       const response = await fetch(url, { credentials: 'same-origin' })
       if (!response.ok) return
       setStep((await response.json()) as TaskStep)
+      setSignatureSubmission(null)
       setReloads((count) => count + 1)
     } catch {
       // The notice stays; the next action tries again.
@@ -207,7 +236,15 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
     }
   }
 
+  // An Attachment that is not ready yet has no value, so sending now would drop the file.
+  const attachmentPending = () => {
+    if (!form.current?.pendingAttachment?.()) return false
+    setNotice(t('attachment.wait'))
+    return true
+  }
+
   const save = async () => {
+    if (attachmentPending()) return
     try {
       const { response, payload } = await post('save', { data: values() })
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
@@ -227,19 +264,41 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
 
   const commentRequiredOutcomes = step.commentRequiredOutcomes ?? step.task.commentRequiredOutcomes ?? []
 
+  const signatureInfo = step.signature ?? step.task.signature ?? null
+  const signatureEnabled = signatureInfo?.enabled === true
+  const signsOutcome = (outcome: string) => signatureEnabled
+    && outcome !== 'Reject' && outcome !== 'Return'
+  const signatureReady = step.signatureState?.state === 'ready' && signatureSubmission !== null
+    && Boolean(signatureSubmission.intentId)
+
   const complete = async (outcome: string) => {
+    if (attachmentPending()) return
     if (commentRequiredOutcomes.includes(outcome) && comment.trim() === '') {
       setNotice(t('runtime.commentRequired'))
       return
     }
+    if (signsOutcome(outcome)) {
+      if (step.signatureState?.state !== 'ready') { setNotice(t('signature.notReady')); return }
+      if (signatureSubmission === null || !signatureSubmission.intentId) {
+        setNotice(t('signature.required'))
+        return
+      }
+    }
+    const completionBody: Record<string, unknown> = { outcome, data: values(), comment }
+    if (signsOutcome(outcome) && signatureSubmission !== null)
+      completionBody.signature = signatureSubmission
     try {
-      const { response, payload } = await post('complete', { outcome, data: values(), comment })
+      const { response, payload } = await post('complete', completionBody)
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
       if (response.status === 409) { await changed(); return }
       if (!response.ok) {
         const error = (payload as { error?: string } | undefined)?.error
         if (error === 'comment_required') { setNotice(t('runtime.commentRequired')); return }
         if (error === 'comment_too_long') { setNotice(t('runtime.commentTooLong')); return }
+        if (error?.startsWith('signature_') || error === 'document_store_unavailable') {
+          setNotice(t(signatureErrorKey(error)))
+          return
+        }
         setNotice(problemMessages(payload).map((text) => fieldMessage(locale, text)).join(' ') || t('runtime.completeFailed'))
         return
       }
@@ -248,6 +307,9 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
         ...current,
         task: { ...current.task, state: 'Completed', revision: body?.revision ?? current.task.revision },
         processing: body?.processing ?? false,
+        signatureState: signsOutcome(outcome) && current.signatureState
+          ? { ...current.signatureState, state: 'signed' }
+          : current.signatureState,
       } : current)
       setNotice(null)
     } catch {
@@ -360,8 +422,37 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
                 theme={theme}
                 initialData={step.record.data}
                 recordId={step.task.recordId}
+                taskId={taskId}
                 onReady={(handle) => { form.current = handle }}
               />
+            )}
+            {signatureEnabled && signatureInfo && step.signatureState && (
+              <div className="mt-6">
+                {completed ? (
+                  step.signatureState.state === 'signed' ? (
+                    <Alert variant="success">
+                      <AlertDescription>
+                        <p>{t('signature.signedInfo')}</p>
+                        <a
+                          className="mt-1 inline-block text-primary underline-offset-4 hover:underline"
+                          href={`/api/tasks/${encodeURIComponent(taskId)}/signed-copy?applicationId=${encodeURIComponent(step.task.applicationId)}`}
+                        >
+                          {t('signature.signedCopy')}
+                        </a>
+                      </AlertDescription>
+                    </Alert>
+                  ) : null
+                ) : (
+                  <SignatureStep
+                    key={`${taskId}:${step.task.revision}:${reloads}`}
+                    taskId={taskId}
+                    applicationId={step.task.applicationId}
+                    signature={signatureInfo}
+                    state={step.signatureState}
+                    onChange={onSignatureChange}
+                  />
+                )}
+              </div>
             )}
             <div className="mt-6 space-y-2">
               <div className="flex items-center gap-1">
@@ -411,24 +502,34 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
               )}
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              {step.allowedOutcomes.map((outcome, index) => (
-                <Button
-                  key={outcome}
-                  type="button"
-                  variant={index === 0 ? 'default' : 'secondary'}
-                  disabled={busy || completed}
-                  onClick={() => void complete(outcome)}
-                  className="max-md:min-h-11"
-                >
-                  {index === 0 && <CheckCircle2Icon className="size-4" aria-hidden="true" />}
-                  <span>{outcomeLabel(outcome)}</span>{' '}
-                  {commentRequiredOutcomes.includes(outcome) && (
-                    <span className="text-xs font-normal opacity-80">
-                      ({t('runtime.commentRequiredMarker')})
-                    </span>
-                  )}
-                </Button>
-              ))}
+              {step.allowedOutcomes.map((outcome, index) => {
+                const needsSignature = signsOutcome(outcome)
+                const blockedBySignature = needsSignature && !signatureReady
+                return (
+                  <Button
+                    key={outcome}
+                    type="button"
+                    variant={index === 0 ? 'default' : 'secondary'}
+                    disabled={busy || completed || blockedBySignature}
+                    title={needsSignature && !signatureReady
+                      ? t(step.signatureState?.state !== 'ready' ? 'signature.notReady' : 'signature.required')
+                      : undefined}
+                    onClick={() => void complete(outcome)}
+                    className="max-md:min-h-11"
+                  >
+                    {index === 0 && <CheckCircle2Icon className="size-4" aria-hidden="true" />}
+                    <span>{outcomeLabel(outcome)}</span>{' '}
+                    {commentRequiredOutcomes.includes(outcome) && (
+                      <span className="text-xs font-normal opacity-80">
+                        ({t('runtime.commentRequiredMarker')})
+                      </span>
+                    )}
+                    {needsSignature && (
+                      <span className="sr-only"> {t('signature.required')}</span>
+                    )}
+                  </Button>
+                )
+              })}
             </div>
           </CardFooter>
         </Card>

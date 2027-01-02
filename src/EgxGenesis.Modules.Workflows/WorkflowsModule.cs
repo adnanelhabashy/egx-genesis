@@ -9,6 +9,7 @@ using EgxGenesis.Modules.Audit;
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Plugins;
 using EgxGenesis.Persistence;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NpgsqlTypes;
@@ -37,7 +38,32 @@ public sealed record AssignableRoleHolders(string? TaskRole, string? Role, IRead
 public sealed record HumanTaskStepInfo(Guid Id, Guid ApplicationId, string Name, int Revision, string State,
     string AssignmentRule, Guid? AssigneeId, string? AssignmentRole, Guid? ClaimedBy,
     string FormKey, int FormVersion, Guid RecordId, IReadOnlyList<string> AllowedOutcomes,
-    IReadOnlyList<string> CommentRequiredOutcomes);
+    IReadOnlyList<string> CommentRequiredOutcomes, SignatureStepSnapshot? Signature = null,
+    EmailApprovalStepSnapshot? EmailApproval = null);
+
+/// <summary>T9: the receipt shown after an Email Approval decision; no document bytes and no
+/// Outcome Comment free text (the comment stays in the authorized task history).</summary>
+public sealed record EmailApprovalReceipt(Guid ApplicationId, Guid HumanTaskId, string Outcome,
+    string Decision, DateTimeOffset CompletedAt, Guid ApproverId, string? Method,
+    string? OriginalSha256, string? SignedSha256, string? SignedDocumentId, string? SignedFileId,
+    string? CommentRef);
+
+/// <summary>T23 (ADR-0061): the Admin started a pending enrollment; the setup link went only
+/// to the approver's directory email, so no code, token or seed is returned here.</summary>
+public sealed record AdminEnrollmentStarted(int Revision, DateTimeOffset ExpiresAt);
+
+/// <summary>T9: the decision context passed into CompleteTask so the token is consumed and
+/// the ticket invalidated in the same transaction as the outcome and resume outbox.</summary>
+public sealed record EmailApprovalDecision(Guid TokenId, string TokenHash, Guid TicketId,
+    Guid ApproverId, int AssignmentRevision, EmailApprovalBinding Binding);
+
+/// <summary>T8: the Signature Step's readiness on the step read. A non-PDF Attachment is
+/// reported here so the approver sees no signature UI; the server refuses the completion too.</summary>
+public sealed record SignatureStepState(Guid? AttachmentId, string State, int? PageCount = null,
+    string? Error = null, string? SignedSha256 = null, string? SignedDocumentId = null);
+
+public sealed record SignaturePageResult(AttachmentOutcome Outcome, byte[]? Bytes = null,
+    string? ContentType = null, Guid? IntentId = null);
 
 /// <summary>Who completed a Human Task, with which outcome and when (#176): later steps read
 /// it, e.g. to assign the work back to the earlier actor.</summary>
@@ -52,7 +78,8 @@ public sealed record HumanTaskPreviousCompletion(string Outcome, string? Comment
 /// facts once the task is done.</summary>
 public sealed record HumanTaskStep(HumanTaskStepInfo Task, string FormSchema, BusinessRecord Record,
     string Entity, IReadOnlyList<string> WritableFields, HumanTaskCompletedFacts? CompletedFacts,
-    bool Processing, HumanTaskPreviousCompletion? PreviousCompletion = null);
+    bool Processing, HumanTaskPreviousCompletion? PreviousCompletion = null,
+    SignatureStepState? SignatureState = null);
 
 public enum TaskCompletionStatus
 {
@@ -71,11 +98,21 @@ public enum TaskCompletionStatus
     Invalid,
     /// <summary>The Business Record changed since the step read it; reload and retry.</summary>
     RecordConflict,
+    /// <summary>A Signature Step approval was submitted without a signature.</summary>
+    SignatureRequired,
+    /// <summary>The signature was refused (non-PDF, encrypted, active content, hidden field,
+    /// wrong method/image, changed source); the task stays open.</summary>
+    SignatureRefused,
+    /// <summary>The document store is unreachable; retry later, nothing was signed.</summary>
+    SignatureUnavailable,
+    /// <summary>T9: the Email Approval token/ticket was refused or expired; the task stays open.</summary>
+    EmailApprovalRefused,
 }
 
 public sealed record HumanTaskCompletion(TaskCompletionStatus Status, int Revision, string? Outcome = null,
     string? Field = null, IReadOnlyList<RecordError>? Errors = null, SubmissionReceipt? Receipt = null,
-    string[]? AllowedOutcomes = null, IReadOnlyDictionary<string, string[]>? FieldErrors = null);
+    string[]? AllowedOutcomes = null, IReadOnlyDictionary<string, string[]>? FieldErrors = null,
+    string? Error = null);
 
 public sealed record StepTaskMatch(Guid TaskId, int Revision, string ActivityId,
     string[] AllowedOutcomes, bool IsOpen, bool MatchesActivity, Guid? RecordId);
@@ -129,7 +166,9 @@ public interface IWorkflows
         string? escalationRole = null, bool isSubmissionPoint = false,
         IReadOnlyCollection<string>? commentRequiredOutcomes = null,
         IReadOnlyDictionary<string, string>? fieldAccess = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        SignatureStepSnapshot? signature = null,
+        EmailApprovalStepSnapshot? emailApproval = null);
 
     /// <summary>Stores a Human Task whose Assignment could not be resolved — no manager, an
     /// unknown DN, a manager without Membership, a failed directory call, a missing Requester
@@ -166,6 +205,30 @@ public interface IWorkflows
     Task<HumanTaskStep?> GetTaskAsync(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
 
+    /// <summary>Pins a task-scoped Attachment request to the task's actual Record, field and
+    /// effective step field access (ADR-0059, T5 gate): the caller must see the task and hold
+    /// read on the field under its role, and the step snapshot must not hide the field. The
+    /// Attachment must belong to the task's Record; anything else is null (uniform 404).</summary>
+    Task<TaskAttachmentPin?> ResolveTaskAttachmentAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid attachmentId, CancellationToken cancellationToken = default);
+
+    /// <summary>The task-scoped Record and hidden-field pin for a search (no single Attachment):
+    /// every hit is still re-authorized by AttachmentsModule, and a field the step hides is
+    /// excluded. Null (a uniform empty/404) for anyone who may not see the task.</summary>
+    Task<TaskAttachmentPin?> ResolveTaskScopeAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
+
+    /// <summary>T8: one server-authorized page image of the Signature Step's PDF, through the
+    /// same task pin and proxy as a preview; never a document store URL.</summary>
+    Task<SignaturePageResult> GetSignaturePageAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, int pageNumber, CancellationToken cancellationToken = default,
+        EmailApprovalBinding? expectedBinding = null);
+
+    /// <summary>T8: the Signed Copy is reachable only after the task committed (never before),
+    /// and only to a person who may open the task; bytes are hash-verified on read.</summary>
+    Task<SignedCopyBytes> GetSignedCopyAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
+
     /// <summary>Whether the caller is a Member holding the Escalation Application Role of an
     /// Escalated task (#447); such a holder may open and reassign that task without the
     /// 'reassign' permission.</summary>
@@ -187,7 +250,29 @@ public interface IWorkflows
     Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
         string? comment = null, CancellationToken cancellationToken = default,
-        ApplicationTransaction? transaction = null);
+        ApplicationTransaction? transaction = null, SignatureSubmission? signature = null,
+        string? actorDisplayName = null, EmailApprovalDecision? emailApproval = null);
+
+    /// <summary>T9: (re)issues the Email Approval token for the named assignee and queues the
+    /// link-only email; any old active token and its sealed delivery are superseded. The raw
+    /// token is never returned.</summary>
+    Task<EmailApprovalIssueResult> IssueEmailApprovalAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default);
+
+    /// <summary>T9: the token binding is still the task's open assignment and exact source.</summary>
+    Task<EmailApprovalSourceStatus> ValidateEmailApprovalAsync(Guid applicationId, Guid taskId,
+        Guid approverId, int assignmentRevision, EmailApprovalBinding binding,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>T23: Admin starts a two-party enrollment; the system sends a single-use setup
+    /// link to the approver's directory email through the outbox and returns no secret/code.</summary>
+    Task<AdminEnrollmentStarted> StartAdminTotpEnrollmentAsync(Guid applicationId, Guid userId,
+        Guid adminId, CancellationToken cancellationToken = default,
+        Func<NpgsqlConnection, NpgsqlTransaction, Task>? audit = null);
+
+    /// <summary>T9: the completed task's receipt for the named approver (no document bytes).</summary>
+    Task<EmailApprovalReceipt?> GetEmailApprovalReceiptAsync(Guid applicationId, Guid taskId,
+        Guid approverId, CancellationToken cancellationToken = default);
 
     /// <summary>Looks up the task for a Business Record and activity inside the caller's Partner
     /// scope (#90), returning null when no visible task exists for that record.</summary>
@@ -268,7 +353,10 @@ public interface IWorkflows
 internal sealed partial class WorkflowsModule(Func<string> connectionString, IRecords? records = null,
     IApplications? applications = null, IAccess? access = null, Func<string?>? appConnectionString = null,
     IPartnerScope? partnerScope = null, TimeProvider? timeProvider = null, IOutbox? outbox = null,
-    IAudit? audit = null, ISubmissions? submissions = null)
+    IAudit? audit = null, ISubmissions? submissions = null, Func<IAttachments?>? attachments = null,
+    Func<ISignatures?>? signatures = null, EmailApprovals? emailApprovals = null,
+    ApprovalEmailSender? approvalEmailSender = null, Func<string?>? approvalBaseUrl = null,
+    Func<IUserPreferencesStore?>? preferences = null)
     : IWorkflows
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -285,7 +373,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         string? escalationRole = null, bool isSubmissionPoint = false,
         IReadOnlyCollection<string>? commentRequiredOutcomes = null,
         IReadOnlyDictionary<string, string>? fieldAccess = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        SignatureStepSnapshot? signature = null,
+        EmailApprovalStepSnapshot? emailApproval = null)
     {
         assignmentRole = string.IsNullOrWhiteSpace(assignmentRole) ? null : assignmentRole;
         if ((assigneeId is null) == (assignmentRole is null))
@@ -313,6 +403,43 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             .Select(outcome => outcome.Trim())
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+
+        var signatureSnapshot = signature is { Enabled: true }
+            ? signature with
+            {
+                Field = signature.Field?.Trim(),
+                Methods = signature.Methods.Where(SignatureMethods.IsValid).Distinct(StringComparer.Ordinal).ToArray(),
+            }
+            : SignatureStepSnapshot.Disabled;
+        if (signatureSnapshot.Enabled && (string.IsNullOrWhiteSpace(signatureSnapshot.Field)
+            || signatureSnapshot.Methods.Length == 0
+            || !SignaturePlacements.IsValidMode(signatureSnapshot.PlacementMode)))
+            throw new ArgumentException("A Signature Step needs a field, allowed methods and a placement mode.",
+                nameof(signature));
+        // ADR-0060: a Signature Step's Reject always requires an Outcome Comment.
+        if (signatureSnapshot.Enabled)
+            commentRequired = commentRequired
+                .Append(HumanTaskOutcomes.Reject)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+        // ADR-0061: Email Approval needs a named Assignment (never a Task Queue), the
+        // Signature Step for Approve, and a token lifetime between 1 and 72 hours.
+        var emailApprovalSnapshot = emailApproval is { Enabled: true }
+            ? new EmailApprovalStepSnapshot(true, emailApproval.TokenHours)
+            : EmailApprovalStepSnapshot.Disabled;
+        if (emailApprovalSnapshot.Enabled)
+        {
+            if (assigneeId is null || assignmentRole is not null)
+                throw new ArgumentException("Email Approval needs a named Assignment, not a Task Queue.",
+                    nameof(emailApproval));
+            if (!signatureSnapshot.Enabled)
+                throw new ArgumentException("Email Approval needs the Signature Step for Approve.",
+                    nameof(emailApproval));
+            if (emailApprovalSnapshot.TokenHours is < EmailApprovalStepSnapshot.MinTokenHours
+                or > EmailApprovalStepSnapshot.MaxTokenHours)
+                throw new ArgumentException("Email Approval token lifetime must be 1 to 72 hours.",
+                    nameof(emailApproval));
+        }
 
         var distinctFrom = (distinctFromActivityIds ?? [])
             .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -343,7 +470,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             ? ""
             : (await applications.GetAsync(applicationId, cancellationToken))?.Name ?? "";
         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
-        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
+        var taskId = await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal, async conn =>
         {
             // ADR-0048: only an open task opening looks; a task already assigned never moves.
             var delegation = assigneeId is null
@@ -373,9 +500,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                          excluded_actor_ids, escalation_role, form_key, form_version, record_id,
                          allowed_outcomes, partner_owner_id, on_behalf_of, due_at,
                          reminder_offsets_minutes, escalation_after_minutes, submission_point,
-                         comment_required_outcomes, field_access)
+                         comment_required_outcomes, field_access, signature, email_approval)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-                            $19, $20, $21, $22, $23, $24)
+                            $19, $20, $21, $22, $23, $24, $25, $26)
                     ON CONFLICT (application_id, workflow_instance_id, activity_id)
                         WHERE state IN ('Pending', 'Queued', 'Claimed', 'Escalated')
                     DO UPDATE SET activity_instance_id = EXCLUDED.activity_instance_id,
@@ -432,6 +559,16 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 Value = JsonSerializer.Serialize(fieldAccess ?? (IReadOnlyDictionary<string, string>)new Dictionary<string, string>()),
                 NpgsqlDbType = NpgsqlDbType.Jsonb,
             });
+            cmd.Parameters.Add(new NpgsqlParameter
+            {
+                Value = JsonSerializer.Serialize(signatureSnapshot, SignatureJson.Options),
+                NpgsqlDbType = NpgsqlDbType.Jsonb,
+            });
+            cmd.Parameters.Add(new NpgsqlParameter
+            {
+                Value = EmailApprovalJson.Serialize(emailApprovalSnapshot),
+                NpgsqlDbType = NpgsqlDbType.Jsonb,
+            });
             var taskId = (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
             // #83: one timer per configured reminder and one for the escalation, in the same
             // transaction as the task. A replayed Activity inserts the same rows and no more.
@@ -461,6 +598,12 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             }
             return taskId;
         });
+        // T9: the Email Approval link is issued after the task transaction commits (the source
+        // read uses the committed Record/Attachment); an ineligible approver leaves the task
+        // in the in-app inbox and never blocks creation.
+        if (emailApprovalSnapshot.Enabled && taskId != Guid.Empty)
+            await TryAutoIssueEmailApprovalAsync(applicationId, taskId, cancellationToken);
+        return taskId;
     }
 
     public async Task<Guid> OpenUnresolvedTask(Guid applicationId, string escalationRole, string name,
@@ -685,6 +828,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             update.Parameters.AddWithValue(fromRoleName is null ? DBNull.Value : fromRoleName);
             update.Parameters.AddWithValue(fromRule);
             await update.ExecuteNonQueryAsync(cancellationToken);
+            // T9/ADR-0061: reassignment invalidates the outstanding email token and tickets.
+            await InvalidateEmailApprovalForTaskAsync(conn, null, applicationId, taskId, "reassigned",
+                cancellationToken);
             return new HumanTaskActionResult(TaskActionStatus.Applied, newRevision);
         });
     }
@@ -692,7 +838,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     public async Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
         string? comment = null, CancellationToken cancellationToken = default,
-        ApplicationTransaction? transaction = null)
+        ApplicationTransaction? transaction = null, SignatureSubmission? signature = null,
+        string? actorDisplayName = null, EmailApprovalDecision? emailApproval = null)
     {
         if (string.IsNullOrWhiteSpace(outcome))
             throw new ArgumentException("A completion outcome is required.", nameof(outcome));
@@ -726,14 +873,26 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return failure!;
         }
 
+        // ADR-0060: a Signature Step produces the Signed Copy (a new private document;
+        // the original is never edited) before the completion transaction, and the completion
+        // rechecks the source binding under the locked task row before committing.
+        PreparedSignature? prepared = null;
+        if (row.Signature.Enabled && SignsOn(row.Signature, outcome))
+        {
+            var prep = await PrepareSignatureAsync(applicationId, actorId, groups, row, outcome, data,
+                signature, actorDisplayName, cancellationToken);
+            if (prep.Failure is not null) return prep.Failure;
+            prepared = prep.Prepared;
+        }
+
         // No data: the task, its outbox row and its history commit in one statement. A
         // Submission Point needs the shared transaction to freeze its Submission with them.
         if (data is null)
         {
-            if (row.SubmissionPoint)
+            if (row.SubmissionPoint || prepared is not null || emailApproval is not null)
                 return await CompleteLockedAsync(applicationId, actorId, groups, partner, taskId,
                     revision, outcome, updateRecord: null, comment: outcomeComment, cancellationToken,
-                    transaction);
+                    transaction, prepared, actorDisplayName, emailApproval);
             string? committed;
             if (transaction is not null)
             {
@@ -782,7 +941,7 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                     cancellationToken);
                 return written.Outcome == RecordOutcome.Ok ? null : MapRecordFailure(written, locked.Revision);
             },
-            comment: outcomeComment, cancellationToken, transaction);
+            comment: outcomeComment, cancellationToken, transaction, prepared, actorDisplayName, emailApproval);
     }
 
     // Locks the task row, runs an optional record write, records completion + outbox and freezes
@@ -790,7 +949,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     private async Task<HumanTaskCompletion> CompleteLockedAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, PartnerScope partner, Guid taskId, int revision, string outcome,
         Func<ApplicationTransaction, StepRow, Task<HumanTaskCompletion?>>? updateRecord,
-        string? comment, CancellationToken cancellationToken, ApplicationTransaction? transaction)
+        string? comment, CancellationToken cancellationToken, ApplicationTransaction? transaction,
+        PreparedSignature? prepared = null, string? actorDisplayName = null,
+        EmailApprovalDecision? emailApproval = null)
     {
         var ownsTx = transaction is null;
         var tx = transaction ?? await ApplicationScope.BeginAsync(AppConnectionString(), "egx_workflows",
@@ -819,6 +980,17 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                 return recheck;
             }
 
+            if (prepared is not null && !await SignatureSourceMatchesAsync(applicationId, actorId, groups,
+                    locked!, prepared, cancellationToken))
+            {
+                if (ownsTx)
+                    await tx.Transaction.RollbackAsync(cancellationToken);
+                await AuditRefusalAsync(applicationId, taskId, actorId, outcome, "signature_source_changed",
+                    prepared.AttachmentId, locked!.Signature.Field, cancellationToken);
+                return new HumanTaskCompletion(TaskCompletionStatus.SignatureRefused, locked!.Revision,
+                    outcome, Error: "signature_source_changed");
+            }
+
             if (updateRecord is not null && await updateRecord(tx, locked!) is { } recordFailure)
             {
                 if (ownsTx)
@@ -827,6 +999,29 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             }
 
             tx.SetRole("egx_workflows");
+            // T9: consume the Email Approval token/ticket in the same transaction as the outcome
+            // and resume outbox, after rechecking the token's immutable source and ticket
+            // lineage under the decision lock; a refusal rolls everything back. An in-app
+            // completion invalidates any outstanding email token/ticket for this task instead.
+            if (emailApproval is not null)
+            {
+                if (emailApproval.ApproverId != actorId
+                    || emailApproval.AssignmentRevision != revision
+                    || !await EmailApprovalSourceMatchesAsync(applicationId, actorId, groups, locked!,
+                        emailApproval, tx, cancellationToken)
+                    || !await ConsumeEmailApprovalAsync(tx.Connection, tx.Transaction, applicationId, taskId,
+                        actorId, revision, outcome, emailApproval, cancellationToken))
+                {
+                    if (ownsTx) await tx.Transaction.RollbackAsync(cancellationToken);
+                    return new HumanTaskCompletion(TaskCompletionStatus.EmailApprovalRefused,
+                        locked!.Revision, outcome, Error: "invalid_link");
+                }
+            }
+            else if (locked!.EmailApproval.Enabled)
+            {
+                await InvalidateEmailApprovalForTaskAsync(tx.Connection, tx.Transaction, applicationId, taskId,
+                    "task_completed", cancellationToken);
+            }
             var inserted = await CompleteRowAsync(tx.Connection, tx.Transaction, applicationId, taskId, actorId,
                 revision, outcome, comment, cancellationToken);
             if (inserted is null)
@@ -848,6 +1043,72 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                         await tx.Transaction.RollbackAsync(cancellationToken);
                     return InvalidCompletion(locked.Revision, [new RecordError(error.Field, "invalid_attachment")]);
                 }
+            }
+            if (emailApproval is not null)
+            {
+                var emailAudit = audit ?? throw new InvalidOperationException(
+                    "The Audit module is required to append an Email Approval decision (ADR-0061).");
+                var details = new Dictionary<string, string?>
+                {
+                    ["applicationId"] = applicationId.ToString(),
+                    ["humanTaskId"] = taskId.ToString(),
+                    ["assignmentRevision"] = revision.ToString(),
+                    ["actor"] = actorId.ToString(),
+                    ["channel"] = "email",
+                    ["outcome"] = outcome,
+                    ["decision"] = string.Equals(outcome, HumanTaskOutcomes.Reject,
+                        StringComparison.OrdinalIgnoreCase) ? "reject" : "approve",
+                    ["ticketId"] = emailApproval.TicketId.ToString(),
+                    ["time"] = clock.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                };
+                if (prepared is { } emailPrepared)
+                {
+                    details["attachmentId"] = emailPrepared.AttachmentId.ToString();
+                    details["method"] = emailPrepared.Result.Method;
+                    details["originalSha256"] = emailPrepared.Result.OriginalSha256;
+                    details["signedSha256"] = emailPrepared.Result.SignedSha256;
+                    details["signedDocumentId"] = emailPrepared.Result.SignedDocumentId?.ToString();
+                    details["signedFileId"] = emailPrepared.Result.SignedFileId?.ToString();
+                }
+                if (string.Equals(outcome, HumanTaskOutcomes.Reject, StringComparison.OrdinalIgnoreCase))
+                    details["commentRef"] = $"human_task:{taskId}:comment";
+                await emailAudit.RecordAsync(tx.Connection, tx.Transaction,
+                    new AuditEvent("email_approval.completed", actorId.ToString(), details), cancellationToken);
+            }
+            if (prepared is not null)
+            {
+                // ADR-0060: the Signature Record is the appended audit event and the final
+                // statement before commit; a failed append rolls the outcome and resume back.
+                var result = prepared.Result;
+                var auditDetails = new Dictionary<string, string?>
+                {
+                    ["applicationId"] = applicationId.ToString(),
+                    ["humanTaskId"] = taskId.ToString(),
+                    ["assignmentRevision"] = revision.ToString(),
+                    ["actor"] = actorId.ToString(),
+                    ["actorName"] = actorDisplayName ?? result.ActorName ?? "",
+                    ["channel"] = emailApproval is not null ? "email" : "in-app",
+                    ["method"] = result.Method,
+                    ["outcome"] = outcome,
+                    ["recordId"] = locked.RecordId?.ToString(),
+                    ["field"] = locked.Signature.Field,
+                    ["attachmentId"] = prepared.AttachmentId.ToString(),
+                    ["originalDocumentId"] = result.OriginalDocumentId?.ToString(),
+                    ["originalFileId"] = result.OriginalFileId?.ToString(),
+                    ["originalSha256"] = result.OriginalSha256,
+                    ["signedDocumentId"] = result.SignedDocumentId?.ToString(),
+                    ["signedFileId"] = result.SignedFileId?.ToString(),
+                    ["signedSha256"] = result.SignedSha256,
+                    ["placementMode"] = result.Placement?.Mode,
+                    ["placementPage"] = result.Placement?.Page.ToString(),
+                    ["placementX"] = result.Placement?.CentreX.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                    ["placementY"] = result.Placement?.CentreY.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                    ["time"] = clock.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                };
+                var signaturesAudit = audit ?? throw new InvalidOperationException(
+                    "The Audit module is required to append a Signature Record (ADR-0060).");
+                await signaturesAudit.RecordAsync(tx.Connection, tx.Transaction,
+                    new AuditEvent("signature.recorded", actorId.ToString(), auditDetails), cancellationToken);
             }
             if (ownsTx)
                 await tx.Transaction.CommitAsync(cancellationToken);
@@ -1010,12 +1271,70 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             && row.CompletedAt is { } completedAt && row.Outcome is { } completedOutcome
             ? new HumanTaskCompletedFacts(completedBy, completedOutcome, completedAt)
             : null;
+        var signatureState = row.Signature.Enabled
+            ? await SignatureStateAsync(applicationId, actorId, groups, row, binding.Entity, hidden,
+                read.Record.Data, cancellationToken)
+            : null;
         return new HumanTaskStep(
             new HumanTaskStepInfo(row.Id, row.ApplicationId, row.Name, row.Revision, row.State,
                 row.AssignmentRule, row.AssigneeId, row.AssignmentRole, row.ClaimedBy, row.FormKey!,
-                row.FormVersion!.Value, row.RecordId.Value, row.AllowedOutcomes, row.CommentRequiredOutcomes),
+                row.FormVersion!.Value, row.RecordId.Value, row.AllowedOutcomes, row.CommentRequiredOutcomes,
+                row.Signature.Enabled ? row.Signature : null,
+                row.EmailApproval.Enabled ? row.EmailApproval : null),
             FormioSchema.WithoutFields(form.Content, hidden), read.Record, binding.Entity, writable, facts,
-            processing, previous);
+            processing, previous, signatureState);
+    }
+
+    public async Task<TaskAttachmentPin?> ResolveTaskAttachmentAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, Guid attachmentId,
+        CancellationToken cancellationToken = default)
+    {
+        var scope = await ResolveTaskPinAsync(applicationId, taskId, actorId, groups, cancellationToken);
+        if (scope is null) return null;
+        var identity = await Attachments().TaskIdentityAsync(applicationId, attachmentId, cancellationToken);
+        if (identity is not { } id || id.RecordId != scope.Value.RecordId) return null;
+        if (scope.Value.HiddenFields.Contains(id.Field)) return null;
+        if (!await Access().CanAsync(applicationId, actorId, groups, "read",
+                $"{scope.Value.Entity}.{id.Field}", cancellationToken))
+            return null;
+        return new TaskAttachmentPin(scope.Value.RecordId, id.Field, scope.Value.HiddenFields);
+    }
+
+    public async Task<TaskAttachmentPin?> ResolveTaskScopeAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
+    {
+        var scope = await ResolveTaskPinAsync(applicationId, taskId, actorId, groups, cancellationToken);
+        return scope is null ? null
+            : new TaskAttachmentPin(scope.Value.RecordId, null, scope.Value.HiddenFields);
+    }
+
+    private async Task<(Guid RecordId, string Entity, IReadOnlySet<string> HiddenFields)?> ResolveTaskPinAsync(
+        Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,
+        CancellationToken cancellationToken)
+    {
+        groups ??= [];
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
+        StepRow? row = null;
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
+        {
+            row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false,
+                cancellationToken);
+            return 0;
+        });
+        if (row is null || !row.Member
+            || (row.AssigneeId != actorId && row.ClaimedBy != actorId
+                && !(row.State == "Escalated" && row.EscalationRoleHolder)))
+            return null;
+        if (row.RecordId is not { } recordId) return null;
+        var form = await PinnedFormAsync(applicationId, row, cancellationToken);
+        if (form is null) return null;
+        var binding = FormioSchema.Binding(form.Content);
+        if (binding.Entity is null) return null;
+        var hidden = row.FieldAccess
+            .Where(entry => entry.Value == StepFieldAccess.Hidden)
+            .Select(entry => entry.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        return (recordId, binding.Entity, hidden);
     }
 
     public async Task<bool> IsEscalationRoleHolderAsync(Guid applicationId, Guid taskId, Guid actorId,
@@ -1199,8 +1518,10 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         if (!row.AllowedOutcomes.Contains(outcome, StringComparer.Ordinal))
             return new HumanTaskCompletion(TaskCompletionStatus.OutcomeNotAllowed, row.Revision, outcome,
                 AllowedOutcomes: row.AllowedOutcomes);
-        // #382: the Outcome Comment rule is enforced server-side before any write.
-        if (row.CommentRequiredOutcomes.Contains(outcome, StringComparer.Ordinal) && comment is null)
+        // #382: the Outcome Comment rule is enforced server-side before any write; a
+        // Signature Step's Reject always needs one (ADR-0060).
+        if ((row.CommentRequiredOutcomes.Contains(outcome, StringComparer.Ordinal)
+                || (row.Signature.Enabled && outcome == HumanTaskOutcomes.Reject)) && comment is null)
             return new HumanTaskCompletion(TaskCompletionStatus.CommentRequired, row.Revision, outcome);
         if (comment is not null && comment.EnumerateRunes().Count() > 2000)
             return new HumanTaskCompletion(TaskCompletionStatus.CommentTooLong, row.Revision, outcome);
@@ -1525,6 +1846,917 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             return true;
         });
 
+    // --- T8 Signature Step (ADR-0060) ---
+
+    private sealed record PreparedSignature(SignaturePrepareResult Result, Guid AttachmentId,
+        Guid RecordId, string Entity, string Field, string Outcome, int AssignmentRevision);
+
+    private sealed record SignaturePrepOutcome(HumanTaskCompletion? Failure, PreparedSignature? Prepared);
+
+    private ISignatures? Signatures() => signatures?.Invoke();
+
+    private static bool SignsOn(SignatureStepSnapshot snapshot, string outcome) =>
+        snapshot.Enabled
+        && !string.Equals(outcome, HumanTaskOutcomes.Reject, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(outcome, HumanTaskOutcomes.Return, StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryAttachmentId(System.Text.Json.Nodes.JsonObject data, string field,
+        out Guid attachmentId)
+    {
+        attachmentId = Guid.Empty;
+        return data.TryGetPropertyValue(field, out var node)
+            && node is System.Text.Json.Nodes.JsonValue value
+            && value.TryGetValue<string>(out var text)
+            && Guid.TryParse(text, out attachmentId);
+    }
+
+    private static async Task<byte[]?> ReadBoundedAsync(Stream content, int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[64 * 1024];
+        int read;
+        while ((read = await content.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (buffer.Length + read > maxBytes) return null;
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
+
+    private async Task AuditRefusalAsync(Guid applicationId, Guid taskId, Guid actorId, string outcome,
+        string errorCode, Guid? attachmentId, string? field, CancellationToken cancellationToken)
+    {
+        if (audit is null) return;
+        try
+        {
+            await audit.Record(new AuditEvent("signature.refused", actorId.ToString(),
+                new Dictionary<string, string?>
+                {
+                    ["applicationId"] = applicationId.ToString(),
+                    ["humanTaskId"] = taskId.ToString(),
+                    ["outcome"] = outcome,
+                    ["error"] = errorCode,
+                    ["attachmentId"] = attachmentId?.ToString(),
+                    ["field"] = field,
+                }));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // A refusal audit failure must not turn a refusal into an acceptance.
+        }
+    }
+
+    private async Task<SignaturePrepOutcome> PrepareSignatureAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, StepRow row, string outcome, JsonElement? data,
+        SignatureSubmission? submission, string? actorDisplayName, CancellationToken cancellationToken)
+    {
+        var snapshot = row.Signature;
+        var signatures = Signatures();
+        if (signatures is null)
+            return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureUnavailable, row.Revision,
+                outcome, Error: "document_store_unavailable"), null);
+        if (submission is null || string.IsNullOrWhiteSpace(submission.Method))
+            return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureRequired, row.Revision, outcome,
+                Error: "signature_required"), null);
+        if (!SignatureMethods.IsValid(submission.Method) || !snapshot.Allows(submission.Method))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_method_not_allowed", null,
+                snapshot.Field, cancellationToken);
+        if (row.RecordId is not { } recordId || string.IsNullOrWhiteSpace(snapshot.Field))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_step_invalid", null,
+                snapshot.Field, cancellationToken);
+        var field = snapshot.Field;
+        var form = await PinnedFormAsync(applicationId, row, cancellationToken);
+        if (form is null)
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_step_invalid", null, field,
+                cancellationToken);
+        var binding = FormioSchema.Binding(form.Content);
+        if (binding.Entity is null)
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_step_invalid", null, field,
+                cancellationToken);
+        var hidden = row.FieldAccess
+            .Where(entry => entry.Value == StepFieldAccess.Hidden)
+            .Select(entry => entry.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        if (hidden.Contains(field)
+            || !await Access().CanAsync(applicationId, actorId, groups, "read",
+                $"{binding.Entity}.{field}", cancellationToken))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_field_hidden", null, field,
+                cancellationToken);
+        var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, recordId,
+            cancellationToken);
+        if (current.Outcome != RecordOutcome.Ok || current.Record is null)
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_source_unavailable", null,
+                field, cancellationToken);
+        if (!TryAttachmentId(current.Record.Data, field, out var attachmentId))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_field_missing", null, field,
+                cancellationToken);
+        if (data is not null && data.Value.TryGetProperty(field, out var submitted)
+            && (submitted.ValueKind != JsonValueKind.String
+                || !Guid.TryParse(submitted.GetString(), out var submittedId)
+                || submittedId != attachmentId))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_source_changed",
+                attachmentId, field, cancellationToken);
+
+        var pin = new TaskAttachmentPin(recordId, field, hidden);
+        var download = await Attachments().DownloadAsync(applicationId, actorId, groups, attachmentId,
+            cancellationToken, pin);
+        if (download.Outcome == AttachmentOutcome.Unavailable)
+            return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureUnavailable, row.Revision,
+                outcome, Error: "document_store_unavailable"), null);
+        if (download.Outcome != AttachmentOutcome.Ok || download.Content is null)
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_field_missing", attachmentId,
+                field, cancellationToken);
+        byte[]? bytes;
+        await using (download.Content)
+            bytes = await ReadBoundedAsync(download.Content, SignaturePdf.MaxBytes, cancellationToken);
+        if (bytes is null)
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_pdf_too_large",
+                attachmentId, field, cancellationToken);
+        var contentType = download.ContentType;
+        if (!string.Equals(contentType, "application/pdf", StringComparison.Ordinal))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_non_pdf", attachmentId,
+                field, cancellationToken);
+        var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        if (download.Sha256 is not null
+            && !string.Equals(download.Sha256, sha, StringComparison.Ordinal))
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_source_changed",
+                attachmentId, field, cancellationToken);
+
+        // T15: the source being signed must be exactly the one the approver previewed under
+        // this assignment revision; a replaced Attachment or a moved remote active version
+        // voids the intent before any claim, staging or publish.
+        var expectedIntent = new SignatureIntent(applicationId, row.Id, actorId, row.Revision, recordId,
+            field, attachmentId, sha, download.DocumentId, download.FileId, null,
+            submission.IntentId ?? Guid.Empty);
+        var intentStatus = await signatures.ValidateIntentAsync(expectedIntent, cancellationToken);
+        if (intentStatus == SignatureIntentStatus.Unavailable)
+            return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureUnavailable, row.Revision,
+                outcome, Error: "document_store_unavailable"), null);
+        if (intentStatus != SignatureIntentStatus.Ok)
+            return await SignatureRefusalAsync(row, actorId, outcome, "signature_source_changed",
+                attachmentId, field, cancellationToken);
+
+        byte[]? drawn = null;
+        Guid? savedImageId = null;
+        if (submission.Method == SignatureMethods.Draw)
+        {
+            var encoded = submission.ImageBase64;
+            if (string.IsNullOrWhiteSpace(encoded) || encoded.Length > 4 * 1024 * 1024)
+                return await SignatureRefusalAsync(row, actorId, outcome, "signature_image_invalid",
+                    attachmentId, field, cancellationToken);
+            try
+            {
+                drawn = Convert.FromBase64String(encoded);
+            }
+            catch (FormatException)
+            {
+                return await SignatureRefusalAsync(row, actorId, outcome, "signature_image_invalid",
+                    attachmentId, field, cancellationToken);
+            }
+            if (drawn.Length == 0 || drawn.Length > SignatureImages.MaxInputBytes)
+                return await SignatureRefusalAsync(row, actorId, outcome, "signature_image_invalid",
+                    attachmentId, field, cancellationToken);
+        }
+        else
+        {
+            if (submission.SavedImageId is not { } imageId)
+                return await SignatureRefusalAsync(row, actorId, outcome, "signature_image_not_found",
+                    attachmentId, field, cancellationToken);
+            savedImageId = imageId;
+        }
+
+        var request = new SignaturePrepareRequest(applicationId, row.Id, outcome, actorId,
+            string.IsNullOrWhiteSpace(actorDisplayName) ? actorId.ToString() : actorDisplayName,
+            submission.Method, attachmentId, field, recordId, snapshot, submission.Page, submission.X,
+            submission.Y, drawn, savedImageId, bytes, sha, download.FileName ?? "document.pdf", contentType,
+            download.DocumentId, download.FileId, row.Revision);
+        var prepared = await signatures.PrepareAsync(request, cancellationToken);
+        if (prepared.Status != SignaturePrepareStatus.Ok)
+        {
+            var error = prepared.ErrorCode ?? "signature_refused";
+            if (prepared.Status is SignaturePrepareStatus.Unavailable or SignaturePrepareStatus.Busy)
+                return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureUnavailable, row.Revision,
+                    outcome, Error: error), null);
+            await AuditRefusalAsync(applicationId, row.Id, actorId, outcome, error, attachmentId, field,
+                cancellationToken);
+            return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureRefused, row.Revision, outcome,
+                Error: error), null);
+        }
+        return new(null, new PreparedSignature(prepared, attachmentId, recordId, binding.Entity, field,
+            outcome, row.Revision));
+    }
+
+    private async Task<SignaturePrepOutcome> SignatureRefusalAsync(StepRow row, Guid actorId, string outcome,
+        string errorCode, Guid? attachmentId, string? field, CancellationToken cancellationToken)
+    {
+        await AuditRefusalAsync(row.ApplicationId, row.Id, actorId, outcome, errorCode, attachmentId, field,
+            cancellationToken);
+        return new(new HumanTaskCompletion(TaskCompletionStatus.SignatureRefused, row.Revision, outcome,
+            Error: errorCode), null);
+    }
+
+    // Under the locked task row: the field still holds the exact Attachment the Signed Copy
+    // was produced from, or the intent is void and the task stays open (ADR-0060).
+    private async Task<bool> SignatureSourceMatchesAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, StepRow locked, PreparedSignature prepared,
+        CancellationToken cancellationToken)
+    {
+        if (!locked.Signature.Enabled || locked.RecordId != prepared.RecordId
+            || locked.Revision != prepared.AssignmentRevision
+            || !string.Equals(locked.Signature.Field, prepared.Field, StringComparison.Ordinal))
+            return false;
+        var current = await Records().GetAsync(applicationId, actorId, groups, prepared.Entity,
+            prepared.RecordId, cancellationToken);
+        return current.Outcome == RecordOutcome.Ok && current.Record is not null
+            && TryAttachmentId(current.Record.Data, prepared.Field, out var attachmentId)
+            && attachmentId == prepared.AttachmentId;
+    }
+
+    private async Task<SignatureStepState> SignatureStateAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, StepRow row, string entity, IReadOnlySet<string> hidden,
+        System.Text.Json.Nodes.JsonObject data, CancellationToken cancellationToken)
+    {
+        if (row.State == "Completed" && Signatures() is { } completedSignatures)
+        {
+            var record = await completedSignatures.GetRecordAsync(applicationId, row.Id, row.Outcome,
+                cancellationToken);
+            if (record is not null)
+                return new SignatureStepState(record.AttachmentId, "signed", null, null, record.SignedSha256,
+                    record.SignedDocumentId);
+        }
+        var field = row.Signature.Field;
+        if (string.IsNullOrWhiteSpace(field) || hidden.Contains(field)
+            || !await Access().CanAsync(applicationId, actorId, groups, "read", $"{entity}.{field}",
+                cancellationToken))
+            return new SignatureStepState(null, "hidden", Error: "signature_field_hidden");
+        if (!TryAttachmentId(data, field, out var attachmentId))
+            return new SignatureStepState(null, "missing", Error: "signature_field_missing");
+        if (Signatures() is not { } signatures)
+            return new SignatureStepState(attachmentId, "unavailable", Error: "document_store_unavailable");
+        var pin = new TaskAttachmentPin(row.RecordId!.Value, field, hidden);
+        var download = await Attachments().DownloadAsync(applicationId, actorId, groups, attachmentId,
+            cancellationToken, pin);
+        if (download.Outcome == AttachmentOutcome.Unavailable)
+            return new SignatureStepState(attachmentId, "unavailable", Error: "document_store_unavailable");
+        if (download.Outcome != AttachmentOutcome.Ok || download.Content is null)
+            return new SignatureStepState(attachmentId, "missing", Error: "signature_field_missing");
+        byte[]? bytes;
+        await using (download.Content)
+            bytes = await ReadBoundedAsync(download.Content, SignaturePdf.MaxBytes, cancellationToken);
+        if (bytes is null)
+            return new SignatureStepState(attachmentId, "invalid", Error: "signature_pdf_too_large");
+        if (!string.Equals(download.ContentType, "application/pdf", StringComparison.Ordinal))
+            return new SignatureStepState(attachmentId, "non_pdf", Error: "signature_non_pdf");
+        var check = signatures.InspectPdf(bytes);
+        return check.Status switch
+        {
+            SignaturePdfStatus.Ok => new SignatureStepState(attachmentId, "ready", check.PageCount),
+            SignaturePdfStatus.NotPdf => new SignatureStepState(attachmentId, "non_pdf",
+                Error: "signature_non_pdf"),
+            SignaturePdfStatus.Encrypted => new SignatureStepState(attachmentId, "invalid",
+                Error: "signature_pdf_encrypted"),
+            SignaturePdfStatus.ActiveContent => new SignatureStepState(attachmentId, "invalid",
+                Error: "signature_pdf_active_content"),
+            SignaturePdfStatus.TooManyPages => new SignatureStepState(attachmentId, "invalid",
+                Error: "signature_pdf_too_many_pages"),
+            SignaturePdfStatus.TooLarge => new SignatureStepState(attachmentId, "invalid",
+                Error: "signature_pdf_too_large"),
+            _ => new SignatureStepState(attachmentId, "invalid", Error: "signature_pdf_corrupt"),
+        };
+    }
+
+    private async Task<StepRow?> ReadVisibleTaskRowAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken)
+    {
+        groups ??= [];
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
+        StepRow? row = null;
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
+        {
+            row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false,
+                cancellationToken);
+            return 0;
+        });
+        if (row is null || !row.Member
+            || (row.AssigneeId != actorId && row.ClaimedBy != actorId
+                && !(row.State == "Escalated" && row.EscalationRoleHolder)))
+            return null;
+        return row;
+    }
+
+    // T15: the current Record/Partner/field authorization (same check as the source preview):
+    // a completed task's Signed Copy is not readable after the field grant or record access is
+    // revoked, and it is never resolved from a remote pointer before this check.
+    private async Task<(string Entity, IReadOnlySet<string> Hidden, System.Text.Json.Nodes.JsonObject Data)?>
+        AuthorizedSignatureRecordAsync(Guid applicationId, Guid actorId, IReadOnlyCollection<string> groups,
+            StepRow row, CancellationToken cancellationToken)
+    {
+        if (!row.Signature.Enabled || row.RecordId is not { } recordId
+            || string.IsNullOrWhiteSpace(row.Signature.Field))
+            return null;
+        var field = row.Signature.Field;
+        var form = await PinnedFormAsync(applicationId, row, cancellationToken);
+        if (form is null) return null;
+        var binding = FormioSchema.Binding(form.Content);
+        if (binding.Entity is null) return null;
+        var hidden = row.FieldAccess
+            .Where(entry => entry.Value == StepFieldAccess.Hidden)
+            .Select(entry => entry.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        if (hidden.Contains(field)
+            || !await Access().CanAsync(applicationId, actorId, groups, "read", $"{binding.Entity}.{field}",
+                cancellationToken))
+            return null;
+        var current = await Records().GetAsync(applicationId, actorId, groups, binding.Entity, recordId,
+            cancellationToken);
+        if (current.Outcome != RecordOutcome.Ok || current.Record is null)
+            return null;
+        return (binding.Entity, hidden, current.Record.Data);
+    }
+
+    private async Task<(StepRow Row, string Entity, IReadOnlySet<string> Hidden, Guid AttachmentId)?>
+        ResolveSignatureSourceAsync(Guid applicationId, Guid taskId, Guid actorId,
+            IReadOnlyCollection<string> groups, CancellationToken cancellationToken)
+    {
+        var row = await ReadVisibleTaskRowAsync(applicationId, taskId, actorId, groups, cancellationToken);
+        if (row is null) return null;
+        var authorized = await AuthorizedSignatureRecordAsync(applicationId, actorId, groups, row,
+            cancellationToken);
+        if (authorized is not { } scope) return null;
+        if (!TryAttachmentId(scope.Data, row.Signature.Field!, out var attachmentId)) return null;
+        return (row, scope.Entity, scope.Hidden, attachmentId);
+    }
+
+    public async Task<SignaturePageResult> GetSignaturePageAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, int pageNumber,
+        CancellationToken cancellationToken = default, EmailApprovalBinding? expectedBinding = null)
+    {
+        if (pageNumber < 1) return new SignaturePageResult(AttachmentOutcome.NotFound);
+        groups ??= [];
+        if (expectedBinding is not null)
+            return await GetBoundSignaturePageAsync(applicationId, taskId, actorId, groups, pageNumber,
+                expectedBinding, cancellationToken);
+        var source = await ResolveSignatureSourceAsync(applicationId, taskId, actorId, groups,
+            cancellationToken);
+        if (source is not { } resolved) return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var signatures = Signatures();
+        if (signatures is null)
+            return new SignaturePageResult(AttachmentOutcome.Unavailable);
+        var pin = new TaskAttachmentPin(resolved.Row.RecordId!.Value, resolved.Row.Signature.Field!,
+            resolved.Hidden);
+        var sourcePin = await Attachments().SourcePinAsync(applicationId, actorId, groups,
+            resolved.AttachmentId, cancellationToken, pin);
+        if (sourcePin.Outcome == AttachmentOutcome.Unavailable)
+            return new SignaturePageResult(AttachmentOutcome.Unavailable);
+        if (sourcePin.Outcome != AttachmentOutcome.Ok || sourcePin.Sha256 is null
+            || sourcePin.DocumentId is not { } documentId || sourcePin.FileId is not { } fileId
+            || sourcePin.VersionId is not { } versionId)
+            return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var preview = await Attachments().PreviewPageAsync(applicationId, actorId, groups,
+            resolved.AttachmentId, pageNumber, cancellationToken, pin, versionId);
+        if (preview.Outcome != AttachmentOutcome.Ok || preview.Content is null)
+            return new SignaturePageResult(preview.Outcome);
+        // T15/#114: record a new immutable review intent only after the preview rendered, pinned
+        // to the stored file/version (never an unrelated remote active version) and this revision.
+        var intentId = await signatures.RecordIntentAsync(new SignatureIntent(applicationId, taskId,
+            actorId, resolved.Row.Revision, resolved.Row.RecordId!.Value, resolved.Row.Signature.Field!,
+            resolved.AttachmentId, sourcePin.Sha256, documentId, fileId, versionId), cancellationToken);
+        return new SignaturePageResult(AttachmentOutcome.Ok, preview.Content, preview.ContentType,
+            intentId);
+    }
+
+    // T23: an email approval page is read only against the ticket's immutable source; the
+    // Record binding and Attachment source are rechecked inside Records under its lock before
+    // any page bytes are returned, so a replacement can never be served as the ticket's document.
+    private async Task<SignaturePageResult> GetBoundSignaturePageAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, int pageNumber,
+        EmailApprovalBinding expectedBinding, CancellationToken cancellationToken)
+    {
+        var row = await ReadVisibleTaskRowAsync(applicationId, taskId, actorId, groups, cancellationToken);
+        if (row is null || !row.Signature.Enabled || row.RecordId != expectedBinding.RecordId
+            || !string.Equals(row.Signature.Field, expectedBinding.Field, StringComparison.Ordinal))
+            return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var form = await PinnedFormAsync(applicationId, row, cancellationToken);
+        if (form is null) return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var formBinding = FormioSchema.Binding(form.Content);
+        if (formBinding.Entity is null) return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var hidden = row.FieldAccess.Where(entry => entry.Value == StepFieldAccess.Hidden)
+            .Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
+        if (hidden.Contains(expectedBinding.Field))
+            return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var pin = new TaskAttachmentPin(expectedBinding.RecordId, expectedBinding.Field, hidden);
+        var check = await Records().CheckEmailApprovalSourceAsync(applicationId, actorId, groups,
+            formBinding.Entity, expectedBinding.RecordId, expectedBinding.Field,
+            expectedBinding.AttachmentId, expectedBinding.SourceSha256,
+            expectedBinding.DocumentId, expectedBinding.FileId,
+            expectedBinding.VersionId, pin, cancellationToken: cancellationToken);
+        if (check == RecordSourceOutcome.Unavailable)
+            return new SignaturePageResult(AttachmentOutcome.Unavailable);
+        if (check != RecordSourceOutcome.Ok)
+            return new SignaturePageResult(AttachmentOutcome.NotFound);
+        var signatures = Signatures();
+        if (signatures is null)
+            return new SignaturePageResult(AttachmentOutcome.Unavailable);
+        var preview = await Attachments().PreviewPageAsync(applicationId, actorId, groups,
+            expectedBinding.AttachmentId, pageNumber, cancellationToken, pin,
+            expectedBinding.VersionId);
+        if (preview.Outcome != AttachmentOutcome.Ok || preview.Content is null)
+            return new SignaturePageResult(preview.Outcome);
+        var intentId = await signatures.RecordIntentAsync(new SignatureIntent(applicationId, taskId,
+            actorId, row.Revision, expectedBinding.RecordId, expectedBinding.Field,
+            expectedBinding.AttachmentId, expectedBinding.SourceSha256,
+            expectedBinding.DocumentId, expectedBinding.FileId,
+            expectedBinding.VersionId), cancellationToken);
+        return new SignaturePageResult(AttachmentOutcome.Ok, preview.Content, preview.ContentType,
+            intentId);
+    }
+
+    public async Task<SignedCopyBytes> GetSignedCopyAsync(Guid applicationId, Guid taskId, Guid actorId,
+        IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
+    {
+        var row = await ReadVisibleTaskRowAsync(applicationId, taskId, actorId, groups ?? [],
+            cancellationToken);
+        // Before the completion transaction commits the Signed Copy stays unreachable (ADR-0060).
+        if (row is null || row.State != "Completed") return new SignedCopyBytes(AttachmentOutcome.NotFound);
+        // T15: re-apply the current Record/Partner/field authorization before any remote read.
+        if (await AuthorizedSignatureRecordAsync(applicationId, actorId, groups ?? [], row,
+                cancellationToken) is null)
+            return new SignedCopyBytes(AttachmentOutcome.NotFound);
+        var signatures = Signatures();
+        if (signatures is null)
+            return new SignedCopyBytes(AttachmentOutcome.Unavailable);
+        return await signatures.OpenSignedCopyAsync(applicationId, taskId, (int)SignaturePdf.MaxBytes,
+            row.Outcome, cancellationToken);
+    }
+
+    // --- T9 Email Approval (ADR-0061) ---
+
+    private static readonly string[] SigningExcludedOutcomes = [HumanTaskOutcomes.Reject, HumanTaskOutcomes.Return];
+
+    private EmailApprovals? EmailService() => emailApprovals;
+
+    private async Task TryAutoIssueEmailApprovalAsync(Guid applicationId, Guid taskId,
+        CancellationToken cancellationToken)
+    {
+        var service = EmailService();
+        if (service is null || approvalEmailSender is null) return;
+        try
+        {
+            if (await service.HasAnyTokenAsync(applicationId, taskId, cancellationToken)) return;
+            await IssueEmailApprovalCoreAsync(applicationId, taskId, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Email is a second channel: an ineligible/missing source or a relay problem never
+            // fails task creation; the task stays in the in-app inbox.
+        }
+    }
+
+    public async Task<EmailApprovalIssueResult> IssueEmailApprovalAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
+    {
+        groups ??= [];
+        var service = EmailService();
+        if (service is null || approvalEmailSender is null)
+            return new EmailApprovalIssueResult(false, "email_approval_unavailable");
+        var partner = await PartnerResolver().ResolveAsync(applicationId, actorId, groups, cancellationToken);
+        StepRow? row = null;
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, actorId, partner, async conn =>
+        {
+            row = await ReadStepAsync(conn, null, applicationId, taskId, actorId, groups, false, cancellationToken);
+            return 0;
+        });
+        if (row is null || row.AssigneeId != actorId || row.AssignmentRole is not null)
+            return new EmailApprovalIssueResult(false, "denied");
+        return await IssueEmailApprovalCoreAsync(applicationId, taskId, cancellationToken);
+    }
+
+    // The approval link stays on the token's own Application host: {slug} in the configured
+    // base URL template is replaced with that Application's slug (T16 host boundary).
+    private async Task<string?> ApprovalBaseUrlForAsync(Guid applicationId, CancellationToken cancellationToken)
+    {
+        var template = approvalBaseUrl?.Invoke();
+        if (string.IsNullOrWhiteSpace(template)) return null;
+        if (!template.Contains("{slug}", StringComparison.Ordinal))
+            return template.Trim().TrimEnd('/');
+        var application = await Applications().GetAsync(applicationId, cancellationToken);
+        if (application is null) return null;
+        return template.Replace("{slug}", application.Slug, StringComparison.Ordinal).Trim().TrimEnd('/');
+    }
+
+    private async Task<EmailApprovalIssueResult> IssueEmailApprovalCoreAsync(Guid applicationId, Guid taskId,
+        CancellationToken cancellationToken)
+    {
+        var service = EmailService();
+        if (service is null || approvalEmailSender is null)
+            return new EmailApprovalIssueResult(false, "email_approval_unavailable");
+        var baseUrl = await ApprovalBaseUrlForAsync(applicationId, cancellationToken);
+        if (string.IsNullOrWhiteSpace(baseUrl)
+            || !Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri)
+            || baseUri.Scheme != Uri.UriSchemeHttps)
+            return new EmailApprovalIssueResult(false, "email_approval_base_url");
+        var result = await ApplicationScope.RunAsync(ConnectionString(), applicationId, null,
+            PartnerScope.Internal, async conn =>
+            {
+                string name, state, formKey;
+                Guid? assigneeId, recordId;
+                int revision, formVersion;
+                DateTimeOffset? dueAt;
+                string fieldAccessJson, signatureJson, emailApprovalJson;
+                string? assignmentRole;
+                await using (var read = new NpgsqlCommand(
+                    """
+                    SELECT name, assignee_id, assignment_role, state, revision, record_id, form_key,
+                           form_version, due_at, field_access::text, signature::text,
+                           email_approval::text
+                    FROM workflows.human_tasks
+                    WHERE application_id = $1 AND id = $2
+                    """, conn))
+                {
+                    read.Parameters.AddWithValue(applicationId);
+                    read.Parameters.AddWithValue(taskId);
+                    await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+                    if (!await reader.ReadAsync(cancellationToken))
+                        return new EmailApprovalIssueResult(false, "not_found");
+                    name = reader.GetString(0);
+                    assigneeId = reader.IsDBNull(1) ? null : reader.GetGuid(1);
+                    assignmentRole = reader.IsDBNull(2) ? null : reader.GetString(2);
+                    state = reader.GetString(3);
+                    revision = reader.GetInt32(4);
+                    recordId = reader.IsDBNull(5) ? null : reader.GetGuid(5);
+                    formKey = reader.IsDBNull(6) ? "" : reader.GetString(6);
+                    formVersion = reader.IsDBNull(7) ? 0 : reader.GetInt32(7);
+                    dueAt = reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8);
+                    fieldAccessJson = reader.GetString(9);
+                    signatureJson = reader.GetString(10);
+                    emailApprovalJson = reader.GetString(11);
+                }
+                var snapshot = EmailApprovalJson.Parse(emailApprovalJson);
+                var signature = SignatureJson.Parse(signatureJson);
+                if (!snapshot.Enabled) return new EmailApprovalIssueResult(false, "not_enabled");
+                if (!signature.Enabled || string.IsNullOrWhiteSpace(signature.Field))
+                    return new EmailApprovalIssueResult(false, "signature_not_enabled");
+                if (state != "Pending" || assigneeId is null || assignmentRole is not null || recordId is null)
+                    return new EmailApprovalIssueResult(false, "not_eligible");
+                var approverId = assigneeId.Value;
+                if (!await service.IsConfirmedAsync(approverId, cancellationToken))
+                    return new EmailApprovalIssueResult(false, "totp_not_enrolled");
+                var form = await Applications().GetDefinitionVersionAsync(applicationId, DefinitionKind.Form,
+                    formKey, formVersion, cancellationToken);
+                if (form is null) return new EmailApprovalIssueResult(false, "form_missing");
+                var fieldAccess = JsonSerializer.Deserialize<Dictionary<string, string>>(fieldAccessJson) ?? [];
+                var hidden = fieldAccess.Where(entry => entry.Value == StepFieldAccess.Hidden)
+                    .Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
+                var binding = await ResolveEmailSourceAsync(applicationId, approverId, [], recordId.Value,
+                    signature.Field, form.Content, hidden, cancellationToken);
+                if (binding is null) return new EmailApprovalIssueResult(false, "source_unavailable");
+                var now = clock.GetUtcNow();
+                var expiresAt = now.AddHours(snapshot.TokenHours);
+                if (dueAt is { } due && due < expiresAt) expiresAt = due;
+                if (expiresAt <= now) return new EmailApprovalIssueResult(false, "task_due");
+                var superseded = await EmailApprovals.SupersedeActiveAsync(conn, applicationId, taskId,
+                    cancellationToken);
+                var rawToken = EmailApprovals.NewToken();
+                var tokenId = await service.InsertTokenAsync(conn, applicationId, taskId, approverId,
+                    revision, EmailApprovals.Hash(rawToken), binding, expiresAt, cancellationToken);
+                var language = "en";
+                var preferenceStore = preferences?.Invoke();
+                if (preferenceStore is not null)
+                {
+                    var stored = await preferenceStore.GetLanguageAsync(approverId, cancellationToken);
+                    if (stored is "ar" or "en") language = stored;
+                }
+                var url = $"{baseUrl.Trim().TrimEnd('/')}/sign/{rawToken}";
+                await approvalEmailSender.SendApprovalEmailAsync(approverId, url, language, cancellationToken,
+                    tokenId);
+                return new EmailApprovalIssueResult(true, null) with
+                {
+                    TokenId = tokenId, ApproverId = approverId, Revision = revision,
+                    ExpiresAt = expiresAt, Superseded = superseded,
+                };
+            });
+        if (audit is not null && result.Issued)
+        {
+            await audit.Record(new AuditEvent("email_approval.token_issued", result.ApproverId.ToString(),
+                new Dictionary<string, string?>
+                {
+                    ["applicationId"] = applicationId.ToString(),
+                    ["humanTaskId"] = taskId.ToString(),
+                    ["assignmentRevision"] = result.Revision.ToString(),
+                    ["approverId"] = result.ApproverId.ToString(),
+                    ["expiresAt"] = result.ExpiresAt?.ToString("O",
+                        System.Globalization.CultureInfo.InvariantCulture),
+                }));
+            foreach (var old in result.Superseded ?? [])
+                await audit.Record(new AuditEvent("email_approval.token_invalidated", result.ApproverId.ToString(),
+                    new Dictionary<string, string?>
+                    {
+                        ["applicationId"] = applicationId.ToString(),
+                        ["humanTaskId"] = taskId.ToString(),
+                        ["tokenId"] = old.ToString(),
+                        ["reason"] = "reissued",
+                    }));
+        }
+        else if (audit is not null && result.ErrorCode is not null)
+        {
+            await audit.Record(new AuditEvent("email_approval.token_refused", "system",
+                new Dictionary<string, string?>
+                {
+                    ["applicationId"] = applicationId.ToString(),
+                    ["humanTaskId"] = taskId.ToString(),
+                    ["reason"] = result.ErrorCode,
+                }));
+        }
+        return result;
+    }
+
+    private async Task<EmailApprovalBinding?> ResolveEmailSourceAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, Guid recordId, string field, string formContent,
+        IReadOnlySet<string> hidden, CancellationToken cancellationToken)
+    {
+        var formBinding = FormioSchema.Binding(formContent);
+        if (formBinding.Entity is null || hidden.Contains(field)) return null;
+        if (!await Access().CanAsync(applicationId, actorId, groups, "read",
+                $"{formBinding.Entity}.{field}", cancellationToken))
+            return null;
+        var current = await Records().GetAsync(applicationId, actorId, groups, formBinding.Entity, recordId,
+            cancellationToken);
+        if (current.Outcome != RecordOutcome.Ok || current.Record is null) return null;
+        if (!TryAttachmentId(current.Record.Data, field, out var attachmentId)) return null;
+        var pin = new TaskAttachmentPin(recordId, field, hidden);
+        var source = await Attachments().SourcePinAsync(applicationId, actorId, groups, attachmentId,
+            cancellationToken, pin);
+        if (source.Outcome != AttachmentOutcome.Ok || source.Sha256 is null
+            || source.DocumentId is not { } documentId || source.FileId is not { } fileId
+            || source.VersionId is not { } versionId)
+            return null;
+        return new EmailApprovalBinding(recordId, field, attachmentId, source.Sha256, documentId, fileId,
+            versionId);
+    }
+
+    public async Task<EmailApprovalSourceStatus> ValidateEmailApprovalAsync(Guid applicationId, Guid taskId,
+        Guid approverId, int assignmentRevision, EmailApprovalBinding binding,
+        CancellationToken cancellationToken = default)
+    {
+        var partner = await PartnerResolver().ResolveAsync(applicationId, approverId, [], cancellationToken);
+        return await ApplicationScope.RunAsync(ConnectionString(), applicationId, approverId, partner,
+            async conn =>
+            {
+                var row = await ReadStepAsync(conn, null, applicationId, taskId, approverId, [], false,
+                    cancellationToken);
+                if (row is null) return EmailApprovalSourceStatus.TaskNotOpen;
+                if (!row.EmailApproval.Enabled || !row.Signature.Enabled)
+                    return EmailApprovalSourceStatus.NotEnabled;
+                if (row.AssigneeId != approverId || row.AssignmentRole is not null)
+                    return EmailApprovalSourceStatus.ApproverChanged;
+                if (row.Revision != assignmentRevision) return EmailApprovalSourceStatus.AssignmentChanged;
+                if (row.State != "Pending") return EmailApprovalSourceStatus.TaskNotOpen;
+                var form = await PinnedFormAsync(applicationId, row, cancellationToken);
+                if (form is null) return EmailApprovalSourceStatus.SourceChanged;
+                var field = row.Signature.Field!;
+                var hidden = row.FieldAccess.Where(entry => entry.Value == StepFieldAccess.Hidden)
+                    .Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
+                var formBinding = FormioSchema.Binding(form.Content);
+                if (formBinding.Entity is null) return EmailApprovalSourceStatus.SourceChanged;
+                if (!await Access().CanAsync(applicationId, approverId, [], "read",
+                        $"{formBinding.Entity}.{field}", cancellationToken))
+                    return EmailApprovalSourceStatus.SourceChanged;
+                if (binding.RecordId != row.RecordId) return EmailApprovalSourceStatus.SourceChanged;
+                var pin = new TaskAttachmentPin(binding.RecordId, field, hidden);
+                var check = await Records().CheckEmailApprovalSourceAsync(applicationId, approverId, [],
+                    formBinding.Entity, binding.RecordId, field, binding.AttachmentId,
+                    binding.SourceSha256, binding.DocumentId, binding.FileId,
+                    binding.VersionId, pin, cancellationToken: cancellationToken);
+                return check switch
+                {
+                    RecordSourceOutcome.Ok => EmailApprovalSourceStatus.Ok,
+                    RecordSourceOutcome.Unavailable => EmailApprovalSourceStatus.Unavailable,
+                    _ => EmailApprovalSourceStatus.SourceChanged,
+                };
+            });
+    }
+
+    public async Task<AdminEnrollmentStarted> StartAdminTotpEnrollmentAsync(Guid applicationId,
+        Guid userId, Guid adminId, CancellationToken cancellationToken = default,
+        Func<NpgsqlConnection, NpgsqlTransaction, Task>? audit = null)
+    {
+        var service = EmailService();
+        if (service is null || approvalEmailSender is null)
+            throw new InvalidOperationException("Email approval enrollment is not configured.");
+        var baseUrl = await ApprovalBaseUrlForAsync(applicationId, cancellationToken);
+        if (string.IsNullOrWhiteSpace(baseUrl)
+            || !Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri)
+            || baseUri.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException(
+                "EmailApproval:BaseUrl must be an absolute https base URL.");
+        var language = "en";
+        var preferenceStore = preferences?.Invoke();
+        if (preferenceStore is not null)
+        {
+            var stored = await preferenceStore.GetLanguageAsync(userId, cancellationToken);
+            if (stored is "ar" or "en") language = stored;
+        }
+        var started = await ApplicationScope.RunAsync(ConnectionString(), applicationId, null,
+            PartnerScope.Internal, async conn =>
+            {
+                var tx = ApplicationScope.Current?.Transaction
+                    ?? throw new InvalidOperationException("The enrollment transaction is missing.");
+                var enrollment = await service.StartAdminEnrollmentTxAsync(conn, tx, userId,
+                    applicationId, adminId, cancellationToken, audit);
+                var setupUrl = $"{baseUrl.Trim().TrimEnd('/')}/sign/enroll/{enrollment.SetupToken}";
+                await approvalEmailSender.SendEnrollmentEmailAsync(userId, setupUrl, language,
+                    enrollment.Revision, cancellationToken);
+                return enrollment;
+            });
+        return new AdminEnrollmentStarted(started.Revision, started.ExpiresAt);
+    }
+
+    public async Task<EmailApprovalReceipt?> GetEmailApprovalReceiptAsync(Guid applicationId, Guid taskId,
+        Guid approverId, CancellationToken cancellationToken = default)
+    {
+        string? outcome = null;
+        DateTimeOffset? completedAt = null;
+        await ApplicationScope.RunAsync(ConnectionString(), applicationId, null, PartnerScope.Internal,
+            async conn =>
+            {
+                await using var read = new NpgsqlCommand(
+                    """
+                    SELECT state, outcome, completed_by, completed_at
+                    FROM workflows.human_tasks
+                    WHERE application_id = $1 AND id = $2
+                    """, conn);
+                read.Parameters.AddWithValue(applicationId);
+                read.Parameters.AddWithValue(taskId);
+                await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+                if (await reader.ReadAsync(cancellationToken)
+                    && reader.GetString(0) == "Completed"
+                    && !reader.IsDBNull(2) && reader.GetGuid(2) == approverId
+                    && !reader.IsDBNull(1) && !reader.IsDBNull(3))
+                {
+                    outcome = reader.GetString(1);
+                    completedAt = reader.GetFieldValue<DateTimeOffset>(3);
+                }
+                return 0;
+            });
+        if (outcome is null || completedAt is null) return null;
+        var reject = string.Equals(outcome, HumanTaskOutcomes.Reject, StringComparison.OrdinalIgnoreCase);
+        var record = reject ? null : await Signatures()?.GetRecordAsync(applicationId, taskId, outcome,
+            cancellationToken);
+        return new EmailApprovalReceipt(applicationId, taskId, outcome, reject ? "reject" : "approve",
+            completedAt.Value, approverId, record?.Method, record?.OriginalSha256, record?.SignedSha256,
+            record?.SignedDocumentId, record?.SignedFileId, reject ? $"human_task:{taskId}:comment" : null);
+    }
+
+    // Under the locked task row: the link's bound source is still the authorized completion
+    // source for both Approve and Reject, before the token or outcome commits (T16).
+    private async Task<bool> EmailApprovalSourceMatchesAsync(Guid applicationId, Guid actorId,
+        IReadOnlyCollection<string> groups, StepRow locked, EmailApprovalDecision decision,
+        ApplicationTransaction tx, CancellationToken cancellationToken)
+    {
+        var binding = decision.Binding;
+        if (!locked.EmailApproval.Enabled || !locked.Signature.Enabled
+            || locked.AssigneeId != actorId || locked.AssignmentRole is not null
+            || locked.Revision != decision.AssignmentRevision || locked.State != "Pending"
+            || locked.RecordId != binding.RecordId
+            || !string.Equals(locked.Signature.Field, binding.Field, StringComparison.Ordinal))
+            return false;
+        var form = await PinnedFormAsync(applicationId, locked, cancellationToken);
+        if (form is null) return false;
+        var formBinding = FormioSchema.Binding(form.Content);
+        if (formBinding.Entity is null) return false;
+        var hidden = locked.FieldAccess.Where(entry => entry.Value == StepFieldAccess.Hidden)
+            .Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
+        if (hidden.Contains(binding.Field)
+            || !await Access().CanAsync(applicationId, actorId, groups, "read",
+                $"{formBinding.Entity}.{binding.Field}", cancellationToken))
+            return false;
+        var pin = new TaskAttachmentPin(binding.RecordId, binding.Field, hidden);
+        // Inside the decision transaction: Records takes the Record's advisory lock and checks
+        // the field Attachment and immutable source; the lock lives until this commit, so an
+        // ordinary Record Attachment update cannot land between the check and token consumption.
+        var check = await Records().CheckEmailApprovalSourceAsync(applicationId, actorId, groups,
+            formBinding.Entity, binding.RecordId, binding.Field, binding.AttachmentId,
+            binding.SourceSha256, binding.DocumentId, binding.FileId,
+            binding.VersionId, pin, tx, cancellationToken);
+        tx.SetRole("egx_workflows");
+        return check == RecordSourceOutcome.Ok;
+    }
+
+    private static async Task<bool> ConsumeEmailApprovalAsync(NpgsqlConnection conn, NpgsqlTransaction tx,
+        Guid applicationId, Guid taskId, Guid actorId, int revision, string outcome,
+        EmailApprovalDecision decision, CancellationToken cancellationToken)
+    {
+        if (decision.AssignmentRevision != revision) return false;
+        // The exact ticket must still exist for this token/task/approver, not be rotated or
+        // revoked, and not have passed its wall-clock expiry before the outcome commits.
+        await using (var ticket = new NpgsqlCommand(
+            """
+            SELECT id FROM email.approval_tickets
+            WHERE id = $1 AND token_id = $2 AND token_hash = $3
+              AND application_id = $4 AND human_task_id = $5 AND approver_id = $6
+              AND invalidated_at IS NULL AND expires_at > clock_timestamp()
+            FOR UPDATE
+            """, conn, tx))
+        {
+            ticket.Parameters.AddWithValue(decision.TicketId);
+            ticket.Parameters.AddWithValue(decision.TokenId);
+            ticket.Parameters.AddWithValue(decision.TokenHash);
+            ticket.Parameters.AddWithValue(applicationId);
+            ticket.Parameters.AddWithValue(taskId);
+            ticket.Parameters.AddWithValue(actorId);
+            if (await ticket.ExecuteScalarAsync(cancellationToken) is not Guid) return false;
+        }
+        await using (var consume = new NpgsqlCommand(
+            """
+            UPDATE email.approval_tokens
+            SET consumed_at = now(), consumed_outcome = $5, consumed_ticket_id = $6
+            WHERE id = $1 AND application_id = $2 AND human_task_id = $3 AND approver_id = $4
+              AND assignment_revision = $7 AND token_hash = $8
+              AND record_id = $9 AND field = $10 AND attachment_id = $11 AND source_sha256 = $12
+              AND document_id = $13 AND document_file_id = $14 AND document_version_id = $15
+              AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > clock_timestamp()
+            """, conn, tx))
+        {
+            consume.Parameters.AddWithValue(decision.TokenId);
+            consume.Parameters.AddWithValue(applicationId);
+            consume.Parameters.AddWithValue(taskId);
+            consume.Parameters.AddWithValue(actorId);
+            consume.Parameters.AddWithValue(outcome);
+            consume.Parameters.AddWithValue(decision.TicketId);
+            consume.Parameters.AddWithValue(decision.AssignmentRevision);
+            consume.Parameters.AddWithValue(decision.TokenHash);
+            consume.Parameters.AddWithValue(decision.Binding.RecordId);
+            consume.Parameters.AddWithValue(decision.Binding.Field);
+            consume.Parameters.AddWithValue(decision.Binding.AttachmentId);
+            consume.Parameters.AddWithValue(decision.Binding.SourceSha256);
+            consume.Parameters.AddWithValue(decision.Binding.DocumentId);
+            consume.Parameters.AddWithValue(decision.Binding.FileId);
+            consume.Parameters.AddWithValue(decision.Binding.VersionId);
+            if (await consume.ExecuteNonQueryAsync(cancellationToken) != 1) return false;
+        }
+        await using (var tickets = new NpgsqlCommand(
+            """
+            UPDATE email.approval_tickets
+            SET invalidated_at = coalesce(invalidated_at, now()),
+                invalidation_reason = coalesce(invalidation_reason, 'decision'),
+                decided_at = CASE WHEN id = $2 THEN coalesce(decided_at, now()) ELSE decided_at END
+            WHERE token_id = $1 AND (invalidated_at IS NULL OR id = $2)
+            """, conn, tx))
+        {
+            tickets.Parameters.AddWithValue(decision.TokenId);
+            tickets.Parameters.AddWithValue(decision.TicketId);
+            await tickets.ExecuteNonQueryAsync(cancellationToken);
+        }
+        return true;
+    }
+
+    private static async Task InvalidateEmailApprovalForTaskAsync(NpgsqlConnection conn,
+        NpgsqlTransaction? transaction, Guid applicationId, Guid taskId, string reason,
+        CancellationToken cancellationToken)
+    {
+        await using (var tokens = new NpgsqlCommand(
+            """
+            UPDATE email.approval_tokens
+            SET invalidated_at = now(), invalidation_reason = $3
+            WHERE application_id = $1 AND human_task_id = $2
+              AND consumed_at IS NULL AND invalidated_at IS NULL
+            """, conn, transaction))
+        {
+            tokens.Parameters.AddWithValue(applicationId);
+            tokens.Parameters.AddWithValue(taskId);
+            tokens.Parameters.AddWithValue(reason);
+            await tokens.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await using (var tickets = new NpgsqlCommand(
+            """
+            UPDATE email.approval_tickets
+            SET invalidated_at = coalesce(invalidated_at, now()),
+                invalidation_reason = coalesce(invalidation_reason, $3)
+            WHERE application_id = $1 AND human_task_id = $2 AND invalidated_at IS NULL
+            """, conn, transaction))
+        {
+            tickets.Parameters.AddWithValue(applicationId);
+            tickets.Parameters.AddWithValue(taskId);
+            tickets.Parameters.AddWithValue(reason);
+            await tickets.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await using (var deliveries = new NpgsqlCommand(
+            """
+            UPDATE email.email_deliveries
+            SET state = 'Failed', html_cipher = NULL, text_cipher = NULL, url_cipher = NULL,
+                images_cipher = NULL
+            WHERE state = 'Pending'
+              AND token_id IN (SELECT id FROM email.approval_tokens
+                               WHERE application_id = $1 AND human_task_id = $2)
+            """, conn, transaction))
+        {
+            deliveries.Parameters.AddWithValue(applicationId);
+            deliveries.Parameters.AddWithValue(taskId);
+            await deliveries.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
     private IRecords Records() => records ?? throw new InvalidOperationException(
         "The Records module is required to complete a Human Task step (ADR-0001).");
 
@@ -1537,6 +2769,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     private IAccess Access() => access ?? throw new InvalidOperationException(
         "The Access module is required to list a step's writable fields (ADR-0047).");
 
+    private IAttachments Attachments() => attachments?.Invoke() ?? throw new InvalidOperationException(
+        "The Records module's Attachments are required for a task-scoped Attachment request (ADR-0059).");
+
     private IPartnerScope PartnerResolver() => partnerScope ?? throw new InvalidOperationException(
         "The Access module is required to resolve the caller's Partner scope (ADR-0022).");
 
@@ -1548,7 +2783,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
         Guid? CompletedBy, DateTimeOffset? CompletedAt, Guid[] Excluded, string? EscalationRole,
         string? FormKey, int? FormVersion, Guid? RecordId, string[] AllowedOutcomes, bool Member, bool RoleHolder,
         bool SubmissionPoint, string[] CommentRequiredOutcomes,
-        IReadOnlyDictionary<string, string> FieldAccess, bool EscalationRoleHolder);
+        IReadOnlyDictionary<string, string> FieldAccess, bool EscalationRoleHolder,
+        SignatureStepSnapshot Signature, EmailApprovalStepSnapshot EmailApproval);
 
     private static async Task<StepRow?> ReadStepAsync(NpgsqlConnection conn, NpgsqlTransaction? transaction,
         Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups, bool lockRow,
@@ -1572,7 +2808,8 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
                            WHERE g.application_id = task.application_id
                              AND g.role_name = task.escalation_role
                              AND ((g.grantee_type = 'user' AND g.grantee = $2::text)
-                               OR (g.grantee_type = 'group' AND g.grantee = ANY($4))))
+                               OR (g.grantee_type = 'group' AND g.grantee = ANY($4)))),
+                   task.signature::text, task.email_approval::text
             FROM workflows.human_tasks task
             WHERE task.application_id = $1 AND task.id = $3
             {(lockRow ? "FOR UPDATE" : "")}
@@ -1594,7 +2831,9 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
             row.IsDBNull(14) ? null : row.GetString(14), row.IsDBNull(15) ? null : row.GetInt32(15),
             row.IsDBNull(16) ? null : row.GetGuid(16), (string[])row.GetValue(17),
             row.GetBoolean(18), row.GetBoolean(19), row.GetBoolean(20), (string[])row.GetValue(21),
-            JsonSerializer.Deserialize<Dictionary<string, string>>(row.GetString(22)) ?? [], row.GetBoolean(23));
+            JsonSerializer.Deserialize<Dictionary<string, string>>(row.GetString(22)) ?? [], row.GetBoolean(23),
+            SignatureJson.Parse(row.IsDBNull(24) ? null : row.GetString(24)),
+            EmailApprovalJson.Parse(row.IsDBNull(25) ? null : row.GetString(25)));
     }
 
     // The cross-Application Task Inbox: the actor's Memberships are read through the
@@ -2046,6 +3285,62 @@ internal sealed partial class WorkflowsModule(Func<string> connectionString, IRe
     private string ConnectionString() => resolved ??= connectionString();
 }
 
+internal static class SignatureJson
+{
+    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = true,
+    };
+
+    public static string Serialize(SignatureStepSnapshot snapshot) =>
+        JsonSerializer.Serialize(snapshot, Options);
+
+    public static SignatureStepSnapshot Parse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return SignatureStepSnapshot.Disabled;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("enabled", out var enabled)
+                || enabled.ValueKind != JsonValueKind.True)
+                return SignatureStepSnapshot.Disabled;
+            var field = root.TryGetProperty("field", out var fieldElement)
+                && fieldElement.ValueKind == JsonValueKind.String ? fieldElement.GetString() : null;
+            var methods = root.TryGetProperty("methods", out var methodsElement)
+                && methodsElement.ValueKind == JsonValueKind.Array
+                ? methodsElement.EnumerateArray()
+                    .Where(item => item.ValueKind == JsonValueKind.String)
+                    .Select(item => item.GetString()!)
+                    .Where(SignatureMethods.IsValid)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray()
+                : [];
+            if (methods.Length == 0) methods = [.. SignatureMethods.All];
+            var mode = root.TryGetProperty("placementMode", out var modeElement)
+                && modeElement.ValueKind == JsonValueKind.String
+                && SignaturePlacements.IsValidMode(modeElement.GetString())
+                ? modeElement.GetString()!
+                : SignaturePlacements.Tap;
+            int? page = root.TryGetProperty("page", out var pageElement)
+                && pageElement.ValueKind == JsonValueKind.Number && pageElement.TryGetInt32(out var p)
+                ? p : null;
+            double? x = root.TryGetProperty("x", out var xElement)
+                && xElement.ValueKind == JsonValueKind.Number && xElement.TryGetDouble(out var xv)
+                ? xv : null;
+            double? y = root.TryGetProperty("y", out var yElement)
+                && yElement.ValueKind == JsonValueKind.Number && yElement.TryGetDouble(out var yv)
+                ? yv : null;
+            return new SignatureStepSnapshot(true, field, methods, mode, page, x, y);
+        }
+        catch (JsonException)
+        {
+            return SignatureStepSnapshot.Disabled;
+        }
+    }
+}
+
 public static partial class WorkflowsModuleRegistration
 {
     public static IServiceCollection AddWorkflowsModule(
@@ -2056,7 +3351,11 @@ public static partial class WorkflowsModuleRegistration
             sp.GetService<IRecords>(), sp.GetService<IApplications>(), sp.GetService<IAccess>(),
             appConnectionString is null ? null : () => appConnectionString(sp),
             sp.GetService<IPartnerScope>(), sp.GetService<TimeProvider>(), sp.GetService<IOutbox>(),
-            sp.GetService<IAudit>(), sp.GetService<ISubmissions>()));
+            sp.GetService<IAudit>(), sp.GetService<ISubmissions>(), () => sp.GetService<IAttachments>(),
+            () => sp.GetService<ISignatures>(), sp.GetService<EmailApprovals>(),
+            sp.GetService<ApprovalEmailSender>(),
+            () => sp.GetService<IConfiguration>()?["EmailApproval:BaseUrl"],
+            () => sp.GetService<IUserPreferencesStore>()));
         // #239: the Record page's history. The Partner scope resolves the caller per request.
         services.AddSingleton<IWorkflowHistory>(sp =>
             new WorkflowHistory(() => connectionString(sp), sp.GetRequiredService<IPartnerScope>()));

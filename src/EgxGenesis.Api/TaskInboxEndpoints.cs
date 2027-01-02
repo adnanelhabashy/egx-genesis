@@ -120,7 +120,26 @@ public static class TaskInboxEndpoints
                 completedFacts = step.CompletedFacts,
                 previousCompletion = step.PreviousCompletion,
                 processing = step.Processing,
+                signature = step.Task.Signature,
+                signatureState = step.SignatureState,
             });
+        }).RequireAuthorization(sessionRequired);
+
+        // T9/ADR-0061: the named approver reissues the link-only email; any old token and
+        // queued delivery are superseded. The raw token is never returned.
+        app.MapPost("/api/tasks/{id:guid}/email-approval/reissue", async (Guid id,
+            EmailApprovalReissueRequest request, HttpContext context, IWorkflows workflows) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var result = await workflows.IssueEmailApprovalAsync(request.ApplicationId, id, actorId,
+                Groups(context), context.RequestAborted);
+            if (!result.Issued)
+                return Results.Json(new { error = "email_approval_not_available", code = result.ErrorCode },
+                    statusCode: result.ErrorCode == "denied" ? 403 : 409);
+            await BffEndpoints.RecordAuditAsync(context, context.User, "email_approval.link_reissued",
+                Details(id, request.ApplicationId, result.Revision));
+            return Results.Accepted(value: new { status = "queued" });
         }).RequireAuthorization(sessionRequired);
 
         // One role holder wins the claim; the module does the authorization and the state
@@ -278,9 +297,11 @@ public static class TaskInboxEndpoints
             HumanTaskCompletion completion;
             try
             {
+                var actorName = context.User.FindFirst("preferred_username")?.Value
+                    ?? context.User.Identity?.Name ?? actorId.ToString();
                 completion = await workflows.CompleteTask(request.ApplicationId, id, actorId,
                     Groups(context), request.Revision, request.Outcome, request.Data, request.Comment,
-                    context.RequestAborted);
+                    context.RequestAborted, signature: request.Signature, actorDisplayName: actorName);
             }
             catch (ArgumentException error)
             {
@@ -325,6 +346,20 @@ public static class TaskInboxEndpoints
                     }),
                     TaskCompletionStatus.Invalid => InvalidStepData(completion.Errors),
                     TaskCompletionStatus.RecordConflict => Results.Conflict(new { error = "stale_record" }),
+                    TaskCompletionStatus.SignatureRequired => Results.BadRequest(new
+                    {
+                        error = "signature_required",
+                        outcome = completion.Outcome ?? request.Outcome,
+                    }),
+                    TaskCompletionStatus.SignatureRefused => Results.BadRequest(new
+                    {
+                        error = completion.Error ?? "signature_refused",
+                        outcome = completion.Outcome ?? request.Outcome,
+                    }),
+                    TaskCompletionStatus.SignatureUnavailable => Results.Json(new
+                    {
+                        error = completion.Error ?? "document_store_unavailable",
+                    }, statusCode: StatusCodes.Status503ServiceUnavailable),
                     _ => Results.Conflict(new { error = "stale_revision", revision = completion.Revision }),
                 };
 
@@ -363,6 +398,49 @@ public static class TaskInboxEndpoints
                 state = "Completed",
                 processing = true,
             });
+        }).RequireAuthorization(sessionRequired);
+
+        // T8: one server-authorized page of the Signature Step's PDF (the document store proxied
+        // through the same task pin; the browser never receives a store URL). Local same-origin
+        // asset for the tap-to-place preview.
+        app.MapGet("/api/tasks/{id:guid}/signature/page/{page:int}", async (Guid id, int page,
+            Guid applicationId, HttpContext context, IWorkflows workflows) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var result = await workflows.GetSignaturePageAsync(applicationId, id, actorId, Groups(context),
+                page, context.RequestAborted);
+            if (result.Outcome == AttachmentOutcome.Unavailable)
+                return Results.Json(new { error = "document_store_unavailable" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            if (result.Outcome != AttachmentOutcome.Ok || result.Bytes is null)
+                return Results.NotFound(new { error = "signature_page_not_found" });
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            context.Response.Headers.CacheControl = "private, no-store";
+            if (result.IntentId is { } intentId)
+                context.Response.Headers["X-Signature-Intent"] = intentId.ToString();
+            return Results.Bytes(result.Bytes, result.ContentType ?? "image/png");
+        }).RequireAuthorization(sessionRequired);
+
+        // T8: the Signed Copy (a new document) is reachable only after the completion
+        // committed, by someone who may open the task; bytes are hash-verified on read.
+        app.MapGet("/api/tasks/{id:guid}/signed-copy", async (Guid id, Guid applicationId,
+            HttpContext context, IWorkflows workflows) =>
+        {
+            if (ActorAuthorization.ActorId(context) is not { } actorId)
+                return Results.Forbid();
+            var result = await workflows.GetSignedCopyAsync(applicationId, id, actorId, Groups(context),
+                context.RequestAborted);
+            if (result.Outcome == AttachmentOutcome.Unavailable)
+                return Results.Json(new { error = "document_store_unavailable" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            if (result.Outcome != AttachmentOutcome.Ok || result.Bytes is null)
+                return Results.NotFound(new { error = "signed_copy_not_found" });
+            context.Response.Headers.ContentDisposition =
+                $"attachment; filename*=UTF-8''{Uri.EscapeDataString(result.FileName ?? "signed.pdf")}";
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            context.Response.Headers.CacheControl = "private, no-store";
+            return Results.Bytes(result.Bytes, result.ContentType ?? "application/pdf");
         }).RequireAuthorization(sessionRequired);
 
         // #176: save progress on the record without completing the step. The record write and
@@ -627,8 +705,9 @@ public static class TaskInboxEndpoints
 }
 
 public sealed record TaskRevisionRequest(Guid ApplicationId, int Revision);
+public sealed record EmailApprovalReissueRequest(Guid ApplicationId);
 public sealed record CompleteHumanTaskRequest(Guid ApplicationId, int Revision, string Outcome,
-    JsonElement? Data = null, string? Comment = null);
+    JsonElement? Data = null, string? Comment = null, SignatureSubmission? Signature = null);
 public sealed record SaveHumanTaskProgressRequest(Guid ApplicationId, int Revision, JsonElement Data);
 public sealed record ReassignHumanTaskRequest(Guid ApplicationId, int Revision, Guid? AssigneeId,
     string? AssignmentRole, string? AssignmentRule = null, string? Reason = null);

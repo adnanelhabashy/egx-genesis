@@ -52,3 +52,18 @@ regexes = [
   "^egx-(?:access|applications|audit|audit-reader|directory|keycloak-admin|manage-users|p7|p8|records|user-status|workflows)-dev-only$",
   "^platform-internal-dev-only$",
 ]
+
+[[allowlists]]
+description = "Synthetic URL marker in a redaction test"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^src/EgxGenesis\.Api\.Tests/SecurityHeadersTests\.cs$''']
+regexes = ["^SYNTHETIC-HANDOFF-API-74$"]
+
+# The rule reads past the line end of an empty setting and takes the next setting's name as its value.
+[[allowlists]]
+description = "Empty settings in the env example"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^deploy/\.env\.example$''']
+regexes = ["^MAYAN_S3_SECRET_KEY=$"]

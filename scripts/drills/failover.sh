@@ -136,6 +136,10 @@ app_pw() { printf 'egx-%s-drill' "$(openssl rand -hex 8)"; }
 access_pw=$(app_pw) applications_pw=$(app_pw) app_login_pw=$(app_pw) audit_pw=$(app_pw)
 audit_reader_pw=$(app_pw) records_pw=$(app_pw) deploy_pw=$(app_pw) workflows_pw=$(app_pw) retention_pw=$(app_pw) ddl_pw=$(app_pw)
 reporting_pw=$(app_pw) integrations_pw=$(app_pw)
+# Attachments and signing (ADR-0060, ADR-0061); this drill needs no Mayan. Generated once: both hosts share them, and a
+# changed value would make a repeated deploy replace containers.
+attachments_secret=$(openssl rand -hex 16)
+signature_key=$(openssl rand -base64 32) delivery_key=$(openssl rand -base64 32) totp_key=$(openssl rand -base64 32)
 client_secret=$(sed -n '/"clientId": "bff"/,/"secret":/s/.*"secret": "\([^"]*\)".*/\1/p' \
     docker/keycloak/egx-genesis-realm.json)
 admin_secret=$(sed -n '/"clientId": "egx-keycloak-admin"/,/"secret":/s/.*"secret": "\([^"]*\)".*/\1/p' \
@@ -226,6 +230,13 @@ AUTH_MANAGE_USERS_CLIENT_ID=egx-manage-users
 AUTH_MANAGE_USERS_CLIENT_SECRET=$manage_users_secret
 AUTH_KEYRING_DIR=$work/keyring
 AUTH_KEYRING_CERTIFICATE_PASSWORD=throwaway
+ATTACHMENTS_ACCESS_KEY=egx-attachments-drill
+ATTACHMENTS_SECRET_KEY=$attachments_secret
+SIGNATURE_IMAGE_KEY=$signature_key
+EMAIL_DESIGNER_DELIVERY_KEY=$delivery_key
+EMAIL_APPROVAL_BASE_URL=https://{slug}.egx.test
+EMAIL_APPROVAL_TOTP_KEY=$totp_key
+MAYAN_MODE=off
 PLATFORM_INTERNAL_CLIENT_ID=platform-internal
 PLATFORM_INTERNAL_CLIENT_SECRET=platform-internal-dev-only
 PLATFORM_RUNTIME_AUDIENCE=egx-api

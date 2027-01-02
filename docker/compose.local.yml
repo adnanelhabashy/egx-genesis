@@ -1,0 +1,13 @@
+# Smaller memory footprint for running the whole system on one laptop (scripts/start-all.sh).
+services:
+  keycloak:
+    environment:
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx768m"
+  mayan:
+    environment:
+      MAYAN_GUNICORN_WORKERS: "2"
+      MAYAN_WORKER_A_CONCURRENCY: "2"
+      MAYAN_WORKER_B_CONCURRENCY: "2"
+      MAYAN_WORKER_C_CONCURRENCY: "1"
+      MAYAN_WORKER_D_CONCURRENCY: "1"
+      MAYAN_WORKER_E_CONCURRENCY: "1"

@@ -72,8 +72,10 @@ public class SecurityHeadersTests
         client.DefaultRequestHeaders.Host = "dev.localhost";
         client.DefaultRequestHeaders.Add("Origin", "http://dev.localhost");
 
-        var report = """
-            {"csp-report":{"document-uri":"https://dev.localhost/records?token=super-secret-token","blocked-uri":"inline","violated-directive":"script-src-elem","effective-directive":"script-src-elem","script-sample":"alert(1) super-secret-token"}}
+        const string shellToken = "SYNTHETIC-SHELL-TOKEN-71";
+        const string apiToken = "SYNTHETIC-API-TOKEN-72";
+        var report = $$$"""
+            {"csp-report":{"document-uri":"https://dev.localhost/sign/{{{shellToken}}}?token=super-secret-token","blocked-uri":"https://dev.localhost/api/sign/{{{apiToken}}}/verify","violated-directive":"script-src-elem","effective-directive":"script-src-elem","script-sample":"alert(1) super-secret-token"}}
             """;
         using var content = new StringContent(report, Encoding.UTF8, "application/csp-report");
         using var response = await client.PostAsync("/api/csp-report", content);
@@ -81,10 +83,41 @@ public class SecurityHeadersTests
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var written = string.Join("\n", logs);
         Assert.Contains("script-src-elem", written);
-        Assert.Contains("https://dev.localhost/records", written);
-        Assert.Contains("inline", written);
+        Assert.Contains("https://dev.localhost/sign/[redacted]", written);
+        Assert.Contains("https://dev.localhost/api/sign/[redacted]/verify", written);
+        Assert.DoesNotContain(shellToken, written);
+        Assert.DoesNotContain(apiToken, written);
         Assert.DoesNotContain("super-secret-token", written);
         Assert.DoesNotContain("alert(1)", written);
+
+        // T23: enrollment handoff credentials and token segments anywhere in the URI are
+        // redacted, while the non-credential session path stays readable.
+        const string handoffShell = "SYNTHETIC-HANDOFF-SHELL-73";
+        const string handoffApi = "SYNTHETIC-HANDOFF-API-74";
+        const string nestedToken = "SYNTHETIC-NESTED-TOKEN-75";
+        var second = $$$"""
+            {"csp-report":{"document-uri":"https://dev.localhost/prefix/sign/enroll/{{{handoffShell}}}?x=1","blocked-uri":"https://dev.localhost/static/api/sign/enroll/{{{handoffApi}}}/confirm","violated-directive":"img-src","effective-directive":"img-src"}}
+            """;
+        using (var content2 = new StringContent(second, Encoding.UTF8, "application/csp-report"))
+        using (var response2 = await client.PostAsync("/api/csp-report", content2))
+            Assert.Equal(HttpStatusCode.NoContent, response2.StatusCode);
+        var third = $$$"""
+            {"csp-report":{"document-uri":"https://dev.localhost/x/sign/{{{nestedToken}}}/extra","blocked-uri":"https://dev.localhost/sign/session/pages/1","violated-directive":"img-src","effective-directive":"img-src"}}
+            """;
+        using (var content3 = new StringContent(third, Encoding.UTF8, "application/csp-report"))
+        using (var response3 = await client.PostAsync("/api/csp-report", content3))
+            Assert.Equal(HttpStatusCode.NoContent, response3.StatusCode);
+        written = string.Join("\n", logs);
+        Assert.Contains("https://dev.localhost/prefix/sign/enroll/[redacted]", written);
+        Assert.Contains("https://dev.localhost/static/api/sign/enroll/[redacted]/confirm", written);
+        Assert.Contains("https://dev.localhost/x/sign/[redacted]/extra", written);
+        Assert.Contains("https://dev.localhost/sign/session/pages/1", written);
+        Assert.DoesNotContain(handoffShell, written);
+        Assert.DoesNotContain(handoffApi, written);
+        Assert.DoesNotContain(nestedToken, written);
+        // The shield policy must keep allowing the data: preview path and never require blob:.
+        Assert.Contains("img-src 'self' data:", SecurityHeaders.ContentSecurityPolicy);
+        Assert.DoesNotContain("blob:", SecurityHeaders.ContentSecurityPolicy);
 
         using var https = factory.CreateClient();
         https.BaseAddress = new Uri("https://localhost");
@@ -94,6 +127,38 @@ public class SecurityHeadersTests
         var otherBody = await other.Content.ReadAsStringAsync();
         Assert.True(other.StatusCode == HttpStatusCode.BadRequest, otherBody);
         Assert.Contains("csrf_required", otherBody);
+    }
+
+    [Theory]
+    [InlineData("/admin/email-designer", true)]
+    [InlineData("/admin/audit", true)]
+    [InlineData("/admin/email-designer/", false)]
+    [InlineData("/api/admin/email-designer", false)]
+    [InlineData("/tasks", true)]
+    [InlineData("/admin/applications/7d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6/entities/Disclosure/storage-switch", true)]
+    public void Runtime_shell_routes_include_the_email_designer(string path, bool expected) =>
+        Assert.Equal(expected, RuntimeShellRoutes.IsShellRoute(path));
+
+    [Fact]
+    public async Task Api_request_logs_never_contain_sign_or_enrollment_credentials()
+    {
+        var logs = new List<string>();
+        using var factory = LoggedHost(logs);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Host = "dev.localhost";
+
+        const string token = "SYNTHETIC-API-REQUEST-TOKEN-24";
+        const string handoff = "SYNTHETIC-API-HANDOFF-CODE-24";
+        using (await client.GetAsync($"/sign/{token}")) { }
+        using (await client.GetAsync($"/sign/enroll/{handoff}")) { }
+        using (await client.GetAsync($"/api/sign/{token}/verify")) { }
+
+        var written = string.Join("\n", logs);
+        Assert.DoesNotContain(token, written);
+        Assert.DoesNotContain(handoff, written);
+        Assert.Contains("HTTP GET /sign/[redacted] started", written);
+        Assert.Contains("HTTP GET /sign/enroll/[redacted] started", written);
+        Assert.Contains("HTTP GET /api/sign/[redacted]/verify started", written);
     }
 
     [Fact]

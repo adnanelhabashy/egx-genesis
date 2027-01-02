@@ -3,6 +3,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vitest/config'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { pdfjsAssets } from './pdfjs-assets.ts'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 
@@ -12,7 +13,7 @@ const bundleBase = process.env.EGX_BUNDLE_BASE ?? '/'
 const bundleEntry = process.env.EGX_BUNDLE_ENTRY
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), pdfjsAssets()],
   base: bundleBase,
   // dragula (via @formio/js) reads the Node-style `global` at module load; browsers have
   // `globalThis`. Without this the shared chunk throws before React mounts.
@@ -20,10 +21,11 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: bundleEntry
-        ? { main: resolve(here, bundleEntry) }
+        ? { main: resolve(here, bundleEntry), sign: resolve(here, 'sign.html') }
         : {
             studio: resolve(here, 'studio.html'),
             runtime: resolve(here, 'runtime.html'),
+            sign: resolve(here, 'sign.html'),
             uirtl: resolve(here, 'ui-rtl.html'),
           },
     },

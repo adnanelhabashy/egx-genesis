@@ -78,6 +78,11 @@ CREATE SCHEMA IF NOT EXISTS platform AUTHORIZATION egx_migrator;
 CREATE SCHEMA IF NOT EXISTS reports AUTHORIZATION egx_ddl;
 CREATE SCHEMA IF NOT EXISTS audit AUTHORIZATION egx_migrator;
 ALTER SCHEMA audit OWNER TO egx_migrator;
+-- Email Approval designer/outbox schema (ADR-0061): owned by egx_migrator so its migrations
+-- can grant table/schema privileges (egx_ddl must not own it; revision 062).
+CREATE SCHEMA IF NOT EXISTS email AUTHORIZATION egx_migrator;
+ALTER SCHEMA email OWNER TO egx_migrator;
+GRANT USAGE ON SCHEMA email TO egx_audit, egx_workflows;
 
 GRANT USAGE ON SCHEMA audit TO egx_audit, egx_audit_reader, egx_applications,
     egx_access, egx_records, egx_workflows, egx_rules, egx_integrations, egx_endpoints;

@@ -1,0 +1,4 @@
+# MAYAN_MODE=external: Mayan runs elsewhere (MAYAN_BASE_URL, MAYAN_TOKEN). Nothing starts here.
+services: {}
+volumes:
+  mayan-token:

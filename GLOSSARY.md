@@ -278,8 +278,24 @@ A stored instance of an Entity, shared across all Forms, Workflow steps and Endp
 _Avoid_: Submission (that's the Form Submission snapshot)
 
 **Attachment**:
-A file attached to a Business Record or Human Task, openable only after it passes scanning.
+A file attached to a Business Record or Human Task, openable only after it passes scanning; its Clean bytes are stored as a Mayan Document behind Genesis.
 _Avoid_: Document (too broad), upload
+
+**Mayan EDMS**:
+The self-hosted, GPL-2.0 document management system (pinned 4.12.2) that holds Clean Attachment files in its own SeaweedFS bucket and provides OCR, search, previews, versions, metadata, tags, retention fields and GPG file signatures behind Genesis.
+_Avoid_: DMS (unqualified), document store (general)
+
+**Mayan Document**:
+The Mayan EDMS document holding one Attachment's file and its versions. It is never the authorization point for a Business Record; Genesis decides access.
+_Avoid_: Document (unqualified), file
+
+**Document Store**:
+Mayan EDMS together with its dedicated SeaweedFS bucket `mayan`: the storage backend for Attachments.
+_Avoid_: bucket, attachment store
+
+**Mayan File Signature**:
+A GPG detached or embedded signature Mayan records over a document file, with its verification state. Distinct from a Signature Step.
+_Avoid_: e-signature, digital signature (unqualified), signature
 
 **Data Source**:
 A registered connection to an approved external system (database, API, queue).
@@ -303,7 +319,41 @@ The developer-built adapter type that Data Sources are created from: REST, Oracl
 **Secret Reference**:
 A pointer to a credential held in the secret store; the only form in which credentials appear in Definitions.
 
-### People
+### Signature and email approval
+
+**Internal Approval Signature**:
+The signature produced by a Signature Step: a recorded internal approval, not a qualified or accredited certificate signature, and not asserted to have the legal weight of a handwritten signature (open for EGX Legal).
+_Avoid_: qualified signature, electronic signature (unqualified)
+
+**Signature Step**:
+A Human Task step configured to require an e-signature before its Approve outcome: the approver draws a signature or applies a Saved Signature Image.
+_Avoid_: signing step, sign-off
+
+**Signed Copy**:
+The new PDF produced by a Signature Step and stored as a new Mayan version or file; the original file is unchanged.
+_Avoid_: signed document (unqualified), replacement
+
+**Saved Signature Image**:
+An approver's owner-only, encrypted reusable drawing or image, applied only by that approver at an authorized Signature Step.
+_Avoid_: signature (unqualified), stamp
+
+**Signature Record**:
+The tamper-evident audit entry for a signature: signer, UTC time, method, task, and the SHA-256 hashes of the original and the Signed Copy.
+_Avoid_: signature log, audit log (general)
+
+**Email Approval**:
+A link-only email inviting a named approver to review and sign a Human Task from a TOTP-gated confirm page; the email carries no business content, no document and no code.
+_Avoid_: email signature, email voting
+
+**Approval Token**:
+The single-use, expiring bearer secret in an Email Approval link, stored only as a hash and bound to the task, the approver and the document hash.
+_Avoid_: link, code, password
+
+**Approver TOTP**:
+The authenticator-app one-time code that an approver enrolled in advance, required in Email Approval before the document is shown.
+_Avoid_: emailed code, one-time code (unqualified), OTP
+
+## People
 
 **Partner**:
 An outside organisation (listed company, member firm, broker, regulator) whose users or systems use EGX Genesis.

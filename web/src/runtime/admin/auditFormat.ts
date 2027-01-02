@@ -35,6 +35,7 @@ const LABEL_KEYS: Record<string, StringKey> = {
   to: 'audit.label.to',
   periodStart: 'audit.label.periodStart',
   endpointKey: 'audit.label.endpointKey',
+  blocks: 'audit.label.blocks',
   service: 'audit.label.service',
   clientId: 'audit.label.clientId',
   tokenId: 'audit.label.tokenId',

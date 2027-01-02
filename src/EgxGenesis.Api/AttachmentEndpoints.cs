@@ -1,5 +1,6 @@
 using EgxGenesis.Modules.Records;
 using EgxGenesis.Modules.Applications;
+using EgxGenesis.Modules.Workflows;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.RateLimiting;
@@ -10,6 +11,9 @@ namespace EgxGenesis.Api;
 /// Attachments over HTTP (ADR-0028, issue #79): an upload lands in quarantine and the Form
 /// keeps its id; the scanner's Clean verdict — nothing else — opens the authorized download.
 /// A pending, infected or failed file is 404 to everyone, exactly like a foreign Partner's.
+/// ADR-0059: once Mayan is configured, every read (download, preview, OCR, versions, details,
+/// search) runs the same Genesis authorization first and is fetched from Mayan server-side;
+/// a task-scoped request carries the task pin resolved by Workflows.
 /// </summary>
 public static class AttachmentEndpoints
 {
@@ -66,14 +70,15 @@ public static class AttachmentEndpoints
             .RequireRateLimiting(UploadPolicy);
 
         app.MapGet("/api/attachments/{id:guid}", async (Guid id, HttpContext context,
-            IAttachments attachments) =>
+            IAttachments attachments, IWorkflows workflows) =>
         {
-            if (ApplicationHost.ApplicationOf(context) is not { } application)
-                return Results.NotFound(new { code = "not_an_application_host" });
-            if (ActorAuthorization.ActorId(context) is not { } actorId)
-                return Results.Forbid();
-            var result = await attachments.DownloadAsync(application.Id, actorId, Groups(context), id,
-                context.RequestAborted);
+            if (RequestScope(context) is not { } scope) return Results.Forbid();
+            var (pin, pinOk) = await ResolvePinAsync(context, scope.ApplicationId, scope.ActorId,
+                workflows, id, scope.Groups);
+            if (!pinOk) return NotFound();
+            var result = await attachments.DownloadAsync(scope.ApplicationId, scope.ActorId,
+                scope.Groups, id, context.RequestAborted, pin);
+            if (result.Outcome == AttachmentOutcome.Unavailable) return Unavailable();
             if (result.Outcome != AttachmentOutcome.Ok || result.Content is null)
                 return Results.NotFound(new { code = "attachment_not_found" });
 
@@ -88,22 +93,199 @@ public static class AttachmentEndpoints
         }).RequireAuthorization(sessionRequired);
 
         // The Form component polls this while an upload is quarantined; Infected and Failed
-        // are reported here so the uploader is told, while the download stays a 404.
+        // are reported here so the uploader is told, while the download stays a 404. With
+        // Mayan configured, documentState reports Stored / Processing / Failed (ADR-0059).
         app.MapGet("/api/attachments/{id:guid}/status", async (Guid id, HttpContext context,
-            IAttachments attachments) =>
+            IAttachments attachments, IWorkflows workflows) =>
         {
-            if (ApplicationHost.ApplicationOf(context) is not { } application)
-                return Results.NotFound(new { code = "not_an_application_host" });
-            if (ActorAuthorization.ActorId(context) is not { } actorId)
-                return Results.Forbid();
-            var result = await attachments.GetStateAsync(application.Id, actorId, Groups(context), id,
-                context.RequestAborted);
+            if (RequestScope(context) is not { } scope) return Results.Forbid();
+            var (pin, pinOk) = await ResolvePinAsync(context, scope.ApplicationId, scope.ActorId,
+                workflows, id, scope.Groups);
+            if (!pinOk) return NotFound();
+            var result = await attachments.GetStateAsync(scope.ApplicationId, scope.ActorId,
+                scope.Groups, id, context.RequestAborted, pin);
             return result.Outcome == AttachmentOutcome.Ok
-                ? Results.Ok(new { id, scanState = result.ScanState })
+                ? Results.Ok(new { id, scanState = result.ScanState, documentState = result.DocumentState })
                 : Results.NotFound(new { code = "attachment_not_found" });
         }).RequireAuthorization(sessionRequired);
 
+        app.MapGet("/api/attachments/{id:guid}/preview", async (Guid id, HttpContext context,
+            IAttachments attachments, IWorkflows workflows) =>
+        {
+            if (RequestScope(context) is not { } scope) return Results.Forbid();
+            var (pin, pinOk) = await ResolvePinAsync(context, scope.ApplicationId, scope.ActorId,
+                workflows, id, scope.Groups);
+            if (!pinOk) return NotFound();
+            var result = await attachments.PreviewAsync(scope.ApplicationId, scope.ActorId, scope.Groups,
+                id, context.RequestAborted, pin);
+            if (result.Outcome == AttachmentOutcome.Unavailable) return Unavailable();
+            if (result.Outcome != AttachmentOutcome.Ok || result.Content is null)
+                return Results.NotFound(new { code = "attachment_not_found" });
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            context.Response.Headers.CacheControl = "private, no-store";
+            return Results.Bytes(result.Content,
+                result.ContentType ?? "application/octet-stream", enableRangeProcessing: false);
+        }).RequireAuthorization(sessionRequired);
+
+        app.MapGet("/api/attachments/{id:guid}/versions", async (Guid id, HttpContext context,
+            IAttachments attachments, IWorkflows workflows) =>
+        {
+            if (RequestScope(context) is not { } scope) return Results.Forbid();
+            var (pin, pinOk) = await ResolvePinAsync(context, scope.ApplicationId, scope.ActorId,
+                workflows, id, scope.Groups);
+            if (!pinOk) return NotFound();
+            var result = await attachments.VersionsAsync(scope.ApplicationId, scope.ActorId, scope.Groups,
+                id, context.RequestAborted, pin);
+            if (result.Outcome == AttachmentOutcome.Unavailable) return Unavailable();
+            if (result.Outcome != AttachmentOutcome.Ok)
+                return Results.NotFound(new { code = "attachment_not_found" });
+            NoStore(context);
+            return Results.Ok(new
+            {
+                versions = result.Versions!.Select(version => new
+                {
+                    id = version.Id,
+                    timestamp = version.Timestamp,
+                    comment = version.Comment,
+                    active = version.Active,
+                }),
+            });
+        }).RequireAuthorization(sessionRequired);
+
+        app.MapGet("/api/attachments/{id:guid}/ocr", async (Guid id, HttpContext context,
+            IAttachments attachments, IWorkflows workflows) =>
+        {
+            if (RequestScope(context) is not { } scope) return Results.Forbid();
+            var (pin, pinOk) = await ResolvePinAsync(context, scope.ApplicationId, scope.ActorId,
+                workflows, id, scope.Groups);
+            if (!pinOk) return NotFound();
+            var result = await attachments.OcrAsync(scope.ApplicationId, scope.ActorId, scope.Groups,
+                id, context.RequestAborted, pin);
+            if (result.Outcome == AttachmentOutcome.Unavailable) return Unavailable();
+            if (result.Outcome != AttachmentOutcome.Ok)
+                return Results.NotFound(new { code = "attachment_not_found" });
+            NoStore(context);
+            return Results.Ok(new { text = result.Text ?? "" });
+        }).RequireAuthorization(sessionRequired);
+
+        // Metadata, tags, retention fields (as stored in Mayan) and GPG file signature state.
+        app.MapGet("/api/attachments/{id:guid}/details", async (Guid id, HttpContext context,
+            IAttachments attachments, IWorkflows workflows) =>
+        {
+            if (RequestScope(context) is not { } scope) return Results.Forbid();
+            var (pin, pinOk) = await ResolvePinAsync(context, scope.ApplicationId, scope.ActorId,
+                workflows, id, scope.Groups);
+            if (!pinOk) return NotFound();
+            var result = await attachments.DetailsAsync(scope.ApplicationId, scope.ActorId, scope.Groups,
+                id, context.RequestAborted, pin);
+            if (result.Outcome == AttachmentOutcome.Unavailable) return Unavailable();
+            if (result.Outcome != AttachmentOutcome.Ok || result.Details is null)
+                return Results.NotFound(new { code = "attachment_not_found" });
+            var details = result.Details;
+            NoStore(context);
+            return Results.Ok(new
+            {
+                label = details.Label,
+                language = details.Language,
+                documentTypeId = details.DocumentTypeId,
+                versions = details.Versions.Select(version => new
+                {
+                    id = version.Id,
+                    timestamp = version.Timestamp,
+                    comment = version.Comment,
+                    active = version.Active,
+                }),
+                metadata = details.Metadata.Select(value => new
+                {
+                    name = value.Name,
+                    label = value.Label,
+                    value = value.Value,
+                }),
+                tags = details.Tags.Select(tag => new { label = tag.Label, color = tag.Color }),
+                retention = new
+                {
+                    trashTimePeriod = details.Retention.TrashPeriod,
+                    trashTimeUnit = details.Retention.TrashUnit,
+                    deleteTimePeriod = details.Retention.DeletePeriod,
+                    deleteTimeUnit = details.Retention.DeleteUnit,
+                },
+                fileSignatures = details.Signatures.Select(signature => new
+                {
+                    signatureId = signature.SignatureId,
+                    fileName = signature.FileName,
+                    status = signature.Status,
+                }),
+            });
+        }).RequireAuthorization(sessionRequired);
+
+        // Full-text search over this Application's stored Attachments; each hit is
+        // re-authorized through the same Record/field/Partner/step rule before returning.
+        app.MapGet("/api/attachments/search", async (HttpContext context, IAttachments attachments,
+            IWorkflows workflows) =>
+        {
+            if (RequestScope(context) is not { } scope) return Results.Forbid();
+            var query = context.Request.Query["q"].ToString();
+            if (string.IsNullOrWhiteSpace(query) || query.Length > 200)
+                return Results.BadRequest(new { code = "invalid_query" });
+            TaskAttachmentPin? pin = null;
+            var taskText = context.Request.Query["taskId"].ToString();
+            if (!string.IsNullOrWhiteSpace(taskText))
+            {
+                if (!Guid.TryParse(taskText, out var taskId))
+                    return Results.NotFound(new { code = "attachment_not_found" });
+                pin = await workflows.ResolveTaskScopeAsync(scope.ApplicationId, taskId, scope.ActorId,
+                    scope.Groups, context.RequestAborted);
+                if (pin is null) return NotFound();
+            }
+            var result = await attachments.SearchAsync(scope.ApplicationId, scope.ActorId, scope.Groups,
+                query, 20, context.RequestAborted, pin);
+            if (result.Outcome == AttachmentOutcome.Unavailable) return Unavailable();
+            if (result.Outcome != AttachmentOutcome.Ok)
+                return Results.Ok(new { hits = Array.Empty<object>() });
+            NoStore(context);
+            return Results.Ok(new
+            {
+                hits = result.Hits!.Select(hit => new
+                {
+                    attachmentId = hit.AttachmentId,
+                    fileName = hit.FileName,
+                    contentType = hit.ContentType,
+                }),
+            });
+        }).RequireAuthorization(sessionRequired);
+
         return app;
+    }
+
+    private sealed record RequestScopeValue(Guid ApplicationId, Guid ActorId, string[] Groups);
+
+    private static RequestScopeValue? RequestScope(HttpContext context)
+    {
+        if (ApplicationHost.ApplicationOf(context) is not { } application) return null;
+        if (ActorAuthorization.ActorId(context) is not { } actorId) return null;
+        return new RequestScopeValue(application.Id, actorId, Groups(context));
+    }
+
+    private static async Task<(TaskAttachmentPin? Pin, bool Ok)> ResolvePinAsync(HttpContext context,
+        Guid applicationId, Guid actorId, IWorkflows workflows, Guid attachmentId, string[] groups)
+    {
+        var taskText = context.Request.Query["taskId"].ToString();
+        if (string.IsNullOrWhiteSpace(taskText)) return (null, true);
+        if (!Guid.TryParse(taskText, out var taskId)) return (null, false);
+        var pin = await workflows.ResolveTaskAttachmentAsync(applicationId, taskId, actorId, groups,
+            attachmentId, context.RequestAborted);
+        return pin is null ? (null, false) : (pin, true);
+    }
+
+    private static IResult NotFound() => Results.NotFound(new { code = "attachment_not_found" });
+
+    private static IResult Unavailable() => Results.Json(new { code = "document_store_unavailable" },
+        statusCode: StatusCodes.Status503ServiceUnavailable);
+
+    private static void NoStore(HttpContext context)
+    {
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers.CacheControl = "private, no-store";
     }
 
     private static IResult UploadResult(AttachmentUploadResult result) => result.Outcome switch

@@ -45,6 +45,10 @@ public sealed class SecurityHeaders(RequestDelegate next, IConfiguration configu
         headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
         if (context.Request.IsHttps)
             headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+        // T9: the approval link URL is confidential; neither the shell nor its API is cached.
+        if (context.Request.Path.StartsWithSegments("/sign")
+            || context.Request.Path.StartsWithSegments("/api/sign"))
+            headers["Cache-Control"] = "no-store";
         return next(context);
     }
 }

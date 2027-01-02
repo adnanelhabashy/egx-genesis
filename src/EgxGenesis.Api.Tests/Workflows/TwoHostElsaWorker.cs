@@ -768,13 +768,15 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         IReadOnlyCollection<string>? distinctFromActivityIds = null, string? escalationRole = null,
         bool isSubmissionPoint = false, IReadOnlyCollection<string>? commentRequiredOutcomes = null,
         IReadOnlyDictionary<string, string>? fieldAccess = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        EgxGenesis.Modules.Records.SignatureStepSnapshot? signature = null,
+        EmailApprovalStepSnapshot? emailApproval = null)
     {
         var id = await inner.OpenTask(applicationId, assigneeId, assignmentRole, assignmentRule, name,
             workflowInstanceId, activityId, activityInstanceId, formKey, formVersion, recordId,
             allowedOutcomes, dueAt, reminderOffsetsMinutes, escalationAfterMinutes,
             distinctFromActivityIds, escalationRole, isSubmissionPoint, commentRequiredOutcomes,
-            fieldAccess, cancellationToken);
+            fieldAccess, cancellationToken, signature, emailApproval);
         if (Armed)
             Environment.FailFast("P67: crash between the Human Task row and the Elsa bookmark.");
         return id;
@@ -785,6 +787,17 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
         string assignmentRule = "requesters-manager", CancellationToken cancellationToken = default) =>
         inner.OpenUnresolvedTask(applicationId, escalationRole, name, workflowInstanceId, activityId,
             activityInstanceId, assignmentRule, cancellationToken);
+
+    public Task<EgxGenesis.Modules.Records.TaskAttachmentPin?> ResolveTaskAttachmentAsync(
+        Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,
+        Guid attachmentId, CancellationToken cancellationToken = default) =>
+        inner.ResolveTaskAttachmentAsync(applicationId, taskId, actorId, groups, attachmentId,
+            cancellationToken);
+
+    public Task<EgxGenesis.Modules.Records.TaskAttachmentPin?> ResolveTaskScopeAsync(
+        Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,
+        CancellationToken cancellationToken = default) =>
+        inner.ResolveTaskScopeAsync(applicationId, taskId, actorId, groups, cancellationToken);
 
     public Task<HumanTaskActionResult> ClaimTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, CancellationToken cancellationToken = default) =>
@@ -803,9 +816,42 @@ internal sealed class CrashAfterOpenWorkflows(IWorkflows inner) : IWorkflows
     public Task<HumanTaskCompletion> CompleteTask(Guid applicationId, Guid taskId, Guid actorId,
         IReadOnlyCollection<string> groups, int revision, string outcome, JsonElement? data = null,
         string? comment = null, CancellationToken cancellationToken = default,
-        EgxGenesis.Persistence.ApplicationTransaction? transaction = null) =>
+        EgxGenesis.Persistence.ApplicationTransaction? transaction = null,
+        EgxGenesis.Modules.Records.SignatureSubmission? signature = null,
+        string? actorDisplayName = null, EmailApprovalDecision? emailApproval = null) =>
         inner.CompleteTask(applicationId, taskId, actorId, groups, revision, outcome, data, comment,
-            cancellationToken, transaction);
+            cancellationToken, transaction, signature, actorDisplayName, emailApproval);
+
+    public Task<EmailApprovalIssueResult> IssueEmailApprovalAsync(Guid applicationId, Guid taskId,
+        Guid actorId, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default) =>
+        inner.IssueEmailApprovalAsync(applicationId, taskId, actorId, groups, cancellationToken);
+
+    public Task<EmailApprovalSourceStatus> ValidateEmailApprovalAsync(Guid applicationId, Guid taskId,
+        Guid approverId, int assignmentRevision, EmailApprovalBinding binding,
+        CancellationToken cancellationToken = default) =>
+        inner.ValidateEmailApprovalAsync(applicationId, taskId, approverId, assignmentRevision, binding,
+            cancellationToken);
+
+    public Task<EmailApprovalReceipt?> GetEmailApprovalReceiptAsync(Guid applicationId, Guid taskId,
+        Guid approverId, CancellationToken cancellationToken = default) =>
+        inner.GetEmailApprovalReceiptAsync(applicationId, taskId, approverId, cancellationToken);
+
+    public Task<AdminEnrollmentStarted> StartAdminTotpEnrollmentAsync(Guid applicationId, Guid userId,
+        Guid adminId, CancellationToken cancellationToken = default,
+        Func<NpgsqlConnection, NpgsqlTransaction, Task>? audit = null) =>
+        inner.StartAdminTotpEnrollmentAsync(applicationId, userId, adminId, cancellationToken, audit);
+
+    public Task<EgxGenesis.Modules.Workflows.SignaturePageResult> GetSignaturePageAsync(
+        Guid applicationId, Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,
+        int pageNumber, CancellationToken cancellationToken = default,
+        EgxGenesis.Modules.Workflows.EmailApprovalBinding? expectedBinding = null) =>
+        inner.GetSignaturePageAsync(applicationId, taskId, actorId, groups, pageNumber,
+            cancellationToken, expectedBinding);
+
+    public Task<EgxGenesis.Modules.Records.SignedCopyBytes> GetSignedCopyAsync(Guid applicationId,
+        Guid taskId, Guid actorId, IReadOnlyCollection<string> groups,
+        CancellationToken cancellationToken = default) =>
+        inner.GetSignedCopyAsync(applicationId, taskId, actorId, groups, cancellationToken);
 
     public Task<StepTaskMatch?> FindStepTaskAsync(Guid applicationId, Guid actorId,
         IReadOnlyCollection<string> groups, Guid recordId, string activityId,

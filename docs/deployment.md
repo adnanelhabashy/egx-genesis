@@ -20,6 +20,7 @@ The load balancer keeps one server per host and decides by path:
 |---|---|
 | `/bff/…`, `/api/…`, `/healthz`, the OIDC callbacks, everything else | the host's API |
 | `/runtime/…` | the host's Runtime bundle |
+| `/sign`, `/sign/{token}` | the host's Runtime bundle (the public Email Approval shell, ADR-0061) |
 | `/studio/…` | the host's Studio bundle, only when `EGX_STUDIO_ENABLED=true` |
 | `/internal/…` | blocked at the load balancer. Peer hosts call each other's private API addresses directly |
 
@@ -45,6 +46,191 @@ The API and the worker each read the same settings; the worker additionally need
   addressed only by the platform's own keys, never by the browser.
 - **Scanner.** ClamAV over clamd INSTREAM, signatures from the internal mirror. A timeout, a closed
   connection or a partial reply is `Failed`, never `Clean`; the Attachment stays unopenable.
+
+## Mayan EDMS document store (ADR-0059)
+
+Attachments are stored in Mayan EDMS on SeaweedFS after the existing quarantine and ClamAV
+scan; Mayan is never the authorization point for a Business Record. The services live in
+`compose.yml` (dev/test) and `deploy/mayan/compose.yml` (servers); the implementation is T6.
+
+### Where Mayan runs
+
+`MAYAN_MODE` in `deploy/.env` decides it:
+
+| Mode | Mayan | Use it for |
+|---|---|---|
+| `included` (default) | starts with Genesis from `deploy/compose.yml` | one Genesis server |
+| `external` | runs on its own; Genesis gets its address and token | several Genesis servers, or Mayan on its own machine |
+| `off` | none, and none of its settings are needed | a Genesis without an archive (see "Without Mayan") |
+
+Several Genesis servers must share **one** Mayan. With one each, a file stored through one server
+would be missing on the other, or its id would open another document. `deploy/deploy-host.sh`
+therefore refuses `included`.
+
+**One server, Mayan included:**
+
+```
+sh docker/mayan/fetch-models.sh
+alias egx='docker compose -f deploy/compose.yml'
+egx run --rm --no-deps worker migrate
+egx up -d
+```
+
+**Mayan on its own.** On its machine, fill `AUTH_AUTHORITY` and the Mayan settings of
+`deploy/.env.example` into `deploy/.env`. `MAYAN_BIND_ADDRESS` is the private address Genesis
+reaches; the default, loopback, is not reachable from Genesis's containers. Put TLS in front of it, because documents and
+the token travel over this connection, and never expose it to the internet or partner network.
+
+```
+sh docker/mayan/fetch-models.sh
+alias mayan='docker compose --env-file deploy/.env -f deploy/mayan/compose.yml -f deploy/mayan/standalone.yml'
+mayan up -d --wait mayan
+mayan run --rm mayan-setup
+mayan run --rm --no-deps --entrypoint cat mayan-setup /run/egx/mayan/service-token   # a secret
+```
+
+On every Genesis server set `MAYAN_MODE=external`, `MAYAN_BASE_URL` and `MAYAN_TOKEN`, then
+deploy. The token survives restarts of Mayan. To replace it, run
+`mayan run --rm -e EGX_MAYAN_ROTATE_TOKEN=true mayan-setup` and give Genesis the new one.
+
+**Moving from included to its own.** Move the whole service, never single documents: Genesis
+remembers each document by its Mayan id, and only a full copy keeps the ids, versions, text and
+access rules. Genesis can stay up. Uploads wait and are pushed after the move; opening a stored
+file and signing ask to retry.
+
+1. Stop Mayan: `egx stop mayan mayan-redis mayan-storage mayan-postgres`. Let running text
+   recognition finish first, since queued jobs are not copied.
+2. `scripts/mayan-data.sh export egx-genesis mayan.tar` and copy the file to the new machine. It
+   holds every document: keep it private and delete it at the end.
+3. On the new machine use the **same** `MAYAN_SECRET_KEY`, `MAYAN_DB_PASSWORD`,
+   `MAYAN_S3_ACCESS_KEY` and `MAYAN_S3_SECRET_KEY`, run
+   `scripts/mayan-data.sh import egx-genesis-mayan mayan.tar`, then start Mayan as above.
+4. Switch Genesis to `external` and start it with `egx up -d --remove-orphans`.
+5. Open an old document and sign a new one. Only then remove the old volumes
+   (`egx-genesis_mayan-postgres-data`, `egx-genesis_mayan-storage-data`,
+   `egx-genesis_mayan-media`, `egx-genesis_mayan-token`); until then, going back means
+   `MAYAN_MODE=included`, without the documents stored since the move.
+
+Moving to another address for Mayan's own screens also needs the new address in Keycloak's `mayan`
+client.
+
+### Details
+
+- **Services.** `mayan` (Mayan 4.12.2), `mayan-postgres` (PostgreSQL 14.15), `mayan-redis`
+  (Redis 7.4.5), `mayan-storage` (SeaweedFS, files only), `mayan-storage-init` (idempotent bucket
+  creation) and the one-shot `mayan-setup` provisioning job. The root
+  `compose.yml` (dev/test) keeps Mayan's files in the shared `seaweedfs` instead. `mailpit`
+  exists there only, as the SMTP sink; `deploy/mayan/compose.yml` has none and points Mayan's mailer at the internal EGX relay.
+- **Buckets and identities.** SeaweedFS renders one S3 identity per configured bucket from the
+  environment at start (`docker/seaweedfs/entrypoint.sh`) and refuses to start with none: the
+  Genesis key can only read/write/list `egx-attachments`, the Mayan key only `mayan`; neither can
+  cross buckets (verified against the pinned SeaweedFS, T6). On a server they are two separate
+  stores. `seaweedfs-init` and `mayan-storage-init` create the buckets on a fresh volume.
+- **OCR model.** `docker/mayan/fetch-models.sh` stages the pinned `tessdata_best` Arabic model
+  from its immutable tag URL and verifies SHA-256
+  `ab9d157d8e38ca00e7e39c7d5363a5239e053f5b0dbdb3167dde9d8124335896`; the file is gitignored
+  and mounted read-only; Mayan's entrypoint copies it into the Tesseract data path and refuses
+  to start without it. `MAYAN_OCR_LANGUAGE` defaults to `ara+eng` (verified: Arabic and English
+  scans both OCR and search).
+- **No bootstrap admin password survives.** The Mayan entrypoint wrapper refuses to start
+  without an operator-supplied `MAYAN_ADMIN_PASSWORD` (12+ chars, from the secret provider);
+  the image never auto-generates one and there is no default in either compose file. Rotate it
+  per EGX password policy.
+- **Service identity.** `mayan-setup` (`docker/mayan/setup.py`, idempotent) runs inside the
+  Mayan image against the same database and media volume (no admin password, no HTTP call)
+  and creates the non-superuser, non-staff `genesis-service` user, group and role with only
+  the global permissions Genesis needs (document type/metadata type setup, document
+  create/read, file/version download, OCR/content view, tags view, source view, signature
+  view, ACL view). Mayan supports one authentication backend and Keycloak OIDC is primary, so
+  password REST logins are unavailable: the job creates the identity's DRF API token once and
+  writes it to a shared secret volume (`mayan-token`, file `/run/egx/mayan/service-token`,
+  read by the API and worker via `Mayan__TokenFile`). The token is never printed, logged or in
+  the repository. Routine Mayan roles receive none of these global permissions; Mayan-native
+  document access is granted per object through ACLs (a global document-scoped permission
+  such as `document_view` or `comment_view` would expose every document, so routine roles
+  must not hold one). A Mayan superuser bypasses ACLs and can read Genesis-owned files: that
+  is a documented, named, audited exception owned by EGX IT (ADR-0059).
+- **Retention.** Genesis-owned document types are created with all four trash/delete fields
+  null and re-read before use; the worker checks every mapped type every 5 minutes and opens
+  an `attachment_document` Incident plus an audit row on drift.
+- **Search readiness.** After a document is stored the worker checks that a token from its OCR
+  text is found by Mayan full-text search; a bounded miss records an `attachment_document`
+  Incident (`search_index_miss`). Rebuilding Mayan's search index is an administrative Mayan
+  CLI task (`mayan-edms.py search_reindex`), not a REST call; Genesis does not fork Mayan.
+
+- **Without Mayan.** Files and Signed Copies stay in `egx-attachments`, and signing, Email
+  Approval and downloads work the same; the browser draws the PDF page to sign. Missing: OCR
+  and search, previews of Word and Excel files, version history, and Mayan's metadata, tags
+  and GPG state. A PDF that does not embed its Arabic font may not show that text while
+  signing. Switching Mayan on later pushes the existing files to it. Signed Copies made before
+  a switch, in either direction, stay readable through Genesis but are not copied into Mayan.
+  Email approval links sent before a switch stop working: reissue them.
+- **Images.** `mayanedms/mayanedms:v4.12.2@sha256:03f7f43a686433e7dfc1151c3df37d8c376149e59b026008a5e846e578f03747`
+  (GPL-2.0; overlay only, no source fork), its PostgreSQL `14.15-alpine3.21` and Redis
+  `7.4.5-alpine3.21`, all pinned by digest. Mayan's files are in the bucket `mayan` of
+  its own SeaweedFS 4.57 over S3 (path-style).
+- **Memory.** Measured on the T3 proof: Mayan about **3.567 GiB idle** and **3.989-4.301 GiB**
+  during an upload/OCR/index burst (Docker-reported, 23.47 GiB VM, local observation, not a
+  capacity benchmark). Plan about **4 GB for Mayan alone** on top of its PostgreSQL and Redis
+  and the existing host services.
+- **OCR and search.** Required overlay: `tessdata_best` Arabic model at the Arabic tessdata
+  path and 300 DPI PNG page rendering. Arabic OCR is font/segmentation sensitive; see
+  `docs/research/mayan-feature-list.md` for the measured limit. Search-index readiness is
+  verified after ingestion.
+- **Retention and trash.** Genesis-owned document types are created with all four
+  trash/delete period fields explicitly null (Mayan's default is 30 days) and a reconciliation
+  check alerts on drift. Signing adds a new Mayan version; originals and Submission- or
+  Signature-referenced files are never deleted by retention or trash. Existing clean objects
+  in `egx-attachments` are not deleted; that is a separate, user-approved operator step.
+- **Secrets.** Mayan's S3 credentials and service-identity token are Secret References injected
+  at deploy time (deploy `.env` from the provider / OpenBao), never in the repository.
+- **Keycloak.** Mayan has its own OIDC client in the `egx-genesis` realm; its login is for EGX
+  document-admin roles and future DMS use. Genesis-owned documents are granted only to the
+  Genesis service identity, so other Mayan users see none of them.
+- **Email.** Email Approval uses Genesis's outbox and relay (ADR-0037/0061); Mayan's own mailer
+  points at the internal relay. Mailpit is the dev/test sink in `compose.yml` only.
+- **Settings.** Genesis reads `Mayan__BaseUrl`, `Mayan__Username`, `Mayan__TokenFile` (or
+  `Mayan__Token`), `Mayan__SourceId`, `Mayan__OcrLanguage`; an empty `Mayan__BaseUrl`
+  runs Genesis without Mayan (see "Without Mayan"). `MAYAN_MODE` fills these in through
+  `deploy/mayan/*.env`, and `deploy/.env.example` lists every key. Mayan's S3 credentials and OIDC
+  client secret are separate Secret References. Signing waits briefly for Mayan's asynchronous file creation before failing (optional `Signatures__FileReadyTimeoutMs`,
+  default 10000, and `Signatures__FileReadyPollMs`, default 300; a timeout keeps the claim
+  retry-safe and never uploads a second signed copy). Mayan's OIDC client in the
+  Keycloak realm redirects to `http://localhost:8001/oidc/callback/` in dev (T7 verified the
+  live Keycloak OIDC login and screens against the pinned image).
+  **Split public/internal Keycloak (T26/#146).** `MAYAN_OIDC_INTERNAL_AUTHORITY` lets Mayan's
+  container reach Keycloak's token, UserInfo and JWKS endpoints on the private network while the
+  browser authorizes against `AUTH_AUTHORITY`. Keycloak must then advertise one fixed public
+  issuer: set Keycloak's Hostname / Frontend URL (`KC_HOSTNAME` in the dev `compose.yml`, or the
+  equivalent server/realm setting on external Keycloak) to the `AUTH_AUTHORITY` origin. Without a
+  fixed hostname an auth code started at the public host issues tokens whose issuer does not
+  match the internal UserInfo call, and Mayan's `/oidc/callback/` fails with 401 at UserInfo and
+  500 at the callback. With the hostname set, the stock Mayan OIDC client signs in; no overlay
+  patch or extra token parsing is needed, and the standard signature, expiry and nonce checks
+  (plus the audience/issuer accepted by the OIDC provider) remain in force. Verified live in
+  English and Arabic on the pinned Mayan image with split origins.
+- **Genesis look overlay (T7).** `docker/mayan/overlay/` is mounted read-only at
+  `/opt/egx-overlay-src`, copied to `/opt/egx-overlay` at container start and selected with
+  `MAYAN_COMMON_EXTRA_APPS_PRE=[egx_mayan_overlay]` + `PYTHONPATH=/opt/egx-overlay`. It carries
+  the Genesis login/topbar templates, local CSS/SVG assets (no CDN or remote font), and the
+  Arabic catalog `locale/ar/LC_MESSAGES/django.po` (compiled to `.mo` at boot by
+  `compile_mo.py`; 648 missing strings filled, 10 product/technical names kept in Latin).
+  `mayan-setup` also deletes Mayan's `AutoAdminSingleton` row so the install banner never
+  displays the bootstrap admin password, and password reset is disabled because OIDC is the
+  login. The `fundraisers` promotional card is rendered empty (it loaded remote images).
+  Contrast check: `node docker/mayan/overlay/check_contrast.mjs` (WCAG 2.2 AA). Evidence:
+  `docs/research/mayan-t7-verification.md`.
+  The overlay also replaces the list filter (words, date, signed only) and makes the document
+  preview page through the clicked document instead of the whole list.
+- **Shared Signed Copies (opt-in, ADR-0059).** `MAYAN_SHARE_SIGNED_COPIES=true` lets every Mayan
+  user view and download all Signed Copies, whatever their Genesis permissions. Default `false`.
+  After changing it, recreate `mayan` and run `mayan-setup`; `false` removes the grants.
+- **Genesis endpoints.** `GET /api/attachments/{id}` serves the Mayan file once stored;
+  `/preview`, `/versions`, `/ocr`, `/details` (metadata, tags, retention, GPG signature state)
+  and `/api/attachments/search?q=` proxy through Genesis authorization; a task-scoped request
+  adds `taskId=` and is pinned to that task's Record, field and hidden-field snapshot. A Clean
+  Attachment awaiting its push reports `documentState: "Processing"` on `/status`; Mayan being
+  down answers a retryable 503 `document_store_unavailable` with no stale bytes.
 
 ## Application Packages (#224, ADR-0035)
 
@@ -91,6 +277,9 @@ deployment's secret provider and never committed (ADR-0039).
 | `ATTACHMENTS_ENDPOINT`, `ATTACHMENTS_BUCKET`, `ATTACHMENTS_REGION` | the host-local SeaweedFS S3 service (ADR-0028, #79). The endpoint is the Compose service address and is never published; the bucket defaults to `egx-attachments` and is created on first upload. Region is the SigV4 signing region |
 | `ATTACHMENTS_ACCESS_KEY`, `ATTACHMENTS_SECRET_KEY` | the SeaweedFS S3 identity. Empty accepts any credential (development only); a deployed host configures an identity and keeps the secret in `.env` (ADR-0039) |
 | `ATTACHMENTS_CLAMAV_HOST`, `ATTACHMENTS_CLAMAV_PORT` | the worker's ClamAV daemon (or the internal AV gateway, #40). Loopback and 3310 by default; signatures come from the internal mirror (ADR-0010) |
+| `SIGNATURE_IMAGE_KEY_REFERENCE`, `SIGNATURE_IMAGE_KEY` | ADR-0060: the Secret Reference the API resolves for Saved Signature Images (default `SignatureImageKey`, read as `Secrets:SignatureImageKey`) and its 32-byte AES-256 value (base64 or `0x`-hex). Never committed; set from the secret provider. Missing/invalid fails closed |
+| `EMAIL_DESIGNER_DELIVERY_KEY_SECRET`, `EMAIL_DESIGNER_DELIVERY_KEY` | ADR-0061: the Secret Reference for sealing rendered Email Approval deliveries (default `EmailDesigner:DeliveryKey`, read as `Secrets:EmailDesigner:DeliveryKey`) and its 32-byte AES-256 value. Needed by the API (designer test send) and the worker (outbox send) |
+| `EMAIL_APPROVAL_BASE_URL`, `EMAIL_APPROVAL_TOTP_KEY_SECRET`, `EMAIL_APPROVAL_TOTP_KEY` | ADR-0061/T9: absolute public base URL template of the External Application host that serves the `/sign/{token}` confirm page (`{slug}` is replaced with the Application's slug, so the link stays on that Application's host), the Secret Reference for sealing per-user TOTP secrets (default `EmailApproval:TotpKey`, read as `Secrets:EmailApproval:TotpKey`) and its 32-byte AES-256 value; the API and the worker build the link-only approval email from the base URL; only the API needs the TOTP key |
 | `OUTBOX_RELAY_HOST`, `OUTBOX_RELAY_PORT` | EGX's mail relay, the only outbound email path (ADR-0037). Port defaults to 587. Empty host disables the relay worker; nothing is sent |
 | `OUTBOX_FROM_ADDRESS` | the `From` address on every notification email; plain text only, no attachments or HTML |
 | `OUTBOX_RELAY_USERNAME`, `OUTBOX_RELAY_PASSWORD_SECRET` | optional SMTP username, and the **secret reference** whose value is the relay password (ADR-0046). The password is resolved from `Secrets:<reference>` at send time and never stored, logged or written to the outbox |
@@ -330,13 +519,19 @@ psql -h 127.0.0.1 -U egx_admin -d egx_genesis -v ON_ERROR_STOP=1 \
 
 | Role | Purpose |
 |---|---|
-| `egx_migrator` | `NOLOGIN INHERIT`; member of every module role; owns the `platform` and `audit` schemas and every migrated table |
+| `egx_migrator` | `NOLOGIN INHERIT`; member of every module role; owns the `platform`, `audit` and `email` schemas and every migrated table |
 | `egx_deploy` | `LOGIN NOINHERIT`; member of `egx_migrator` with `INHERIT FALSE, SET TRUE`, so the migration runner must `SET ROLE egx_migrator` |
 | `egx_<module>` | runtime logins (`applications`, `access`, `records`, `workflows`, `rules`, `integrations`, `endpoints`); each reaches only its own schema. `egx_audit` has `INSERT` on `audit.audit_records` only — no `SELECT`, `UPDATE`, `DELETE` or `DROP` |
 | `egx_app` | `LOGIN NOINHERIT`, member of the seven appending module roles with `INHERIT FALSE, SET TRUE` (#220); never a member of `egx_audit` or `egx_migrator` |
 | `egx_ddl` | `LOGIN NOINHERIT NOBYPASSRLS`, owns `reports` (and later `app_*` schemas), has `CREATE` on the database and `USAGE` on `records` |
 | `egx_reporting`, `egx_audit_reader` | read-only reporting login and audit-chain verifier/forwarder login |
 | `egx_retention` | `LOGIN NOINHERIT NOBYPASSRLS`; deletes expired idempotency rows across Applications (#87) |
+
+Upgrading a database that predates T24 needs no manual GRANT: `worker migrate` calls
+`EnsureModuleSchemasAsync`, which keeps an existing `email` schema owned by `egx_ddl`, grants `egx_migrator` ALL with
+grant option (so migration 055 can create tables and grant) and grants `USAGE` to `egx_audit`
+and `egx_workflows`; a fresh bootstrap owns `email` by `egx_migrator` and grants the same
+runtime roles.
 
 **2. Versioned migrations on every deploy.** `scripts/deploy.sh` runs
 `docker compose run --rm --no-deps worker migrate` once on the first host before draining any

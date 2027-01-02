@@ -12,7 +12,7 @@ import { fieldMessage } from './fieldMessage'
 import { formioTexts } from './formioTexts'
 import { displayValues, submissionValues } from './formValues'
 import { normalizeGridSchema, registerAccessibleGridComponent } from './accessibleGrid'
-import { registerAttachmentComponent } from './attachment'
+import { hasPendingAttachment, registerAttachmentComponent } from './attachment'
 import { registerLocalisedTextComponent } from './localisedText'
 import { registerLookupComponent, type LookupMap } from './lookup'
 import { registerPluginComponents } from './pluginComponents'
@@ -107,14 +107,18 @@ export interface FormRendererProps {
   lang?: Locale
   /** Lookup input mappings from the active Release's Lookup Definitions (#159). */
   lookups?: LookupMap
+  /** The Human Task this Form is a step of, so Attachment reads are task-pinned (ADR-0059). */
+  taskId?: string
 }
 
 export interface FormRendererHandle {
   data: () => Record<string, unknown>
+  /** True while an Attachment is not ready yet; its field is still empty then. */
+  pendingAttachment?: () => boolean
 }
 
 export default function FormRenderer({ schema, theme = defaultTheme, initialData, onReady,
-  recordId, startId, entity, lang, lookups }: FormRendererProps) {
+  recordId, startId, entity, lang, lookups, taskId }: FormRendererProps) {
   const host = useRef<HTMLDivElement>(null)
   const { locale, dir } = useLocale()
   const localeRef = useRef(locale)
@@ -150,6 +154,7 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
       recordId,
       startId,
       entity,
+      taskId,
       lang: lang ?? localeRef.current,
       lookups: lookupsRef.current ?? {},
       submission: { data: displayValues(schema, initialDataRef.current ?? {}) },
@@ -166,6 +171,10 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
           void (async () => {
             if (!entity) {
               done([{ message: t(localeRef.current, 'forms.notBound'), fromServer: true }])
+              return
+            }
+            if (hasPendingAttachment(host.current)) {
+              done([{ message: t(localeRef.current, 'attachment.wait'), fromServer: true }])
               return
             }
             const result = await postRecord(entity, submissionValues(schema, data), localeRef.current)
@@ -190,7 +199,10 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
       // The adapter drives visibility/required/calculations; Form.io does not evaluate
       // Rules and its conditional logic stays outside the Publish subset (ADR-0007).
       detachRules = attachRuleAdapter(form as unknown as RuleFormInstance, schema, rules)
-      onReadyRef.current?.({ data: () => form?.submission?.data ?? form?.getValue?.() ?? {} })
+      onReadyRef.current?.({
+        data: () => form?.submission?.data ?? form?.getValue?.() ?? {},
+        pendingAttachment: () => hasPendingAttachment(host.current),
+      })
       form.on?.('submit', () => {
         if (savedId) form?.setAlert?.('success', t(localeRef.current, 'forms.saved').replace('{id}', savedId))
       })

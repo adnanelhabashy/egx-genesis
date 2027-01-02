@@ -119,13 +119,22 @@ frontend egx
     bind *:8080
     acl is_internal path,url_dec -m reg -i ^/internal(/|\$)
     http-request deny deny_status 404 if is_internal
+    # T23: /sign/{token}, /sign/enroll/{code} and /api/sign/{token}/... carry credentials in
+    # the path; suppress those transactions so the LB access/error logs never record them.
+    acl is_secret_sign path_beg /sign/
+    acl is_secret_sign_api path_beg /api/sign/
+    http-request set-log-level silent if is_secret_sign or is_secret_sign_api
 $forwarding
 $partner_forwarding
     # Which host answered, for operators and for the two-host proof.
     http-response set-header X-Egx-Served-By %s
     acl is_runtime path /runtime
     acl is_runtime path_beg /runtime/
+    # T9 Email Approval: the confirm/sign shell and its assets live in the Runtime bundle.
+    acl is_sign path /sign
+    acl is_sign path_beg /sign/
     use_backend runtime if is_runtime
+    use_backend runtime if is_sign
 $studio_frontend
     default_backend api
 

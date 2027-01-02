@@ -28,6 +28,9 @@ var builder = WebApplication.CreateBuilder(args);
 // timers can log after shutdown, which crashed the test process on Windows. Nothing reads it.
 if (OperatingSystem.IsWindows())
     builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);
+// T24/#138: ASP.NET's Hosting.Diagnostics logs the raw request path (including /sign/{token}
+// and /sign/enroll/{code}); suppress those lines and log a redacted request line instead.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 builder.Services.AddPlatformTelemetry(builder.Configuration, "egx-api");
 
 // Behind the load balancer (ADR-0044) the browser's scheme and client address arrive in
@@ -89,6 +92,20 @@ builder.Services
     .AddOutageNoticesModule(() => builder.Configuration["OutageNotices:ConnectionString"]
         ?? throw new InvalidOperationException("OutageNotices:ConnectionString is required (egx_app Outage Notice close, ADR-0033)."));
 RuleFunctionAdapter.RegisterFunctions();
+// T11: the Email Approval designer (AdminEmailDesigner) and the render-and-send seam T9 calls.
+builder.Services.AddSingleton(sp => new EmailDesignStore(
+    () => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
+        ?? throw new InvalidOperationException("Audit:ConnectionString is required (email designs, T11).")));
+builder.Services.AddEmailApprovals();
+// The designer's test send is immediate (a layout check, not a durable notification); the
+// approval email itself stays on the outbox worker's retry-owning path.
+builder.Services.AddSingleton<IRelaySender>(sp => new SmtpRelaySender(
+    builder.Configuration["Outbox:RelayHost"] ?? "",
+    builder.Configuration.GetValue("Outbox:RelayPort", 587),
+    builder.Configuration["Outbox:FromAddress"] ?? "",
+    builder.Configuration["Outbox:RelayUsername"],
+    builder.Configuration["Outbox:RelayPasswordSecret"],
+    sp.GetRequiredService<PersistenceSecretStore>()));
 builder.Services.AddExportModule(sp => sp.GetRequiredService<IConfiguration>()["Applications:ConnectionString"]
     ?? throw new InvalidOperationException("Applications:ConnectionString is required (Application packages, #224)."));
 // #235: Records re-checks Form Lookup values through this caller of IIntegrations.RunAsync.
@@ -111,6 +128,12 @@ builder.Services.AddSingleton<IAttachmentStore>(sp =>
         configuration["Attachments:AccessKey"] ?? "",
         configuration["Attachments:SecretKey"] ?? ""));
 });
+// ADR-0059: authorized Attachment reads proxy through Mayan as the service identity; the
+// browser never calls Mayan. Without Mayan:BaseUrl documents stay in the object store.
+builder.Services.AddDocumentStore(
+    sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
+        ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."),
+    (sp, key) => sp.GetRequiredService<IConfiguration>()[key]);
 builder.Services.AddDirectory(builder.Configuration);
 
 // Host refresh (ADR-0045, issue #61): Publish calls every peer host's internal refresh
@@ -263,6 +286,15 @@ builder.Services.AddRateLimiter(options =>
                 PermitLimit = builder.Configuration.GetValue("Attachments:UploadsPerMinute", 60),
                 Window = TimeSpan.FromMinutes(1),
             }));
+    // T9: the public confirm page verify endpoint is rate limited per client and token hash.
+    options.AddPolicy(EmailApprovalEndpoints.VerifyPolicy, httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            EmailApprovalEndpoints.VerifyPartitionKey(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = builder.Configuration.GetValue("EmailApproval:VerifyAttemptsPerMinute", 20),
+                Window = TimeSpan.FromMinutes(1),
+            }));
     options.AddPolicy("bff-backchannel", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
             httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -310,6 +342,7 @@ app.Use((context, next) =>
 });
 // Before anything reads the scheme or the client address (the CSRF origin check, the audit).
 app.UseForwardedHeaders();
+app.UseMiddleware<SanitizedRequestLogging>();
 app.UseMiddleware<SecurityHeaders>();
 
 var platformDomain = builder.Configuration["Platform:Domain"]
@@ -326,19 +359,30 @@ app.UseRequestLocalization("en", "ar");
 // sync with RuntimeApp.tsx) are rewritten; /api, /bff and static assets keep their normal
 // answers. Before static files, so the dev bundle (web/dist) serves the rewritten path with
 // its normal headers.
-var runtimeShellRoute = new Regex(
-    @"^/(tasks(/[^/]+)?|disclosures|privacy|(?:runtime/)?pages/[^/]+|runtime/entry-points/[^/]+|admin(/offboard|/audit|/partners(/[^/]+)?|/applications/[^/]+/(releases|data-sources|incidents|entities/[^/]+/storage-switch))?|delegations|account/tokens|records/[^/]+/[^/]+|reports/[^/]+)$",
-    RegexOptions.CultureInvariant);
 app.Use(async (context, next) =>
 {
     var isExternalApp = ApplicationHost.ApplicationOf(context)?.External == true;
     if (HttpMethods.IsGet(context.Request.Method)
-        && (runtimeShellRoute.IsMatch(context.Request.Path.Value ?? "")
+        && (RuntimeShellRoutes.IsShellRoute(context.Request.Path.Value ?? "")
             || (context.Request.Path == "/" && isExternalApp)))
     {
         context.Request.Path = "/runtime.html";
         // WebApplication's implicit UseRouting already matched /Index on "/"; clear it so
         // StaticFileMiddleware serves runtime.html instead of falling through to Razor Pages.
+        context.SetEndpoint(null);
+    }
+    await next(context);
+});
+
+// T9: the public Email Approval confirm/sign/receipt page (/sign/{token} and clean /sign)
+// is a separate shell outside the authenticated Runtime app; GET/HEAD only, never touches state.
+var signShellRoute = new Regex(@"^/sign(/[^/]+|/enroll/[^/]+)?$", RegexOptions.CultureInvariant);
+app.Use(async (context, next) =>
+{
+    if ((HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+        && signShellRoute.IsMatch(context.Request.Path.Value ?? ""))
+    {
+        context.Request.Path = "/sign.html";
         context.SetEndpoint(null);
     }
     await next(context);
@@ -375,6 +419,11 @@ if (int.TryParse(elsaStudioPort, out var studioPort))
         await next(context);
     });
 
+// pdf.js loads its character maps and fonts by these names; unknown types are never served.
+var bundleTypes = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
+bundleTypes.Mappings[".bcmap"] = "application/octet-stream";
+bundleTypes.Mappings[".pfb"] = "application/octet-stream";
+
 // Dev only: serve the built Studio and Runtime bundles (web/dist) on the BFF's own origin, so
 // their cookie and CSRF calls work. Deployments serve the bundles from the edge (ADR-0025).
 var webDist = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "..", "web", "dist"));
@@ -382,6 +431,7 @@ if (app.Environment.IsDevelopment() && Directory.Exists(webDist))
     app.UseStaticFiles(new StaticFileOptions
     {
         FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(webDist),
+        ContentTypeProvider = bundleTypes,
     });
 
 // Production, when this host serves the bundle itself (the all-in-one container, and the
@@ -395,6 +445,7 @@ if (!app.Environment.IsDevelopment() && !string.IsNullOrWhiteSpace(productionDis
     {
         FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(
             Path.GetFullPath(productionDist)),
+        ContentTypeProvider = bundleTypes,
     });
 app.UseAuthentication();
 app.UseRuntimeProblems();
@@ -426,6 +477,7 @@ app.UseMiddleware<CsrfMiddleware>();
 app.MapBffEndpoints();
 app.MapPersonalTokenEndpoints();
 app.MapAdminEndpoints();
+app.MapEmailDesignerEndpoints();
 app.MapAdminOutageEndpoints();
 app.MapExportEndpoints();
 app.MapPackageImportEndpoints();
@@ -447,6 +499,8 @@ app.MapReportAuthoringEndpoints();
 app.MapControllers();
 #endif
 app.MapAttachmentEndpoints();
+app.MapSignatureEndpoints();
+app.MapEmailApprovalEndpoints();
 app.MapHistoryEndpoints();
 app.MapFormEndpoints();
 app.MapPageEndpoints();

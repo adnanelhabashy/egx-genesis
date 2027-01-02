@@ -54,7 +54,9 @@ fi
 lb_container=${EGX_LB_CONTAINER:-egx-lb}
 lb_socket=${EGX_SOCKET:-/tmp/egx-haproxy-admin.sock}
 drain_timeout=${EGX_DRAIN_TIMEOUT:-30}
-health_timeout=${EGX_HEALTH_TIMEOUT:-120}
+health_timeout=${EGX_HEALTH_TIMEOUT:-300}
+# A job that finishes. `up --wait` reports a finished container as a failure, so it runs on its own.
+one_shot_service=seaweedfs-init
 ready_timeout=${EGX_READY_TIMEOUT:-60}
 
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
@@ -157,7 +159,13 @@ if [[ $mode == --status ]]; then
 fi
 
 # Fail before changing routing if the host configuration is invalid or a backend has no peer.
-required_services=$(compose config --services)
+services=$(compose config --services)
+# This script always has a second host. A Mayan on each would split the documents between them.
+if grep -qx mayan <<< "$services"; then
+    log "MAYAN_MODE=included is for one Genesis server: use external (one Mayan for all hosts) or off" >&2
+    exit 1
+fi
+required_services=$(grep -vx "$one_shot_service" <<< "$services")
 rows=$(lb_servers)
 if ! awk -v host="$host" -F '[ /]+' '
     $2 == host { required[$1] = 1; found = 1 }
@@ -188,7 +196,9 @@ wait_for "$host to finish in-flight requests" "$drain_timeout" no_sessions
 
 log "deploying $host"
 if (( pull )); then compose pull; fi
-compose up -d --remove-orphans --wait --wait-timeout "$health_timeout"
+# shellcheck disable=SC2086 # service names, one word each
+compose up -d --remove-orphans --wait --wait-timeout "$health_timeout" $required_services
+compose run --rm -T "$one_shot_service" < /dev/null
 
 log "health-checking $host"
 wait_for "$host to report healthy" "$health_timeout" healthy

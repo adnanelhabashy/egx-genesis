@@ -101,6 +101,7 @@ AwesomeAssertions (Apache-2.0, FluentAssertions 7 fork) is the recorded fallback
 | Dependency | Version | Licence | Source (mirror) | Used for |
 |---|---|---|---|---|
 | React / react-dom | 19.3.1 | MIT | npmjs | Web UI |
+| pdfjs-dist | 6.5.438 | Apache-2.0; bundled character maps and Foxit fonts BSD-3-Clause, Liberation fonts GPL-2.0 with font exceptions, JBIG2 decoder BSD-3-Clause, OpenJPEG decoder BSD-2-Clause (licence texts ship next to the files) | npmjs | Draws the PDF to sign in the browser when no archive system does (ADR-0060), offline-bundled |
 | @formio/js | 5.7.3 | MIT | npmjs | P4 Form.io OSS builder + renderer (ADR-0003), offline-bundled |
 | bootstrap | 5.3.3 | MIT | npmjs | P4 Form area styling, official RTL build (ADR-0021); matches @formio/js's own CDN pin |
 | @fontsource/noto-sans-arabic | 5.3.1 | OFL-1.1 | npmjs | P4/P9 bundled Arabic Theme font (ADR-0021) |
@@ -226,8 +227,9 @@ listed above before the plugin is added.
 | @progress/telerik-react-report-viewer / @progress/telerik-jquery-report-viewer | 32.26.1216 | Commercial — ADR-0051 exception (EGX-owned) | npmjs → bundled by Vite | Offline Runtime Report viewer (`ReportViewer.tsx`) |
 | jquery | 3.7.1 | MIT | npmjs; vendored in `src/EgxGenesis.StudioHost/wwwroot/vendor/` | Local jQuery for the Studio Telerik web report designer (never loaded from a CDN) |
 | Telerik.Licensing | 1.12.2 | Commercial — Telerik Reporting dependency (ADR-0051 exception) | nuget.org | Telerik Reporting licence validation (transitive) |
-| SkiaSharp | pinned at add | MIT | nuget.org | Image processing if needed (ADR-0050) |
-| PDFsharp + MigraDoc | pinned at add | MIT | nuget.org | PDF receipts if needed; Arabic text check first |
+| SkiaSharp | pinned at add | MIT | nuget.org | Image processing if needed (ADR-0050); not added in T8 (PDFsharp pages + signature image stamp only) |
+| PDFsharp | 6.2.4 | MIT | nuget.org | T8 Signature Step (ADR-0060): imports original PDF pages (Arabic text preserved) and stamps the signature PNG onto a server-produced Signed Copy; original unchanged. PDFsharp 6.5+ (AGPL), PdfKit/QuestPDF/iText excluded; PdfPig is not added to the product. Migration/upgrade check first |
+| System.Security.Cryptography.Pkcs | 10.0.16 | MIT | nuget.org | Pinned above the 8.0.1 that PDFsharp 6.2.4 asks for, which has GHSA-846f-f764-76mx (high) and GHSA-2fmv-rv2c-59x7 |
 | Mapperly / Corvus.JsonSchema / YARP | pinned at add | Apache-2.0 / Apache-2.0 / MIT | nuget.org / npmjs | Mapping / JSON Schema / BFF proxy, only if needed (ADR-0050) |
 | IBM Plex Sans Arabic / Noto Sans Arabic | pinned at add | OFL-1.1 | google/fonts → bundled | Bilingual fonts, bundled locally (ADR-0010) |
 

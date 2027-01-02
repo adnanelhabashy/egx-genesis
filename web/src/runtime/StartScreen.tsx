@@ -72,6 +72,7 @@ export function StartScreen({ entryPoints, theme, onStart }: StartScreenProps) {
 
   const submit = async () => {
     if (!chosen || !form) return
+    if (values.current?.pendingAttachment?.()) { setMessage({ key: 'attachment.wait' }); return }
     setBusy(true)
     setMessage(null)
     setFieldErrors([])
@@ -155,7 +156,8 @@ export function StartScreen({ entryPoints, theme, onStart }: StartScreenProps) {
         </ul>
       )}
       {message && (
-        <Alert variant={message.key === 'runtime.startFailed' ? 'destructive' : 'success'}>
+        <Alert variant={message.key === 'runtime.startFailed' ? 'destructive'
+          : message.key === 'attachment.wait' ? 'warning' : 'success'}>
           <AlertDescription role="status" aria-live="polite">
             {t(message.key)}{message.detail ? ` (${message.detail})` : ''}
           </AlertDescription>

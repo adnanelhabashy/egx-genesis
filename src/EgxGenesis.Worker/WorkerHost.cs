@@ -10,6 +10,7 @@ using EgxGenesis.Observability;
 using EgxGenesis.Pages;
 using EgxGenesis.Persistence;
 using EgxGenesis.Plugins;
+using Npgsql;
 using PersistenceSecretStore = EgxGenesis.Persistence.ISecretStore;
 
 namespace EgxGenesis.Worker;
@@ -19,6 +20,11 @@ public static class WorkerHost
     public static async Task MigrateDatabaseAsync(string[] args)
     {
         await using var app = Build(args);
+        // Module schemas must exist before the runner reaches the migrations that use them.
+        // Only the Platform DDL login can create a schema on an existing database (the deploy
+        // path runs `worker migrate`; bootstrap.sql runs only at initdb), so the ensure step
+        // lives here, ahead of MigrationRunner.
+        await EnsureModuleSchemasAsync(app.Configuration);
         var connectionString = app.Configuration["Migrations:ConnectionString"]
             ?? throw new InvalidOperationException("Migrations:ConnectionString is required for migrations.");
         await MigrationRunner.ApplyAsync(
@@ -28,6 +34,41 @@ public static class WorkerHost
         await MigrateWorkflowsAsync(string.IsNullOrWhiteSpace(workflowConnection)
             ? args
             : [.. args, $"--Workflows:ConnectionString={workflowConnection}"]);
+    }
+
+    /// <summary>The schema for the email designer (T11): created by the DDL login because the
+    /// migration runner's egx_deploy/egx_migrator roles cannot create schemas on an existing
+    /// database (CREATE ON DATABASE is deliberately limited to egx_ddl). Idempotent; bootstrap
+    /// does the same at initdb so fresh databases take the same path.</summary>
+    public static async Task EnsureModuleSchemasAsync(Microsoft.Extensions.Configuration.IConfiguration configuration)
+    {
+        var ddlConnection = configuration["Platform:DdlConnectionString"];
+        if (string.IsNullOrWhiteSpace(ddlConnection))
+        {
+            await Console.Error.WriteLineAsync(
+                "Platform:DdlConnectionString is not configured; skipping the module-schema " +
+                "ensure step (bootstrap.sql must have created the email schema).");
+            return;
+        }
+        await using var conn = new NpgsqlConnection(ddlConnection);
+        await conn.OpenAsync();
+        // T24/#136: the schema stays owned by egx_ddl on databases that predate the fixed
+        // bootstrap (fresh bootstrap owns it by egx_migrator). Grant runtime USAGE directly
+        // here because the migration runner cannot grant on a schema it does not own; the
+        // conditional keeps a re-run safe when a fresh bootstrap already owns it by migrator.
+        await using var ensure = new NpgsqlCommand(
+            """
+            CREATE SCHEMA IF NOT EXISTS email AUTHORIZATION egx_ddl;
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM pg_namespace
+                           WHERE nspname = 'email' AND nspowner = 'egx_ddl'::regrole) THEN
+                    EXECUTE 'GRANT ALL ON SCHEMA email TO egx_migrator WITH GRANT OPTION';
+                    EXECUTE 'GRANT USAGE ON SCHEMA email TO egx_audit, egx_workflows';
+                END IF;
+            END $$;
+            """, conn);
+        await ensure.ExecuteNonQueryAsync();
     }
 
     public static async Task MigrateWorkflowsAsync(string[] args)
@@ -90,6 +131,8 @@ public static class WorkerHost
         // language is the fallback when the user has none.
         builder.Services.AddUserPreferencesStore(sp => builder.Configuration["Access:ConnectionString"]!);
         builder.Services.AddSingleton(TimeProvider.System);
+        // ADR-0061: a Workflow's Human Tasks open here, so the approval link is issued here too.
+        builder.Services.AddEmailApprovals();
         builder.Services.AddSingleton<IRelaySender>(sp => new SmtpRelaySender(
             builder.Configuration["Outbox:RelayHost"] ?? "",
             builder.Configuration.GetValue("Outbox:RelayPort", 587),
@@ -123,6 +166,15 @@ public static class WorkerHost
                 TimeSpan.FromSeconds(builder.Configuration.GetValue("Attachments:ClamAvTimeoutSeconds", 15)),
                 sp.GetRequiredService<ILogger<ClamAvAttachmentScanner>>()));
             builder.Services.AddHostedService<AttachmentScanWorker>();
+            // The worker opens Human Tasks, and an approval email pins the PDF to sign.
+            builder.Services.AddDocumentStore(
+                sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
+                    ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."),
+                (sp, key) => sp.GetRequiredService<IConfiguration>()[key]);
+            // ADR-0059: the clean-only document push, backfill, retention and search-readiness
+            // checks need an archive to push to.
+            if (!string.IsNullOrWhiteSpace(builder.Configuration["Mayan:BaseUrl"]))
+                builder.Services.AddHostedService<DocumentPushWorker>();
         }
         // #242: the 90-day access review runs every hour (ADR-0041). It needs the Partner
         // store and the Partner-user Keycloak client; a focused test worker skips it.

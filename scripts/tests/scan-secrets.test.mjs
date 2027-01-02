@@ -87,3 +87,15 @@ test("a credential removed in a later commit still fails", () => {
   assert.equal(result.status, 1);
   assert.match(result.stdout + result.stderr, /generic-api-key/);
 });
+
+test("Env_example_exception_covers_only_empty_settings", () => {
+  const settings = (access, secret) => ({
+    "deploy/.env.example": `MAYAN_S3_ACCESS_KEY=${access}\nMAYAN_S3_SECRET_KEY=${secret}\n`,
+  });
+  const empty = scan(settings("", ""));
+  assert.equal(empty.status, 0, empty.stdout);
+  // Built at run time, so this file holds no credential either.
+  const value = ["q7Zk2", "Vx9Lm4", "Tr8Wb3", "Np6Yd"].join("");
+  assert.notEqual(scan(settings("", value)).status, 0);
+  assert.notEqual(scan(settings(value, "")).status, 0);
+});

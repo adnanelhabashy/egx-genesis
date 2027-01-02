@@ -34,7 +34,9 @@ public sealed class SharedTablesFixture : IAsyncLifetime
             TRUNCATE records.form_submissions, records.submission_counters, records.managed_tables,
                 records.migration_journal, records.migration_quarantine,
                 records.storage_switch_journal, records.storage_switches,
-                records.reporting_views, records.attachments, records.business_records, records.data_model_versions,
+                records.reporting_views, records.attachment_document_operations, records.mayan_document_types,
+                records.attachments, records.business_records, records.data_model_versions,
+                records.saved_signature_images, records.signature_intents, records.signature_operations,
                 applications.outage_notices, workflows.deadline_extensions,
                 workflows.human_task_timers, workflows.human_task_events, workflows.resume_outbox, workflows.human_tasks,
                 workflows.workflow_starts, workflows.workflow_instances, workflows.instance_cancel_requests,
@@ -44,6 +46,8 @@ public sealed class SharedTablesFixture : IAsyncLifetime
                 applications.drafts, applications.releases, applications.enabled_plugins, applications.definitions, applications.definition_versions,
                 applications.review_notes, applications.review_submissions,
                 audit.notifications, audit.outbox_messages,
+                email.approval_tickets, email.approval_tokens, email.approver_totp_credentials,
+                email.email_designs, email.email_deliveries,
                 integrations.incidents, integrations.incident_actions, integrations.data_sources,
                 endpoints.executions, endpoints.idempotency CASCADE
             """, conn);

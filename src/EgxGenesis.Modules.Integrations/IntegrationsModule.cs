@@ -90,6 +90,8 @@ public static class IntegrationsModuleRegistration
                 "Integrations:ConnectionString is required (Data Sources, #246)."))(sp),
             sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IIncidentResumes>(sp => (IIncidentResumes)sp.GetRequiredService<IIncidents>());
+        services.AddSingleton<EgxGenesis.Modules.Records.IDocumentIncidentSink>(sp =>
+            new DocumentIncidentSink(sp.GetRequiredService<IIncidents>()));
         services.AddSingleton<IDnsResolver, DnsResolver>();
         services.AddSingleton<IEgressGuard, EgressGuard>();
         if (secretStore is not null) services.AddSingleton(secretStore);

@@ -11,11 +11,43 @@ map $http_upgrade $connection_upgrade {
     '' close;
 }
 
+# The approval link token is confidential: both the /sign/{token} shell URL and the
+# /api/sign/{token}/... API URL are redacted in the access log, including the raw Referer.
+map $request_uri $egx_log_uri {
+    default $request_uri;
+    ~^/api/sign/enroll/[^/?]+(?<egx_enroll_api_rest>.*)$ /api/sign/enroll/[redacted]$egx_enroll_api_rest;
+    ~^/sign/enroll/[^/?]+(?<egx_enroll_shell_rest>.*)$ /sign/enroll/[redacted]$egx_enroll_shell_rest;
+    ~^/api/sign/[^/?]+(?<egx_api_rest>.*)$ /api/sign/[redacted]$egx_api_rest;
+    ~^/sign/[^/?]+(?<egx_shell_rest>.*)$ /sign/[redacted]$egx_shell_rest;
+}
+
+map $http_referer $egx_log_referer {
+    default $http_referer;
+    ~^(?<egx_ref_origin4>https?://[^/?#]+)?/api/sign/enroll/[^/?#]+(?<egx_ref_rest4>[^?#]*)(?<egx_ref_query4>.*)$ $egx_ref_origin4/api/sign/enroll/[redacted]$egx_ref_rest4$egx_ref_query4;
+    ~^(?<egx_ref_origin3>https?://[^/?#]+)?/sign/enroll/[^/?#]+(?<egx_ref_rest3>[^?#]*)(?<egx_ref_query3>.*)$ $egx_ref_origin3/sign/enroll/[redacted]$egx_ref_rest3$egx_ref_query3;
+    ~^(?<egx_ref_origin>https?://[^/?#]+)?/api/sign/[^/?#]+(?<egx_ref_rest>[^?#]*)(?<egx_ref_query>.*)$ $egx_ref_origin/api/sign/[redacted]$egx_ref_rest$egx_ref_query;
+    ~^(?<egx_ref_origin2>https?://[^/?#]+)?/sign/[^/?#]+(?<egx_ref_rest2>[^?#]*)(?<egx_ref_query2>.*)$ $egx_ref_origin2/sign/[redacted]$egx_ref_rest2$egx_ref_query2;
+}
+
+log_format egx_redacted '$remote_addr - $remote_user [$time_local] "$request_method $egx_log_uri $server_protocol" '
+                        '$status $body_bytes_sent "$egx_log_referer" "$http_user_agent"';
+access_log /dev/stdout egx_redacted;
+# nginx's error log prints the raw request line and Referer and has no redaction format. Even
+# crit leaks the token (a file refused with EACCES), so only emerg, which names no request.
+error_log /dev/stderr emerg;
+
+# T9: abuse protection in front of the public confirm/verify endpoints.
+limit_req_zone $binary_remote_addr zone=egx_sign_api:10m rate=30r/m;
+
+
 # Any host not named below — the platform domain egx.test included — is not served.
 server {
     listen 443 ssl default_server;
     server_name _;
     include /etc/egx/gateway/tls.conf;
+    # Our redacted format and error level override the image's raw default logs at server level.
+    access_log /dev/stdout egx_redacted;
+    error_log /dev/stderr emerg;
 
     location / {
         return 404;
@@ -27,6 +59,8 @@ server {
     listen 443 ssl;
     server_name @EXTERNAL_HOSTS@;
     include /etc/egx/gateway/tls.conf;
+    access_log /dev/stdout egx_redacted;
+    error_log /dev/stderr emerg;
 
     client_max_body_size 10m;
     proxy_http_version 1.1;
@@ -87,6 +121,22 @@ server {
         proxy_pass http://@UPSTREAM@;
     }
 
+    # T9 Email Approval (ADR-0061): the confirm/sign/receipt shell and its narrow API are
+    # the only routes for the public approval page. The token URL is never logged.
+    location = /sign {
+        proxy_pass http://@UPSTREAM@;
+    }
+    location ~ ^/sign/enroll/[^/]+$ {
+        proxy_pass http://@UPSTREAM@;
+    }
+    location ~ ^/sign/[^/]+$ {
+        proxy_pass http://@UPSTREAM@;
+    }
+    location ^~ /api/sign/ {
+        limit_req zone=egx_sign_api burst=10 nodelay;
+        proxy_pass http://@UPSTREAM@;
+    }
+
     location / {
         return 404;
     }
@@ -98,6 +148,8 @@ server {
     listen 443 ssl;
     server_name @KEYCLOAK_HOST@;
     include /etc/egx/gateway/tls.conf;
+    access_log /dev/stdout egx_redacted;
+    error_log /dev/stderr emerg;
 
     proxy_http_version 1.1;
     proxy_set_header Host $host;

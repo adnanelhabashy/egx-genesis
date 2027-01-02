@@ -82,6 +82,8 @@
     <Content Include="..\..\deploy\keycloak\realm.template.json" Link="realm.template.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Dev Applications hr/procurement (issue #59); applied by BffLoginFixture. -->
     <Content Include="..\..\docker\postgres\dev-seeds.sql" Link="dev-seeds.sql" CopyToOutputDirectory="PreserveNewest" />
+    <!-- T8/T15: a real Chromium-rendered Arabic PDF (embedded font + ToUnicode) for the signing acceptance test. -->
+    <Content Include="Fixtures\text-ar.pdf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

@@ -32,6 +32,8 @@ public sealed class ProductionBundleTests(BffLoginFixture fixture) : IClassFixtu
         {
             await File.WriteAllTextAsync(Path.Combine(dist.FullName, "runtime.html"),
                 "<!doctype html><html><body><div id=\"root\"></div></body></html>");
+            await File.WriteAllTextAsync(Path.Combine(dist.FullName, "Adobe-Arabic1-0.bcmap"), "map");
+            await File.WriteAllTextAsync(Path.Combine(dist.FullName, "LICENSE"), "text");
 
             await using var host = fixture.Factory.WithWebHostBuilder(builder =>
             {
@@ -64,6 +66,13 @@ public sealed class ProductionBundleTests(BffLoginFixture fixture) : IClassFixtu
             Assert.Equal(HttpStatusCode.NotFound, studio.StatusCode);
             using var elsa = await browser.GetAsync(new Uri(PlatformOrigin, "/elsa/api/workflows/definitions"));
             Assert.Equal(HttpStatusCode.NotFound, elsa.StatusCode);
+
+            // pdf.js reads its character maps by name; a type nobody declared stays unserved.
+            using var map = await browser.GetAsync(new Uri(PlatformOrigin, "/Adobe-Arabic1-0.bcmap"));
+            Assert.Equal(HttpStatusCode.OK, map.StatusCode);
+            Assert.Equal("application/octet-stream", map.Content.Headers.ContentType?.MediaType);
+            using var unknown = await browser.GetAsync(new Uri(PlatformOrigin, "/LICENSE"));
+            Assert.NotEqual("text", await unknown.Content.ReadAsStringAsync());
 
             var attempt = await KeycloakBrowser.TryLoginAsync(browser,
                 new Uri(PlatformOrigin, "/bff/login?returnUrl=%2Fadmin"), AdminUsername, AdminPassword);

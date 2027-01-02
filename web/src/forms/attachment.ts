@@ -13,7 +13,7 @@ interface AttachmentFieldBase {
   component: { key?: string; label?: string }
   key: string
   dataValue: unknown
-  options?: { recordId?: string; startId?: string; entity?: string; lang?: Locale }
+  options?: { recordId?: string; startId?: string; entity?: string; lang?: Locale; taskId?: string }
   refs: Record<string, HTMLElement | HTMLElement[] | undefined>
   loadRefs(element: HTMLElement, refs: Record<string, 'single' | 'multiple'>): void
   addEventListener(element: HTMLElement | undefined, event: string,
@@ -26,9 +26,17 @@ const TextFieldBase = Components.components
   .textfield as unknown as abstract new (
   component: unknown, options: unknown, data: unknown) => AttachmentFieldBase
 
-export type AttachmentState = 'idle' | 'uploading' | 'Quarantined' | 'Clean' | 'Infected' | 'Failed'
+export type AttachmentState = 'idle' | 'uploading' | 'Quarantined' | 'Processing' | 'Clean' | 'Infected' | 'Failed'
 
 const POLL_MS = 1_500
+
+/** The field has no value yet in these states, so a submit now would lose the file. */
+const BUSY_STATES: readonly AttachmentState[] = ['uploading', 'Quarantined', 'Processing']
+
+/** True while any Attachment inside the host is still uploading, being scanned or being saved. */
+export function hasPendingAttachment(host: Element | null): boolean {
+  return host?.querySelector('[data-attachment-busy]') != null
+}
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
@@ -48,6 +56,7 @@ export function attachmentPanelMarkup(locale: Locale, state: AttachmentState, de
   progress?: number
   attachmentId?: string
   errorKey?: StringKey
+  taskId?: string
 } = {}): string {
   if (state === 'idle')
     return ''
@@ -59,10 +68,12 @@ export function attachmentPanelMarkup(locale: Locale, state: AttachmentState, de
       return `${name}<p>${t(locale, 'attachment.uploading')}</p>${progressBar(details.progress ?? 0)}`
     case 'Quarantined':
       return `${name}<p>${t(locale, 'attachment.quarantined')}</p>${progressBar(100)}`
+    case 'Processing':
+      return `${name}<p>${t(locale, 'attachment.processing')}</p>${progressBar(100)}`
     case 'Clean':
       return `${name}<p>${t(locale, 'attachment.clean')}</p>`
         + (details.attachmentId
-          ? `<a class="btn btn-sm btn-outline-primary" href="/api/attachments/${encodeURIComponent(details.attachmentId)}">${t(locale, 'attachment.download')}</a>`
+          ? `<a class="btn btn-sm btn-outline-primary" href="/api/attachments/${encodeURIComponent(details.attachmentId)}${details.taskId ? `?taskId=${encodeURIComponent(details.taskId)}` : ''}">${t(locale, 'attachment.download')}</a>`
           : '')
     case 'Infected':
       return `${name}<p role="alert">${t(locale, 'attachment.infected')}</p>
@@ -164,12 +175,15 @@ class AttachmentComponent extends TextFieldBase {
       progress: this.progress,
       attachmentId: this.attachmentId,
       errorKey: this.errorKey,
+      taskId: this.options?.taskId,
     })
   }
 
   private renderPanel(): void {
     const panel = this.ref('panel')
-    if (panel) panel.innerHTML = this.panelMarkup()
+    if (!panel) return
+    panel.innerHTML = this.panelMarkup()
+    panel.toggleAttribute('data-attachment-busy', BUSY_STATES.includes(this.state))
   }
 
   // Form.io's loadRefs stores a `single` ref as the element itself, not an array.
@@ -183,11 +197,12 @@ class AttachmentComponent extends TextFieldBase {
     const recordId = this.options?.recordId
     const startId = this.options?.startId
     const entity = this.options?.entity
-    if (recordId) return `/api/attachments?recordId=${encodeURIComponent(recordId)}&field=${field}`
+    const taskId = this.options?.taskId ? `&taskId=${encodeURIComponent(this.options.taskId)}` : ''
+    if (recordId) return `/api/attachments?recordId=${encodeURIComponent(recordId)}&field=${field}${taskId}`
     // A start-Form upload names its Entity; the server requires create and the field write
     // on it before anything is stored (#79 step 2).
     if (startId && entity)
-      return `/api/attachments?startId=${encodeURIComponent(startId)}&entity=${encodeURIComponent(entity)}&field=${field}`
+      return `/api/attachments?startId=${encodeURIComponent(startId)}&entity=${encodeURIComponent(entity)}&field=${field}${taskId}`
     return null
   }
 
@@ -238,8 +253,10 @@ class AttachmentComponent extends TextFieldBase {
     this.attachmentId = id
     this.setUploadState('Quarantined')
     let state: string | undefined
+    let documentState: string | undefined
     try {
-      const response = await fetch(`/api/attachments/${encodeURIComponent(id)}/status`, {
+      const statusQuery = this.options?.taskId ? `?taskId=${encodeURIComponent(this.options.taskId)}` : ''
+      const response = await fetch(`/api/attachments/${encodeURIComponent(id)}/status${statusQuery}`, {
         credentials: 'same-origin',
       })
       if (response.status === 404) {
@@ -249,11 +266,22 @@ class AttachmentComponent extends TextFieldBase {
       const body: unknown = await response.json().catch(() => undefined)
       state = typeof body === 'object' && body !== null && 'scanState' in body
         && typeof body.scanState === 'string' ? body.scanState : undefined
+      documentState = typeof body === 'object' && body !== null && 'documentState' in body
+        && typeof body.documentState === 'string' ? body.documentState : undefined
     } catch {
       this.setUploadState('Failed', { errorKey: 'attachment.uploadFailed' })
       return
     }
     if (this.attachmentId !== id) return
+    if (state === 'Clean' && documentState === 'Processing') {
+      this.setUploadState('Processing', { attachmentId: id })
+      setTimeout(() => { void this.poll(id) }, POLL_MS)
+      return
+    }
+    if (state === 'Clean' && documentState === 'Failed') {
+      this.setUploadState('Failed', { errorKey: 'attachment.uploadFailed' })
+      return
+    }
     if (state === 'Clean') {
       this.updateValue(id, { modified: true })
       this.setUploadState('Clean', { attachmentId: id })

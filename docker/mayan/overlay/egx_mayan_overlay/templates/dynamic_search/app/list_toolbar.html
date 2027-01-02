@@ -1,0 +1,50 @@
+{% load i18n %}
+
+{% load appearance_tags %}
+{% load egx_overlay_tags %}
+{% load search_tags %}
+{% load smart_settings_tags %}
+{% load views_tags %}
+
+{% appearance_app_template_cache_disable %}
+
+{% smart_setting global_name="VIEWS_PAGING_ARGUMENT" as views_paging_argument %}
+{% search_get_filter_prefix as search_filter_prefix %}
+{% views_get_query_field_list exclude_name_list=views_paging_argument exclude_prefix_list=search_filter_prefix as query_field_list %}
+
+{% if not search_disable_list_filtering and search_model %}
+    <form action="" class="egx-list-filter mayan-toolbar-search-filter" id="search-form-filter" method="get" role="search">
+        <input name="{{ views_paging_argument }}" type="hidden" value="1">
+        {% for query_field in query_field_list %}
+            <input name="{{ query_field.name }}" type="hidden" value="{{ query_field.value }}">
+        {% endfor %}
+        {# Every chosen filter must match; Mayan's default is any of them. #}
+        <input name="{{ search_filter_prefix }}_match_all" type="hidden" value="True">
+
+        {% if search_model.model_name == 'documentsearchresult' %}
+            {% trans 'Search name or contents' as filter_text_label %}
+        {% else %}
+            {% trans 'Search this list' as filter_text_label %}
+        {% endif %}
+        <input aria-label="{{ filter_text_label }}" class="form-control form-control-sm egx-list-filter-text" id="search-filter-input-terms" name="{{ search_filter_prefix }}{% search_get_query_parameter_any_field %}" placeholder="{{ filter_text_label }}" type="search" value="{% search_get_query_any_field_value query=filter_query %}">
+
+        {% if search_model.model_name == 'documentsearchresult' %}
+            <select aria-label="{% trans 'Created' %}" class="form-select form-select-sm egx-list-filter-auto" name="{{ search_filter_prefix }}datetime_created">
+                <option value="">{% trans 'Any date' %}</option>
+                {% egx_created_choices selected=filter_query.datetime_created as created_choices %}
+                {% for choice in created_choices %}
+                    <option value="{{ choice.value }}"{% if choice.value == filter_query.datetime_created %} selected{% endif %}>{{ choice.label }}</option>
+                {% endfor %}
+            </select>
+            <label class="egx-list-filter-check">
+                <input class="form-check-input egx-list-filter-auto" name="{{ search_filter_prefix }}label" type="checkbox" value="signed"{% if filter_query.label == 'signed' %} checked{% endif %}>
+                {% trans 'Signed only' %}
+            </label>
+        {% endif %}
+
+        <button class="btn btn-primary btn-sm" type="submit">{% trans 'Filter' %}</button>
+        {% if filter_query.q or filter_query.label or filter_query.datetime_created %}
+            <button class="btn btn-link btn-sm egx-list-filter-clear" type="button">{% trans 'Clear' %}</button>
+        {% endif %}
+    </form>
+{% endif %}

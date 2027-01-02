@@ -126,6 +126,54 @@ internal sealed partial class WorkflowsModule
                 dropped.Parameters.AddWithValue(applicationId);
                 dropped.Parameters.AddWithValue(instanceId);
                 await dropped.ExecuteNonQueryAsync(cancellationToken);
+                // T9/ADR-0061: cancellation invalidates outstanding Email Approval tokens/tickets.
+                await using (var tokens = new NpgsqlCommand(
+                    """
+                    UPDATE email.approval_tokens tok
+                    SET invalidated_at = now(), invalidation_reason = 'cancelled'
+                    FROM workflows.human_tasks task
+                    WHERE tok.application_id = $1 AND tok.human_task_id = task.id
+                      AND task.application_id = $1 AND task.workflow_instance_id = $2
+                      AND task.state = 'Cancelled' AND tok.consumed_at IS NULL
+                      AND tok.invalidated_at IS NULL
+                    """, conn))
+                {
+                    tokens.Parameters.AddWithValue(applicationId);
+                    tokens.Parameters.AddWithValue(instanceId);
+                    await tokens.ExecuteNonQueryAsync(cancellationToken);
+                }
+                await using (var tickets = new NpgsqlCommand(
+                    """
+                    UPDATE email.approval_tickets ticket
+                    SET invalidated_at = coalesce(ticket.invalidated_at, now()),
+                        invalidation_reason = coalesce(ticket.invalidation_reason, 'cancelled')
+                    FROM workflows.human_tasks task
+                    WHERE ticket.application_id = $1 AND ticket.human_task_id = task.id
+                      AND task.application_id = $1 AND task.workflow_instance_id = $2
+                      AND task.state = 'Cancelled' AND ticket.invalidated_at IS NULL
+                    """, conn))
+                {
+                    tickets.Parameters.AddWithValue(applicationId);
+                    tickets.Parameters.AddWithValue(instanceId);
+                    await tickets.ExecuteNonQueryAsync(cancellationToken);
+                }
+                await using (var deliveries = new NpgsqlCommand(
+                    """
+                    UPDATE email.email_deliveries delivery
+                    SET state = 'Failed', html_cipher = NULL, text_cipher = NULL, url_cipher = NULL,
+                        images_cipher = NULL
+                    FROM email.approval_tokens tok
+                    JOIN workflows.human_tasks task
+                      ON task.application_id = tok.application_id AND task.id = tok.human_task_id
+                    WHERE delivery.token_id = tok.id AND delivery.state = 'Pending'
+                      AND tok.application_id = $1 AND task.application_id = $1
+                      AND task.workflow_instance_id = $2 AND task.state = 'Cancelled'
+                    """, conn))
+                {
+                    deliveries.Parameters.AddWithValue(applicationId);
+                    deliveries.Parameters.AddWithValue(instanceId);
+                    await deliveries.ExecuteNonQueryAsync(cancellationToken);
+                }
                 return true;
             });
     }

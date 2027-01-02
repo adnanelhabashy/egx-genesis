@@ -99,6 +99,23 @@ public static class ApplicationScope
         return result;
     }
 
+    /// <summary>The document push worker's named cross-Application scope (ADR-0059): no
+    /// Application is declared; only the document_worker policy admits
+    /// Attachment and operation rows for the clean-only push and backfill.</summary>
+    public static async Task<T> RunAsDocumentWorkerAsync<T>(string connectionString,
+        Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> work,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync(cancellationToken);
+        await using var tx = await conn.BeginTransactionAsync(cancellationToken);
+        await DeclareAsync(conn, "app.partner_mode", PartnerScope.Internal.Mode);
+        await DeclareAsync(conn, "app.document_worker", "on");
+        var result = await work(conn, tx);
+        await tx.CommitAsync(cancellationToken);
+        return result;
+    }
+
     public static Task<ApplicationTransaction> BeginAsync(
         string connectionString,
         string role,

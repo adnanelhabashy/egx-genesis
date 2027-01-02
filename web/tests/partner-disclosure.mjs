@@ -386,10 +386,10 @@ async function provisionPartnerStack(browser) {
   creatorPage.setDefaultTimeout(20_000);
   await signIn(creatorPage, platformOrigin, `/studio/${app}`, seeded.creator);
 
-  const saveDef = async (kind, key, content) => {
+  const saveDef = async (kind, key, content, expectedRevision = 0) => {
     const res = await apiJson(creatorPage,
       `/api/design/applications/${app}/definitions/${kind}/${encodeURIComponent(key)}`,
-      "PUT", { expectedRevision: 0, content: JSON.stringify(content) });
+      "PUT", { expectedRevision, content: JSON.stringify(content) });
     assert.ok(res.ok, `Save ${kind}/${key} failed: ${res.status} ${res.text}`);
   };
 
@@ -435,9 +435,18 @@ async function provisionPartnerStack(browser) {
   await creatorPage.goto(`${platformOrigin}/studio/${app}`);
 
   const { activities, connections } = buildWorkflowSpecs(false);
+  // Saving in the designer also writes the platform Draft. Wait until that Draft has every step,
+  // then save over its revision; a save still on its way would otherwise win or cause a conflict.
+  let designerDraft;
+  await expect.poll(async () => {
+    designerDraft = await apiJson(creatorPage,
+      `/api/design/applications/${app}/definitions/Workflow/${encodeURIComponent(workflowDefinitionId)}`);
+    const saved = designerDraft.ok ? JSON.parse(designerDraft.json.content).root?.activities ?? [] : [];
+    return activities.every(({ id }) => saved.some((step) => step.id === id));
+  }, { message: "The designer's save did not reach the platform Draft", timeout: 20_000 }).toBe(true);
   await saveDef("Workflow", workflowDefinitionId, {
     type: "Elsa.Flowchart", version: 1, name: "Disclosure", variables: [], activities, connections,
-  });
+  }, designerDraft.json.revision);
 
   const baseFields = ["reference", "title", "amount", "reason", "eventDate", "submittedAt", "status", "returnNote", "urgent"];
   const perm = (action, field = "") => ({ action, entity: ENTITY, field });

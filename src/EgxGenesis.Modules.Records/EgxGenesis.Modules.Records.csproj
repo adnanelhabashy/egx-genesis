@@ -12,6 +12,10 @@
     <!-- Business Records and Data Model Versions live in the module's own schema;
          Npgsql is allowlisted for this module in ModuleRules. -->
     <PackageReference Include="Npgsql" Version="10.0.3" />
+    <!-- ADR-0060: PDFsharp 6.2.4 (MIT) stamps the signature image onto an imported copy; the original is untouched. -->
+    <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <!-- PDFsharp 6.2.4 asks for 8.0.1, which has GHSA-846f-f764-76mx (high) and GHSA-2fmv-rv2c-59x7. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
@@ -19,6 +23,9 @@
     <ProjectReference Include="..\EgxGenesis.Modules.Access\EgxGenesis.Modules.Access.csproj" />
     <ProjectReference Include="..\EgxGenesis.Forms\EgxGenesis.Forms.csproj" />
     <ProjectReference Include="..\EgxGenesis.Persistence\EgxGenesis.Persistence.csproj" />
+    <!-- ADR-0059: the Mayan push appends through audit.append; Incidents go through a small
+         sink interface implemented by Integrations to avoid a module reference cycle. -->
+    <ProjectReference Include="..\EgxGenesis.Modules.Audit\EgxGenesis.Modules.Audit.csproj" />
     <!-- #249: a stored value tagged for the typed Rule format (ADR-0007). -->
     <ProjectReference Include="..\EgxGenesis.Rules\EgxGenesis.Rules.csproj" />
   </ItemGroup>

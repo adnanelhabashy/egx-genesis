@@ -1085,6 +1085,15 @@
           "System.Security.Cryptography.Pkcs": "10.0.13"
         }
       },
+      "PDFsharp": {
+        "type": "Transitive",
+        "resolved": "6.2.4",
+        "contentHash": "GhTr9F1uOYXHCIEOB5PXIgqn5a8WLsJL2m0eewTA0IvY1j6N4HGXHKKmEyB90/N6vrjmYamf41V9zbmdW2HY3g==",
+        "dependencies": {
+          "Microsoft.Extensions.Logging.Abstractions": "8.0.3",
+          "System.Security.Cryptography.Pkcs": "8.0.1"
+        }
+      },
       "Polly": {
         "type": "Transitive",
         "resolved": "8.6.5",
@@ -1274,6 +1283,7 @@
         "type": "Project",
         "dependencies": {
           "EgxGenesis.Persistence": "[1.0.0, )",
+          "EgxGenesis.Themes": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Npgsql": "[10.0.3, )"
         }
@@ -1283,6 +1293,7 @@
         "dependencies": {
           "EgxGenesis.Modules.Access": "[1.0.0, )",
           "EgxGenesis.Modules.Applications": "[1.0.0, )",
+          "EgxGenesis.Modules.Records": "[1.0.0, )",
           "EgxGenesis.Observability": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "EgxGenesis.Plugins": "[1.0.0, )",
@@ -1301,10 +1312,13 @@
         "dependencies": {
           "EgxGenesis.Forms": "[1.0.0, )",
           "EgxGenesis.Modules.Access": "[1.0.0, )",
+          "EgxGenesis.Modules.Audit": "[1.0.0, )",
           "EgxGenesis.Persistence": "[1.0.0, )",
           "EgxGenesis.Rules": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
-          "Npgsql": "[10.0.3, )"
+          "Npgsql": "[10.0.3, )",
+          "PDFsharp": "[6.2.4, )",
+          "System.Security.Cryptography.Pkcs": "[10.0.16, )"
         }
       },
       "egxgenesis.modules.rules": {
