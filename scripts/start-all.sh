@@ -44,7 +44,7 @@ if command -v cygpath > /dev/null; then token_file=$(cygpath -m "$token_file"); 
 export Mayan__BaseUrl=http://127.0.0.1:8001 Mayan__Username=genesis-service Mayan__SourceId=1 Mayan__OcrLanguage=ara+eng
 export Mayan__TokenFile="$token_file"
 export Outbox__RelayHost=127.0.0.1 Outbox__RelayPort=1025 Outbox__FromAddress=genesis@egx.local
-export EmailApproval__BaseUrl=https://hr.dev.localhost:5235
+export EmailApproval__BaseUrl='https://{slug}.dev.localhost:5235'
 export DOTNET_gcServer=0   # smaller memory use per host process
 
 cat <<TEXT

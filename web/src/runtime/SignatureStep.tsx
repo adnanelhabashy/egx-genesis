@@ -8,6 +8,7 @@ import { useLocale } from '../i18n/LocaleProvider'
 import { languageInfo, type StringKey } from '../i18n/strings'
 import { Alert, AlertDescription } from '../ui/components/alert'
 import { Button } from '../ui/components/button'
+import { canvasPoint, loadSigningPage } from './signing'
 
 export interface SignatureInfo {
   enabled: boolean
@@ -83,6 +84,7 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
   const [previewFailed, setPreviewFailed] = useState(false)
   const [previewLoaded, setPreviewLoaded] = useState(false)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [previewAttempt, setPreviewAttempt] = useState(0)
   const [intentId, setIntentId] = useState<string | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const stroke = useRef(false)
@@ -111,20 +113,14 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
     setIntentId(null)
     void (async () => {
       try {
-        const response = await fetch(
+        const loaded = await loadSigningPage(
           `/api/tasks/${encodeURIComponent(taskId)}/signature/page/${previewPage}?applicationId=${encodeURIComponent(applicationId)}`,
-          { credentials: 'same-origin' },
+          () => active,
         )
         if (!active) return
-        const header = response.headers.get('X-Signature-Intent')
-        if (!response.ok || !header) { setPreviewFailed(true); return }
-        const blob = await response.blob()
-        if (!active) return
-        // A data URL stays inside the page's img-src 'self' data: CSP without a blob allowance.
-        const bytes = new Uint8Array(await blob.arrayBuffer())
-        const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')
-        setPreviewUrl(`data:image/png;base64,${btoa(binary)}`)
-        setIntentId(header)
+        if (!loaded) { setPreviewFailed(true); return }
+        setPreviewUrl(loaded.url)
+        setIntentId(loaded.intentId)
       } catch {
         if (active) setPreviewFailed(true)
       }
@@ -132,7 +128,7 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
     return () => {
       active = false
     }
-  }, [state.state, taskId, applicationId, previewPage])
+  }, [state.state, taskId, applicationId, previewPage, previewAttempt])
 
   const loadSaved = useCallback(async () => {
     try {
@@ -179,22 +175,13 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
     )
   }
 
-  const point = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    const canvas = event.currentTarget
-    const rect = canvas.getBoundingClientRect()
-    return {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top,
-    }
-  }
-
   const pointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = event.currentTarget
     const context = canvas.getContext('2d')
     if (!context) return
     event.currentTarget.setPointerCapture?.(event.pointerId)
     stroke.current = true
-    last.current = point(event)
+    last.current = canvasPoint(event)
     context.beginPath()
     context.moveTo(last.current.x, last.current.y)
     context.lineCap = 'round'
@@ -207,7 +194,7 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
     if (!stroke.current) return
     const context = event.currentTarget.getContext('2d')
     if (!context || !last.current) return
-    const next = point(event)
+    const next = canvasPoint(event)
     context.beginPath()
     context.moveTo(last.current.x, last.current.y)
     context.lineTo(next.x, next.y)
@@ -283,6 +270,18 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
     setY(Math.round(py * 10) / 10)
   }
 
+  // Without the page there is no review intent, so the step cannot be signed until it loads.
+  const previewPending = previewFailed ? (
+    <div className="space-y-2">
+      <p role="alert" className="text-sm text-muted-foreground">{t('signature.previewUnavailable')}</p>
+      <Button type="button" variant="outline" onClick={() => setPreviewAttempt((count) => count + 1)}>
+        {t('signature.previewRetry')}
+      </Button>
+    </div>
+  ) : (
+    <p role="status" className="text-xs text-muted-foreground">{t('sign.documentLoading')}</p>
+  )
+
   return (
     <section aria-labelledby={`${baseId}-title`} className="space-y-4 rounded-lg border border-border bg-muted/20 p-4">
       <h3 id={`${baseId}-title`} className="text-sm font-semibold text-foreground">{t('signature.title')}</h3>
@@ -326,7 +325,7 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
             onPointerMove={pointerMove}
             onPointerUp={pointerUp}
             onPointerCancel={pointerUp}
-            className="block h-40 w-full max-w-full touch-none rounded-md border border-border bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="block h-auto w-full max-w-full touch-none rounded-md border border-border bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           />
           <Button type="button" variant="outline" onClick={clearDrawing} disabled={!drawing}>
             {t('signature.clear')}
@@ -459,9 +458,7 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
                 style={{ left: `${x}%`, top: `${y}%` }}
               />
             </div>
-          ) : previewFailed ? (
-            <p className="text-xs text-muted-foreground">{t('signature.previewUnavailable')}</p>
-          ) : null}
+          ) : previewPending}
         </fieldset>
       ) : (
         <div className="space-y-2">
@@ -478,9 +475,7 @@ export default function SignatureStep({ taskId, applicationId, signature, state,
                 className="block max-h-96 w-auto max-w-full"
               />
             </div>
-          ) : previewFailed ? (
-            <p className="text-xs text-muted-foreground">{t('signature.previewUnavailable')}</p>
-          ) : null}
+          ) : previewPending}
         </div>
       )}
     </section>

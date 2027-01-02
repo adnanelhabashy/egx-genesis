@@ -235,7 +235,15 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
     }
   }
 
+  // An Attachment that is not ready yet has no value, so sending now would drop the file.
+  const attachmentPending = () => {
+    if (!form.current?.pendingAttachment?.()) return false
+    setNotice(t('attachment.wait'))
+    return true
+  }
+
   const save = async () => {
+    if (attachmentPending()) return
     try {
       const { response, payload } = await post('save', { data: values() })
       if (response.status === 403) { setMessage('runtime.notAllowed'); return }
@@ -263,6 +271,7 @@ export default function TaskScreen({ taskId, applicationId, theme, onReleased }:
     && Boolean(signatureSubmission.intentId)
 
   const complete = async (outcome: string) => {
+    if (attachmentPending()) return
     if (commentRequiredOutcomes.includes(outcome) && comment.trim() === '') {
       setNotice(t('runtime.commentRequired'))
       return

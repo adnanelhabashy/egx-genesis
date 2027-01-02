@@ -30,6 +30,14 @@ export type AttachmentState = 'idle' | 'uploading' | 'Quarantined' | 'Processing
 
 const POLL_MS = 1_500
 
+/** The field has no value yet in these states, so a submit now would lose the file. */
+const BUSY_STATES: readonly AttachmentState[] = ['uploading', 'Quarantined', 'Processing']
+
+/** True while any Attachment inside the host is still uploading, being scanned or being saved. */
+export function hasPendingAttachment(host: Element | null): boolean {
+  return host?.querySelector('[data-attachment-busy]') != null
+}
+
 function escapeHtml(value: unknown): string {
   return String(value ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
     .replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -61,7 +69,7 @@ export function attachmentPanelMarkup(locale: Locale, state: AttachmentState, de
     case 'Quarantined':
       return `${name}<p>${t(locale, 'attachment.quarantined')}</p>${progressBar(100)}`
     case 'Processing':
-      return `${name}<p>${t(locale, 'attachment.processing')}</p>`
+      return `${name}<p>${t(locale, 'attachment.processing')}</p>${progressBar(100)}`
     case 'Clean':
       return `${name}<p>${t(locale, 'attachment.clean')}</p>`
         + (details.attachmentId
@@ -173,7 +181,9 @@ class AttachmentComponent extends TextFieldBase {
 
   private renderPanel(): void {
     const panel = this.ref('panel')
-    if (panel) panel.innerHTML = this.panelMarkup()
+    if (!panel) return
+    panel.innerHTML = this.panelMarkup()
+    panel.toggleAttribute('data-attachment-busy', BUSY_STATES.includes(this.state))
   }
 
   // Form.io's loadRefs stores a `single` ref as the element itself, not an array.

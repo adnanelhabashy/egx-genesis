@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using System.Text;
 using EgxGenesis.Modules.Audit;
 using EgxGenesis.Persistence;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace EgxGenesis.Modules.Workflows;
@@ -1031,5 +1033,28 @@ public sealed class EmailApprovals(Func<string> connectionString, ISecretStore s
         command.Parameters.AddWithValue(ticketId);
         command.Parameters.AddWithValue(reason);
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+}
+
+public static class EmailApprovalRegistration
+{
+    /// <summary>ADR-0061: the services that issue an Email Approval link. Every host that can open a
+    /// Human Task needs them: the worker opens the tasks of a running Workflow, and without them
+    /// the approver is never emailed.</summary>
+    public static IServiceCollection AddEmailApprovals(this IServiceCollection services)
+    {
+        services.AddSingleton(sp => new ApprovalEmailSender(
+            () => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
+                ?? throw new InvalidOperationException("Audit:ConnectionString is required (approval emails, T11)."),
+            sp.GetRequiredService<IOutbox>(),
+            sp.GetRequiredService<ISecretStore>(),
+            sp.GetRequiredService<IConfiguration>()["EmailDesigner:DeliveryKeySecret"] ?? "EmailDesigner:DeliveryKey"));
+        // T9: hash-only approval tokens, sealed TOTP credentials and verification tickets.
+        services.AddSingleton(sp => new EmailApprovals(
+            () => sp.GetRequiredService<IConfiguration>()["Workflows:ConnectionString"]
+                ?? throw new InvalidOperationException("Workflows:ConnectionString is required (Email Approval, T9)."),
+            sp.GetRequiredService<ISecretStore>(),
+            sp.GetRequiredService<IConfiguration>()["EmailApproval:TotpKeySecret"] ?? "EmailApproval:TotpKey"));
+        return services;
     }
 }

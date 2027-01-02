@@ -131,6 +131,8 @@ public static class WorkerHost
         // language is the fallback when the user has none.
         builder.Services.AddUserPreferencesStore(sp => builder.Configuration["Access:ConnectionString"]!);
         builder.Services.AddSingleton(TimeProvider.System);
+        // ADR-0061: a Workflow's Human Tasks open here, so the approval link is issued here too.
+        builder.Services.AddEmailApprovals();
         builder.Services.AddSingleton<IRelaySender>(sp => new SmtpRelaySender(
             builder.Configuration["Outbox:RelayHost"] ?? "",
             builder.Configuration.GetValue("Outbox:RelayPort", 587),

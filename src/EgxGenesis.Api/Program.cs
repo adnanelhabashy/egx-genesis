@@ -96,18 +96,7 @@ RuleFunctionAdapter.RegisterFunctions();
 builder.Services.AddSingleton(sp => new EmailDesignStore(
     () => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
         ?? throw new InvalidOperationException("Audit:ConnectionString is required (email designs, T11).")));
-builder.Services.AddSingleton(sp => new ApprovalEmailSender(
-    () => sp.GetRequiredService<IConfiguration>()["Audit:ConnectionString"]
-        ?? throw new InvalidOperationException("Audit:ConnectionString is required (approval emails, T11)."),
-    sp.GetRequiredService<IOutbox>(),
-    sp.GetRequiredService<PersistenceSecretStore>(),
-    sp.GetRequiredService<IConfiguration>()["EmailDesigner:DeliveryKeySecret"] ?? "EmailDesigner:DeliveryKey"));
-// T9 (ADR-0061): hash-only approval tokens, sealed TOTP credentials and verification tickets.
-builder.Services.AddSingleton(sp => new EmailApprovals(
-    () => sp.GetRequiredService<IConfiguration>()["Workflows:ConnectionString"]
-        ?? throw new InvalidOperationException("Workflows:ConnectionString is required (Email Approval, T9)."),
-    sp.GetRequiredService<PersistenceSecretStore>(),
-    sp.GetRequiredService<IConfiguration>()["EmailApproval:TotpKeySecret"] ?? "EmailApproval:TotpKey"));
+builder.Services.AddEmailApprovals();
 // The designer's test send is immediate (a layout check, not a durable notification); the
 // approval email itself stays on the outbox worker's retry-owning path.
 builder.Services.AddSingleton<IRelaySender>(sp => new SmtpRelaySender(

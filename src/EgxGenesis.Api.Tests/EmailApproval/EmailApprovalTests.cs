@@ -441,6 +441,43 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         }
     }
 
+    // A running Workflow opens its Human Tasks in the worker, never in the Api: the link must
+    // be issued from the services WorkerHost registers.
+    [Fact]
+    public async Task Task_opened_by_the_worker_host_queues_the_approval_email()
+    {
+        await using var harness = await StartAsync(db);
+        await EnrollAsync(harness, harness.ApproverId);
+        var (_, recordId, _) = await SeedTaskAsync(harness);
+        var settings = new[]
+        {
+            "Access:ConnectionString", "Applications:ConnectionString", "Applications:AppConnectionString",
+            "Records:ConnectionString", "Workflows:ConnectionString", "Audit:ConnectionString",
+            "EmailApproval:BaseUrl", "Secrets:EmailDesigner:DeliveryKey", "Mayan:BaseUrl", "Mayan:SourceId",
+        }.Select(key => $"--{key}={harness.Configuration[key]}")
+            .Append("--Attachments:Endpoint=http://store.test").ToArray();
+        await using var worker = WorkerHost.Build(settings, services =>
+        {
+            services.RemoveAll<IMayanClient>();
+            services.AddSingleton<IMayanClient>(harness.Mayan);
+        });
+
+        var taskId = await worker.Services.GetRequiredService<IWorkflows>().OpenTask(
+            harness.ApplicationId, harness.ApproverId, null, "user", "Email step", "instance-worker-email",
+            "activity-email", "execution-email", "review", 1, recordId, new[] { "Accept", "Reject" },
+            commentRequiredOutcomes: new[] { "Reject" },
+            signature: new SignatureStepSnapshot(true, "document", new[] { "draw" }, SignaturePlacements.Tap),
+            emailApproval: new EmailApprovalStepSnapshot(true, 12));
+
+        await using var admin = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
+        await admin.OpenAsync();
+        Assert.Equal(1L, await ScalarAsync<long>(admin,
+            "SELECT count(*) FROM email.approval_tokens WHERE human_task_id = $1", taskId));
+        Assert.Equal(1L, await ScalarAsync<long>(admin,
+            "SELECT count(*) FROM email.email_deliveries WHERE user_id = $1 AND state = 'Pending'",
+            harness.ApproverId));
+    }
+
     [Fact]
     public async Task Link_only_email_has_one_button_and_is_wiped_after_send()
     {

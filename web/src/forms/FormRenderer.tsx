@@ -10,7 +10,7 @@ import { t, type Locale } from '../i18n/strings'
 import { readRuleSet } from '../rules/definition'
 import { displayValues, submissionValues } from './formValues'
 import { normalizeGridSchema, registerAccessibleGridComponent } from './accessibleGrid'
-import { registerAttachmentComponent } from './attachment'
+import { hasPendingAttachment, registerAttachmentComponent } from './attachment'
 import { registerLocalisedTextComponent } from './localisedText'
 import { registerLookupComponent, type LookupMap } from './lookup'
 import { registerPluginComponents } from './pluginComponents'
@@ -111,6 +111,8 @@ export interface FormRendererProps {
 
 export interface FormRendererHandle {
   data: () => Record<string, unknown>
+  /** True while an Attachment is not ready yet; its field is still empty then. */
+  pendingAttachment?: () => boolean
 }
 
 export default function FormRenderer({ schema, theme = defaultTheme, initialData, onReady,
@@ -168,6 +170,10 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
               done([{ message: t(localeRef.current, 'forms.notBound'), fromServer: true }])
               return
             }
+            if (hasPendingAttachment(host.current)) {
+              done([{ message: t(localeRef.current, 'attachment.wait'), fromServer: true }])
+              return
+            }
             const result = await postRecord(entity, submissionValues(schema, data), localeRef.current)
             if ('errors' in result) {
               done(result.errors)
@@ -190,7 +196,10 @@ export default function FormRenderer({ schema, theme = defaultTheme, initialData
       // The adapter drives visibility/required/calculations; Form.io does not evaluate
       // Rules and its conditional logic stays outside the Publish subset (ADR-0007).
       detachRules = attachRuleAdapter(form as unknown as RuleFormInstance, schema, rules)
-      onReadyRef.current?.({ data: () => form?.submission?.data ?? form?.getValue?.() ?? {} })
+      onReadyRef.current?.({
+        data: () => form?.submission?.data ?? form?.getValue?.() ?? {},
+        pendingAttachment: () => hasPendingAttachment(host.current),
+      })
       form.on?.('submit', () => {
         if (savedId) form?.setAlert?.('success', t(localeRef.current, 'forms.saved').replace('{id}', savedId))
       })
