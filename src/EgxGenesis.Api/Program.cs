@@ -129,7 +129,7 @@ builder.Services.AddSingleton<IAttachmentStore>(sp =>
         configuration["Attachments:SecretKey"] ?? ""));
 });
 // ADR-0059: authorized Attachment reads proxy through Mayan as the service identity; the
-// browser never calls Mayan. Unset Mayan:BaseUrl leaves the existing S3 behaviour unchanged.
+// browser never calls Mayan. Without Mayan:BaseUrl documents stay in the object store.
 builder.Services.AddDocumentStore(
     sp => sp.GetRequiredService<IConfiguration>()["Records:ConnectionString"]
         ?? throw new InvalidOperationException("Records:ConnectionString is required (Business Records, ADR-0001)."),
@@ -419,6 +419,11 @@ if (int.TryParse(elsaStudioPort, out var studioPort))
         await next(context);
     });
 
+// pdf.js loads its character maps and fonts by these names; unknown types are never served.
+var bundleTypes = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
+bundleTypes.Mappings[".bcmap"] = "application/octet-stream";
+bundleTypes.Mappings[".pfb"] = "application/octet-stream";
+
 // Dev only: serve the built Studio and Runtime bundles (web/dist) on the BFF's own origin, so
 // their cookie and CSRF calls work. Deployments serve the bundles from the edge (ADR-0025).
 var webDist = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "..", "web", "dist"));
@@ -426,6 +431,7 @@ if (app.Environment.IsDevelopment() && Directory.Exists(webDist))
     app.UseStaticFiles(new StaticFileOptions
     {
         FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(webDist),
+        ContentTypeProvider = bundleTypes,
     });
 
 // Production, when this host serves the bundle itself (the all-in-one container, and the
@@ -439,6 +445,7 @@ if (!app.Environment.IsDevelopment() && !string.IsNullOrWhiteSpace(productionDis
     {
         FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(
             Path.GetFullPath(productionDist)),
+        ContentTypeProvider = bundleTypes,
     });
 app.UseAuthentication();
 app.UseRuntimeProblems();

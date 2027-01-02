@@ -400,8 +400,8 @@ public static class TaskInboxEndpoints
             });
         }).RequireAuthorization(sessionRequired);
 
-        // T8: one server-authorized page image of the Signature Step's PDF (Mayan proxied
-        // through the same task pin; the browser never receives a Mayan URL). Local same-origin
+        // T8: one server-authorized page of the Signature Step's PDF (the document store proxied
+        // through the same task pin; the browser never receives a store URL). Local same-origin
         // asset for the tap-to-place preview.
         app.MapGet("/api/tasks/{id:guid}/signature/page/{page:int}", async (Guid id, int page,
             Guid applicationId, HttpContext context, IWorkflows workflows) =>
@@ -422,7 +422,7 @@ public static class TaskInboxEndpoints
             return Results.Bytes(result.Bytes, result.ContentType ?? "image/png");
         }).RequireAuthorization(sessionRequired);
 
-        // T8: the Signed Copy (new Mayan document) is reachable only after the completion
+        // T8: the Signed Copy (a new document) is reachable only after the completion
         // committed, by someone who may open the task; bytes are hash-verified on read.
         app.MapGet("/api/tasks/{id:guid}/signed-copy", async (Guid id, Guid applicationId,
             HttpContext context, IWorkflows workflows) =>

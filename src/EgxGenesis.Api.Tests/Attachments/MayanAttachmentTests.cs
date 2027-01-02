@@ -10,6 +10,7 @@ using EgxGenesis.Modules.Workflows;
 using EgxGenesis.Worker;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 
@@ -55,6 +56,10 @@ public sealed class MayanAttachmentTests(BffLoginFixture fixture) : IClassFixtur
         bool pushWorker = true, Action<IServiceCollection>? extra = null)
     {
         var mayan = fake ?? new FakeMayanClient();
+        // The fixture's own host has no archive, and its scan worker shares this database: a file
+        // it took would stay in the object store instead of being pushed.
+        foreach (var worker in fixture.Factory.Services.GetServices<IHostedService>().OfType<AttachmentScanWorker>())
+            await worker.StopAsync(default);
         var host = fixture.CreateHost(new Dictionary<string, string?>
         {
             ["Mayan:BaseUrl"] = "http://mayan.test",
@@ -608,6 +613,26 @@ public sealed class MayanAttachmentTests(BffLoginFixture fixture) : IClassFixtur
             $"SELECT document_id::bigint FROM records.attachments WHERE id = '{id}'"));
         Assert.Equal(storedAuditBefore, await AdminScalarAsync<long>(
             "SELECT count(*) FROM audit.audit_records WHERE event_type = 'attachment.document_stored'"));
+    }
+
+    [Fact]
+    public async Task A_file_uploaded_before_the_archive_stays_readable_after_it_is_configured()
+    {
+        Guid id;
+        // A host without an archive, gone before the one with an archive starts.
+        await using (var plain = fixture.CreateHost(new Dictionary<string, string?>()))
+        {
+            using var before = await SeedAsync(plain);
+            id = await UploadAsync(before.Amira, before.RecordId, "disclosure", Pdf());
+            await BffLoginFixture.WaitUntilDownloadStatusAsync(before.Amira, id, HttpStatusCode.OK);
+        }
+        await using var mayan = await StartMayanHostAsync(pushWorker: false);
+        using var browser = fixture.CreateBrowser(mayan.Host);
+        await LoginAsync(browser, BffLoginFixture.HrOrigin, KeycloakRealm.Username, KeycloakRealm.UserPassword);
+        using var download = await browser.GetAsync(new Uri(BffLoginFixture.HrOrigin, $"/api/attachments/{id}"));
+        Assert.Equal(HttpStatusCode.OK, download.StatusCode);
+        Assert.Equal(Pdf(), await download.Content.ReadAsByteArrayAsync());
+        Assert.Equal(0, mayan.Mayan.UploadCalls);
     }
 
     [Fact]

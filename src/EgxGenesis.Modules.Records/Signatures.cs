@@ -114,9 +114,6 @@ public sealed record SavedSignatureImageSaveResult(bool Ok, SavedSignatureImageI
 
 public interface ISignatures
 {
-    /// <summary>True when the document store is configured; signing fails closed without it.</summary>
-    bool Enabled { get; }
-
     SignaturePdfCheck InspectPdf(byte[] bytes);
 
     Task<SavedSignatureImageSaveResult> SaveImageAsync(Guid applicationId, Guid actorId, byte[] bytes,
@@ -606,8 +603,6 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
     private const string DefaultKeyReference = "SignatureImageKey";
     public const long MaxSignedBytes = 16 * 1024 * 1024;
 
-    public bool Enabled => documents.Enabled;
-
     public SignaturePdfCheck InspectPdf(byte[] bytes) => SignaturePdf.Inspect(bytes);
 
     // --- Saved Signature Images: owner-only, AES-256-GCM at rest, key by Secret Reference ---
@@ -980,7 +975,6 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
     public async Task<SignaturePrepareResult> PrepareAsync(SignaturePrepareRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (!Enabled) return UnavailableResult();
         var existing = await ReadOperationAsync(request.ApplicationId, request.HumanTaskId, request.Action,
             cancellationToken);
         if (existing is not null)
@@ -1074,15 +1068,23 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
         {
             await documents.PrepareAsync(request.ApplicationId, cancellationToken);
             StoredDocument? document = null;
-            if (claim.SignedDocumentId is { } knownDocumentId)
+            if (claim.SignedDocumentId is { } knownDocumentId && documents.Issued(knownDocumentId))
                 document = await documents.GetAsync(knownDocumentId, cancellationToken);
-            document ??= await documents.FindByLabelAsync(label, cancellationToken);
+            document ??= await documents.FindByLabelAsync(request.ApplicationId, label, cancellationToken);
             if (document is null)
             {
                 if (claim.UploadForwarded)
                 {
-                    await MarkReconcilingAsync(claim, "upload_ambiguous", cancellationToken);
-                    return UnavailableResult();
+                    // Only an archive can hold a copy it does not show yet. Genesis's own object
+                    // store overwrites the same object, and an id from a store configured before
+                    // proves that upload never reached this one.
+                    if (documents.Archives
+                        && (claim.SignedDocumentId is null || documents.Issued(claim.SignedDocumentId)))
+                    {
+                        await MarkReconcilingAsync(claim, "upload_ambiguous", cancellationToken);
+                        return UnavailableResult();
+                    }
+                    await ResetUploadForwardedAsync(claim, cancellationToken);
                 }
                 if (!await MarkUploadForwardedAsync(claim, cancellationToken))
                     return await LostClaimAsync(request, cancellationToken);
@@ -1476,14 +1478,18 @@ internal sealed class SignaturesModule(Func<string> connectionString, IAttachmen
     public async Task<SignedCopyBytes> OpenSignedCopyAsync(Guid applicationId, Guid humanTaskId,
         int maxBytes, string? action = null, CancellationToken cancellationToken = default)
     {
-        if (!Enabled)
-            return new SignedCopyBytes(AttachmentOutcome.Unavailable);
         var record = await GetRecordAsync(applicationId, humanTaskId, action, cancellationToken);
         if (record is null) return new SignedCopyBytes(AttachmentOutcome.NotFound);
         try
         {
-            var bytes = await documents.OpenFileAsync(record.SignedDocumentId, record.SignedFileId,
-                Math.Min(maxBytes, (int)MaxSignedBytes), cancellationToken);
+            var limit = Math.Min(maxBytes, (int)MaxSignedBytes);
+            // Signed while another document store was configured: the staged bytes stay in
+            // Genesis's object store, and the recorded hash below proves they are the copy.
+            var bytes = documents.Issued(record.SignedDocumentId)
+                ? await documents.OpenFileAsync(record.SignedDocumentId, record.SignedFileId, limit,
+                    cancellationToken)
+                : await new ObjectDocumentStore(store).OpenFileAsync(record.StagedKey, record.SignedSha256,
+                    limit, cancellationToken);
             var actual = Convert.ToHexStringLower(SHA256.HashData(bytes));
             if (!string.Equals(actual, record.SignedSha256, StringComparison.Ordinal))
                 return new SignedCopyBytes(AttachmentOutcome.Unavailable);

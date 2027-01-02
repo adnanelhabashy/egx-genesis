@@ -2120,11 +2120,10 @@ public static partial class RecordsModuleRegistration
         return services;
     }
 
-    /// <summary>ADR-0059: registers the document store (Mayan EDMS is the adapter) and the
-    /// Attachment push operations. Settings resolve at service resolution, so a test host can add Mayan
-    /// configuration after startup; an empty <c>Mayan:BaseUrl</c> leaves
-    /// <see cref="IDocumentStore.Enabled"/> false and the existing Attachment behaviour
-    /// unchanged.</summary>
+    /// <summary>ADR-0059: registers the document store and the Attachment push operations. Settings
+    /// resolve at service resolution, so a test host can add Mayan configuration after startup.
+    /// With <c>Mayan:BaseUrl</c> Mayan EDMS archives the documents; without it they stay in
+    /// Genesis's own object store and signing works the same.</summary>
     public static IServiceCollection AddDocumentStore(this IServiceCollection services,
         Func<IServiceProvider, string> connectionString, Func<IServiceProvider, string, string?> setting)
     {
@@ -2143,10 +2142,9 @@ public static partial class RecordsModuleRegistration
         {
             Timeout = TimeSpan.FromSeconds(30),
         }, sp.GetRequiredService<MayanOptions>()));
-        services.AddSingleton<IDocumentStore>(sp => new MayanDocumentStore(
-            () => connectionString(sp),
-            sp.GetRequiredService<IMayanClient>(),
-            sp.GetRequiredService<MayanOptions>()));
+        services.AddSingleton<IDocumentStore>(sp => sp.GetRequiredService<MayanOptions>() is { Enabled: true } mayan
+            ? new MayanDocumentStore(() => connectionString(sp), sp.GetRequiredService<IMayanClient>(), mayan)
+            : new ObjectDocumentStore(sp.GetRequiredService<IAttachmentStore>()));
         services.AddSingleton<IDocumentPushes>(sp => new DocumentPushes(
             () => connectionString(sp),
             sp.GetRequiredService<IDocumentStore>(),

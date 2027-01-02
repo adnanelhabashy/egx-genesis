@@ -47,6 +47,8 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         public required WebApplication App { get; init; }
         public required HttpClient Client { get; init; }
         public required FakeMayanClient Mayan { get; init; }
+        public required InMemoryAttachmentStore Store { get; init; }
+        public required bool Archives { get; init; }
         public required IServiceProvider Services { get; init; }
         public required IWorkflows Workflows { get; init; }
         public required EmailApprovals Approvals { get; init; }
@@ -64,7 +66,7 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         }
     }
 
-    private static async Task<Harness> StartAsync(SharedTablesFixture db)
+    private static async Task<Harness> StartAsync(SharedTablesFixture db, bool archives = true)
     {
         await db.ResetDataAsync();
         var applicationId = Guid.NewGuid();
@@ -72,6 +74,7 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         var other = Guid.NewGuid();
         await SeedApplicationAsync(db, applicationId, approver, other);
         var mayan = new FakeMayanClient();
+        var store = new InMemoryAttachmentStore();
         var settings = new Dictionary<string, string?>
         {
             ["Access:ConnectionString"] = SharedTablesFixture.ConnectionStringFor("access"),
@@ -92,7 +95,7 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
             ["Secrets:SignatureImageKey"] = Convert.ToBase64String(
                 Enumerable.Range(40, 32).Select(i => (byte)i).ToArray()),
             ["Signatures:ImageKeyReference"] = "SignatureImageKey",
-            ["Mayan:BaseUrl"] = "http://mayan.test",
+            ["Mayan:BaseUrl"] = archives ? "http://mayan.test" : "",
             ["Mayan:Username"] = "genesis-service",
             ["Mayan:Password"] = "test-only-password",
             ["Mayan:SourceId"] = "1",
@@ -116,7 +119,7 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
             .AddAuditModule(_ => SharedTablesFixture.ConnectionStringFor("audit"))
             .AddWorkflowsModule(_ => SharedTablesFixture.ConnectionStringFor("workflows"),
                 _ => SharedTablesFixture.ConnectionStringFor("app"))
-            .AddSingleton<IAttachmentStore>(new InMemoryAttachmentStore())
+            .AddSingleton<IAttachmentStore>(store)
             .AddSingleton<ISecretStore>(new ConfigurationSecretStore(builder.Configuration));
         builder.Services.AddDocumentStore(_ => SharedTablesFixture.ConnectionStringFor("records"),
             (_, key) => builder.Configuration[key]);
@@ -164,6 +167,7 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         return new Harness
         {
             Db = db, App = app, Client = client, Mayan = mayan, Services = services,
+            Store = store, Archives = archives,
             Workflows = services.GetRequiredService<IWorkflows>(),
             Approvals = services.GetRequiredService<EmailApprovals>(),
             Configuration = builder.Configuration,
@@ -234,7 +238,9 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         var attachmentId = Guid.NewGuid();
         var taskId = Guid.NewGuid();
         var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        var docId = harness.Mayan.SeedDocument(1, $"orig-{attachmentId:N}", bytes);
+        var storageKey = $"clean/{applicationId:N}/{attachmentId:N}";
+        var docId = harness.Archives ? harness.Mayan.SeedDocument(1, $"orig-{attachmentId:N}", bytes) : 0;
+        if (!harness.Archives) await harness.Store.PutAsync(storageKey, new MemoryStream(bytes));
         await using var admin = new NpgsqlConnection(PostgresTestSettings.AdminConnectionString);
         await admin.OpenAsync();
         await ExecuteAsync(admin,
@@ -249,9 +255,10 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
                  size_bytes, sha256, scan_state, storage_key, uploaded_by, partner_owner_id,
                  document_id, document_file_id, document_state)
             VALUES ($1, $2, $3, 'document', 'disclosure.pdf', 'application/pdf', 'application/pdf', $4,
-                    $5, 'Clean', $6, $7, NULL, $8::bigint, $9::bigint, 'Stored')
-            """, attachmentId, applicationId, recordId, bytes.LongLength, sha,
-            $"clean/{applicationId:N}/{attachmentId:N}", actor, docId, docId + 1000);
+                    $5, 'Clean', $6, $7, NULL,
+                    nullif($8::bigint, 0), CASE WHEN $8::bigint <> 0 THEN $8::bigint + 1000 END,
+                    CASE WHEN $8::bigint <> 0 THEN 'Stored' ELSE 'None' END)
+            """, attachmentId, applicationId, recordId, bytes.LongLength, sha, storageKey, actor, docId);
         var signatureJson =
             """{"enabled":true,"field":"document","methods":["draw","saved-image"],"placementMode":"tap"}""";
         var emailApprovalJson = """{"enabled":true,"tokenHours":24}""";
@@ -443,10 +450,12 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
 
     // A running Workflow opens its Human Tasks in the worker, never in the Api: the link must
     // be issued from the services WorkerHost registers.
-    [Fact]
-    public async Task Task_opened_by_the_worker_host_queues_the_approval_email()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Task_opened_by_the_worker_host_queues_the_approval_email(bool archives)
     {
-        await using var harness = await StartAsync(db);
+        await using var harness = await StartAsync(db, archives);
         await EnrollAsync(harness, harness.ApproverId);
         var (_, recordId, _) = await SeedTaskAsync(harness);
         var settings = new[]
@@ -460,6 +469,8 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
         {
             services.RemoveAll<IMayanClient>();
             services.AddSingleton<IMayanClient>(harness.Mayan);
+            services.RemoveAll<IAttachmentStore>();
+            services.AddSingleton<IAttachmentStore>(harness.Store);
         });
 
         var taskId = await worker.Services.GetRequiredService<IWorkflows>().OpenTask(
@@ -782,6 +793,30 @@ public sealed class EmailApprovalTests(SharedTablesFixture db) : IClassFixture<S
             Assert.Equal("signature_refused", body.GetProperty("error").GetString());
             Assert.Equal("signature_source_changed", body.GetProperty("code").GetString());
         }
+    }
+
+    [Fact]
+    public async Task Approve_from_the_email_link_signs_without_an_archive()
+    {
+        await using var harness = await StartAsync(db, archives: false);
+        var secret = await EnrollAsync(harness, harness.ApproverId);
+        var (taskId, _, _) = await SeedTaskAsync(harness);
+        var (token, _, _) = await IssueAndReadAsync(harness, taskId);
+        var (cookie, csrf) = await VerifyOkAsync(harness, token, secret);
+        using (var page = await SendAsync(harness, HttpMethod.Get, "/api/sign/session/pages/1", cookie: cookie))
+            Assert.Equal("application/pdf", page.Content.Headers.ContentType?.MediaType);
+        var signature = new
+        {
+            method = "draw",
+            imageBase64 = Convert.ToBase64String(SignatureTestData.ValidPng()),
+            intentId = await PageIntentAsync(harness, cookie),
+        };
+        using var approve = await SendAsync(harness, HttpMethod.Post, "/api/sign/session/decision",
+            new { outcome = "Approve", signature }, cookie, csrf, "http://localhost");
+        Assert.Equal(HttpStatusCode.OK, approve.StatusCode);
+        Assert.Equal("Completed", await ScalarAsync<string>(harness,
+            "SELECT state FROM workflows.human_tasks WHERE id = $1", taskId));
+        Assert.Equal(0, harness.Mayan.UploadCalls);
     }
 
     [Fact]

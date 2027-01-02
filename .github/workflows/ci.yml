@@ -56,6 +56,8 @@ jobs:
       - run: node --test web/tests/runtime-shell.mjs
       - run: node --test web/tests/report-authoring.mjs
       - run: node --test web/tests/csp.mjs
+      # ADR-0060: the browser draws the PDF to sign when no archive system does.
+      - run: node --test web/tests/signing-pdf.mjs
 
   compose-smoke:
     runs-on: ubuntu-latest

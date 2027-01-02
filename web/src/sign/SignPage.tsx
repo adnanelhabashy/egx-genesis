@@ -34,7 +34,7 @@ interface Receipt {
   originalSha256?: string | null
   signedSha256?: string | null
   signedDocumentId?: string | null
-  signedFileId?: number | null
+  signedFileId?: string | null
   commentRef?: string | null
 }
 
@@ -149,7 +149,7 @@ function SignFlow() {
     setIntentId(null)
     void (async () => {
       try {
-        const loaded = await loadSigningPage(`/api/sign/session/pages/${page}`, () => active)
+        const loaded = await loadSigningPage(`/api/sign/session/pages/${page}`, page, () => active)
         if (!active) return
         if (!loaded) { setPageFailed(true); return }
         setPageUrl(loaded.url)

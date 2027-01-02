@@ -45,6 +45,9 @@ cleanup() {
         host "$name" down -v --remove-orphans >/dev/null 2>&1 || true
     done
     lb down --remove-orphans >/dev/null 2>&1 || true
+    # nginx publishes the bundles as root, so only a container can delete them.
+    docker run --rm --user 0 -v "$work/assets:/assets" --entrypoint sh \
+        "$project/egx-genesis-runtime:local" -c 'rm -rf /assets/*' >/dev/null 2>&1 || true
     for image in api worker runtime studio; do
         docker image rm "$project/egx-genesis-$image:local" "$project/egx-genesis-$image:proof2" >/dev/null 2>&1 || true
     done
