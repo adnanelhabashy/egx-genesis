@@ -6,6 +6,11 @@
 # never from the repository, ADR-0039) or --env-file. deploy/.env.example lists every key.
 name: egx-genesis
 
+# Mayan, the document store (ADR-0059): included (default) runs it on this host, external uses
+# one that runs elsewhere, off runs without it. Each mode is a file in deploy/mayan.
+include:
+  - mayan/${MAYAN_MODE:-included}.yml
+
 x-module-databases: &module-databases
   Access__ConnectionString: ${ACCESS_CONNECTION_STRING:?ACCESS_CONNECTION_STRING is required}
   Applications__ConnectionString: ${APPLICATIONS_CONNECTION_STRING:?APPLICATIONS_CONNECTION_STRING is required}
@@ -41,6 +46,8 @@ services:
         - telerik_nuget_user
     restart: always
     stop_grace_period: 30s
+    env_file:
+      - mayan/${MAYAN_MODE:-included}.env
     environment:
       <<: *module-databases
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
@@ -88,13 +95,6 @@ services:
       Attachments__Region: ${ATTACHMENTS_REGION:-us-east-1}
       Attachments__AccessKey: ${ATTACHMENTS_ACCESS_KEY:?ATTACHMENTS_ACCESS_KEY is required}
       Attachments__SecretKey: ${ATTACHMENTS_SECRET_KEY:?ATTACHMENTS_SECRET_KEY is required}
-      # ADR-0059: authorized reads come from Mayan as the non-superuser service identity.
-      # The API token is provisioned by mayan-setup into the shared secret volume (never env).
-      Mayan__BaseUrl: ${MAYAN_BASE_URL:-http://mayan:8000}
-      Mayan__Username: ${MAYAN_SERVICE_USERNAME:-genesis-service}
-      Mayan__TokenFile: /run/egx/mayan/service-token
-      Mayan__SourceId: ${MAYAN_SOURCE_ID:-1}
-      Mayan__OcrLanguage: ${MAYAN_OCR_LANGUAGE:-ara+eng}
       # ADR-0060: Saved Signature Images are AES-256-GCM encrypted with a key held by
       # reference (Secrets:<SignatureImageKey>); never a value in the host file.
       Signatures__ImageKeyReference: ${SIGNATURE_IMAGE_KEY_REFERENCE:-SignatureImageKey}
@@ -141,6 +141,8 @@ services:
       dockerfile: deploy/images/worker.Dockerfile
     restart: always
     stop_grace_period: 30s
+    env_file:
+      - mayan/${MAYAN_MODE:-included}.env
     environment:
       <<: *module-databases
       Migrations__ConnectionString: ${MIGRATIONS_CONNECTION_STRING:?MIGRATIONS_CONNECTION_STRING is required}
@@ -180,13 +182,6 @@ services:
       Attachments__SecretKey: ${ATTACHMENTS_SECRET_KEY:-}
       Attachments__ClamAvHost: ${ATTACHMENTS_CLAMAV_HOST:-127.0.0.1}
       Attachments__ClamAvPort: ${ATTACHMENTS_CLAMAV_PORT:-3310}
-      # ADR-0059: clean-only push to Mayan as the non-superuser service identity.
-      Mayan__BaseUrl: ${MAYAN_BASE_URL:-http://mayan:8000}
-      Mayan__Username: ${MAYAN_SERVICE_USERNAME:-genesis-service}
-      Mayan__TokenFile: /run/egx/mayan/service-token
-      Mayan__SourceId: ${MAYAN_SOURCE_ID:-1}
-      Mayan__OcrLanguage: ${MAYAN_OCR_LANGUAGE:-ara+eng}
-      Mayan__PushPollMilliseconds: ${MAYAN_PUSH_POLL_MILLISECONDS:-2000}
       # ADR-0061: the outbox worker unseals the Email Approval delivery with this key by reference.
       EmailDesigner__DeliveryKeySecret: ${EMAIL_DESIGNER_DELIVERY_KEY_SECRET:-EmailDesigner:DeliveryKey}
       Secrets__EmailDesigner__DeliveryKey: ${EMAIL_DESIGNER_DELIVERY_KEY:?EMAIL_DESIGNER_DELIVERY_KEY is required}
@@ -209,9 +204,8 @@ services:
       retries: 12
       start_period: 20s
 
-  # Private object storage (ADR-0028, #79): one S3-compatible node per host. Two bucket
-  # identities rendered from the environment at start (egx-attachments, mayan); neither key
-  # can reach the other bucket. The S3 port is never published.
+  # Private object storage (ADR-0028, #79): one S3-compatible node per host, its identity
+  # rendered from the environment at start. The S3 port is never published.
   seaweedfs:
     image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f}
     restart: always
@@ -220,8 +214,6 @@ services:
     environment:
       S3_ATTACHMENTS_ACCESS_KEY: ${ATTACHMENTS_ACCESS_KEY:?ATTACHMENTS_ACCESS_KEY is required}
       S3_ATTACHMENTS_SECRET_KEY: ${ATTACHMENTS_SECRET_KEY:?ATTACHMENTS_SECRET_KEY is required}
-      S3_MAYAN_ACCESS_KEY: ${MAYAN_S3_ACCESS_KEY:?MAYAN_S3_ACCESS_KEY is required}
-      S3_MAYAN_SECRET_KEY: ${MAYAN_S3_SECRET_KEY:?MAYAN_S3_SECRET_KEY is required}
     volumes:
       - seaweedfs-data:/data
       - ../docker/seaweedfs/entrypoint.sh:/etc/seaweedfs/entrypoint.sh:ro
@@ -231,7 +223,7 @@ services:
       timeout: 3s
       retries: 12
 
-  # Creates the two buckets on a fresh volume; idempotent when they already exist.
+  # Creates the bucket on a fresh volume; idempotent when it already exists.
   seaweedfs-init:
     image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f}
     restart: "no"
@@ -241,121 +233,8 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
-        for b in egx-attachments mayan; do
-        echo s3.bucket.list | weed shell -master=seaweedfs:9333 | grep -qw "$$b" ||
-        echo "s3.bucket.create -name $$b" | weed shell -master=seaweedfs:9333 || exit 1;
-        done
-
-  # Mayan EDMS document store (ADR-0059): its own PostgreSQL 14.15 and Redis 7.4.5, files
-  # in the SeaweedFS bucket `mayan`. No Mailpit here: Mayan's mailer points at the EGX relay.
-  mayan-postgres:
-    image: postgres:14.15-alpine3.21@sha256:9a437826bdf12bda56c491f27d06c024d05acef98715baa1bf93df263afe850b
-    restart: always
-    environment:
-      POSTGRES_DB: mayan
-      POSTGRES_USER: mayan
-      POSTGRES_PASSWORD: ${MAYAN_DB_PASSWORD:?MAYAN_DB_PASSWORD is required}
-    volumes:
-      - mayan-postgres-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mayan -d mayan"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-
-  mayan-redis:
-    image: redis:7.4.5-alpine3.21@sha256:bb186d083732f669da90be8b0f975a37812b15e913465bb14d845db72a4e3e08
-    restart: always
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-
-  mayan:
-    image: mayanedms/mayanedms:v4.12.2@sha256:03f7f43a686433e7dfc1151c3df37d8c376149e59b026008a5e846e578f03747
-    restart: always
-    entrypoint: ["/usr/local/bin/egx-entrypoint.sh"]
-    command: ["run_all"]
-    environment:
-      # Operator-supplied secret only; the wrapper refuses to start without it (no
-      # auto-generated admin password can remain usable).
-      MAYAN_ADMIN_PASSWORD: ${MAYAN_ADMIN_PASSWORD:?MAYAN_ADMIN_PASSWORD is required}
-      MAYAN_AUTOADMIN_PASSWORD: ${MAYAN_ADMIN_PASSWORD:?MAYAN_ADMIN_PASSWORD is required}
-      MAYAN_SECRET_KEY: ${MAYAN_SECRET_KEY:?MAYAN_SECRET_KEY is required}
-      MAYAN_DATABASES: "{'default':{'ENGINE':'django.db.backends.postgresql','NAME':'mayan','USER':'mayan','PASSWORD':'${MAYAN_DB_PASSWORD}','HOST':'mayan-postgres','PORT':5432}}"
-      MAYAN_CELERY_BROKER_URL: redis://mayan-redis:6379/0
-      MAYAN_CELERY_RESULT_BACKEND: redis://mayan-redis:6379/1
-      MAYAN_LOCK_MANAGER_BACKEND: mayan.apps.lock_manager.backends.redis_lock.RedisLock
-      MAYAN_LOCK_MANAGER_BACKEND_ARGUMENTS: "{'redis_url':'redis://mayan-redis:6379/2'}"
-      MAYAN_DOCUMENTS_FILE_STORAGE_BACKEND: storages.backends.s3.S3Storage
-      MAYAN_DOCUMENTS_FILE_STORAGE_BACKEND_ARGUMENTS: "{'bucket_name':'mayan','endpoint_url':'http://seaweedfs:8333','addressing_style':'path','access_key':'${MAYAN_S3_ACCESS_KEY}','secret_key':'${MAYAN_S3_SECRET_KEY}','region_name':'us-east-1'}"
-      MAYAN_CONVERTER_GRAPHICS_BACKEND_ARGUMENTS: "{'pdftoppm_dpi':300,'pdftoppm_format':'png','pillow_format':'PNG'}"
-      MAYAN_SIGNATURES_KEYSERVER: 127.0.0.1
-      MAYAN_EMAIL_HOST: ${MAYAN_EMAIL_HOST:?MAYAN_EMAIL_HOST is required}
-      MAYAN_EMAIL_PORT: ${MAYAN_EMAIL_PORT:-25}
-      MAYAN_EMAIL_USE_TLS: ${MAYAN_EMAIL_USE_TLS:-false}
-      MAYAN_EMAIL_USE_SSL: ${MAYAN_EMAIL_USE_SSL:-false}
-      MAYAN_EMAIL_FROM_ADDRESS: ${MAYAN_EMAIL_FROM_ADDRESS:?MAYAN_EMAIL_FROM_ADDRESS is required}
-      MAYAN_EMAIL_DEFAULT_FROM_EMAIL: ${MAYAN_EMAIL_FROM_ADDRESS}
-      # Keycloak OIDC stays the primary login (T7); the model backend remains in the
-      # backend list so the service identity's REST token and the setup job still work.
-      # T26/#146: configure Keycloak's Hostname / Frontend URL to the public AUTH_AUTHORITY
-      # origin. With a fixed issuer, token/userinfo calls through MAYAN_OIDC_INTERNAL_AUTHORITY
-      # pass Keycloak's issuer check even when the internal and public hosts differ.
-      MAYAN_AUTHENTICATION_BACKENDS: "['mayan.apps.authentication.authentication_backends.AuthenticationBackendModelDjangoDefault','mayan.apps.authentication_oidc.authentication_backends.AuthenticationBackendOIDC']"
-      MAYAN_AUTHENTICATION_BACKEND: mayan.apps.authentication_oidc.authentication_backends.AuthenticationBackendOIDC
-      MAYAN_AUTHENTICATION_BACKEND_ARGUMENTS: "{'oidc_rp_client_id':'mayan','oidc_rp_client_secret':'${MAYAN_OIDC_CLIENT_SECRET:?MAYAN_OIDC_CLIENT_SECRET is required}','oidc_rp_sign_algo':'RS256','oidc_op_authorization_endpoint':'${AUTH_AUTHORITY}/protocol/openid-connect/auth','oidc_op_token_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-${AUTH_AUTHORITY}}/protocol/openid-connect/token','oidc_op_user_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-${AUTH_AUTHORITY}}/protocol/openid-connect/userinfo','oidc_op_jwks_endpoint':'${MAYAN_OIDC_INTERNAL_AUTHORITY:-${AUTH_AUTHORITY}}/protocol/openid-connect/certs'}"
-      MAYAN_AUTHENTICATION_DISABLE_PASSWORD_RESET: "True"
-      # T7 Genesis-look overlay: local templates, static assets and Arabic catalog (no fork).
-      PYTHONPATH: /opt/egx-overlay
-      # Every Mayan user may open Signed Copies, never the originals (ADR-0059, opt-in).
-      EGX_MAYAN_SHARE_SIGNED_COPIES: ${MAYAN_SHARE_SIGNED_COPIES:-false}
-      MAYAN_COMMON_EXTRA_APPS_PRE: "[egx_mayan_overlay]"
-      MAYAN_COMMON_PROJECT_TITLE: Genesis Documents
-    depends_on:
-      mayan-postgres:
-        condition: service_healthy
-      mayan-redis:
-        condition: service_started
-      seaweedfs:
-        condition: service_started
-    volumes:
-      - mayan-media:/var/lib/mayan
-      - ../docker/mayan/entrypoint.sh:/usr/local/bin/egx-entrypoint.sh:ro
-      # T7 Genesis-look overlay (templates, static, Arabic catalog); compiled at container start.
-      - ../docker/mayan/overlay:/opt/egx-overlay-src:ro
-      # Staged by docker/mayan/fetch-models.sh (pinned tessdata_best, SHA-256 verified).
-      - ../docker/mayan/models:/opt/egx-models:ro
-    healthcheck:
-      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v4/project/')\" >/dev/null 2>&1 || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 30
-      start_period: 60s
-
-  mayan-setup:
-    image: mayanedms/mayanedms:v4.12.2@sha256:03f7f43a686433e7dfc1151c3df37d8c376149e59b026008a5e846e578f03747
-    restart: "no"
-    entrypoint: ["/opt/mayan-edms/bin/python", "/opt/egx/setup.py"]
-    environment:
-      DJANGO_SETTINGS_MODULE: mayan.settings.production
-      MAYAN_DATABASES: "{'default':{'ENGINE':'django.db.backends.postgresql','NAME':'mayan','USER':'mayan','PASSWORD':'${MAYAN_DB_PASSWORD}','HOST':'mayan-postgres','PORT':5432}}"
-      MAYAN_SECRET_KEY: ${MAYAN_SECRET_KEY:?MAYAN_SECRET_KEY is required}
-      MAYAN_SERVICE_USERNAME: ${MAYAN_SERVICE_USERNAME:-genesis-service}
-      MAYAN_TOKEN_FILE: /run/egx/mayan/service-token
-      # The saved config.yml names the T7 overlay app, so the setup process must import it.
-      PYTHONPATH: /opt/egx-overlay-src
-      # Every Mayan user may open Signed Copies, never the originals (ADR-0059, opt-in).
-      EGX_MAYAN_SHARE_SIGNED_COPIES: ${MAYAN_SHARE_SIGNED_COPIES:-false}
-    depends_on:
-      mayan:
-        condition: service_healthy
-    volumes:
-      - ../docker/mayan/setup.py:/opt/egx/setup.py:ro
-      - ../docker/mayan/overlay:/opt/egx-overlay-src:ro
-      - mayan-media:/var/lib/mayan
-      - mayan-token:/run/egx/mayan
+        echo s3.bucket.list | weed shell -master=seaweedfs:9333 | grep -qw egx-attachments ||
+        echo "s3.bucket.create -name egx-attachments" | weed shell -master=seaweedfs:9333
 
   # Dev-mode OpenBao for a test host (#246); production custody is #230. Never start this
   # profile in production: it keeps every secret in memory and unseals itself.
@@ -456,9 +335,6 @@ services:
 
 volumes:
   seaweedfs-data:
-  mayan-postgres-data:
-  mayan-media:
-  mayan-token:
 
 # Build secrets stay out of the repository. A licensed Compose build exports the licence
 # content as TELERIK_LICENSE (for example from TELERIK_LICENSE_FILE) and the NuGet login as

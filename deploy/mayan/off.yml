@@ -1,0 +1,4 @@
+# MAYAN_MODE=off: no Mayan; documents stay in the object store. Nothing starts here.
+services: {}
+volumes:
+  mayan-token:

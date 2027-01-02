@@ -1,0 +1,8 @@
+# Runs Mayan on its own, for any number of Genesis servers. The address must be private: only
+# Genesis and the people who sign in to Mayan itself may reach it.
+name: egx-mayan
+
+services:
+  mayan:
+    ports:
+      - "${MAYAN_BIND_ADDRESS:-127.0.0.1}:${MAYAN_PORT:-8000}:8000"
