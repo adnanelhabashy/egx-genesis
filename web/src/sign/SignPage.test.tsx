@@ -102,7 +102,8 @@ test('TOTP is requested before any document and the URL is cleaned after verific
   expect(window.location.pathname).toBe('/sign')
   expect(requests[0]).toBe('POST /api/sign/token-value/verify')
   expect(requests).toContain('GET /api/sign/session')
-  expect(requests).toContain('GET /api/sign/session/pages/2')
+  // The page is requested by an effect that can run just after the heading shows.
+  await waitFor(() => expect(requests).toContain('GET /api/sign/session/pages/2'))
   expect(fetchMock).toHaveBeenCalled()
 })
 
