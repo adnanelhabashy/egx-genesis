@@ -1,3 +1,0 @@
-# False positives, checked by hand: a SYNTHETIC test marker and two empty settings in the env example.
-0161b102051bedaff23be3232c79c636c1d64527:src/EgxGenesis.Api.Tests/SecurityHeadersTests.cs:generic-api-key:96
-e7cd4fe723eaae821f90ddc7ef6e5911d56cb7dc:deploy/.env.example:generic-api-key:151
