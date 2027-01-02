@@ -51,17 +51,81 @@ The API and the worker each read the same settings; the worker additionally need
 
 Attachments are stored in Mayan EDMS on SeaweedFS after the existing quarantine and ClamAV
 scan; Mayan is never the authorization point for a Business Record. The services live in
-`compose.yml` (dev/test) and `deploy/compose.yml` (hosts); the implementation is T6.
+`compose.yml` (dev/test) and `deploy/mayan/compose.yml` (servers); the implementation is T6.
+
+### Where Mayan runs
+
+`MAYAN_MODE` in `deploy/.env` decides it:
+
+| Mode | Mayan | Use it for |
+|---|---|---|
+| `included` (default) | starts with Genesis from `deploy/compose.yml` | one Genesis server |
+| `external` | runs on its own; Genesis gets its address and token | several Genesis servers, or Mayan on its own machine |
+| `off` | none, and none of its settings are needed | a Genesis without an archive (see "Without Mayan") |
+
+Several Genesis servers must share **one** Mayan. With one each, a file stored through one server
+would be missing on the other, or its id would open another document. `deploy/deploy-host.sh`
+therefore refuses `included`.
+
+**One server, Mayan included:**
+
+```
+sh docker/mayan/fetch-models.sh
+alias egx='docker compose -f deploy/compose.yml'
+egx run --rm --no-deps worker migrate
+egx up -d
+```
+
+**Mayan on its own.** On its machine, fill `AUTH_AUTHORITY` and the Mayan settings of
+`deploy/.env.example` into `deploy/.env`. `MAYAN_BIND_ADDRESS` is the private address Genesis
+reaches; the default, loopback, is not reachable from Genesis's containers. Put TLS in front of it, because documents and
+the token travel over this connection, and never expose it to the internet or partner network.
+
+```
+sh docker/mayan/fetch-models.sh
+alias mayan='docker compose --env-file deploy/.env -f deploy/mayan/compose.yml -f deploy/mayan/standalone.yml'
+mayan up -d --wait mayan
+mayan run --rm mayan-setup
+mayan run --rm --no-deps --entrypoint cat mayan-setup /run/egx/mayan/service-token   # a secret
+```
+
+On every Genesis server set `MAYAN_MODE=external`, `MAYAN_BASE_URL` and `MAYAN_TOKEN`, then
+deploy. The token survives restarts of Mayan. To replace it, run
+`mayan run --rm -e EGX_MAYAN_ROTATE_TOKEN=true mayan-setup` and give Genesis the new one.
+
+**Moving from included to its own.** Move the whole service, never single documents: Genesis
+remembers each document by its Mayan id, and only a full copy keeps the ids, versions, text and
+access rules. Genesis can stay up. Uploads wait and are pushed after the move; opening a stored
+file and signing ask to retry.
+
+1. Stop Mayan: `egx stop mayan mayan-redis mayan-storage mayan-postgres`. Let running text
+   recognition finish first, since queued jobs are not copied.
+2. `scripts/mayan-data.sh export egx-genesis mayan.tar` and copy the file to the new machine. It
+   holds every document: keep it private and delete it at the end.
+3. On the new machine use the **same** `MAYAN_SECRET_KEY`, `MAYAN_DB_PASSWORD`,
+   `MAYAN_S3_ACCESS_KEY` and `MAYAN_S3_SECRET_KEY`, run
+   `scripts/mayan-data.sh import egx-genesis-mayan mayan.tar`, then start Mayan as above.
+4. Switch Genesis to `external` and start it with `egx up -d --remove-orphans`.
+5. Open an old document and sign a new one. Only then remove the old volumes
+   (`egx-genesis_mayan-postgres-data`, `egx-genesis_mayan-storage-data`,
+   `egx-genesis_mayan-media`, `egx-genesis_mayan-token`); until then, going back means
+   `MAYAN_MODE=included`, without the documents stored since the move.
+
+Moving to another address for Mayan's own screens also needs the new address in Keycloak's `mayan`
+client.
+
+### Details
 
 - **Services.** `mayan` (Mayan 4.12.2), `mayan-postgres` (PostgreSQL 14.15), `mayan-redis`
-  (Redis 7.4.5), `seaweedfs-init` (idempotent bucket creation) and the one-shot `mayan-setup`
-  provisioning job. `deploy/deploy-host.sh` runs the two one-shot jobs after the services are
-  healthy. `mailpit` exists in `compose.yml` only (dev/test SMTP sink); the production
-  `deploy/compose.yml` has no Mailpit and points Mayan's mailer at the internal EGX relay.
-- **Buckets and identities.** SeaweedFS renders two S3 identities from the environment at
-  start (`docker/seaweedfs/entrypoint.sh`): the Genesis key can only read/write/list
-  `egx-attachments`, the Mayan key only `mayan`; neither can cross buckets (verified against
-  the pinned SeaweedFS, T6). `seaweedfs-init` creates both buckets on a fresh volume.
+  (Redis 7.4.5), `mayan-storage` (SeaweedFS, files only), `mayan-storage-init` (idempotent bucket
+  creation) and the one-shot `mayan-setup` provisioning job. The root
+  `compose.yml` (dev/test) keeps Mayan's files in the shared `seaweedfs` instead. `mailpit`
+  exists there only, as the SMTP sink; `deploy/mayan/compose.yml` has none and points Mayan's mailer at the internal EGX relay.
+- **Buckets and identities.** SeaweedFS renders one S3 identity per configured bucket from the
+  environment at start (`docker/seaweedfs/entrypoint.sh`) and refuses to start with none: the
+  Genesis key can only read/write/list `egx-attachments`, the Mayan key only `mayan`; neither can
+  cross buckets (verified against the pinned SeaweedFS, T6). On a server they are two separate
+  stores. `seaweedfs-init` and `mayan-storage-init` create the buckets on a fresh volume.
 - **OCR model.** `docker/mayan/fetch-models.sh` stages the pinned `tessdata_best` Arabic model
   from its immutable tag URL and verifies SHA-256
   `ab9d157d8e38ca00e7e39c7d5363a5239e053f5b0dbdb3167dde9d8124335896`; the file is gitignored
@@ -78,7 +142,7 @@ scan; Mayan is never the authorization point for a Business Record. The services
   the global permissions Genesis needs (document type/metadata type setup, document
   create/read, file/version download, OCR/content view, tags view, source view, signature
   view, ACL view). Mayan supports one authentication backend and Keycloak OIDC is primary, so
-  password REST logins are unavailable: the job rotates the identity's DRF API token and
+  password REST logins are unavailable: the job creates the identity's DRF API token once and
   writes it to a shared secret volume (`mayan-token`, file `/run/egx/mayan/service-token`,
   read by the API and worker via `Mayan__TokenFile`). The token is never printed, logged or in
   the repository. Routine Mayan roles receive none of these global permissions; Mayan-native
@@ -103,8 +167,8 @@ scan; Mayan is never the authorization point for a Business Record. The services
   Email approval links sent before a switch stop working: reissue them.
 - **Images.** `mayanedms/mayanedms:v4.12.2@sha256:03f7f43a686433e7dfc1151c3df37d8c376149e59b026008a5e846e578f03747`
   (GPL-2.0; overlay only, no source fork), its PostgreSQL `14.15-alpine3.21` and Redis
-  `7.4.5-alpine3.21`, all pinned by digest. SeaweedFS 4.57 is the existing host service;
-  Mayan uses its own bucket `mayan` over S3 (path-style), not `egx-attachments`.
+  `7.4.5-alpine3.21`, all pinned by digest. Mayan's files are in the bucket `mayan` of
+  its own SeaweedFS 4.57 over S3 (path-style).
 - **Memory.** Measured on the T3 proof: Mayan about **3.567 GiB idle** and **3.989-4.301 GiB**
   during an upload/OCR/index burst (Docker-reported, 23.47 GiB VM, local observation, not a
   capacity benchmark). Plan about **4 GB for Mayan alone** on top of its PostgreSQL and Redis
@@ -127,9 +191,9 @@ scan; Mayan is never the authorization point for a Business Record. The services
   points at the internal relay. Mailpit is the dev/test sink in `compose.yml` only.
 - **Settings.** Genesis reads `Mayan__BaseUrl`, `Mayan__Username`, `Mayan__TokenFile` (or
   `Mayan__Token`), `Mayan__SourceId`, `Mayan__OcrLanguage`; an empty `Mayan__BaseUrl`
-  runs Genesis without Mayan (see below). `deploy/.env.example` lists every key. Mayan's S3 credentials and OIDC client secret are separate Secret References;
-  the service-token volume is rotated by re-running `mayan-setup`. Signing waits briefly for
-  Mayan's asynchronous file creation before failing (optional `Signatures__FileReadyTimeoutMs`,
+  runs Genesis without Mayan (see "Without Mayan"). `MAYAN_MODE` fills these in through
+  `deploy/mayan/*.env`, and `deploy/.env.example` lists every key. Mayan's S3 credentials and OIDC
+  client secret are separate Secret References. Signing waits briefly for Mayan's asynchronous file creation before failing (optional `Signatures__FileReadyTimeoutMs`,
   default 10000, and `Signatures__FileReadyPollMs`, default 300; a timeout keeps the claim
   retry-safe and never uploads a second signed copy). Mayan's OIDC client in the
   Keycloak realm redirects to `http://localhost:8001/oidc/callback/` in dev (T7 verified the

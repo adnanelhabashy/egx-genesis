@@ -17,7 +17,7 @@ Design for ADR-0059 (Mayan document store), ADR-0060 (Signature Step and Signed 
 | Audit | `src/EgxGenesis.Modules.Audit/AuditModule.cs` (`RecordAsync`, `audit.append`), ADR-0023, ADR-0053 | Signature Record, token/TOTP/signing/approval events through `audit.append` in the shared transaction; no parallel log. |
 | Authorization | `AttachmentsModule.LoadVisibleAsync`, `ApplicationScope`, `PartnerScope`, `Access.CanAsync` (ADR-0047), step narrowing (ADR-0058) | Same checks before any Mayan fetch; Mayan search filtered through the same authorization. |
 | Identity | `docker/keycloak/egx-genesis-realm.json`, ADR-0014 | New Mayan OIDC client; Mayan login only for EGX document-admin roles; approver TOTP enrollment separate from normal sign-in. |
-| Deployment | `deploy/compose.yml` (`seaweedfs`), `deploy/.env.example`, `deploy/gateway/`, `docs/deployment.md` | Mayan stack on each host (Mayan 4.12.2, its PostgreSQL 14.15, Redis 7.4.5, bucket `mayan`), gateway allowlist for the confirm page, secrets by reference, capacity note (~4 GB). |
+| Deployment | `deploy/compose.yml` (`seaweedfs`), `deploy/.env.example`, `deploy/gateway/`, `docs/deployment.md` | Mayan stack in `deploy/mayan/`, one per installation (Mayan 4.12.2, its PostgreSQL 14.15, Redis 7.4.5, bucket `mayan`), gateway allowlist for the confirm page, secrets by reference, capacity note (~4 GB). |
 
 ## 2. Target flows
 
