@@ -189,6 +189,8 @@ services:
       MAYAN_AUTHENTICATION_DISABLE_PASSWORD_RESET: "True"
       # T7 Genesis-look overlay: local templates, static assets and Arabic catalog (no fork).
       PYTHONPATH: /opt/egx-overlay
+      # Every Mayan user may open Signed Copies, never the originals (ADR-0059, opt-in).
+      EGX_MAYAN_SHARE_SIGNED_COPIES: ${MAYAN_SHARE_SIGNED_COPIES:-true}
       MAYAN_COMMON_EXTRA_APPS_PRE: "[egx_mayan_overlay]"
       MAYAN_COMMON_PROJECT_TITLE: Genesis Documents
     depends_on:
@@ -226,6 +228,8 @@ services:
       MAYAN_TOKEN_FILE: /run/egx/mayan/service-token
       # The saved config.yml names the T7 overlay app, so the setup process must import it.
       PYTHONPATH: /opt/egx-overlay-src
+      # Every Mayan user may open Signed Copies, never the originals (ADR-0059, opt-in).
+      EGX_MAYAN_SHARE_SIGNED_COPIES: ${MAYAN_SHARE_SIGNED_COPIES:-true}
     depends_on:
       mayan:
         condition: service_healthy

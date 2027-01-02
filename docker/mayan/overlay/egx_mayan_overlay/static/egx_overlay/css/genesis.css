@@ -319,6 +319,11 @@ h4.mayan-h4 + hr { display: none; }
 #mayan-list-toolbar .bg-secondary, #mayan-list-toolbar .input-group-text { background: var(--egx-muted) !important; color: var(--egx-muted-fg) !important; border-color: var(--egx-border); }
 #mayan-list-toolbar .form-control, #mayan-list-toolbar .form-select { border-color: var(--egx-border); }
 #mayan-list-toolbar .page-item.active .page-link { background: var(--egx-primary) !important; color: var(--egx-primary-fg) !important; }
+#mayan-list-toolbar .egx-list-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+#mayan-list-toolbar .egx-list-filter .egx-list-filter-text { width: 16rem; max-width: 100%; }
+#mayan-list-toolbar .egx-list-filter .form-select { width: auto; }
+#mayan-list-toolbar .egx-list-filter-check { display: inline-flex; align-items: center; gap: 0.375rem; margin: 0; white-space: nowrap; cursor: pointer; }
+#mayan-list-toolbar .egx-list-filter-check .form-check-input { margin: 0; }
 #mayan-multi-item-title { color: var(--egx-muted-fg); font-size: 0.8125rem; }
 
 /* Tables */

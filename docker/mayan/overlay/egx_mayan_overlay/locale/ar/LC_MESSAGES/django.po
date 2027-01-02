@@ -2089,3 +2089,33 @@ msgstr "تسجيل الدخول"
 
 msgid "Secure sign-in"
 msgstr "تسجيل دخول آمن"
+
+msgid "Search name or contents"
+msgstr "ابحث في الاسم أو المحتوى"
+
+msgid "Search this list"
+msgstr "ابحث في هذه القائمة"
+
+msgid "Created"
+msgstr "تاريخ الإنشاء"
+
+msgid "Any date"
+msgstr "أي تاريخ"
+
+msgid "Today"
+msgstr "اليوم"
+
+msgid "Last 7 days"
+msgstr "آخر 7 أيام"
+
+msgid "Last 30 days"
+msgstr "آخر 30 يومًا"
+
+msgid "Signed only"
+msgstr "الموقّعة فقط"
+
+msgid "Filter"
+msgstr "تصفية"
+
+msgid "Clear"
+msgstr "مسح"

@@ -150,6 +150,11 @@ scan; Mayan is never the authorization point for a Business Record. The services
   login. The `fundraisers` promotional card is rendered empty (it loaded remote images).
   Contrast check: `node docker/mayan/overlay/check_contrast.mjs` (WCAG 2.2 AA). Evidence:
   `docs/research/mayan-t7-verification.md`.
+  The overlay also replaces the list filter (words, date, signed only) and makes the document
+  preview page through the clicked document instead of the whole list.
+- **Shared Signed Copies (opt-in, ADR-0059).** `MAYAN_SHARE_SIGNED_COPIES=true` lets every Mayan
+  user view and download all Signed Copies, whatever their Genesis permissions. Default `false`.
+  After changing it, recreate `mayan` and run `mayan-setup`; `false` removes the grants.
 - **Genesis endpoints.** `GET /api/attachments/{id}` serves the Mayan file once stored;
   `/preview`, `/versions`, `/ocr`, `/details` (metadata, tags, retention, GPG signature state)
   and `/api/attachments/search?q=` proxy through Genesis authorization; a task-scoped request
